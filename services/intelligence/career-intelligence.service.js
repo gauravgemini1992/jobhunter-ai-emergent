@@ -3,6 +3,7 @@
 // Renamed from 'Success Probability' → 'Career Intelligence' (analytical, not predictive).
 import { aiService, AIService } from '@/services/ai/ai.service'
 import { repos } from '@/repositories'
+import { coerce, SHAPE_DAILY_BRIEF, SHAPE_COPILOT, SHAPE_CAREER_SCORE } from '@/services/ai/coerce'
 
 export class CareerIntelligenceService {
   constructor(providerName) { this.ai = providerName ? new AIService(providerName) : aiService }
@@ -42,8 +43,11 @@ export class CareerIntelligenceService {
     const system = `You are JobHunter AI's Career Intelligence engine. Analyse the user's ENTIRE career graph — never just the resume. Output STRICT JSON. Every sub-score must include confidence + reasoning + top_factors. Never present as guarantee.`
     const user = `CAREER GRAPH:\nLatest ATS: ${ats}%\nResumes uploaded: ${g.resume_count}\nApplications: ${g.applications.length} (funnel: ${g.applications.map(x => x.status).join(', ') || 'none'})\nSaved jobs: ${g.saved_jobs.length}\nSeniority: ${cp.seniority || '?'} · Years: ${cp.years_experience || '?'}\nSkills: ${(cp.skills || []).slice(0, 25).join(', ')}\nIndustries: ${(cp.industries || []).join(', ')}\nStrengths: ${(a.top_strengths || []).slice(0, 4).join('; ')}\nGaps: ${(a.missing_keywords || []).slice(0, 12).join(', ')}\nTarget role: ${targetRole || g.latest_resume.job_title || 'unspecified'}\n${jobDescription ? `JD: ${jobDescription.slice(0, 1500)}` : ''}\n\nReturn JSON:\n{\n  "overall_score": 0-100,\n  "one_line_verdict": string,\n  "sub_scores": {\n    "resume_quality":       {"value": 0-100, "confidence": 0-1, "reasoning": string, "top_factors": [strings]},\n    "ats_readiness":        {"value": 0-100, "confidence": 0-1, "reasoning": string, "top_factors": [strings]},\n    "interview_readiness":  {"value": 0-100, "confidence": 0-1, "reasoning": string, "top_factors": [strings]},\n    "market_fit":           {"value": 0-100, "confidence": 0-1, "reasoning": string, "top_factors": [strings]},\n    "skill_readiness":      {"value": 0-100, "confidence": 0-1, "reasoning": string, "top_factors": [strings]},\n    "career_growth":        {"value": 0-100, "confidence": 0-1, "reasoning": string, "top_factors": [strings]},\n    "leadership":           {"value": 0-100, "confidence": 0-1, "reasoning": string, "top_factors": [strings]},\n    "recruiter_appeal":     {"value": 0-100, "confidence": 0-1, "reasoning": string, "top_factors": [strings]}\n  },\n  "biggest_lever": "the ONE change that would most improve overall score",\n  "tag_line": "3-4 word branding tag e.g. 'Strong · Interview-ready'"\n}`
     const raw = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.25, userId, operation: 'career_intelligence' })
+    // Server-side guard: coerce every AI-produced field to its expected type
+    // so the UI never receives an object where a string was promised.
+    const shaped = coerce(raw, SHAPE_CAREER_SCORE)
     return {
-      ...raw,
+      ...shaped,
       target_role: targetRole || g.latest_resume.job_title,
       _meta: { model: p.defaultModel, provider: p.name, generated_at: new Date().toISOString(), disclaimer: 'Analytical assessment, not a guarantee.', graph_summary: { resumes: g.resume_count, applications: g.applications.length, saved: g.saved_jobs.length } },
     }
@@ -56,8 +60,28 @@ export class CareerIntelligenceService {
     const p = this.ai.provider()
     const a = g.latest_resume.analysis || {}
     const system = `You are JobHunter AI's proactive Career Copilot. You already know the user—don't ask questions. Produce actionable, personalized next-actions. Output STRICT JSON.`
-    const user = `Career context: ATS ${g.latest_ats?.overall_ats_score ?? a.ats_score ?? '?'}%, target: ${g.latest_resume.job_title || '?'}, apps: ${g.applications.length}, saved: ${g.saved_jobs.length}, missing skills: ${(a.missing_keywords || []).slice(0, 8).join(', ')}, strengths: ${(a.top_strengths || []).slice(0, 3).join('; ')}.\n\nReturn JSON:\n{\n  "greeting": "personalized greeting mentioning something specific from their career",\n  "insight": "1-sentence observation about their current state",\n  "recommendations": [{\n    "title": string,\n    "reason": "why this specific action, right now",\n    "action": "update_resume|find_courses|search_jobs|generate_cover_letter|improve_ats|research_company|schedule_interview_prep|apply_to_similar",\n    "priority": "high|medium|low",\n    "expected_impact": string\n  }],\n  "weekly_focus": "the ONE thing to focus on this week"\n}`
-    return p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.4, userId, operation: 'copilot_recommendations' })
+    const user = `Career context: ATS ${g.latest_ats?.overall_ats_score ?? a.ats_score ?? '?'}%, target: ${g.latest_resume.job_title || '?'}, apps: ${g.applications.length}, saved: ${g.saved_jobs.length}, missing skills: ${(a.missing_keywords || []).slice(0, 8).join(', ')}, strengths: ${(a.top_strengths || []).slice(0, 3).join('; ')}.
+
+STRICT OUTPUT RULES (must follow, no exceptions):
+- Every string field must be a plain string, NOT an object or array.
+- "priority" is one of exactly: "high" | "medium" | "low".
+- "recommendations" is an array. Each item's title, reason, expected_impact fields are strings.
+
+Return JSON:
+{
+  "greeting": "personalized greeting mentioning something specific from their career",
+  "insight": "1-sentence observation about their current state",
+  "recommendations": [{
+    "title": "string, plain text",
+    "reason": "why this specific action, right now",
+    "action": "update_resume|find_courses|search_jobs|generate_cover_letter|improve_ats|research_company|schedule_interview_prep|apply_to_similar",
+    "priority": "high|medium|low",
+    "expected_impact": "string, plain text"
+  }],
+  "weekly_focus": "the ONE thing to focus on this week (plain string)"
+}`
+    const raw = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.4, userId, operation: 'copilot_recommendations' })
+    return coerce(raw, SHAPE_COPILOT)
   }
 
   /** AI Job Strategy — which companies/roles to apply to this week. */
@@ -136,34 +160,39 @@ CURRENT SIGNALS (deterministic — do not fabricate):
 
 Return JSON:
 {
-  "greeting": "1-line warm greeting mentioning their first name and target role/industry",
-  "headline": "2-sentence status headline referencing the strongest signal today",
+  "greeting": "1-line warm greeting mentioning their first name and target role/industry (plain string)",
+  "headline": "2-sentence status headline referencing the strongest signal today (plain string)",
   "today_signals": [
-    {"emoji": string, "text": "one-line signal referencing a REAL number from above"}
+    {"emoji": "single emoji character as string", "text": "one-line signal referencing a REAL number from above (plain string)"}
   ],
   "recommended_actions": [
     {
-      "title": "concrete action (verb first)",
-      "reason": "1-sentence why THIS user, right now",
+      "title": "concrete action (verb first, plain string)",
+      "reason": "1-sentence why THIS user, right now (plain string)",
       "cta_href": "/resume|/ats|/jobs|/applications|/interview|/roadmap|/coach|/companies",
       "priority": "high|medium|low",
-      "estimated_effort": "e.g. 5 min | 30 min | 2 hours"
+      "estimated_effort": "e.g. 5 min | 30 min | 2 hours (plain string)"
     }
   ],
-  "focus_of_the_day": "the ONE thing worth doing today",
+  "focus_of_the_day": "the ONE thing worth doing today (plain string)",
   "career_intelligence_score": ${cis},
   "score_verdict": "excellent|strong|building|early"
 }
 
-Rules:
+STRICT OUTPUT RULES (must follow):
+- Every string field must be a plain JSON string, not an object or nested schema.
+- today_signals[i].text and recommended_actions[i].title MUST be strings.
 - 4-6 today_signals max
 - 3-5 recommended_actions max
 - No numbers not present in the deterministic signals above
 - No motivational fluff — be concrete
 - If the user has no resume, EVERY recommendation must be to upload one first`
     const brief = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: userMsg }], temperature: 0.45, userId, operation: 'daily_brief' })
+    // Server-side guard: force every user-visible field into its declared shape
+    // so the UI never receives an object where a string was promised.
+    const shaped = coerce(brief, SHAPE_DAILY_BRIEF)
     return {
-      ...brief,
+      ...shaped,
       _meta: {
         generated_at: new Date().toISOString(),
         signals: {

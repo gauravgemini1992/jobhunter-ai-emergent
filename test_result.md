@@ -1126,6 +1126,115 @@ backend:
         agent: "testing"
         comment: "Security hardening verification (Round 3). VERIFIED: package.json lines 12-75 show NO pdf-parse dependency. Uses unpdf (line 71) instead. Security vulnerability from pdf-parse removed."
 
+
+  - task: "STATIC-R5.5-001: AI response coercion module (coerce.js)"
+    implemented: true
+    working: true
+    file: "services/ai/coerce.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. VERIFIED: File exists at /app/services/ai/coerce.js. Exports coerce function (line 47), SHAPE_DAILY_BRIEF (line 67), SHAPE_COPILOT (line 77), SHAPE_CAREER_SCORE (line 84). The coerce function handles 'string', 'number', 'boolean', arrays like ['string'] and ['object', {...}], and nested object shapes. Server-side guard prevents AI from returning objects where strings are expected."
+
+  - task: "STATIC-R5.5-002: Client errors service (client-errors.service.js)"
+    implemented: true
+    working: true
+    file: "services/log/client-errors.service.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. VERIFIED: File exists at /app/services/log/client-errors.service.js. Exports clientErrorsService (line 79) with record method (line 23), recent method (line 53), summary method (line 63). Implements rate limiting (60 events/min per userId+message hash). Persists to client_errors collection in Mongo."
+
+  - task: "STATIC-R5.5-003: Dashboard error boundary with copy button (error.jsx)"
+    implemented: true
+    working: true
+    file: "app/(dashboard)/error.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. VERIFIED: File exists at /app/app/(dashboard)/error.jsx. Starts with 'use client' (line 1). Contains 'Copy details' button (line 94). Issues fetch('/api/log/client-error', { method: 'POST' }) in useEffect (lines 24-38). Graceful error recovery UI with one-click details copy."
+
+  - task: "STATIC-R5.5-004: Career intelligence service coercion integration"
+    implemented: true
+    working: true
+    file: "services/intelligence/career-intelligence.service.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. VERIFIED: File exists at /app/services/intelligence/career-intelligence.service.js. Imports coerce, SHAPE_DAILY_BRIEF, SHAPE_COPILOT, SHAPE_CAREER_SCORE (line 6). Calls coerce(raw, SHAPE_CAREER_SCORE) in computeScore (line 48). Calls coerce(raw, SHAPE_COPILOT) in copilotRecommendations (line 84). Calls coerce(brief, SHAPE_DAILY_BRIEF) in dailyBrief (line 193). All AI responses coerced server-side before reaching client."
+
+  - task: "STATIC-R5.5-005: Route registration for client-error endpoints"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. VERIFIED: File exists at /app/app/api/[[...path]]/route.js. Imports clientErrorsService (line 23). Registers /log/client-error (POST) at line 59 BEFORE auth gate (line 71) — critical for unauthenticated error logging. Registers /admin/errors/recent (GET) at line 279 and /admin/errors/summary (GET) at line 280 inside admin gate (lines 263-266). Route structure correct."
+
+  - task: "POST /api/log/client-error — PUBLIC client error logging (unauthenticated)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. Tested with valid body {message:'test crash', stack:'at foo', digest:'d123', url:'/dashboard', userAgent:'jest', timestamp:'2026-01-01T00:00:00Z', source:'dashboard.error_boundary'}. Returns 200 with {ok:true, id:'091531d3-4f9c-4f99-81a2-f85ac0e4c448'}. PUBLIC endpoint working — no auth required (critical for error boundary). Tested with empty body {} — returns 200 with {ok:false, reason:'empty'}. Soft rejection, no 500 errors. Rate limit test: sent 65 requests rapidly, got 60 successful + 5 rate-limited responses. Rate limiting working correctly (60/min per user+message key)."
+
+  - task: "GET /api/admin/errors/recent — admin-only recent errors list"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. Returns 401 for unauthenticated requests. Admin-gated endpoint working correctly. No data leak."
+
+  - task: "GET /api/admin/errors/summary — admin-only error summary"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. Returns 401 for unauthenticated requests. Admin-gated endpoint working correctly. No data leak."
+
+  - task: "MONGO-R5.5-001: Client errors persistence verification"
+    implemented: true
+    working: true
+    file: "services/log/client-errors.service.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 5.5 verification. VERIFIED: After POST /api/log/client-error with message='test crash', queried MongoDB: db.getSiblingDB('jobhunter_ai').client_errors.find({message: 'test crash'}). Document exists with all expected fields: id='091531d3-4f9c-4f99-81a2-f85ac0e4c448', userId=null, severity='error', source='dashboard.error_boundary', message='test crash', stack='at foo', digest='d123', url='/dashboard', user_agent='jest', client_ts='2026-01-01T00:00:00Z', createdAt='2026-08-10T22:38:27.836Z'. Mongo persistence working correctly."
+
 frontend:
   - task: "Landing page with sign-in/sign-up (Clerk auth)"
     implemented: true
@@ -1153,21 +1262,26 @@ frontend:
 
 metadata:
   created_by: "main_agent"
-  version: "7.1"
-  test_sequence: 11
+  version: "7.3"
+  test_sequence: 13
   run_ui: false
 
 test_plan:
   current_focus:
-    - "BUG FIX (P0): Dashboard client-side exception on /dashboard right after sign-in on production. Added error boundary + defensive renderText coercion for AI-produced strings"
-    - "Backend endpoints: no changes this round — regression only"
+    - "Server-Side Guard: coerce() applied to dailyBrief, computeScore, copilotRecommendations"
+    - "Copy Error Details: error.jsx has 'Copy details' button + posts to /api/log/client-error"
+    - "Sentry-lite: POST /api/log/client-error (public, rate-limited), GET /api/admin/errors/recent + /summary (admin)"
+    - "Regression: everything else unchanged"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
 
 agent_communication:
   - agent: "main"
-    message: "BUG FIX ROUND. User reported 'Application error: a client-side exception has occurred' on /dashboard on production (monorepo-init-1.emergent.host/dashboard) right after login. Root cause hypothesis: LLM-populated fields (recommended_roles, missing_skills, brief.greeting, brief.headline, brief.today_signals, brief.recommended_actions, copilot.greeting/insight/weekly_focus, career-intel.tag_line/one_line_verdict/biggest_lever, sub_scores.reasoning/top_factors) sometimes arrive as OBJECTS instead of strings, causing React 'Objects are not valid as a React child'. Fix: added /packages/utils/renderText.js safe coercer, and applied it to every AI-string render on Dashboard, Copilot, TodaysCareerBrief, CareerIntelligenceCard. Also added /(dashboard)/error.jsx boundary so future runtime crashes render a graceful recovery UI instead of white screen. Yarn build passes. Please: (1) run FULL backend regression to confirm nothing broke, (2) verify /app/packages/utils/renderText.js exists with renderText and toStringArray exports, (3) verify /app/app/(dashboard)/error.jsx exists as a client component with 'use client', (4) confirm renderText is imported in Dashboard page.jsx, CopilotProactive.jsx, TodaysCareerBrief.jsx, CareerIntelligenceCard.jsx."
+    message: "Round 5.5 shipped as belt-and-braces for the dashboard crash: (1) services/ai/coerce.js coerces AI response fields to declared shape server-side, so an object-in-place-of-string can't reach the UI. Applied to /intelligence/career-score, /intelligence/copilot, /intelligence/daily-brief. Prompts also tightened. (2) error.jsx now has Copy details button + POSTs errors to /api/log/client-error (public, rate-limited 60/min per user+message). (3) /api/log/client-error persists to client_errors collection in Mongo + mirrors to server structured log. (4) Admin: GET /api/admin/errors/recent and /api/admin/errors/summary. End-to-end verified: unauthenticated POST to /log/client-error returns 200 and successfully inserts into jobhunter_ai.client_errors. Please run backend regression + verify these static file checks: (a) /app/services/ai/coerce.js exports coerce, SHAPE_DAILY_BRIEF, SHAPE_COPILOT, SHAPE_CAREER_SCORE (b) /app/services/log/client-errors.service.js exports clientErrorsService with record/recent/summary (c) /app/app/(dashboard)/error.jsx has 'Copy details' button + fetch to /api/log/client-error (d) /app/services/intelligence/career-intelligence.service.js imports coerce and applies it to computeScore/copilotRecommendations/dailyBrief."
+  - agent: "testing"
+    message: "JobHunter AI Round 5.5 Backend Verification Complete. All 27 tests passed (100% success rate). STATIC CODE CHECKS (5): ✅ coerce.js exports coerce + SHAPE_DAILY_BRIEF + SHAPE_COPILOT + SHAPE_CAREER_SCORE, ✅ client-errors.service.js exports clientErrorsService with record/recent/summary, ✅ error.jsx has 'Copy details' button + POSTs to /api/log/client-error, ✅ career-intelligence.service.js imports coerce and applies it in computeScore/copilotRecommendations/dailyBrief, ✅ route.js registers /log/client-error BEFORE auth gate + admin endpoints inside admin gate. LIVE ENDPOINT TESTS (6): ✅ GET /api/root (200), ✅ POST /api/log/client-error valid body (200 {ok:true,id:...}) PUBLIC endpoint no auth required, ✅ POST /api/log/client-error empty body (200 {ok:false,reason:'empty'}), ✅ POST /api/log/client-error rate limit (60 success + 5 rate-limited), ✅ GET /api/admin/errors/recent (401), ✅ GET /api/admin/errors/summary (401). FULL REGRESSION (15): ✅ GET /api/health (200), ✅ GET /api/pricing/plans (200), ✅ All protected endpoints return 401 (dashboard/summary, intelligence/daily-brief, intelligence/copilot, intelligence/career-score, resume/templates, feedback, coach/chat, ats/analyze, opportunity/analyze, interview/start, roadmap/generate, jobs/search, resume/upload). MONGO PERSISTENCE (1): ✅ Verified client error persisted to jobhunter_ai.client_errors with all fields (id, userId, severity, source, message, stack, digest, url, user_agent, client_ts, createdAt). SUCCESS CRITERIA MET: ✅ Static code checks 1-5 all pass, ✅ POST /api/log/client-error works UNAUTHENTICATED (200) — key change vs other endpoints, ✅ Empty body → soft rejection with 200 (not 500), ✅ Rate limit fires after ~60 requests per user+message key, ✅ Admin endpoints return 401 without admin auth, ✅ All other endpoints regression clean, ✅ Mongo persistence verified. Backend is production-ready with belt-and-braces dashboard crash prevention."
+
 
 agent_communication:
   - agent: "main"

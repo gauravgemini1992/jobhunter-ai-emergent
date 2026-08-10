@@ -20,6 +20,7 @@ import { interviewIntelligenceService } from '@/services/interview/interview.ser
 import { careerRoadmapService } from '@/services/intelligence/career-roadmap.service'
 import { opportunityIntelligenceService } from '@/services/intelligence/opportunity.service'
 import { feedbackService } from '@/services/feedback/feedback.service'
+import { clientErrorsService } from '@/services/log/client-errors.service'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
 import { repos } from '@/repositories'
 import { CoachChatRequestSchema } from '@/packages/types/schemas'
@@ -53,6 +54,18 @@ async function handler(request, { params }) {
     // ---- Public ----
     if (route === '/root' || route === '/health') return cors(NextResponse.json({ service: 'JobHunter AI', version: '2.2.0-career-os', status: 'online', default_ai_provider: process.env.DEFAULT_AI_PROVIDER || 'openai' }))
     if (route === '/pricing/plans' && method === 'GET') return cors(NextResponse.json({ items: await pricingService.list({ activeOnly: true }) }))
+    // Public error sink — needs to work even when the user isn't authed
+    // (e.g. crash on public pages or after sign-out). Rate-limited server-side.
+    if (route === '/log/client-error' && method === 'POST') {
+      try {
+        const body = await request.json()
+        // Best-effort read of userId; may be null on public pages
+        let uid = null
+        try { const a = await auth(); uid = a?.userId || null } catch {}
+        const res = await clientErrorsService.record({ ...body, userId: uid })
+        return cors(NextResponse.json(res))
+      } catch (e) { return cors(NextResponse.json({ ok: false }, { status: 200 })) }
+    }
 
     // ---- Auth gate ----
     const { userId } = await auth()
@@ -263,6 +276,8 @@ async function handler(request, { params }) {
         const since = new Date(Date.now() - 30 * 24 * 3600e3)
         return cors(NextResponse.json({ items: await feedbackService.summary({ since }) }))
       }
+      if (route === '/admin/errors/recent' && method === 'GET') return cors(NextResponse.json({ items: await clientErrorsService.recent({ limit: 100 }) }))
+      if (route === '/admin/errors/summary' && method === 'GET') return cors(NextResponse.json({ items: await clientErrorsService.summary({ hours: 24 }) }))
     }
 
     // ---- Me ----
