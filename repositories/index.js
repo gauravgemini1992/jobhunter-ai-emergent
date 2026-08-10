@@ -1,4 +1,3 @@
-// Repository DI container. Swap MongoDB → PostgreSQL by editing THIS file only.
 import { ResumeMongoRepository } from './mongo/resume.mongo.repo.js'
 import { AtsMongoRepository } from './mongo/ats.mongo.repo.js'
 import { JobMongoRepository } from './mongo/job.mongo.repo.js'
@@ -8,6 +7,7 @@ import { ActivityMongoRepository } from './mongo/activity.mongo.repo.js'
 import { PreferencesMongoRepository } from './mongo/preferences.mongo.repo.js'
 import { CareerProfileMongoRepository } from './mongo/career_profile.mongo.repo.js'
 import { PricingPlanMongoRepository, SubscriptionMongoRepository } from './mongo/pricing.mongo.repo.js'
+import { AiUsageMongoRepository } from './mongo/ai_usage.mongo.repo.js'
 
 export const repos = {
   resume: new ResumeMongoRepository(),
@@ -20,4 +20,5 @@ export const repos = {
   careerProfile: new CareerProfileMongoRepository(),
   pricing: new PricingPlanMongoRepository(),
   subscription: new SubscriptionMongoRepository(),
+  aiUsage: new AiUsageMongoRepository(),
 }

@@ -11,6 +11,7 @@ const isProtectedRoute = createRouteMatcher([
   '/reports(.*)',
   '/analytics(.*)',
   '/settings(.*)',
+  '/admin(.*)',
 ])
 
 // Public API endpoints (health check + pricing catalog). Everything else under /api requires auth.

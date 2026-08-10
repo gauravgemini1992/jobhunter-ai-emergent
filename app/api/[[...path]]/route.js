@@ -14,6 +14,15 @@ import { pricingService, subscriptionService, isAdmin } from '@/services/billing
 import { renderAtsReportPdf } from '@/services/pdf/pdf.service.jsx'
 import { repos } from '@/repositories'
 import { CoachChatRequestSchema } from '@/packages/types/schemas'
+import { rateLimit, LIMITS } from '@/lib/rate-limit'
+import { log } from '@/lib/logger'
+
+function checkLimit(userId, bucket) {
+  const cfg = LIMITS[bucket] || LIMITS.ai_light
+  const res = rateLimit({ key: `${userId}:${bucket}`, ...cfg })
+  if (!res.ok) return NextResponse.json({ error: 'Rate limit exceeded', retry_after_ms: res.retryAfterMs }, { status: 429 })
+  return null
+}
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -83,6 +92,7 @@ async function handler(request, { params }) {
 
     // ---- Resume ----
     if (route === '/resume/upload' && method === 'POST') {
+      const rl = checkLimit(userId, 'upload'); if (rl) return cors(rl)
       const form = await request.formData(); const file = form.get('file')
       if (!file || typeof file === 'string') return cors(NextResponse.json({ error: 'file required' }, { status: 400 }))
       try { return cors(NextResponse.json(await resumeService.uploadAndAnalyze({ userId, file, jobTitle: form.get('jobTitle') || null, jobDescription: form.get('jobDescription') || null }))) }
@@ -100,7 +110,7 @@ async function handler(request, { params }) {
     }
 
     // ---- ATS Intelligence ----
-    if (route === '/ats/analyze' && method === 'POST') { const b = await request.json(); return cors(NextResponse.json(await atsService.analyze({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) }
+    if (route === '/ats/analyze' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); return cors(NextResponse.json(await atsService.analyze({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) }
     if (route === '/ats/list' && method === 'GET') return cors(NextResponse.json({ items: await atsService.list(userId) }))
     const am2 = route.match(/^\/ats\/([^/]+)(?:\/(pdf))?$/)
     if (am2) {
@@ -127,10 +137,10 @@ async function handler(request, { params }) {
     if (appm) { const [, id] = appm; if (method === 'PATCH' || method === 'PUT') return cors(NextResponse.json(await applicationsService.update(id, userId, await request.json()))); if (method === 'DELETE') return cors(NextResponse.json({ ok: await applicationsService.remove(id, userId) })) }
 
     // ---- Companies ----
-    if (route === '/companies/summarize' && method === 'POST') { const { name } = await request.json(); return cors(NextResponse.json(await companiesService.summarize({ userId, name }))) }
+    if (route === '/companies/summarize' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const { name } = await request.json(); return cors(NextResponse.json(await companiesService.summarize({ userId, name }))) }
 
     // ---- Coach ----
-    if (route === '/coach/chat' && method === 'POST') { const parsed = CoachChatRequestSchema.safeParse(await request.json()); if (!parsed.success) return cors(NextResponse.json({ error: 'Invalid request', issues: parsed.error.issues }, { status: 400 })); return cors(NextResponse.json(await coachService.chat({ userId, ...parsed.data }))) }
+    if (route === '/coach/chat' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const parsed = CoachChatRequestSchema.safeParse(await request.json()); if (!parsed.success) return cors(NextResponse.json({ error: 'Invalid request', issues: parsed.error.issues }, { status: 400 })); return cors(NextResponse.json(await coachService.chat({ userId, ...parsed.data }))) }
     if (route === '/coach/conversations' && method === 'GET') return cors(NextResponse.json({ items: await coachService.listConversations(userId) }))
     const cm2 = route.match(/^\/coach\/conversations\/([^/]+)$/)
     if (cm2 && method === 'GET') { const d = await coachService.getConversation(cm2[1], userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
@@ -149,7 +159,7 @@ async function handler(request, { params }) {
     if (route === '/subscription/status' && method === 'GET') return cors(NextResponse.json(await subscriptionService.status(userId)))
     if (route === '/subscription/checkout' && method === 'POST') { const { planCode } = await request.json(); const result = await subscriptionService.initiateCheckout(userId, planCode); return cors(NextResponse.json({ ...result, note: 'Razorpay integration pending API keys. Draft subscription saved.' })) }
 
-    // ---- Admin (pricing) ----
+    // ---- Admin (pricing + usage) ----
     if (route.startsWith('/admin/')) {
       const user = await currentUser()
       const email = user?.emailAddresses?.[0]?.emailAddress
@@ -158,6 +168,17 @@ async function handler(request, { params }) {
       if (route === '/admin/pricing' && method === 'POST') return cors(NextResponse.json(await pricingService.upsert(await request.json())))
       const rmp = route.match(/^\/admin\/pricing\/([^/]+)$/)
       if (rmp && method === 'DELETE') return cors(NextResponse.json({ ok: await pricingService.remove(rmp[1]) }))
+      if (route === '/admin/usage' && method === 'GET') {
+        const since = new Date(Date.now() - 7 * 24 * 3600e3)
+        return cors(NextResponse.json({ items: await repos.aiUsage.aggregate({ since }) }))
+      }
+    }
+
+    // ---- Me ----
+    if (route === '/me/is-admin' && method === 'GET') {
+      const user = await currentUser()
+      const email = user?.emailAddresses?.[0]?.emailAddress
+      return cors(NextResponse.json({ is_admin: isAdmin({ userId, email }) }))
     }
 
     return cors(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))

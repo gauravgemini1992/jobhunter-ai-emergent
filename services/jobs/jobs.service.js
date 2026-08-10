@@ -1,34 +1,48 @@
 import { arbeitnowProvider } from './providers/arbeitnow.provider.js'
+import { remoteokProvider } from './providers/remoteok.provider.js'
 import { repos } from '@/repositories'
 
-// Score a job against a resume's keywords (simple TF overlap; upgradable to embeddings later).
-function matchScore(job, resumeAnalysis) {
-  if (!resumeAnalysis) return 50
-  const matched = (resumeAnalysis.matched_keywords || []).map(s => s.toLowerCase())
-  const missing = (resumeAnalysis.missing_keywords || []).map(s => s.toLowerCase())
-  const kws = [...matched, ...missing]
-  if (!kws.length) return 55
+// Semantic-ish scoring using career profile skills/industries + keyword overlap.
+function matchScore(job, resumeAnalysis, careerProfile) {
+  const cp = careerProfile?.profile || {}
+  const matched = (resumeAnalysis?.matched_keywords || []).map(s => s.toLowerCase())
+  const missing = (resumeAnalysis?.missing_keywords || []).map(s => s.toLowerCase())
+  const cpSkills = (cp.skills || []).map(s => s.toLowerCase())
+  const cpTech = (cp.technologies || []).map(s => s.toLowerCase())
+  const cpIndustries = (cp.industries || []).map(s => s.toLowerCase())
+  const allSignals = new Set([...matched, ...cpSkills, ...cpTech])
   const hay = `${job.title} ${job.description_text} ${(job.tags || []).join(' ')}`.toLowerCase()
-  let hits = 0
-  for (const kw of kws) if (kw && hay.includes(kw)) hits++
-  const raw = (hits / Math.max(kws.length, 6)) * 100
-  // Slight boost when title contains matched keywords
-  const titleBoost = matched.some(k => k && job.title.toLowerCase().includes(k)) ? 8 : 0
-  return Math.min(99, Math.round(raw + titleBoost))
+  if (!allSignals.size) return 55
+  let hits = 0, titleHits = 0
+  for (const kw of allSignals) if (kw && hay.includes(kw)) hits++
+  for (const kw of matched) if (kw && job.title.toLowerCase().includes(kw)) titleHits++
+  const industryHit = cpIndustries.some(ind => hay.includes(ind)) ? 8 : 0
+  const missingPenalty = Math.min(15, (missing.filter(k => hay.includes(k)).length) * 2)
+  const raw = (hits / Math.max(allSignals.size, 8)) * 85 + titleHits * 4 + industryHit + missingPenalty
+  return { score: Math.min(99, Math.round(raw)), signals: { skill_hits: hits, title_hits: titleHits, industry_hit: !!industryHit } }
 }
 
 export class JobsService {
   async search({ userId, query, location, limit = 30 }) {
-    const jobs = await arbeitnowProvider.search({ query, location, limit })
+    const [arbeit, remote] = await Promise.allSettled([
+      arbeitnowProvider.search({ query, location, limit: 20 }),
+      remoteokProvider.search({ query, location, limit: 20 }),
+    ])
+    const jobs = [
+      ...(arbeit.status === 'fulfilled' ? arbeit.value : []),
+      ...(remote.status === 'fulfilled' ? remote.value : []),
+    ]
+    // De-dup by external_id + title
+    const seen = new Set(); const deduped = []
+    for (const j of jobs) { const k = `${j.source}:${j.external_id || j.title}`; if (seen.has(k)) continue; seen.add(k); deduped.push(j) }
+
     const latest = (await repos.resume.findByUser(userId, { limit: 1 }))[0]
-    const ra = latest?.analysis
-    // enrich with match %
+    const cp = await repos.careerProfile.getForUser(userId)
     const savedIds = new Set((await repos.job.findByUser(userId, { limit: 200, filter: { saved: true } })).map(j => j.external_id))
-    return jobs.map(j => ({
-      ...j,
-      match: matchScore(j, ra),
-      saved: savedIds.has(j.external_id),
-    }))
+    return deduped.slice(0, limit).map(j => {
+      const scored = matchScore(j, latest?.analysis, cp)
+      return { ...j, match: scored.score, match_signals: scored.signals, saved: savedIds.has(j.external_id) }
+    }).sort((a, b) => b.match - a.match)
   }
   async savedList(userId) { return repos.job.findByUser(userId, { filter: { saved: true }, limit: 100 }) }
   async save(userId, job) {
