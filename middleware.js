@@ -13,10 +13,11 @@ const isProtectedRoute = createRouteMatcher([
   '/settings(.*)',
 ])
 
-// Public API endpoints (health check). Everything else under /api requires auth.
+// Public API endpoints (health check + pricing catalog). Everything else under /api requires auth.
 const isPublicApi = createRouteMatcher([
   '/api/root',
   '/api/health',
+  '/api/pricing/plans',
 ])
 
 const isProtectedApi = createRouteMatcher(['/api(.*)'])

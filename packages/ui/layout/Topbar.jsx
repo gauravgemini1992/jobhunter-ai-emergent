@@ -1,9 +1,9 @@
 'use client'
-import { Search, Bell, Sparkles } from 'lucide-react'
+import { Search, Bell, Sparkles, LogOut } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { ThemeToggle } from '../ThemeToggle'
-import { UserButton } from '@clerk/nextjs'
+import { UserButton, SignOutButton } from '@clerk/nextjs'
 
 export function Topbar({ actionButton }) {
   return (
@@ -20,11 +20,12 @@ export function Topbar({ actionButton }) {
           <span className="absolute top-2 right-2 min-w-4 h-4 px-1 rounded-full bg-purple-500 text-[9px] font-bold text-white grid place-items-center">3</span>
         </button>
         {actionButton || (
-          <Button className="hidden md:flex bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2 h-11 px-4">
-            <Sparkles className="w-4 h-4" /> AI Summary
-          </Button>
+          <Button className="hidden md:flex bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2 h-11 px-4"><Sparkles className="w-4 h-4" /> AI Summary</Button>
         )}
-        <div className="md:hidden"><UserButton /></div>
+        <div className="lg:hidden flex items-center gap-2">
+          <UserButton afterSignOutUrl="/" />
+          <SignOutButton redirectUrl="/"><button className="w-11 h-11 rounded-2xl bg-secondary/60 hover:bg-red-500/20 hover:text-red-400 grid place-items-center" aria-label="Sign out"><LogOut className="w-4 h-4" /></button></SignOutButton>
+        </div>
       </div>
     </div>
   )

@@ -12,6 +12,17 @@ export const COLLECTIONS = {
   COACH_CONVERSATIONS: 'coach_conversations',
   USERS: 'users',
   ACTIVITY: 'activity_log',
+  CAREER_PROFILES: 'career_profiles',
+  PRICING_PLANS: 'pricing_plans',
+  SUBSCRIPTIONS: 'subscriptions',
 }
 
-export const APPLICATION_STATUS = ['wishlist', 'applied', 'interview', 'offer', 'rejected']
+// v2.0 pipeline — 13 stages
+export const APPLICATION_STATUS = [
+  'wishlist', 'saved', 'applied', 'recruiter_contacted', 'assessment',
+  'interview_r1', 'interview_r2', 'manager', 'hr', 'offer', 'accepted', 'rejected', 'archived',
+]
+export const APPLICATION_STATUS_LABELS = {
+  wishlist: 'Wishlist', saved: 'Saved', applied: 'Applied', recruiter_contacted: 'Recruiter Contacted', assessment: 'Assessment',
+  interview_r1: 'Interview R1', interview_r2: 'Interview R2', manager: 'Manager', hr: 'HR', offer: 'Offer', accepted: 'Accepted', rejected: 'Rejected', archived: 'Archived',
+}

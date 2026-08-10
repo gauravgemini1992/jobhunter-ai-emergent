@@ -1,5 +1,4 @@
-// Repository dependency-injection container.
-// Swap MongoDB → PostgreSQL later by changing only this file.
+// Repository DI container. Swap MongoDB → PostgreSQL by editing THIS file only.
 import { ResumeMongoRepository } from './mongo/resume.mongo.repo.js'
 import { AtsMongoRepository } from './mongo/ats.mongo.repo.js'
 import { JobMongoRepository } from './mongo/job.mongo.repo.js'
@@ -7,6 +6,8 @@ import { ApplicationMongoRepository } from './mongo/application.mongo.repo.js'
 import { CoachMongoRepository } from './mongo/coach.mongo.repo.js'
 import { ActivityMongoRepository } from './mongo/activity.mongo.repo.js'
 import { PreferencesMongoRepository } from './mongo/preferences.mongo.repo.js'
+import { CareerProfileMongoRepository } from './mongo/career_profile.mongo.repo.js'
+import { PricingPlanMongoRepository, SubscriptionMongoRepository } from './mongo/pricing.mongo.repo.js'
 
 export const repos = {
   resume: new ResumeMongoRepository(),
@@ -16,4 +17,7 @@ export const repos = {
   coach: new CoachMongoRepository(),
   activity: new ActivityMongoRepository(),
   preferences: new PreferencesMongoRepository(),
+  careerProfile: new CareerProfileMongoRepository(),
+  pricing: new PricingPlanMongoRepository(),
+  subscription: new SubscriptionMongoRepository(),
 }
