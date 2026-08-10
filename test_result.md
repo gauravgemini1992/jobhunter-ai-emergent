@@ -123,6 +123,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "Regression test after deployment-readiness fixes (EMERGENT_LLM_BASE_URL env var). Tested with production URL (https://monorepo-init-1.preview.emergentagent.com/api). Returns 200 with correct response. No regressions detected."
+      - working: true
+        agent: "testing"
+        comment: "Regression test after platform-independence refactor (AI provider key preference, iframe embed settings). Returns 200 with correct response including default_ai_provider='openai' from env. No regressions detected."
   
   - task: "GET /api/health — public health check"
     implemented: true
@@ -138,6 +141,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "Regression test after deployment-readiness fixes. Tested with production URL. Returns 200 with correct response. No regressions detected."
+      - working: true
+        agent: "testing"
+        comment: "Regression test after platform-independence refactor. Returns 200 with correct response. No regressions detected."
   
   - task: "GET /api/dashboard/summary — protected endpoint (auth enforcement)"
     implemented: true
@@ -156,6 +162,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "Regression test after deployment-readiness fixes. Tested with production URL. Returns 401 for unauthenticated requests. Auth enforcement working correctly - no data leak. No regressions detected."
+      - working: true
+        agent: "testing"
+        comment: "Regression test after platform-independence refactor. Returns 401 for unauthenticated requests. Auth enforcement working correctly - no data leak. No regressions detected."
   
   - task: "POST /api/coach/chat — protected endpoint with Zod validation"
     implemented: true
@@ -177,6 +186,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "Phase 2 regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+      - working: true
+        agent: "testing"
+        comment: "Regression test after platform-independence refactor. Returns 401 for unauthenticated requests. Auth enforcement working correctly - no data leak. No regressions detected."
   
   - task: "POST /api/resume/upload — Clerk-protected PDF upload + parse + AI analysis"
     implemented: true
@@ -189,6 +201,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "Phase 2 auth enforcement test. Tested without auth (no body): returns 401. Tested without auth (with form-data): returns 401. Auth is checked before body validation. No data leak. Auth enforcement working correctly."
+      - working: true
+        agent: "testing"
+        comment: "Regression test after platform-independence refactor. Returns 401 for unauthenticated requests (tested with and without form-data). Auth enforcement working correctly - no data leak. No regressions detected."
   
   - task: "GET /api/resume/list — list user resumes (Clerk-protected)"
     implemented: true
@@ -201,6 +216,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "Phase 2 auth enforcement test. Returns 401 for unauthenticated requests. Response body does NOT contain 'items' field or any resume data. No data leak. Auth enforcement working correctly."
+      - working: true
+        agent: "testing"
+        comment: "Regression test after platform-independence refactor. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
   
   - task: "GET /api/resume/:id — get single resume (Clerk-protected)"
     implemented: true
@@ -266,13 +284,13 @@ frontend:
 metadata:
   created_by: "main_agent"
   version: "2.1"
-  test_sequence: 4
+  test_sequence: 5
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Phase 2 Resume Intelligence backend fully tested and working"
-    - "All auth enforcement tests passed"
+    - "Platform-independence refactor regression testing complete"
+    - "All 6 critical checks passed - no regressions detected"
     - "Frontend testing pending user approval"
   stuck_tasks: []
   test_all: false
@@ -291,4 +309,6 @@ agent_communication:
     message: "Regression test after deployment-readiness fixes complete. All 6 tests passed (100% success rate). Verified: (1) EMERGENT_LLM_BASE_URL env var properly configured in /app/services/ai/providers/index.js, (2) NEXT_PUBLIC_BASE_URL env var properly used in backend_test.py. Tested with production URL (https://monorepo-init-1.preview.emergentagent.com/api). Tests: GET /api/root (200 ✅), GET /api/health (200 ✅), GET /api/dashboard/summary without auth (401 ✅), POST /api/coach/chat without auth (401 ✅). No 500 errors. No regressions detected. Backend remains production-ready."
   - agent: "testing"
     message: "Phase 2 Resume Intelligence backend testing complete. All 10 tests passed (100% success rate). Tested: (1) GET /api/root (200 ✅), (2) GET /api/health (200 ✅), (3) GET /api/resume/list without auth (401 ✅), (4) POST /api/resume/upload without auth no body (401 ✅), (5) POST /api/resume/upload without auth with form-data (401 ✅), (6) GET /api/resume/:id without auth (401 ✅), (7) DELETE /api/resume/:id without auth (401 ✅), (8) POST /api/resume/:id/rewrite without auth (401 ✅), (9) GET /api/dashboard/summary without auth (401 ✅), (10) POST /api/coach/chat without auth (401 ✅). All public endpoints return 200. All protected endpoints return 401 (NOT 404, NOT 500, NOT 200). No data leaks detected - all 401 responses contain only {\"error\":\"Unauthorized\"} with no user data, resume data, or PII. Auth enforcement working correctly. Backend is production-ready."
+  - agent: "testing"
+    message: "Regression test after platform-independence refactor complete. All 10 tests passed (100% success rate). Verified 6 critical checks: (1) GET /api/root returns 200 with default_ai_provider='openai' ✅, (2) GET /api/health returns 200 ✅, (3) GET /api/resume/list without auth returns 401 ✅, (4) POST /api/resume/upload without auth returns 401 ✅, (5) GET /api/dashboard/summary without auth returns 401 ✅, (6) POST /api/coach/chat without auth returns 401 ✅. No 500 errors. No data leaks. Refactored AI provider pattern (direct keys with Emergent fallback) working correctly. Iframe embed settings (ALLOW_IFRAME_EMBED=true) applied. NO REGRESSIONS DETECTED. Backend remains production-ready."
 # === Phase 2 Resume Intelligence (completed testing) ===
