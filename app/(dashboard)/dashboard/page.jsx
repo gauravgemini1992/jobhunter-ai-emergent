@@ -26,6 +26,7 @@ const TodaysCareerBrief = dynamic(() => import('@/packages/ui/intelligence/Today
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { greeting, timeAgo } from '@/packages/utils/format'
+import { renderText, toStringArray } from '@/packages/utils/renderText'
 
 const ACTIVITY_ICONS = {
   resume_uploaded: FileEdit,
@@ -192,8 +193,8 @@ export default function DashboardPage() {
                     <div key={a.id || i} className="flex items-start gap-3 p-2.5 rounded-2xl hover:bg-background/50 transition-colors">
                       <div className={`w-9 h-9 rounded-xl grid place-items-center shrink-0 ${tone}`}><Icon className="w-4 h-4" /></div>
                       <div className="flex-1 min-w-0">
-                        <div className="text-sm font-medium truncate">{a.title || a.type}</div>
-                        <div className="text-xs text-muted-foreground truncate">{a.detail || ''}</div>
+                        <div className="text-sm font-medium truncate">{renderText(a.title) || renderText(a.type)}</div>
+                        <div className="text-xs text-muted-foreground truncate">{renderText(a.detail)}</div>
                       </div>
                       <div className="text-[11px] text-muted-foreground shrink-0">{timeAgo(a.createdAt || a.created_at)}</div>
                     </div>
@@ -211,7 +212,7 @@ export default function DashboardPage() {
                 <div className="text-xs text-muted-foreground">Upload a resume to see role suggestions.</div>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  {(s.recommended_roles || []).slice(0, 8).map((r, i) => (
+                  {toStringArray(s.recommended_roles).slice(0, 8).map((r, i) => (
                     <Link key={i} href={`/jobs?q=${encodeURIComponent(r)}`}>
                       <Badge className="bg-purple-500/10 text-purple-300 border-purple-500/25 hover:bg-purple-500/20 cursor-pointer">{r}</Badge>
                     </Link>
@@ -226,7 +227,7 @@ export default function DashboardPage() {
                 <div className="text-xs text-muted-foreground">Great — no critical skill gaps detected.</div>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  {(s.missing_skills || []).slice(0, 8).map((r, i) => (
+                  {toStringArray(s.missing_skills).slice(0, 8).map((r, i) => (
                     <Badge key={i} className="bg-emerald-500/10 text-emerald-300 border-emerald-500/25">{r}</Badge>
                   ))}
                 </div>

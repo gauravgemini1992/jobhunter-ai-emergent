@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
 import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
+import { renderText } from '@/packages/utils/renderText'
 import { cn } from '@/packages/utils/cn'
 
 const PRIORITY_STYLE = {
@@ -68,8 +69,8 @@ export function TodaysCareerBrief({ firstName }) {
               <Badge className="bg-purple-500/15 text-purple-300 border-purple-500/30 gap-1 text-[10px]"><Sparkles className="w-3 h-3" /> Career Mission Control</Badge>
               <span className="text-[10px] text-muted-foreground">Today's Brief</span>
             </div>
-            <h2 className="text-xl md:text-2xl font-semibold leading-snug">{brief.greeting}</h2>
-            <p className="text-sm text-muted-foreground mt-1">{brief.headline}</p>
+            <h2 className="text-xl md:text-2xl font-semibold leading-snug">{renderText(brief.greeting)}</h2>
+            <p className="text-sm text-muted-foreground mt-1">{renderText(brief.headline)}</p>
           </div>
           {typeof brief.career_intelligence_score === 'number' && (
             <div className="flex flex-col items-center gap-1 shrink-0">
@@ -84,8 +85,8 @@ export function TodaysCareerBrief({ firstName }) {
           <div className="relative grid md:grid-cols-2 gap-2 mb-5">
             {brief.today_signals.map((s, i) => (
               <div key={i} className="flex items-start gap-2.5 p-3 rounded-2xl bg-background/40 border border-border/30">
-                <span className="text-lg leading-none shrink-0">{s.emoji || '•'}</span>
-                <span className="text-sm">{s.text}</span>
+                <span className="text-lg leading-none shrink-0">{renderText(s?.emoji) || '•'}</span>
+                <span className="text-sm">{renderText(s?.text ?? s)}</span>
               </div>
             ))}
           </div>
@@ -97,7 +98,7 @@ export function TodaysCareerBrief({ firstName }) {
             <div className="w-8 h-8 rounded-xl bg-purple-500/25 grid place-items-center shrink-0"><Target className="w-4 h-4 text-purple-300" /></div>
             <div>
               <div className="text-[10px] uppercase tracking-wider text-purple-400 mb-0.5">Focus of the day</div>
-              <div className="text-sm">{brief.focus_of_the_day}</div>
+              <div className="text-sm">{renderText(brief.focus_of_the_day)}</div>
             </div>
           </div>
         )}
@@ -107,13 +108,13 @@ export function TodaysCareerBrief({ firstName }) {
           <div className="relative space-y-2 mb-4">
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center gap-1"><TrendingUp className="w-3 h-3" /> Recommended actions</div>
             {brief.recommended_actions.map((r, i) => (
-              <Link key={i} href={r.cta_href || '/dashboard'}>
+              <Link key={i} href={typeof r?.cta_href === 'string' ? r.cta_href : '/dashboard'}>
                 <div className="flex items-start gap-3 p-3 rounded-2xl bg-background/40 hover:bg-background/70 border border-border/30 transition-colors group cursor-pointer mb-2">
-                  <Badge className={cn('shrink-0', PRIORITY_STYLE[r.priority] || PRIORITY_STYLE.medium)}>{r.priority}</Badge>
+                  <Badge className={cn('shrink-0', PRIORITY_STYLE[r?.priority] || PRIORITY_STYLE.medium)}>{renderText(r?.priority) || 'medium'}</Badge>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium">{r.title}</div>
-                    <div className="text-xs text-muted-foreground mt-0.5">{r.reason}</div>
-                    {r.estimated_effort && <div className="text-[10px] text-purple-400 mt-1">⏱ {r.estimated_effort}</div>}
+                    <div className="text-sm font-medium">{renderText(r?.title)}</div>
+                    <div className="text-xs text-muted-foreground mt-0.5">{renderText(r?.reason)}</div>
+                    {r?.estimated_effort && <div className="text-[10px] text-purple-400 mt-1">⏱ {renderText(r.estimated_effort)}</div>}
                   </div>
                   <ArrowRight className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity self-center" />
                 </div>

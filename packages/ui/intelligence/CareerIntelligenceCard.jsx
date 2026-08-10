@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
+import { renderText } from '@/packages/utils/renderText'
 import { toast } from 'sonner'
 import { cn } from '@/packages/utils/cn'
 
@@ -37,8 +38,8 @@ function SubScoreTile({ k, data }) {
       </div>
     </TooltipTrigger><TooltipContent className="max-w-xs text-xs">
       <div className="font-semibold mb-1">{meta.label} — {data.value}%</div>
-      <div className="mb-2">{data.reasoning}</div>
-      {data.top_factors?.length ? <><div className="font-semibold text-[10px] uppercase text-muted-foreground mb-1">Top factors</div><ul className="list-disc pl-4 space-y-0.5">{data.top_factors.map((f, i) => <li key={i}>{f}</li>)}</ul></> : null}
+      <div className="mb-2">{renderText(data.reasoning)}</div>
+      {data.top_factors?.length ? <><div className="font-semibold text-[10px] uppercase text-muted-foreground mb-1">Top factors</div><ul className="list-disc pl-4 space-y-0.5">{data.top_factors.map((f, i) => <li key={i}>{renderText(f)}</li>)}</ul></> : null}
       <div className="text-[10px] text-muted-foreground mt-2">Confidence: {Math.round(conf * 100)}%</div>
     </TooltipContent></Tooltip></TooltipProvider>
   )
@@ -88,9 +89,9 @@ export function CareerIntelligenceCard() {
           <div className="grid md:grid-cols-[auto_1fr] gap-6 items-center p-5 rounded-3xl bg-gradient-to-br from-purple-500/15 to-transparent border border-purple-500/25">
             <ProgressRing value={result.overall_score ?? 0} label="Overall" size={140} />
             <div>
-              <Badge className="bg-purple-500 text-white border-0 mb-2">{result.tag_line}</Badge>
-              <div className="text-lg font-medium mb-1">{result.one_line_verdict}</div>
-              <div className="text-xs text-muted-foreground flex items-center gap-1"><Info className="w-3 h-3" /> {result._meta?.disclaimer}</div>
+              <Badge className="bg-purple-500 text-white border-0 mb-2">{renderText(result.tag_line)}</Badge>
+              <div className="text-lg font-medium mb-1">{renderText(result.one_line_verdict)}</div>
+              <div className="text-xs text-muted-foreground flex items-center gap-1"><Info className="w-3 h-3" /> {renderText(result._meta?.disclaimer)}</div>
             </div>
           </div>
 
@@ -100,7 +101,7 @@ export function CareerIntelligenceCard() {
 
           <div className="glass rounded-2xl p-4">
             <div className="text-[10px] uppercase tracking-wider text-purple-400 mb-1 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Biggest Lever</div>
-            <div className="text-sm">{result.biggest_lever}</div>
+            <div className="text-sm">{renderText(result.biggest_lever)}</div>
           </div>
 
           <div className="text-[11px] text-muted-foreground italic">Based on {result._meta?.graph_summary?.resumes || 0} resume(s), {result._meta?.graph_summary?.applications || 0} application(s), {result._meta?.graph_summary?.saved || 0} saved job(s) · {result._meta?.provider}/{result._meta?.model}</div>
