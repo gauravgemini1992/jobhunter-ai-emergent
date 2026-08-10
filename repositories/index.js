@@ -6,6 +6,7 @@ import { JobMongoRepository } from './mongo/job.mongo.repo.js'
 import { ApplicationMongoRepository } from './mongo/application.mongo.repo.js'
 import { CoachMongoRepository } from './mongo/coach.mongo.repo.js'
 import { ActivityMongoRepository } from './mongo/activity.mongo.repo.js'
+import { PreferencesMongoRepository } from './mongo/preferences.mongo.repo.js'
 
 export const repos = {
   resume: new ResumeMongoRepository(),
@@ -14,4 +15,5 @@ export const repos = {
   application: new ApplicationMongoRepository(),
   coach: new CoachMongoRepository(),
   activity: new ActivityMongoRepository(),
+  preferences: new PreferencesMongoRepository(),
 }

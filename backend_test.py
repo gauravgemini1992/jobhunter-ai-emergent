@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Backend API tests for JobHunter AI Phase 2 Resume Intelligence
-Tests public endpoints, auth enforcement, data leak prevention, and resume endpoints
+Backend API tests for JobHunter AI v1.0 — Comprehensive 26-endpoint test
+Tests public endpoints, auth enforcement, data leak prevention, and all 10 modules
 """
 import requests
 import json
@@ -169,6 +169,8 @@ def test_protected_no_data_leak(endpoint: str, method: str = "GET", body: Dict =
                 response = requests.post(url, json=body, timeout=10)
         elif method == "DELETE":
             response = requests.delete(url, timeout=10)
+        elif method == "PATCH":
+            response = requests.patch(url, json=body, timeout=10)
         else:
             raise ValueError(f"Unsupported method: {method}")
         
@@ -177,7 +179,7 @@ def test_protected_no_data_leak(endpoint: str, method: str = "GET", body: Dict =
         
         # Must be 401, not 200, 404, or 500
         if response.status_code != 401:
-            log_test(f"{method} {endpoint} (no auth)", "FAIL", f"Expected 401, got {response.status_code}")
+            log_test(f"{method} {endpoint} (no auth)", "FAIL", f"Expected 401, got {response.status_code}. Response: {response.text[:200]}")
             return False
         
         # Check for data leaks in response body
@@ -221,7 +223,7 @@ def test_protected_no_data_leak(endpoint: str, method: str = "GET", body: Dict =
 
 def main():
     print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
-    print(f"{Colors.BLUE}JobHunter AI Phase 2 Resume Intelligence Backend Tests{Colors.END}")
+    print(f"{Colors.BLUE}JobHunter AI v1.0 — Comprehensive Backend Tests (26 endpoints){Colors.END}")
     print(f"{Colors.BLUE}Base URL: {BASE_URL}{Colors.END}")
     print(f"{Colors.BLUE}{'='*80}{Colors.END}")
     
@@ -291,6 +293,99 @@ def main():
         "/coach/chat",
         "POST",
         body={"messages": [{"role": "user", "content": "hi"}]}
+    ))
+    
+    # ========== NEW v1.0 ENDPOINTS ==========
+    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
+    print(f"{Colors.YELLOW}NEW v1.0 ENDPOINTS (should return 401, no data leak){Colors.END}")
+    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
+    
+    # Test 11: GET /api/jobs/search?q=react WITHOUT auth
+    results.append(test_protected_no_data_leak("/jobs/search?q=react", "GET"))
+    
+    # Test 12: GET /api/jobs/saved WITHOUT auth
+    results.append(test_protected_no_data_leak("/jobs/saved", "GET"))
+    
+    # Test 13: POST /api/jobs/save WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/jobs/save",
+        "POST",
+        body={"external_id": "x", "title": "t", "company": "c"}
+    ))
+    
+    # Test 14: POST /api/jobs/unsave WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/jobs/unsave",
+        "POST",
+        body={"external_id": "x"}
+    ))
+    
+    # Test 15: GET /api/applications WITHOUT auth
+    results.append(test_protected_no_data_leak("/applications", "GET"))
+    
+    # Test 16: POST /api/applications WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/applications",
+        "POST",
+        body={"company": "Acme", "role": "PM"}
+    ))
+    
+    # Test 17: PATCH /api/applications/some-id WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/applications/550e8400-e29b-41d4-a716-446655440000",
+        "PATCH",
+        body={"status": "applied"}
+    ))
+    
+    # Test 18: DELETE /api/applications/some-id WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/applications/550e8400-e29b-41d4-a716-446655440000",
+        "DELETE"
+    ))
+    
+    # Test 19: POST /api/companies/summarize WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/companies/summarize",
+        "POST",
+        body={"name": "Stripe"}
+    ))
+    
+    # Test 20: GET /api/coach/conversations WITHOUT auth
+    results.append(test_protected_no_data_leak("/coach/conversations", "GET"))
+    
+    # Test 21: GET /api/coach/conversations/some-id WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/coach/conversations/550e8400-e29b-41d4-a716-446655440000",
+        "GET"
+    ))
+    
+    # Test 22: GET /api/analytics/summary WITHOUT auth
+    results.append(test_protected_no_data_leak("/analytics/summary", "GET"))
+    
+    # Test 23: GET /api/reports/list WITHOUT auth
+    results.append(test_protected_no_data_leak("/reports/list", "GET"))
+    
+    # Test 24: GET /api/reports/some-id WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/reports/550e8400-e29b-41d4-a716-446655440000",
+        "GET"
+    ))
+    
+    # Test 25: GET /api/settings/preferences WITHOUT auth
+    results.append(test_protected_no_data_leak("/settings/preferences", "GET"))
+    
+    # Test 26: POST /api/settings/preferences WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/settings/preferences",
+        "POST",
+        body={"theme": "dark"}
+    ))
+    
+    # Test 27: POST /api/resume/some-id/compare WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/resume/550e8400-e29b-41d4-a716-446655440000/compare",
+        "POST",
+        body={"otherId": "y"}
     ))
     
     # ========== SUMMARY ==========
