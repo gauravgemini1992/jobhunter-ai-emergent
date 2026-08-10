@@ -8,7 +8,16 @@ import mammoth from 'mammoth'
  */
 export async function extractResumeText(input) {
   const name = (input?.name || '').toLowerCase()
+  // SEC hardening: cap decoded payload to prevent DoS via oversized files.
+  const MAX_BYTES = Number(process.env.MAX_RESUME_BYTES || 5 * 1024 * 1024) // 5 MB
+  const size = input?.size || 0
+  if (size && size > MAX_BYTES) {
+    throw Object.assign(new Error(`File too large. Max ${Math.round(MAX_BYTES / 1024 / 1024)} MB.`), { code: 'FILE_TOO_LARGE' })
+  }
   const ab = await input.arrayBuffer()
+  if (ab.byteLength > MAX_BYTES) {
+    throw Object.assign(new Error(`File too large. Max ${Math.round(MAX_BYTES / 1024 / 1024)} MB.`), { code: 'FILE_TOO_LARGE' })
+  }
 
   if (name.endsWith('.pdf') || input?.type === 'application/pdf') {
     const pdf = await getDocumentProxy(new Uint8Array(ab))

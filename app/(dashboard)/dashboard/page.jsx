@@ -9,6 +9,7 @@ import { StatCard } from '@/packages/ui/cards/StatCard'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
 import { CareerIntelligenceCard } from '@/packages/ui/intelligence/CareerIntelligenceCard'
 import { CopilotProactive } from '@/packages/ui/intelligence/CopilotProactive'
+import { TodaysCareerBrief } from '@/packages/ui/intelligence/TodaysCareerBrief'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { greeting, timeAgo } from '@/packages/utils/format'
@@ -103,6 +104,9 @@ export default function DashboardPage() {
         <EmptyState />
       ) : (
         <>
+          {/* AI Career Mission Control — Today's Brief */}
+          <TodaysCareerBrief firstName={firstName} />
+
           {/* AI Copilot — the proactive brain */}
           <CopilotProactive />
 

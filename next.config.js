@@ -1,5 +1,33 @@
+// Comma-separated env override supported for both allowed origins list.
+const parseList = (s) => (s || '').split(',').map(x => x.trim()).filter(Boolean)
+
+// Hosts that this app can be reached at (preview + production + custom domain).
+// Keep this list explicit — do NOT use '*' in production once the app has real users.
+const DEFAULT_ORIGINS = [
+  'monorepo-init-1.preview.emergentagent.com',
+  'monorepo-init-1.emergent.host',
+  'monorepo-init-1.cluster-7.preview.emergentcf.cloud',
+  'localhost:3000',
+  '127.0.0.1:3000',
+]
+const extraOrigins = parseList(process.env.NEXT_ALLOWED_ORIGINS)
+const allDevOrigins = [...new Set([...DEFAULT_ORIGINS, ...extraOrigins])]
+
+// Server Actions allowed origins (Next.js 15 CSRF hardening)
+const serverActionsOrigins = allDevOrigins
+
 const nextConfig = {
   output: 'standalone',
+  // Fixes: "x-forwarded-host does not match origin ... Invalid Server Actions request"
+  // when the preview host & cluster host differ (Kubernetes ingress).
+  experimental: {
+    serverActions: {
+      allowedOrigins: serverActionsOrigins,
+      allowedForwardedHosts: serverActionsOrigins,
+    },
+  },
+  // Silences the "Cross origin request detected" warning for _next/* HMR in dev.
+  allowedDevOrigins: allDevOrigins,
   images: {
     unoptimized: true,
     remotePatterns: [
@@ -24,7 +52,9 @@ const nextConfig = {
   },
   async headers() {
     const allowFraming = process.env.ALLOW_IFRAME_EMBED === 'true' // opt-in for Emergent preview
-    const corsOrigin = process.env.CORS_ORIGINS || '*'
+    // SEC hardening: default to same-origin CORS. Set CORS_ORIGINS env for explicit allow-list.
+    // '*' still supported as an opt-in for public endpoints during dev.
+    const corsOrigin = process.env.CORS_ORIGINS || 'same-origin'
     const frameHeaders = allowFraming
       ? [
           { key: 'X-Frame-Options', value: 'ALLOWALL' },
@@ -41,7 +71,7 @@ const nextConfig = {
           ...frameHeaders,
           { key: 'Access-Control-Allow-Origin', value: corsOrigin },
           { key: 'Access-Control-Allow-Methods', value: 'GET, POST, PUT, DELETE, OPTIONS' },
-          { key: 'Access-Control-Allow-Headers', value: '*' },
+          { key: 'Access-Control-Allow-Headers', value: 'Content-Type, Authorization' },
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         ],

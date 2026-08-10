@@ -1,7 +1,8 @@
 'use client'
 import { useState } from 'react'
+import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Sparkles, Loader2, MessageSquare, Brain, Users, Lightbulb, ArrowRight, ArrowLeft, CheckCircle2, PlayCircle, RotateCcw, Award, Target } from 'lucide-react'
+import { Sparkles, Loader2, MessageSquare, Brain, Users, Lightbulb, ArrowRight, ArrowLeft, CheckCircle2, PlayCircle, RotateCcw, Award, Target, History } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -79,12 +80,17 @@ export default function InterviewPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl gradient-purple grid place-items-center soft-glow"><MessageSquare className="w-5 h-5 text-white" /></div>
-          Interview Intelligence
-        </h1>
-        <p className="text-muted-foreground mt-1">Personalized mock interviews powered by your Career Graph — never generic.</p>
+      <div className="flex items-start justify-between flex-wrap gap-3">
+        <div>
+          <h1 className="text-3xl md:text-4xl font-semibold tracking-tight flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl gradient-purple grid place-items-center soft-glow"><MessageSquare className="w-5 h-5 text-white" /></div>
+            Interview Intelligence
+          </h1>
+          <p className="text-muted-foreground mt-1">Personalized mock interviews powered by your Career Graph — never generic.</p>
+        </div>
+        <Link href="/interview/history">
+          <Button variant="outline" className="rounded-2xl h-10 gap-2 border-border/60"><History className="w-4 h-4" /> Session History</Button>
+        </Link>
       </div>
 
       <AnimatePresence mode="wait">

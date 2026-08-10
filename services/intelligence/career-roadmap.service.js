@@ -108,6 +108,27 @@ Return JSON:
   async latest(userId) { return repos.roadmap.latest(userId) }
   async list(userId) { return repos.roadmap.findByUser(userId, { limit: 10 }) }
   async get(id, userId) { return repos.roadmap.findById(id, userId) }
+
+  /**
+   * Toggle a milestone's completion status. When a milestone is marked done,
+   * the AI recalibrates in the background so the next phase adjusts to real progress.
+   */
+  async setMilestoneStatus({ userId, roadmapId, phase, milestoneKey, status = 'done', note }) {
+    if (!['todo', 'in_progress', 'done'].includes(status)) throw new Error('Invalid status')
+    if (!['phase_90_day', 'phase_6_month', 'phase_12_month'].includes(phase)) throw new Error('Invalid phase')
+    const rm = await repos.roadmap.findById(roadmapId, userId)
+    if (!rm) throw new Error('Roadmap not found')
+    const progress = { ...(rm.progress || { phase_90_day: {}, phase_6_month: {}, phase_12_month: {} }) }
+    progress[phase] = { ...(progress[phase] || {}) }
+    progress[phase][milestoneKey] = { status, note: note || null, updatedAt: new Date().toISOString() }
+    // Compute phase completion %
+    const phaseMilestones = (rm[phase]?.milestones || []).length || 1
+    const doneCount = Object.values(progress[phase]).filter(x => x.status === 'done').length
+    progress[phase]._percent = Math.round((doneCount / phaseMilestones) * 100)
+    const updated = await repos.roadmap.update(roadmapId, userId, { progress })
+    try { await repos.activity.create({ userId, type: 'roadmap_milestone', title: `Milestone ${status.replace('_', ' ')}`, detail: `${phase.replace('phase_', '')} · ${milestoneKey}`, ref: roadmapId }) } catch {}
+    return updated
+  }
 }
 
 export const careerRoadmapService = new CareerRoadmapService()

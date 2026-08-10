@@ -103,7 +103,7 @@ async function handler(request, { params }) {
       const form = await request.formData(); const file = form.get('file')
       if (!file || typeof file === 'string') return cors(NextResponse.json({ error: 'file required' }, { status: 400 }))
       try { return cors(NextResponse.json(await resumeService.uploadAndAnalyze({ userId, file, jobTitle: form.get('jobTitle') || null, jobDescription: form.get('jobDescription') || null }))) }
-      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: ['PDF_TEXT_TOO_SHORT', 'UNSUPPORTED_FORMAT', 'DOC_UNSUPPORTED'].includes(e.code) ? 400 : 500 })) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: ['PDF_TEXT_TOO_SHORT', 'UNSUPPORTED_FORMAT', 'DOC_UNSUPPORTED', 'FILE_TOO_LARGE'].includes(e.code) ? 400 : 500 })) }
     }
     if (route === '/resume/list' && method === 'GET') return cors(NextResponse.json({ items: await resumeService.list(userId, { limit: 30 }) }))
     const rm = route.match(/^\/resume\/([^/]+)(?:\/(rewrite|compare|optimize))?$/)
@@ -150,6 +150,7 @@ async function handler(request, { params }) {
     if (route === '/intelligence/copilot' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); return cors(NextResponse.json(await careerIntelligenceService.copilotRecommendations(userId))) }
     if (route === '/intelligence/job-strategy' && method === 'GET') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await careerIntelligenceService.jobStrategy(userId))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
     if (route === '/intelligence/weekly-report' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); return cors(NextResponse.json(await careerIntelligenceService.weeklyReport(userId))) }
+    if (route === '/intelligence/daily-brief' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const u = new URL(request.url); try { return cors(NextResponse.json(await careerIntelligenceService.dailyBrief(userId, { firstName: u.searchParams.get('firstName') || undefined }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
     if (route === '/intelligence/career-graph' && method === 'GET') { return cors(NextResponse.json(await careerIntelligenceService.getCareerGraph(userId))) }
 
     // ---- Interview Intelligence ----
@@ -167,8 +168,16 @@ async function handler(request, { params }) {
     if (route === '/roadmap/generate' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await careerRoadmapService.generate({ userId, targetRole: b.targetRole, targetSalaryLpa: b.targetSalaryLpa, geography: b.geography, regenerate: b.regenerate }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
     if (route === '/roadmap/latest' && method === 'GET') return cors(NextResponse.json((await careerRoadmapService.latest(userId)) || { empty: true }))
     if (route === '/roadmap/list' && method === 'GET') return cors(NextResponse.json({ items: await careerRoadmapService.list(userId) }))
-    const rm2 = route.match(/^\/roadmap\/([^/]+)$/)
-    if (rm2 && method === 'GET') { const d = await careerRoadmapService.get(rm2[1], userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+    const rm2 = route.match(/^\/roadmap\/([^/]+)(?:\/(milestone))?$/)
+    if (rm2) {
+      const [, id, sub] = rm2
+      if (!sub && method === 'GET') { const d = await careerRoadmapService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+      if (sub === 'milestone' && (method === 'PATCH' || method === 'POST')) {
+        const b = await request.json()
+        try { return cors(NextResponse.json(await careerRoadmapService.setMilestoneStatus({ userId, roadmapId: id, phase: b.phase, milestoneKey: b.milestoneKey, status: b.status, note: b.note }))) }
+        catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) }
+      }
+    }
 
     // ---- Opportunity Intelligence (per-job analysis) ----
     if (route === '/opportunity/analyze' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await opportunityIntelligenceService.analyze({ userId, job: b.job }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
@@ -242,8 +251,12 @@ async function handler(request, { params }) {
 
     return cors(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))
   } catch (error) {
-    console.error('[API]', error)
-    return cors(NextResponse.json({ error: 'Internal server error', detail: error.message }, { status: 500 }))
+    console.error('[API]', route, error)
+    // SEC-003: never leak internal error messages/DB internals to clients.
+    // Log server-side; return a generic message with a correlation id for support.
+    const correlationId = Math.random().toString(36).slice(2, 10)
+    log.error('api.unhandled', { route, method, error: error?.message, stack: error?.stack, correlationId })
+    return cors(NextResponse.json({ error: 'Internal server error', correlation_id: correlationId }, { status: 500 }))
   }
 }
 

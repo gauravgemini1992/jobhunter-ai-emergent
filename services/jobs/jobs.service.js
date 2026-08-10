@@ -46,7 +46,20 @@ export class JobsService {
     }).sort((a, b) => b.match - a.match)
   }
   async savedList(userId) { return repos.job.findByUser(userId, { filter: { saved: true }, limit: 100 }) }
-  async save(userId, job) { const e = (await repos.job.findByUser(userId, { filter: { external_id: job.external_id }, limit: 1 }))[0]; return e ? repos.job.update(e.id, userId, { saved: true, ...job }) : repos.job.create({ userId, ...job, saved: true }) }
-  async unsave(userId, external_id) { const e = (await repos.job.findByUser(userId, { filter: { external_id }, limit: 1 }))[0]; if (e) await repos.job.update(e.id, userId, { saved: false }); return { ok: true } }
+  async save(userId, job) {
+    // SEC-002: coerce external_id to string to prevent Mongo operator injection
+    const external_id = String(job?.external_id || '')
+    if (!external_id) return { ok: false, error: 'external_id required' }
+    const safeJob = { ...job, external_id, saved: true }
+    const e = (await repos.job.findByUser(userId, { filter: { external_id }, limit: 1 }))[0]
+    return e ? repos.job.update(e.id, userId, safeJob) : repos.job.create({ userId, ...safeJob })
+  }
+  async unsave(userId, external_id) {
+    const eid = String(external_id || '')
+    if (!eid) return { ok: false }
+    const e = (await repos.job.findByUser(userId, { filter: { external_id: eid }, limit: 1 }))[0]
+    if (e) await repos.job.update(e.id, userId, { saved: false })
+    return { ok: true }
+  }
 }
 export const jobsService = new JobsService()

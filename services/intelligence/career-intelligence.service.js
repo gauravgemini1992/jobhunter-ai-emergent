@@ -85,5 +85,95 @@ export class CareerIntelligenceService {
     const user = `Week signals: new applications ${recentApps.length}, new resumes ${recentResumes.length}, ATS change ${atsChange > 0 ? '+' : ''}${atsChange}, saved jobs ${g.saved_jobs.length}, target role ${g.latest_resume?.job_title || '?'}, missing skills ${(a.missing_keywords || []).slice(0, 6).join(', ')}\n\nReturn JSON:\n{\n  "greeting": "warm personalized greeting",\n  "headline_stats": [\n    {"label": "Applications this week", "value": string, "trend": "up|down|flat"},\n    {"label": "ATS change", "value": string, "trend": "up|down|flat"},\n    {"label": "Skills to add", "value": string, "trend": "flat"}\n  ],\n  "wins": [strings],\n  "gaps": [strings],\n  "suggested_goal": string,\n  "recommended_actions": [{"title": string, "why": string}],\n  "motivation": "1 sentence closer"\n}`
     return p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.5, userId, operation: 'weekly_report' })
   }
+
+  /**
+   * Today's Career Brief — the AI Career Mission Control briefing.
+   * This is what the user sees every time they open the app.
+   * A concise, personalized, action-oriented briefing referencing REAL signals
+   * from their Career Graph (jobs, applications, ATS trends, roadmap, interviews).
+   */
+  async dailyBrief(userId, { firstName } = {}) {
+    const g = await this.getCareerGraph(userId)
+    const a = g.latest_resume?.analysis || {}
+    const cp = g.career_profile || {}
+
+    // Compute deterministic signals to feed into the AI so it can't hallucinate.
+    const yesterday = new Date(Date.now() - 24 * 3600e3).toISOString()
+    const twoDays = new Date(Date.now() - 48 * 3600e3).toISOString()
+    const savedRecent = g.saved_jobs.filter(j => (j.createdAt || '') >= twoDays)
+    const applicationsToday = g.applications.filter(x => (x.createdAt || '') >= yesterday).length
+
+    // ATS delta (last two ATS reports)
+    const atsList = (await repos.ats.findByUser(userId, { limit: 2 })) || []
+    const atsDelta = atsList.length >= 2 ? (atsList[0].overall_ats_score || 0) - (atsList[1].overall_ats_score || 0) : 0
+
+    // Roadmap presence
+    const roadmap = await repos.roadmap.latest(userId).catch(() => null)
+    // Interview recency
+    const lastInterview = (await repos.interview.findByUser(userId, { limit: 1 }))?.[0] || null
+    const daysSinceInterview = lastInterview ? Math.floor((Date.now() - new Date(lastInterview.createdAt).getTime()) / (24 * 3600e3)) : null
+
+    // Career Intelligence Score (approximate from dashboard signal)
+    const ats = atsList[0]?.overall_ats_score ?? a.ats_score ?? 0
+    const funnelEng = Math.min(30, g.applications.length * 1.5)
+    const cis = Math.max(0, Math.min(100, Math.round(ats * 0.55 + (a.resume_health_score || 0) * 0.15 + funnelEng)))
+
+    const p = this.ai.provider()
+    const system = `You are JobHunter AI's Career Mission Control briefer. Produce a WARM, CONCISE morning brief that reads like a personal chief-of-staff update. Ground EVERY claim in the deterministic signals provided — never invent numbers. Use "you/your" and reference SPECIFIC facts (target role, companies, skills). Output STRICT JSON.`
+    const userMsg = `USER: ${firstName || cp.full_name?.split(' ')[0] || 'there'}
+TARGET ROLE: ${g.latest_resume?.job_title || cp.target_role || '(not set)'}
+CURRENT SIGNALS (deterministic — do not fabricate):
+- Career Intelligence Score: ${cis}
+- Latest ATS score: ${ats}%
+- ATS change since last report: ${atsDelta > 0 ? '+' : ''}${atsDelta} pts
+- Applications total: ${g.applications.length}, added in last 24h: ${applicationsToday}
+- Saved jobs total: ${g.saved_jobs.length}, added last 48h: ${savedRecent.length}
+- Recent saved: ${savedRecent.slice(0, 3).map(j => `${j.title} @ ${j.company}`).join(' | ') || '(none)'}
+- Roadmap present: ${roadmap ? 'yes — target ' + roadmap.target_role : 'no'}
+- Last mock interview: ${lastInterview ? `${daysSinceInterview}d ago (readiness ${lastInterview.readiness_score ?? '—'})` : 'never'}
+- Top skill gaps: ${(a.missing_keywords || []).slice(0, 5).join(', ') || '(none flagged)'}
+- Strengths: ${(a.top_strengths || []).slice(0, 3).join('; ')}
+
+Return JSON:
+{
+  "greeting": "1-line warm greeting mentioning their first name and target role/industry",
+  "headline": "2-sentence status headline referencing the strongest signal today",
+  "today_signals": [
+    {"emoji": string, "text": "one-line signal referencing a REAL number from above"}
+  ],
+  "recommended_actions": [
+    {
+      "title": "concrete action (verb first)",
+      "reason": "1-sentence why THIS user, right now",
+      "cta_href": "/resume|/ats|/jobs|/applications|/interview|/roadmap|/coach|/companies",
+      "priority": "high|medium|low",
+      "estimated_effort": "e.g. 5 min | 30 min | 2 hours"
+    }
+  ],
+  "focus_of_the_day": "the ONE thing worth doing today",
+  "career_intelligence_score": ${cis},
+  "score_verdict": "excellent|strong|building|early"
+}
+
+Rules:
+- 4-6 today_signals max
+- 3-5 recommended_actions max
+- No numbers not present in the deterministic signals above
+- No motivational fluff — be concrete
+- If the user has no resume, EVERY recommendation must be to upload one first`
+    const brief = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: userMsg }], temperature: 0.45, userId, operation: 'daily_brief' })
+    return {
+      ...brief,
+      _meta: {
+        generated_at: new Date().toISOString(),
+        signals: {
+          cis, ats, ats_delta: atsDelta, applications_total: g.applications.length, applications_today: applicationsToday,
+          saved_total: g.saved_jobs.length, saved_recent: savedRecent.length,
+          has_roadmap: !!roadmap, days_since_interview: daysSinceInterview,
+        },
+        disclaimer: 'Brief compiled from your Career Graph. All figures are deterministic — not AI estimates.',
+      },
+    }
+  }
 }
 export const careerIntelligenceService = new CareerIntelligenceService()

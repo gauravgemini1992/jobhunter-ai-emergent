@@ -267,12 +267,26 @@ def main():
     # Test 14: GET /api/roadmap/:id
     results.append(test_protected_endpoint("/roadmap/550e8400-e29b-41d4-a716-446655440000", "GET"))
     
+    # Test 15: PATCH /api/roadmap/:id/milestone (NEW progress tracking)
+    results.append(test_protected_endpoint(
+        "/roadmap/550e8400-e29b-41d4-a716-446655440000/milestone",
+        "PATCH",
+        body={"phase": "phase_90_day", "milestoneKey": "m0", "status": "done"}
+    ))
+    
+    # Test 16: POST /api/roadmap/:id/milestone (NEW progress tracking - also allowed)
+    results.append(test_protected_endpoint(
+        "/roadmap/550e8400-e29b-41d4-a716-446655440000/milestone",
+        "POST",
+        body={"phase": "phase_90_day", "milestoneKey": "m0", "status": "done"}
+    ))
+    
     # ========== E) NEW — Opportunity Intelligence endpoint (expect 401) ==========
     print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
     print(f"{Colors.YELLOW}E) NEW — Opportunity Intelligence endpoint (expect 401){Colors.END}")
     print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
     
-    # Test 15: POST /api/opportunity/analyze
+    # Test 17: POST /api/opportunity/analyze
     results.append(test_protected_endpoint(
         "/opportunity/analyze",
         "POST",
@@ -284,66 +298,131 @@ def main():
     print(f"{Colors.YELLOW}F) EXISTING Intelligence endpoints regression (expect 401){Colors.END}")
     print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
     
-    # Test 16: POST /api/intelligence/career-score
+    # Test 18: POST /api/intelligence/career-score
     results.append(test_protected_endpoint(
         "/intelligence/career-score",
         "POST",
         body={"targetRole": "PM"}
     ))
     
-    # Test 17: GET /api/intelligence/copilot
+    # Test 19: GET /api/intelligence/copilot
     results.append(test_protected_endpoint("/intelligence/copilot", "GET"))
     
-    # Test 18: GET /api/intelligence/career-graph
+    # Test 20: GET /api/intelligence/career-graph
     results.append(test_protected_endpoint("/intelligence/career-graph", "GET"))
     
-    # Test 19: GET /api/intelligence/job-strategy
+    # Test 21: GET /api/intelligence/job-strategy
     results.append(test_protected_endpoint("/intelligence/job-strategy", "GET"))
     
-    # Test 20: GET /api/intelligence/weekly-report
+    # Test 22: GET /api/intelligence/weekly-report
     results.append(test_protected_endpoint("/intelligence/weekly-report", "GET"))
+    
+    # Test 23: GET /api/intelligence/daily-brief (NEW Mission Control)
+    results.append(test_protected_endpoint("/intelligence/daily-brief", "GET"))
     
     # ========== G) REGRESSION on core existing endpoints (expect 401) ==========
     print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
     print(f"{Colors.YELLOW}G) REGRESSION on core existing endpoints (expect 401){Colors.END}")
     print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
     
-    # Test 21: GET /api/dashboard/summary
+    # Test 24: GET /api/dashboard/summary
     results.append(test_protected_endpoint("/dashboard/summary", "GET"))
     
-    # Test 22: GET /api/resume/list
+    # Test 25: GET /api/resume/list
     results.append(test_protected_endpoint("/resume/list", "GET"))
     
-    # Test 23: POST /api/resume/upload
+    # Test 26: POST /api/resume/upload
     results.append(test_protected_endpoint("/resume/upload", "POST"))
     
-    # Test 24: POST /api/ats/analyze
+    # Test 27: POST /api/ats/analyze
     results.append(test_protected_endpoint(
         "/ats/analyze",
         "POST",
         body={"resumeId": "x", "jobDescription": "y"}
     ))
     
-    # Test 25: GET /api/jobs/search?q=react
+    # Test 28: POST /api/ats/semantic/role-match (regression)
+    results.append(test_protected_endpoint(
+        "/ats/semantic/role-match",
+        "POST",
+        body={"candidateTitle": "Client Success Lead", "targetTitle": "Customer Success Manager"}
+    ))
+    
+    # Test 29: POST /api/ats/semantic/skill-diff (regression)
+    results.append(test_protected_endpoint(
+        "/ats/semantic/skill-diff",
+        "POST",
+        body={"resumeId": "x", "jobDescription": "y"}
+    ))
+    
+    # Test 30: GET /api/jobs/search?q=react
     results.append(test_protected_endpoint("/jobs/search?q=react", "GET"))
     
-    # Test 26: GET /api/applications
+    # Test 31: POST /api/jobs/save
+    results.append(test_protected_endpoint(
+        "/jobs/save",
+        "POST",
+        body={"external_id": "test-job-123", "title": "Software Engineer", "company": "Test Corp"}
+    ))
+    
+    # Test 32: POST /api/jobs/unsave
+    results.append(test_protected_endpoint(
+        "/jobs/unsave",
+        "POST",
+        body={"external_id": "test-job-123"}
+    ))
+    
+    # Test 33: GET /api/applications
     results.append(test_protected_endpoint("/applications", "GET"))
     
-    # Test 27: POST /api/coach/chat
+    # Test 34: POST /api/applications
+    results.append(test_protected_endpoint(
+        "/applications",
+        "POST",
+        body={"company": "Acme Corp", "role": "Product Manager"}
+    ))
+    
+    # Test 35: POST /api/coach/chat
     results.append(test_protected_endpoint(
         "/coach/chat",
         "POST",
         body={"messages": [{"role": "user", "content": "hi"}]}
     ))
     
-    # Test 28: GET /api/settings/preferences
+    # Test 36: POST /api/opportunity/analyze (regression)
+    results.append(test_protected_endpoint(
+        "/opportunity/analyze",
+        "POST",
+        body={"job": {"title": "PM", "company": "X", "description": "..."}}
+    ))
+    
+    # Test 37: POST /api/interview/start (regression)
+    results.append(test_protected_endpoint(
+        "/interview/start",
+        "POST",
+        body={"type": "behavioral", "targetRole": "PM", "difficulty": "medium"}
+    ))
+    
+    # Test 38: GET /api/interview/sessions (regression)
+    results.append(test_protected_endpoint("/interview/sessions", "GET"))
+    
+    # Test 39: POST /api/roadmap/generate (regression)
+    results.append(test_protected_endpoint(
+        "/roadmap/generate",
+        "POST",
+        body={"targetRole": "PM", "targetSalaryLpa": "30"}
+    ))
+    
+    # Test 40: GET /api/roadmap/latest (regression)
+    results.append(test_protected_endpoint("/roadmap/latest", "GET"))
+    
+    # Test 41: GET /api/settings/preferences
     results.append(test_protected_endpoint("/settings/preferences", "GET"))
     
-    # Test 29: GET /api/subscription/status
+    # Test 42: GET /api/subscription/status
     results.append(test_protected_endpoint("/subscription/status", "GET"))
     
-    # Test 30: GET /api/admin/pricing
+    # Test 43: GET /api/admin/pricing
     results.append(test_protected_endpoint("/admin/pricing", "GET", expect_403=True))
     
     # ========== SUMMARY ==========
@@ -361,7 +440,7 @@ def main():
     if passed == total:
         print(f"\n{Colors.GREEN}✓ All tests passed: {passed}/{total} ({percentage:.0f}%){Colors.END}")
         print(f"{Colors.GREEN}✓ Public endpoints (3) return 200 with correct JSON structure{Colors.END}")
-        print(f"{Colors.GREEN}✓ ALL protected endpoints (27) return 401 (NEVER 500, NEVER 200, NEVER 404){Colors.END}")
+        print(f"{Colors.GREEN}✓ ALL protected endpoints ({total - 3}) return 401 (NEVER 500, NEVER 200, NEVER 404){Colors.END}")
         print(f"{Colors.GREEN}✓ 401 responses contain ONLY {{\"error\": \"Unauthorized\"}} — no data leak{Colors.END}")
         print(f"{Colors.GREEN}✓ Version bumped to 2.2.0-career-os in /api/root{Colors.END}")
         sys.exit(0)
