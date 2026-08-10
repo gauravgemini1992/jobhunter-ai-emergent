@@ -1,0 +1,17 @@
+// Repository dependency-injection container.
+// Swap MongoDB → PostgreSQL later by changing only this file.
+import { ResumeMongoRepository } from './mongo/resume.mongo.repo.js'
+import { AtsMongoRepository } from './mongo/ats.mongo.repo.js'
+import { JobMongoRepository } from './mongo/job.mongo.repo.js'
+import { ApplicationMongoRepository } from './mongo/application.mongo.repo.js'
+import { CoachMongoRepository } from './mongo/coach.mongo.repo.js'
+import { ActivityMongoRepository } from './mongo/activity.mongo.repo.js'
+
+export const repos = {
+  resume: new ResumeMongoRepository(),
+  ats: new AtsMongoRepository(),
+  job: new JobMongoRepository(),
+  application: new ApplicationMongoRepository(),
+  coach: new CoachMongoRepository(),
+  activity: new ActivityMongoRepository(),
+}

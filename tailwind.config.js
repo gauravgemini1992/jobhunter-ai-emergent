@@ -5,6 +5,8 @@ module.exports = {
       './pages/**/*.{js,jsx}',
       './components/**/*.{js,jsx}',
       './app/**/*.{js,jsx}',
+      './packages/**/*.{js,jsx}',
+      './services/**/*.{js,jsx}',
       './src/**/*.{js,jsx}',
     ],
     prefix: "",
