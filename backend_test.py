@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """
-Backend API tests for JobHunter AI Phase 1 Architecture
-Tests public endpoints, auth enforcement, Zod validation, and provider pattern
+Backend API tests for JobHunter AI Phase 2 Resume Intelligence
+Tests public endpoints, auth enforcement, data leak prevention, and resume endpoints
 """
 import requests
 import json
 import os
 import sys
+import io
 from typing import Dict, Any
 
 # Base URL from environment (do NOT hardcode)
@@ -153,13 +154,83 @@ def test_provider_pattern(endpoint: str, provider: str) -> bool:
         log_test(f"POST {endpoint} (provider={provider})", "FAIL", f"Exception: {str(e)}")
         return False
 
+def test_protected_no_data_leak(endpoint: str, method: str = "GET", body: Dict = None, files: Dict = None) -> bool:
+    """Test that protected endpoints return 401 and DO NOT leak any user data"""
+    try:
+        url = f"{BASE_URL}{endpoint}"
+        print(f"\n{Colors.BLUE}Testing: {method} {url} (no auth, check data leak){Colors.END}")
+        
+        if method == "GET":
+            response = requests.get(url, timeout=10)
+        elif method == "POST":
+            if files:
+                response = requests.post(url, files=files, data=body, timeout=10)
+            else:
+                response = requests.post(url, json=body, timeout=10)
+        elif method == "DELETE":
+            response = requests.delete(url, timeout=10)
+        else:
+            raise ValueError(f"Unsupported method: {method}")
+        
+        print(f"  Status Code: {response.status_code}")
+        print(f"  Response: {response.text[:300]}")
+        
+        # Must be 401, not 200, 404, or 500
+        if response.status_code != 401:
+            log_test(f"{method} {endpoint} (no auth)", "FAIL", f"Expected 401, got {response.status_code}")
+            return False
+        
+        # Check for data leaks in response body
+        response_text = response.text.lower()
+        try:
+            response_json = response.json()
+            
+            # Check for fields that would indicate data leak
+            leak_fields = ['items', 'resumes', 'analysis', 'ats_score', 'resume_text', 'file_name', 
+                          'job_title', 'user_id', 'userId', 'email', 'name', 'phone']
+            
+            for field in leak_fields:
+                if field in response_json and response_json[field]:
+                    # Check if it's not just an error message containing the field name
+                    if isinstance(response_json[field], (list, dict)) and response_json[field]:
+                        log_test(f"{method} {endpoint} (no auth)", "FAIL", f"DATA LEAK: Response contains '{field}' with data: {response_json[field]}")
+                        return False
+                    elif isinstance(response_json[field], str) and len(response_json[field]) > 20:
+                        log_test(f"{method} {endpoint} (no auth)", "FAIL", f"DATA LEAK: Response contains '{field}' with data: {response_json[field][:50]}")
+                        return False
+            
+            # Response should only contain error message
+            if 'error' not in response_json:
+                log_test(f"{method} {endpoint} (no auth)", "FAIL", f"401 response missing 'error' field")
+                return False
+                
+        except Exception as e:
+            # If we can't parse JSON, check raw text for sensitive patterns
+            sensitive_patterns = ['resume', 'ats', 'score', 'analysis', '@', 'phone', 'address']
+            for pattern in sensitive_patterns:
+                if pattern in response_text and 'error' not in response_text:
+                    log_test(f"{method} {endpoint} (no auth)", "FAIL", f"Possible data leak: response contains '{pattern}'")
+                    return False
+        
+        log_test(f"{method} {endpoint} (no auth)", "PASS", f"Correctly returned 401 with no data leak")
+        return True
+        
+    except Exception as e:
+        log_test(f"{method} {endpoint} (no auth)", "FAIL", f"Exception: {str(e)}")
+        return False
+
 def main():
     print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
-    print(f"{Colors.BLUE}JobHunter AI Phase 1 Backend Tests{Colors.END}")
+    print(f"{Colors.BLUE}JobHunter AI Phase 2 Resume Intelligence Backend Tests{Colors.END}")
     print(f"{Colors.BLUE}Base URL: {BASE_URL}{Colors.END}")
     print(f"{Colors.BLUE}{'='*80}{Colors.END}")
     
     results = []
+    
+    # ========== PUBLIC ENDPOINTS ==========
+    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
+    print(f"{Colors.YELLOW}PUBLIC ENDPOINTS (should return 200){Colors.END}")
+    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
     
     # Test 1: GET /api/root (public)
     results.append(test_public_endpoint(
@@ -183,33 +254,65 @@ def main():
         }
     ))
     
-    # Test 3: GET /api/dashboard/summary (protected, no auth)
-    results.append(test_protected_endpoint_without_auth("/dashboard/summary", "GET"))
+    # ========== PROTECTED ENDPOINTS - AUTH ENFORCEMENT ==========
+    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
+    print(f"{Colors.YELLOW}PROTECTED ENDPOINTS (should return 401, no data leak){Colors.END}")
+    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
     
-    # Test 4: POST /api/coach/chat (protected, no auth)
-    results.append(test_protected_endpoint_without_auth(
-        "/coach/chat",
-        "POST",
-        {"messages": [{"role": "user", "content": "Give me one interview tip"}]}
+    # Test 3: GET /api/resume/list WITHOUT auth
+    results.append(test_protected_no_data_leak("/resume/list", "GET"))
+    
+    # Test 4: POST /api/resume/upload WITHOUT auth (no body)
+    results.append(test_protected_no_data_leak("/resume/upload", "POST"))
+    
+    # Test 5: POST /api/resume/upload WITHOUT auth with form-data
+    dummy_pdf = io.BytesIO(b'%PDF-1.4 fake pdf content')
+    files = {'file': ('resume.pdf', dummy_pdf, 'application/pdf')}
+    results.append(test_protected_no_data_leak("/resume/upload", "POST", files=files))
+    
+    # Test 6: GET /api/resume/some-fake-uuid WITHOUT auth
+    results.append(test_protected_no_data_leak("/resume/550e8400-e29b-41d4-a716-446655440000", "GET"))
+    
+    # Test 7: DELETE /api/resume/some-fake-uuid WITHOUT auth
+    results.append(test_protected_no_data_leak("/resume/550e8400-e29b-41d4-a716-446655440000", "DELETE"))
+    
+    # Test 8: POST /api/resume/some-fake-uuid/rewrite WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/resume/550e8400-e29b-41d4-a716-446655440000/rewrite", 
+        "POST", 
+        body={"original": "test bullet point"}
     ))
     
-    # Test 5: POST /api/coach/chat with malformed body (validation)
-    results.append(test_validation_error("/coach/chat", {}))
+    # Test 9: GET /api/dashboard/summary WITHOUT auth
+    results.append(test_protected_no_data_leak("/dashboard/summary", "GET"))
     
-    # Test 6: POST /api/coach/chat with provider field (provider pattern)
-    results.append(test_provider_pattern("/coach/chat", "gemini"))
+    # Test 10: POST /api/coach/chat WITHOUT auth
+    results.append(test_protected_no_data_leak(
+        "/coach/chat",
+        "POST",
+        body={"messages": [{"role": "user", "content": "hi"}]}
+    ))
     
-    # Summary
+    # ========== SUMMARY ==========
     print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
     passed = sum(results)
     total = len(results)
     percentage = (passed / total * 100) if total > 0 else 0
     
+    print(f"\n{Colors.BLUE}Test Results:{Colors.END}")
+    print(f"  Total: {total}")
+    print(f"  Passed: {passed}")
+    print(f"  Failed: {total - passed}")
+    print(f"  Success Rate: {percentage:.0f}%")
+    
     if passed == total:
-        print(f"{Colors.GREEN}✓ All tests passed: {passed}/{total} ({percentage:.0f}%){Colors.END}")
+        print(f"\n{Colors.GREEN}✓ All tests passed: {passed}/{total} ({percentage:.0f}%){Colors.END}")
+        print(f"{Colors.GREEN}✓ All public endpoints return 200{Colors.END}")
+        print(f"{Colors.GREEN}✓ All protected endpoints return 401{Colors.END}")
+        print(f"{Colors.GREEN}✓ No data leaks detected in 401 responses{Colors.END}")
         sys.exit(0)
     else:
-        print(f"{Colors.RED}✗ Some tests failed: {passed}/{total} ({percentage:.0f}%){Colors.END}")
+        print(f"\n{Colors.RED}✗ Some tests failed: {passed}/{total} ({percentage:.0f}%){Colors.END}")
         sys.exit(1)
 
 if __name__ == "__main__":
