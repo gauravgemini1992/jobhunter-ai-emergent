@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import { FileText, Loader2, Trash2, ArrowLeft, Sparkles } from 'lucide-react'
 import { UploadDropzone } from '@/packages/ui/resume/UploadDropzone'
@@ -55,6 +56,14 @@ export default function ResumePage() {
           <p className="text-muted-foreground mt-1">Upload your resume PDF and get instant AI-powered ATS scoring, keyword analysis, and personalized rewrites.</p>
         </div>
         <Badge className="bg-white/5 border-white/10 text-muted-foreground gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> gpt-4o-mini online</Badge>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Link href="/resume/templates">
+          <Button variant="outline" className="rounded-2xl h-9 gap-2 border-purple-500/30 text-purple-300 hover:bg-purple-500/10">
+            <Sparkles className="w-3.5 h-3.5" /> Browse 10 ATS-friendly Templates
+          </Button>
+        </Link>
       </div>
 
       {!current && <UploadDropzone onUploaded={(d) => { setCurrent(d); refresh(); setTimeout(() => document.getElementById('results-anchor')?.scrollIntoView({ behavior: 'smooth' }), 200) }} loading={loading} setLoading={setLoading} />}

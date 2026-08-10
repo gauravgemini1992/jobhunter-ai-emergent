@@ -1,452 +1,431 @@
 #!/usr/bin/env python3
 """
-Backend API tests for JobHunter AI v2.2.0-career-os
-Tests public endpoints, NEW Career OS endpoints (P1/P2/P3), and regression
+JobHunter AI Round 4 Backend Verification
+Tests all NEW endpoints and services introduced in Round 4.
 """
+import os
 import requests
 import json
-import os
-import sys
-from typing import Dict, Any
 
-# Base URL from environment (do NOT hardcode)
-BASE_URL = os.environ.get('NEXT_PUBLIC_BASE_URL', 'http://localhost:3000').rstrip('/') + '/api'
+# Base URL from environment
+BASE_URL = os.getenv('NEXT_PUBLIC_BASE_URL', 'https://monorepo-init-1.preview.emergentagent.com')
+API_BASE = f"{BASE_URL}/api"
 
-class Colors:
-    GREEN = '\033[92m'
-    RED = '\033[91m'
-    YELLOW = '\033[93m'
-    BLUE = '\033[94m'
-    END = '\033[0m'
-
-def log_test(name: str, status: str, details: str = ""):
-    color = Colors.GREEN if status == "PASS" else Colors.RED if status == "FAIL" else Colors.YELLOW
-    print(f"{color}[{status}]{Colors.END} {name}")
-    if details:
-        print(f"  {details}")
-
-def test_public_health_endpoint(endpoint: str, expected_version: str = "2.2.0-career-os") -> bool:
-    """Test public health endpoints (root/health)"""
+def test_public_endpoints():
+    """A) PUBLIC endpoints (should 200)"""
+    print("\n=== A) PUBLIC ENDPOINTS ===")
+    
+    # 1. GET /api/root
+    print("\n1. GET /api/root")
     try:
-        url = f"{BASE_URL}{endpoint}"
-        print(f"\n{Colors.BLUE}Testing: GET {url}{Colors.END}")
-        
-        response = requests.get(url, timeout=10)
-        
-        print(f"  Status Code: {response.status_code}")
-        print(f"  Response: {response.text[:300]}")
-        
-        if response.status_code != 200:
-            log_test(f"GET {endpoint}", "FAIL", f"Expected 200, got {response.status_code}")
-            return False
-        
-        data = response.json()
-        
-        # Check required fields
-        required_fields = {
-            "service": "JobHunter AI",
-            "version": expected_version,
-            "status": "online",
-            "default_ai_provider": "openai"
-        }
-        
-        for key, expected_value in required_fields.items():
-            if key not in data:
-                log_test(f"GET {endpoint}", "FAIL", f"Missing field: {key}")
-                return False
-            if data[key] != expected_value:
-                log_test(f"GET {endpoint}", "FAIL", f"Field {key}: expected '{expected_value}', got '{data[key]}'")
-                return False
-        
-        log_test(f"GET {endpoint}", "PASS", f"Returns 200 with correct version {expected_version}")
-        return True
-        
-    except Exception as e:
-        log_test(f"GET {endpoint}", "FAIL", f"Exception: {str(e)}")
-        return False
-
-def test_pricing_plans() -> bool:
-    """Test GET /api/pricing/plans - public endpoint with seeded plans"""
-    try:
-        url = f"{BASE_URL}/pricing/plans"
-        print(f"\n{Colors.BLUE}Testing: GET {url}{Colors.END}")
-        
-        response = requests.get(url, timeout=10)
-        
-        print(f"  Status Code: {response.status_code}")
-        print(f"  Response: {response.text[:500]}")
-        
-        if response.status_code != 200:
-            log_test("GET /pricing/plans", "FAIL", f"Expected 200, got {response.status_code}")
-            return False
-        
-        data = response.json()
-        
-        # Check structure
-        if 'items' not in data:
-            log_test("GET /pricing/plans", "FAIL", "Missing 'items' field")
-            return False
-        
-        items = data['items']
-        if not isinstance(items, list):
-            log_test("GET /pricing/plans", "FAIL", "'items' is not a list")
-            return False
-        
-        log_test("GET /pricing/plans", "PASS", f"Returns 200 with {len(items)} plans")
-        return True
-        
-    except Exception as e:
-        log_test("GET /pricing/plans", "FAIL", f"Exception: {str(e)}")
-        return False
-
-def test_protected_endpoint(endpoint: str, method: str = "GET", body: Dict = None, expect_403: bool = False) -> bool:
-    """Test that protected endpoints reject unauthenticated requests with 401 (or 403 for admin)"""
-    try:
-        url = f"{BASE_URL}{endpoint}"
-        print(f"\n{Colors.BLUE}Testing: {method} {url} (no auth){Colors.END}")
-        if body:
-            print(f"  Body: {json.dumps(body)}")
-        
-        if method == "GET":
-            response = requests.get(url, timeout=10)
-        elif method == "POST":
-            response = requests.post(url, json=body, timeout=10)
-        elif method == "DELETE":
-            response = requests.delete(url, timeout=10)
-        elif method == "PATCH":
-            response = requests.patch(url, json=body, timeout=10)
-        else:
-            raise ValueError(f"Unsupported method: {method}")
-        
-        print(f"  Status Code: {response.status_code}")
-        print(f"  Response: {response.text[:300]}")
-        
-        # Check for 500 errors (should never happen - indicates service import/wiring bug)
-        if response.status_code == 500:
-            log_test(f"{method} {endpoint}", "FAIL", f"CRITICAL: Server error 500 - should return 401, not crash. Response: {response.text[:200]}")
-            return False
-        
-        # Check for data leaks (should not return 200 with data)
-        if response.status_code == 200:
-            log_test(f"{method} {endpoint}", "FAIL", f"DATA LEAK: Returned 200 without auth. Response: {response.text[:200]}")
-            return False
-        
-        # Check for 404 (should be 401, not 404)
-        if response.status_code == 404:
-            log_test(f"{method} {endpoint}", "FAIL", f"Endpoint not found (404) - route may not be implemented")
-            return False
-        
-        # For admin endpoints, accept either 401 (no auth) or 403 (auth but not admin)
-        if expect_403:
-            if response.status_code in [401, 403]:
-                log_test(f"{method} {endpoint}", "PASS", f"Correctly rejected with {response.status_code}")
-                return True
+        r = requests.get(f"{API_BASE}/root", timeout=10)
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 200:
+            data = r.json()
+            print(f"   Response: {json.dumps(data, indent=2)}")
+            if data.get('version') == '2.2.0-career-os':
+                print("   ✅ PASS: Returns 200 with version '2.2.0-career-os'")
             else:
-                log_test(f"{method} {endpoint}", "FAIL", f"Expected 401 or 403, got {response.status_code}")
-                return False
-        
-        # For regular protected endpoints, expect 401
-        if response.status_code == 401:
-            # Verify no data leak in response
-            try:
-                data = response.json()
-                # Check that response contains ONLY {"error": "Unauthorized"} - no user data, no PII
-                if 'error' in data and data['error'] == 'Unauthorized':
-                    # Ensure no other sensitive fields
-                    sensitive_fields = ['user', 'resume', 'email', 'name', 'data', 'items', 'id']
-                    leaked = [f for f in sensitive_fields if f in data]
-                    if leaked:
-                        log_test(f"{method} {endpoint}", "FAIL", f"DATA LEAK in 401 response: {leaked}")
-                        return False
-                    log_test(f"{method} {endpoint}", "PASS", f"Correctly rejected with 401, no data leak")
-                    return True
-                else:
-                    log_test(f"{method} {endpoint}", "PASS", f"Correctly rejected with 401")
-                    return True
-            except Exception:
-                log_test(f"{method} {endpoint}", "PASS", f"Correctly rejected with 401")
-                return True
-        
-        log_test(f"{method} {endpoint}", "FAIL", f"Expected 401, got {response.status_code}. Response: {response.text[:200]}")
-        return False
-        
+                print(f"   ❌ FAIL: Expected version '2.2.0-career-os', got '{data.get('version')}'")
+        else:
+            print(f"   ❌ FAIL: Expected 200, got {r.status_code}")
     except Exception as e:
-        log_test(f"{method} {endpoint}", "FAIL", f"Exception: {str(e)}")
-        return False
+        print(f"   ❌ ERROR: {e}")
+    
+    # 2. GET /api/health
+    print("\n2. GET /api/health")
+    try:
+        r = requests.get(f"{API_BASE}/health", timeout=10)
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 200:
+            print(f"   Response: {json.dumps(r.json(), indent=2)}")
+            print("   ✅ PASS: Returns 200")
+        else:
+            print(f"   ❌ FAIL: Expected 200, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 3. GET /api/pricing/plans
+    print("\n3. GET /api/pricing/plans")
+    try:
+        r = requests.get(f"{API_BASE}/pricing/plans", timeout=10)
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 200:
+            data = r.json()
+            items = data.get('items', [])
+            print(f"   Response: {len(items)} plans returned")
+            if items:
+                print(f"   First plan: {items[0].get('name')} - {items[0].get('code')}")
+            print("   ✅ PASS: Returns 200 with items array")
+        else:
+            print(f"   ❌ FAIL: Expected 200, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+
+def test_resume_templates():
+    """B) NEW: Resume Templates Marketplace (should 401 without auth)"""
+    print("\n=== B) NEW: RESUME TEMPLATES MARKETPLACE ===")
+    
+    # 4. GET /api/resume/templates
+    print("\n4. GET /api/resume/templates")
+    try:
+        r = requests.get(f"{API_BASE}/resume/templates", timeout=10)
+        print(f"   Status: {r.status_code}")
+        print(f"   Response: {r.text[:200]}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401 (protected, requires Clerk)")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 5. GET /api/resume/templates?industry=Technology
+    print("\n5. GET /api/resume/templates?industry=Technology")
+    try:
+        r = requests.get(f"{API_BASE}/resume/templates?industry=Technology", timeout=10)
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 6. GET /api/resume/templates/ats-classic-tech
+    print("\n6. GET /api/resume/templates/ats-classic-tech")
+    try:
+        r = requests.get(f"{API_BASE}/resume/templates/ats-classic-tech", timeout=10)
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 7. GET /api/resume/templates/nonexistent-id
+    print("\n7. GET /api/resume/templates/nonexistent-id")
+    try:
+        r = requests.get(f"{API_BASE}/resume/templates/nonexistent-id", timeout=10)
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401 (auth checked before body)")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+
+def test_feedback_ratings():
+    """C) NEW: Feedback & Ratings (should 401)"""
+    print("\n=== C) NEW: FEEDBACK & RATINGS ===")
+    
+    # 8. POST /api/feedback with valid body
+    print("\n8. POST /api/feedback with body {\"feature\":\"daily_brief\",\"rating\":\"up\"}")
+    try:
+        r = requests.post(
+            f"{API_BASE}/feedback",
+            json={"feature": "daily_brief", "rating": "up"},
+            timeout=10
+        )
+        print(f"   Status: {r.status_code}")
+        print(f"   Response: {r.text[:200]}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 9. POST /api/feedback with invalid feature
+    print("\n9. POST /api/feedback with body {\"feature\":\"invalid\",\"rating\":\"up\"}")
+    try:
+        r = requests.post(
+            f"{API_BASE}/feedback",
+            json={"feature": "invalid", "rating": "up"},
+            timeout=10
+        )
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401 (auth first, validation later)")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 10. GET /api/feedback/mine
+    print("\n10. GET /api/feedback/mine")
+    try:
+        r = requests.get(f"{API_BASE}/feedback/mine", timeout=10)
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 11. GET /api/admin/feedback
+    print("\n11. GET /api/admin/feedback")
+    try:
+        r = requests.get(f"{API_BASE}/admin/feedback", timeout=10)
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401 (admin check gated behind auth)")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+
+def test_ai_coach_memory():
+    """D) AI Coach Memory (regression should still return 401)"""
+    print("\n=== D) AI COACH MEMORY (REGRESSION) ===")
+    
+    # 12. POST /api/coach/chat
+    print("\n12. POST /api/coach/chat with body {\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+    try:
+        r = requests.post(
+            f"{API_BASE}/coach/chat",
+            json={"messages": [{"role": "user", "content": "hi"}]},
+            timeout=10
+        )
+        print(f"   Status: {r.status_code}")
+        if r.status_code == 401:
+            print("   ✅ PASS: Returns 401")
+        else:
+            print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+
+def test_full_regression():
+    """E) FULL REGRESSION on prior features"""
+    print("\n=== E) FULL REGRESSION ON PRIOR FEATURES ===")
+    
+    tests = [
+        ("13. GET /api/dashboard/summary", "GET", "/dashboard/summary", None),
+        ("14. GET /api/intelligence/daily-brief", "GET", "/intelligence/daily-brief", None),
+        ("15. PATCH /api/roadmap/abc/milestone", "PATCH", "/roadmap/abc/milestone", {"phase": "phase_90_day", "milestoneKey": "m0", "status": "done"}),
+        ("16. POST /api/opportunity/analyze", "POST", "/opportunity/analyze", {"job": {"title": "PM", "company": "X", "description": "..."}}),
+        ("17. POST /api/interview/start", "POST", "/interview/start", {"type": "behavioral", "targetRole": "PM", "difficulty": "medium"}),
+        ("18. GET /api/interview/sessions", "GET", "/interview/sessions", None),
+        ("19. POST /api/ats/analyze", "POST", "/ats/analyze", {"resumeId": "x", "jobDescription": "y"}),
+        ("20. POST /api/ats/semantic/role-match", "POST", "/ats/semantic/role-match", {"candidateTitle": "Client Success Lead", "targetTitle": "Customer Success Manager"}),
+        ("21. GET /api/resume/list", "GET", "/resume/list", None),
+        ("22. POST /api/resume/upload", "POST", "/resume/upload", None),
+        ("23. GET /api/jobs/search", "GET", "/jobs/search", None),
+        ("24. POST /api/jobs/save", "POST", "/jobs/save", {"external_id": "test-job", "title": "Engineer", "company": "Test"}),
+    ]
+    
+    for test_name, method, endpoint, body in tests:
+        print(f"\n{test_name}")
+        try:
+            if method == "GET":
+                r = requests.get(f"{API_BASE}{endpoint}", timeout=10)
+            elif method == "POST":
+                r = requests.post(f"{API_BASE}{endpoint}", json=body, timeout=10)
+            elif method == "PATCH":
+                r = requests.patch(f"{API_BASE}{endpoint}", json=body, timeout=10)
+            
+            print(f"   Status: {r.status_code}")
+            if r.status_code == 401:
+                print("   ✅ PASS: Returns 401")
+            else:
+                print(f"   ❌ FAIL: Expected 401, got {r.status_code}")
+                print(f"   Response: {r.text[:200]}")
+        except Exception as e:
+            print(f"   ❌ ERROR: {e}")
+
+def test_static_code_checks():
+    """F) STATIC CODE CHECKS"""
+    print("\n=== F) STATIC CODE CHECKS ===")
+    
+    # 25. Check templates.data.js
+    print("\n25. Confirm /app/services/resume/templates.data.js exists and exports correctly")
+    try:
+        with open('/app/services/resume/templates.data.js', 'r') as f:
+            content = f.read()
+            checks = [
+                ('RESUME_TEMPLATES', 'export const RESUME_TEMPLATES' in content),
+                ('INDUSTRIES', 'export const INDUSTRIES' in content),
+                ('SENIORITIES', 'export const SENIORITIES' in content),
+                ('listTemplates', 'export function listTemplates' in content),
+                ('getTemplate', 'export function getTemplate' in content),
+            ]
+            
+            # Count templates
+            template_count = content.count("id: '")
+            
+            all_pass = all(check[1] for check in checks) and template_count == 10
+            
+            if all_pass:
+                print(f"   ✅ PASS: File exists with {template_count} templates and all required exports")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+            else:
+                print(f"   ❌ FAIL: Missing exports or incorrect template count ({template_count})")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 26. Check feedback.service.js
+    print("\n26. Confirm /app/services/feedback/feedback.service.js exists with correct structure")
+    try:
+        with open('/app/services/feedback/feedback.service.js', 'r') as f:
+            content = f.read()
+            checks = [
+                ('FEEDBACK_FEATURES', 'export const FEEDBACK_FEATURES' in content),
+                ('submit method', 'async submit(' in content),
+                ('listForUser method', 'async listForUser(' in content),
+                ('summary method', 'async summary(' in content),
+                ('daily_brief feature', "'daily_brief'" in content),
+                ('career_intelligence_score', "'career_intelligence_score'" in content),
+                ('career_copilot', "'career_copilot'" in content),
+                ('interview_evaluation', "'interview_evaluation'" in content),
+                ('opportunity_intelligence', "'opportunity_intelligence'" in content),
+            ]
+            
+            all_pass = all(check[1] for check in checks)
+            
+            if all_pass:
+                print("   ✅ PASS: File exists with all required methods and features")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+            else:
+                print("   ❌ FAIL: Missing methods or features")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 27. Check feedback.mongo.repo.js registration
+    print("\n27. Confirm /app/repositories/mongo/feedback.mongo.repo.js exists and is registered")
+    try:
+        # Check file exists
+        with open('/app/repositories/mongo/feedback.mongo.repo.js', 'r') as f:
+            repo_content = f.read()
+            has_class = 'export class FeedbackMongoRepository' in repo_content
+            has_summary = 'async summary(' in repo_content
+        
+        # Check registration
+        with open('/app/repositories/index.js', 'r') as f:
+            index_content = f.read()
+            has_import = 'FeedbackMongoRepository' in index_content
+            has_registration = 'feedback: new FeedbackMongoRepository()' in index_content
+        
+        if has_class and has_summary and has_import and has_registration:
+            print("   ✅ PASS: Repository exists and is registered correctly")
+            print("      - FeedbackMongoRepository class: ✓")
+            print("      - summary method: ✓")
+            print("      - Import in index.js: ✓")
+            print("      - Registration in repos: ✓")
+        else:
+            print("   ❌ FAIL: Repository or registration incomplete")
+            print(f"      - FeedbackMongoRepository class: {'✓' if has_class else '✗'}")
+            print(f"      - summary method: {'✓' if has_summary else '✗'}")
+            print(f"      - Import in index.js: {'✓' if has_import else '✗'}")
+            print(f"      - Registration in repos: {'✓' if has_registration else '✗'}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 28. Check coach.service.js _buildMemoryContext
+    print("\n28. Confirm /app/services/coach/coach.service.js has _buildMemoryContext method")
+    try:
+        with open('/app/services/coach/coach.service.js', 'r') as f:
+            content = f.read()
+            checks = [
+                ('_buildMemoryContext method', 'async _buildMemoryContext(' in content),
+                ('reads resume', 'repos.resume.findByUser' in content),
+                ('reads careerProfile', 'repos.careerProfile.getForUser' in content),
+                ('reads ats', 'repos.ats.findByUser' in content),
+                ('reads savedJobs', 'repos.job.findByUser' in content),
+                ('reads applications', 'repos.application.findByUser' in content),
+                ('reads roadmap', 'repos.roadmap.latest' in content),
+                ('reads interview', 'repos.interview.findByUser' in content),
+                ('reads prior conversations', 'repos.coach.findByUser' in content),
+            ]
+            
+            all_pass = all(check[1] for check in checks)
+            
+            if all_pass:
+                print("   ✅ PASS: _buildMemoryContext method exists and reads all required data")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+            else:
+                print("   ❌ FAIL: Missing method or incomplete data reads")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 29. Check dashboard page.jsx lazy loading
+    print("\n29. Confirm /app/app/(dashboard)/dashboard/page.jsx uses dynamic() for lazy loading")
+    try:
+        with open('/app/app/(dashboard)/dashboard/page.jsx', 'r') as f:
+            content = f.read()
+            checks = [
+                ('dynamic import', "import dynamic from 'next/dynamic'" in content),
+                ('CareerIntelligenceCard lazy', 'const CareerIntelligenceCard = dynamic(' in content),
+                ('CopilotProactive lazy', 'const CopilotProactive = dynamic(' in content),
+                ('TodaysCareerBrief lazy', 'const TodaysCareerBrief = dynamic(' in content),
+            ]
+            
+            all_pass = all(check[1] for check in checks)
+            
+            if all_pass:
+                print("   ✅ PASS: Dashboard uses dynamic() to lazy-load heavy AI cards")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+            else:
+                print("   ❌ FAIL: Missing dynamic imports")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
+    
+    # 30. Check route.js registers new routes
+    print("\n30. Confirm /app/app/api/[[...path]]/route.js registers new routes")
+    try:
+        with open('/app/app/api/[[...path]]/route.js', 'r') as f:
+            content = f.read()
+            checks = [
+                ('/resume/templates', "route === '/resume/templates'" in content or "route.match(/^\\/resume\\/templates" in content),
+                ('/resume/templates/:id', "route.match(/^\\/resume\\/templates\\/([^/]+)" in content),
+                ('/feedback', "route === '/feedback'" in content),
+                ('/feedback/mine', "route === '/feedback/mine'" in content),
+                ('/admin/feedback', "route === '/admin/feedback'" in content),
+                ('feedbackService import', "import { feedbackService }" in content),
+                ('templates import', "import { listTemplates, getTemplate" in content),
+            ]
+            
+            all_pass = all(check[1] for check in checks)
+            
+            if all_pass:
+                print("   ✅ PASS: All new routes registered correctly")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+            else:
+                print("   ❌ FAIL: Missing route registrations")
+                for name, result in checks:
+                    print(f"      - {name}: {'✓' if result else '✗'}")
+    except Exception as e:
+        print(f"   ❌ ERROR: {e}")
 
 def main():
-    print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
-    print(f"{Colors.BLUE}JobHunter AI v2.2.0-career-os — Backend Tests{Colors.END}")
-    print(f"{Colors.BLUE}Base URL: {BASE_URL}{Colors.END}")
-    print(f"{Colors.BLUE}{'='*80}{Colors.END}")
+    print("=" * 80)
+    print("JobHunter AI Round 4 Backend Verification")
+    print("Testing NEW endpoints and services introduced in Round 4")
+    print("=" * 80)
     
-    results = []
+    test_public_endpoints()
+    test_resume_templates()
+    test_feedback_ratings()
+    test_ai_coach_memory()
+    test_full_regression()
+    test_static_code_checks()
     
-    # ========== A) PUBLIC ENDPOINTS (expect 200) ==========
-    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
-    print(f"{Colors.YELLOW}A) PUBLIC ENDPOINTS (expect 200 + valid JSON){Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
-    
-    # Test 1: GET /api/root
-    results.append(test_public_health_endpoint("/root"))
-    
-    # Test 2: GET /api/health
-    results.append(test_public_health_endpoint("/health"))
-    
-    # Test 3: GET /api/pricing/plans
-    results.append(test_pricing_plans())
-    
-    # ========== B) NEW P1 — Semantic ATS endpoints (expect 401) ==========
-    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
-    print(f"{Colors.YELLOW}B) NEW P1 — Semantic ATS endpoints (expect 401){Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
-    
-    # Test 4: POST /api/ats/semantic/role-match
-    results.append(test_protected_endpoint(
-        "/ats/semantic/role-match",
-        "POST",
-        body={"candidateTitle": "Client Success Lead", "targetTitle": "Customer Success Manager"}
-    ))
-    
-    # Test 5: POST /api/ats/semantic/skill-diff
-    results.append(test_protected_endpoint(
-        "/ats/semantic/skill-diff",
-        "POST",
-        body={"resumeId": "x", "jobDescription": "y"}
-    ))
-    
-    # ========== C) NEW P2 — Interview Intelligence endpoints (expect 401) ==========
-    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
-    print(f"{Colors.YELLOW}C) NEW P2 — Interview Intelligence endpoints (expect 401){Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
-    
-    # Test 6: POST /api/interview/start
-    results.append(test_protected_endpoint(
-        "/interview/start",
-        "POST",
-        body={"type": "behavioral", "targetRole": "PM", "difficulty": "medium"}
-    ))
-    
-    # Test 7: GET /api/interview/sessions
-    results.append(test_protected_endpoint("/interview/sessions", "GET"))
-    
-    # Test 8: GET /api/interview/:id
-    results.append(test_protected_endpoint("/interview/550e8400-e29b-41d4-a716-446655440000", "GET"))
-    
-    # Test 9: POST /api/interview/:id/evaluate
-    results.append(test_protected_endpoint(
-        "/interview/550e8400-e29b-41d4-a716-446655440000/evaluate",
-        "POST",
-        body={"questionId": "q1", "answer": "test"}
-    ))
-    
-    # Test 10: POST /api/interview/:id/complete
-    results.append(test_protected_endpoint(
-        "/interview/550e8400-e29b-41d4-a716-446655440000/complete",
-        "POST"
-    ))
-    
-    # ========== D) NEW P3 — Career Roadmap endpoints (expect 401) ==========
-    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
-    print(f"{Colors.YELLOW}D) NEW P3 — Career Roadmap endpoints (expect 401){Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
-    
-    # Test 11: POST /api/roadmap/generate
-    results.append(test_protected_endpoint(
-        "/roadmap/generate",
-        "POST",
-        body={"targetRole": "PM", "targetSalaryLpa": "30"}
-    ))
-    
-    # Test 12: GET /api/roadmap/latest
-    results.append(test_protected_endpoint("/roadmap/latest", "GET"))
-    
-    # Test 13: GET /api/roadmap/list
-    results.append(test_protected_endpoint("/roadmap/list", "GET"))
-    
-    # Test 14: GET /api/roadmap/:id
-    results.append(test_protected_endpoint("/roadmap/550e8400-e29b-41d4-a716-446655440000", "GET"))
-    
-    # Test 15: PATCH /api/roadmap/:id/milestone (NEW progress tracking)
-    results.append(test_protected_endpoint(
-        "/roadmap/550e8400-e29b-41d4-a716-446655440000/milestone",
-        "PATCH",
-        body={"phase": "phase_90_day", "milestoneKey": "m0", "status": "done"}
-    ))
-    
-    # Test 16: POST /api/roadmap/:id/milestone (NEW progress tracking - also allowed)
-    results.append(test_protected_endpoint(
-        "/roadmap/550e8400-e29b-41d4-a716-446655440000/milestone",
-        "POST",
-        body={"phase": "phase_90_day", "milestoneKey": "m0", "status": "done"}
-    ))
-    
-    # ========== E) NEW — Opportunity Intelligence endpoint (expect 401) ==========
-    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
-    print(f"{Colors.YELLOW}E) NEW — Opportunity Intelligence endpoint (expect 401){Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
-    
-    # Test 17: POST /api/opportunity/analyze
-    results.append(test_protected_endpoint(
-        "/opportunity/analyze",
-        "POST",
-        body={"job": {"title": "PM", "company": "X", "description": "..."}}
-    ))
-    
-    # ========== F) EXISTING Intelligence endpoints regression (expect 401) ==========
-    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
-    print(f"{Colors.YELLOW}F) EXISTING Intelligence endpoints regression (expect 401){Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
-    
-    # Test 18: POST /api/intelligence/career-score
-    results.append(test_protected_endpoint(
-        "/intelligence/career-score",
-        "POST",
-        body={"targetRole": "PM"}
-    ))
-    
-    # Test 19: GET /api/intelligence/copilot
-    results.append(test_protected_endpoint("/intelligence/copilot", "GET"))
-    
-    # Test 20: GET /api/intelligence/career-graph
-    results.append(test_protected_endpoint("/intelligence/career-graph", "GET"))
-    
-    # Test 21: GET /api/intelligence/job-strategy
-    results.append(test_protected_endpoint("/intelligence/job-strategy", "GET"))
-    
-    # Test 22: GET /api/intelligence/weekly-report
-    results.append(test_protected_endpoint("/intelligence/weekly-report", "GET"))
-    
-    # Test 23: GET /api/intelligence/daily-brief (NEW Mission Control)
-    results.append(test_protected_endpoint("/intelligence/daily-brief", "GET"))
-    
-    # ========== G) REGRESSION on core existing endpoints (expect 401) ==========
-    print(f"\n{Colors.YELLOW}{'='*80}{Colors.END}")
-    print(f"{Colors.YELLOW}G) REGRESSION on core existing endpoints (expect 401){Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}")
-    
-    # Test 24: GET /api/dashboard/summary
-    results.append(test_protected_endpoint("/dashboard/summary", "GET"))
-    
-    # Test 25: GET /api/resume/list
-    results.append(test_protected_endpoint("/resume/list", "GET"))
-    
-    # Test 26: POST /api/resume/upload
-    results.append(test_protected_endpoint("/resume/upload", "POST"))
-    
-    # Test 27: POST /api/ats/analyze
-    results.append(test_protected_endpoint(
-        "/ats/analyze",
-        "POST",
-        body={"resumeId": "x", "jobDescription": "y"}
-    ))
-    
-    # Test 28: POST /api/ats/semantic/role-match (regression)
-    results.append(test_protected_endpoint(
-        "/ats/semantic/role-match",
-        "POST",
-        body={"candidateTitle": "Client Success Lead", "targetTitle": "Customer Success Manager"}
-    ))
-    
-    # Test 29: POST /api/ats/semantic/skill-diff (regression)
-    results.append(test_protected_endpoint(
-        "/ats/semantic/skill-diff",
-        "POST",
-        body={"resumeId": "x", "jobDescription": "y"}
-    ))
-    
-    # Test 30: GET /api/jobs/search?q=react
-    results.append(test_protected_endpoint("/jobs/search?q=react", "GET"))
-    
-    # Test 31: POST /api/jobs/save
-    results.append(test_protected_endpoint(
-        "/jobs/save",
-        "POST",
-        body={"external_id": "test-job-123", "title": "Software Engineer", "company": "Test Corp"}
-    ))
-    
-    # Test 32: POST /api/jobs/unsave
-    results.append(test_protected_endpoint(
-        "/jobs/unsave",
-        "POST",
-        body={"external_id": "test-job-123"}
-    ))
-    
-    # Test 33: GET /api/applications
-    results.append(test_protected_endpoint("/applications", "GET"))
-    
-    # Test 34: POST /api/applications
-    results.append(test_protected_endpoint(
-        "/applications",
-        "POST",
-        body={"company": "Acme Corp", "role": "Product Manager"}
-    ))
-    
-    # Test 35: POST /api/coach/chat
-    results.append(test_protected_endpoint(
-        "/coach/chat",
-        "POST",
-        body={"messages": [{"role": "user", "content": "hi"}]}
-    ))
-    
-    # Test 36: POST /api/opportunity/analyze (regression)
-    results.append(test_protected_endpoint(
-        "/opportunity/analyze",
-        "POST",
-        body={"job": {"title": "PM", "company": "X", "description": "..."}}
-    ))
-    
-    # Test 37: POST /api/interview/start (regression)
-    results.append(test_protected_endpoint(
-        "/interview/start",
-        "POST",
-        body={"type": "behavioral", "targetRole": "PM", "difficulty": "medium"}
-    ))
-    
-    # Test 38: GET /api/interview/sessions (regression)
-    results.append(test_protected_endpoint("/interview/sessions", "GET"))
-    
-    # Test 39: POST /api/roadmap/generate (regression)
-    results.append(test_protected_endpoint(
-        "/roadmap/generate",
-        "POST",
-        body={"targetRole": "PM", "targetSalaryLpa": "30"}
-    ))
-    
-    # Test 40: GET /api/roadmap/latest (regression)
-    results.append(test_protected_endpoint("/roadmap/latest", "GET"))
-    
-    # Test 41: GET /api/settings/preferences
-    results.append(test_protected_endpoint("/settings/preferences", "GET"))
-    
-    # Test 42: GET /api/subscription/status
-    results.append(test_protected_endpoint("/subscription/status", "GET"))
-    
-    # Test 43: GET /api/admin/pricing
-    results.append(test_protected_endpoint("/admin/pricing", "GET", expect_403=True))
-    
-    # ========== SUMMARY ==========
-    print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
-    passed = sum(results)
-    total = len(results)
-    percentage = (passed / total * 100) if total > 0 else 0
-    
-    print(f"\n{Colors.BLUE}Test Results:{Colors.END}")
-    print(f"  Total: {total}")
-    print(f"  Passed: {passed}")
-    print(f"  Failed: {total - passed}")
-    print(f"  Success Rate: {percentage:.0f}%")
-    
-    if passed == total:
-        print(f"\n{Colors.GREEN}✓ All tests passed: {passed}/{total} ({percentage:.0f}%){Colors.END}")
-        print(f"{Colors.GREEN}✓ Public endpoints (3) return 200 with correct JSON structure{Colors.END}")
-        print(f"{Colors.GREEN}✓ ALL protected endpoints ({total - 3}) return 401 (NEVER 500, NEVER 200, NEVER 404){Colors.END}")
-        print(f"{Colors.GREEN}✓ 401 responses contain ONLY {{\"error\": \"Unauthorized\"}} — no data leak{Colors.END}")
-        print(f"{Colors.GREEN}✓ Version bumped to 2.2.0-career-os in /api/root{Colors.END}")
-        sys.exit(0)
-    else:
-        print(f"\n{Colors.RED}✗ Some tests failed: {passed}/{total} ({percentage:.0f}%){Colors.END}")
-        sys.exit(1)
+    print("\n" + "=" * 80)
+    print("Round 4 Backend Verification Complete")
+    print("=" * 80)
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

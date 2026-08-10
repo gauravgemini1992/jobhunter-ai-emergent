@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useUser } from '@clerk/nextjs'
 import { motion } from 'framer-motion'
@@ -7,9 +8,21 @@ import { Heart, FileText, Briefcase, Sparkles, ChevronRight, Upload, Target, Shi
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { StatCard } from '@/packages/ui/cards/StatCard'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
-import { CareerIntelligenceCard } from '@/packages/ui/intelligence/CareerIntelligenceCard'
-import { CopilotProactive } from '@/packages/ui/intelligence/CopilotProactive'
-import { TodaysCareerBrief } from '@/packages/ui/intelligence/TodaysCareerBrief'
+// Perf: lazy-load the heavy AI cards so the initial dashboard paint is fast.
+// These components import framer-motion, tooltip primitives, etc., and only
+// run once we know the user has a resume — perfect for dynamic import.
+const CareerIntelligenceCard = dynamic(() => import('@/packages/ui/intelligence/CareerIntelligenceCard').then(m => m.CareerIntelligenceCard), {
+  ssr: false,
+  loading: () => <GlassCard className="p-6 h-48 flex items-center gap-2 text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin text-purple-400" /> Loading Career Intelligence…</GlassCard>,
+})
+const CopilotProactive = dynamic(() => import('@/packages/ui/intelligence/CopilotProactive').then(m => m.CopilotProactive), {
+  ssr: false,
+  loading: () => <GlassCard className="p-5 h-24 flex items-center gap-2 text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin text-purple-400" /> Copilot warming up…</GlassCard>,
+})
+const TodaysCareerBrief = dynamic(() => import('@/packages/ui/intelligence/TodaysCareerBrief').then(m => m.TodaysCareerBrief), {
+  ssr: false,
+  loading: () => <GlassCard strong className="p-6 h-32 flex items-center gap-2 text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin text-purple-400" /> Compiling today's brief…</GlassCard>,
+})
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { greeting, timeAgo } from '@/packages/utils/format'

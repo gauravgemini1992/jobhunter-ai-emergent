@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
+import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
 import { toast } from 'sonner'
 import { cn } from '@/packages/utils/cn'
 
@@ -162,6 +163,10 @@ export function OpportunityIntelligenceDialog({ open, onOpenChange, job }) {
               <div className="flex gap-2">
                 {job?.url && <a href={job.url} target="_blank" rel="noreferrer" className="flex-1"><Button className="w-full bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2">Apply on portal <ExternalLink className="w-3.5 h-3.5" /></Button></a>}
                 <Button variant="outline" onClick={() => onOpenChange(false)} className="rounded-2xl">Close</Button>
+              </div>
+
+              <div className="flex justify-end pt-2 border-t border-border/30">
+                <AIFeedbackWidget feature="opportunity_intelligence" refId={job?.external_id || job?.title} />
               </div>
             </motion.div>
           )}

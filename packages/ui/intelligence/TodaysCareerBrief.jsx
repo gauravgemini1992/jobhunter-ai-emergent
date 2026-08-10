@@ -7,6 +7,7 @@ import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
+import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
 import { cn } from '@/packages/utils/cn'
 
 const PRIORITY_STYLE = {
@@ -121,7 +122,10 @@ export function TodaysCareerBrief({ firstName }) {
           </div>
         )}
 
-        <div className="relative text-[10px] text-muted-foreground flex items-center gap-1"><Info className="w-3 h-3" /> {brief._meta?.disclaimer}</div>
+        <div className="relative text-[10px] text-muted-foreground flex items-center gap-1 justify-between flex-wrap">
+          <div className="flex items-center gap-1"><Info className="w-3 h-3" /> {brief._meta?.disclaimer}</div>
+          <AIFeedbackWidget feature="daily_brief" compact refId={brief._meta?.generated_at} />
+        </div>
       </GlassCard>
     </motion.div>
   )

@@ -1,11 +1,13 @@
 'use client'
 import { useEffect, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
-import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
+// Perf: only load the AI opportunity dialog when the user actually clicks Analyse.
+const OpportunityIntelligenceDialog = dynamic(() => import('@/packages/ui/intelligence/OpportunityIntelligenceDialog').then(m => m.OpportunityIntelligenceDialog), { ssr: false })
 import { Search, MapPin, Bookmark, BookmarkCheck, ExternalLink, Loader2, Sparkles } from 'lucide-react'
 import { timeAgo } from '@/packages/utils/format'
 import { toast } from 'sonner'

@@ -5,6 +5,7 @@ import { Sparkles, ArrowRight, Zap, Loader2, MessageSquare } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
 import { cn } from '@/packages/utils/cn'
 
 const PRI = { high: 'bg-red-500/15 text-red-300 border-red-500/30', medium: 'bg-amber-500/15 text-amber-300 border-amber-500/30', low: 'bg-blue-500/15 text-blue-300 border-blue-500/30' }
@@ -57,6 +58,10 @@ export function CopilotProactive() {
               <ArrowRight className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity self-center" />
             </div>
           ))}
+        </div>
+
+        <div className="flex justify-end mt-3 pt-3 border-t border-border/30">
+          <AIFeedbackWidget feature="career_copilot" compact />
         </div>
       </GlassCard>
     </motion.div>

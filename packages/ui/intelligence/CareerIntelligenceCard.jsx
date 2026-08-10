@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
+import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
 import { toast } from 'sonner'
 import { cn } from '@/packages/utils/cn'
 
@@ -103,6 +104,10 @@ export function CareerIntelligenceCard() {
           </div>
 
           <div className="text-[11px] text-muted-foreground italic">Based on {result._meta?.graph_summary?.resumes || 0} resume(s), {result._meta?.graph_summary?.applications || 0} application(s), {result._meta?.graph_summary?.saved || 0} saved job(s) · {result._meta?.provider}/{result._meta?.model}</div>
+
+          <div className="flex justify-end pt-2 border-t border-border/30">
+            <AIFeedbackWidget feature="career_intelligence_score" refId={result?._meta?.generated_at} />
+          </div>
         </motion.div>
       )}
     </GlassCard>

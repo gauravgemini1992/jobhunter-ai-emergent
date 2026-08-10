@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
+import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { toast } from 'sonner'
 import { cn } from '@/packages/utils/cn'
@@ -270,6 +271,9 @@ function EvalCard({ evaluation: e }) {
           <div className="text-xs whitespace-pre-wrap">{e.improved_answer_outline}</div>
         </div>
       )}
+      <div className="flex justify-end pt-2 border-t border-border/30">
+        <AIFeedbackWidget feature="interview_evaluation" compact />
+      </div>
     </div>
   )
 }
@@ -326,6 +330,10 @@ function FinalReport({ report, restart }) {
       )}
 
       <Button onClick={restart} className="bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2 h-11 px-6"><RotateCcw className="w-4 h-4" /> Start another session</Button>
+
+      <div className="flex justify-end mt-3 pt-3 border-t border-border/30">
+        <AIFeedbackWidget feature="interview_readiness" refId={report.session_id} />
+      </div>
     </GlassCard>
   )
 }

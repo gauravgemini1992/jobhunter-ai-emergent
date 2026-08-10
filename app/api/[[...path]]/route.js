@@ -19,6 +19,8 @@ import { careerIntelligenceService } from '@/services/intelligence/career-intell
 import { interviewIntelligenceService } from '@/services/interview/interview.service'
 import { careerRoadmapService } from '@/services/intelligence/career-roadmap.service'
 import { opportunityIntelligenceService } from '@/services/intelligence/opportunity.service'
+import { feedbackService } from '@/services/feedback/feedback.service'
+import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
 import { repos } from '@/repositories'
 import { CoachChatRequestSchema } from '@/packages/types/schemas'
 import { rateLimit, LIMITS } from '@/lib/rate-limit'
@@ -106,6 +108,15 @@ async function handler(request, { params }) {
       catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: ['PDF_TEXT_TOO_SHORT', 'UNSUPPORTED_FORMAT', 'DOC_UNSUPPORTED', 'FILE_TOO_LARGE'].includes(e.code) ? 400 : 500 })) }
     }
     if (route === '/resume/list' && method === 'GET') return cors(NextResponse.json({ items: await resumeService.list(userId, { limit: 30 }) }))
+    // ---- Resume Templates (marketplace) ----
+    if (route === '/resume/templates' && method === 'GET') {
+      const u = new URL(request.url)
+      const items = listTemplates({ industry: u.searchParams.get('industry') || undefined, seniority: u.searchParams.get('seniority') || undefined })
+      return cors(NextResponse.json({ items, industries: INDUSTRIES, seniorities: SENIORITIES }))
+    }
+    const tm = route.match(/^\/resume\/templates\/([^/]+)$/)
+    if (tm && method === 'GET') { const d = getTemplate(tm[1]); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Template not found' }, { status: 404 })) }
+
     const rm = route.match(/^\/resume\/([^/]+)(?:\/(rewrite|compare|optimize))?$/)
     if (rm) {
       const [, id, sub] = rm
@@ -182,6 +193,14 @@ async function handler(request, { params }) {
     // ---- Opportunity Intelligence (per-job analysis) ----
     if (route === '/opportunity/analyze' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await opportunityIntelligenceService.analyze({ userId, job: b.job }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
 
+    // ---- Feedback & Ratings ----
+    if (route === '/feedback' && method === 'POST') {
+      const b = await request.json()
+      try { return cors(NextResponse.json(await feedbackService.submit({ userId, feature: b.feature, rating: b.rating, ref_id: b.ref_id, note: b.note }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) }
+    }
+    if (route === '/feedback/mine' && method === 'GET') return cors(NextResponse.json({ items: await feedbackService.listForUser(userId, { limit: 100 }) }))
+
     // ---- Intelligence: Success Probability Engine (legacy alias) ----
     if (route === '/intelligence/success-probability' && method === 'POST') {
       const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
@@ -239,6 +258,10 @@ async function handler(request, { params }) {
       if (route === '/admin/usage' && method === 'GET') {
         const since = new Date(Date.now() - 7 * 24 * 3600e3)
         return cors(NextResponse.json({ items: await repos.aiUsage.aggregate({ since }) }))
+      }
+      if (route === '/admin/feedback' && method === 'GET') {
+        const since = new Date(Date.now() - 30 * 24 * 3600e3)
+        return cors(NextResponse.json({ items: await feedbackService.summary({ since }) }))
       }
     }
 
