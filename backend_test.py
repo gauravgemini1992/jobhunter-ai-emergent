@@ -5,11 +5,12 @@ Tests public endpoints, auth enforcement, Zod validation, and provider pattern
 """
 import requests
 import json
+import os
 import sys
 from typing import Dict, Any
 
-# Base URL from .env
-BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
+# Base URL from environment (do NOT hardcode)
+BASE_URL = os.environ.get('NEXT_PUBLIC_BASE_URL', 'http://localhost:3000').rstrip('/') + '/api'
 
 class Colors:
     GREEN = '\033[92m'

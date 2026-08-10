@@ -1,7 +1,7 @@
 import { OpenAIProvider } from './openai.provider.js'
 import { GeminiProvider } from './gemini.provider.js'
 
-const EMERGENT_BASE = 'https://integrations.emergentagent.com/llm'
+const EMERGENT_BASE = process.env.EMERGENT_LLM_BASE_URL || 'https://integrations.emergentagent.com/llm'
 const apiKey = process.env.EMERGENT_LLM_KEY
 
 const registry = {
