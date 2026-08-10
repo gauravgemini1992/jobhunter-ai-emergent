@@ -12,6 +12,9 @@ import { analyticsService } from '@/services/analytics/analytics.service'
 import { reportsService } from '@/services/reports/reports.service'
 import { pricingService, subscriptionService, isAdmin } from '@/services/billing/pricing.service'
 import { renderAtsReportPdf } from '@/services/pdf/pdf.service.jsx'
+import { successProbabilityService } from '@/services/intelligence/success-probability.service'
+import { coverLetterService } from '@/services/intelligence/cover-letter.service'
+import { resumeReviewService } from '@/services/intelligence/resume-review.service'
 import { repos } from '@/repositories'
 import { CoachChatRequestSchema } from '@/packages/types/schemas'
 import { rateLimit, LIMITS } from '@/lib/rate-limit'
@@ -135,6 +138,28 @@ async function handler(request, { params }) {
     if (route === '/applications' && method === 'POST') return cors(NextResponse.json(await applicationsService.create(userId, await request.json())))
     const appm = route.match(/^\/applications\/([^/]+)$/)
     if (appm) { const [, id] = appm; if (method === 'PATCH' || method === 'PUT') return cors(NextResponse.json(await applicationsService.update(id, userId, await request.json()))); if (method === 'DELETE') return cors(NextResponse.json({ ok: await applicationsService.remove(id, userId) })) }
+
+    // ---- Intelligence: Success Probability Engine (flagship) ----
+    if (route === '/intelligence/success-probability' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      return cors(NextResponse.json(await successProbabilityService.compute({ userId, resumeId: b.resumeId, targetRole: b.targetRole, jobDescription: b.jobDescription })))
+    }
+
+    // ---- Intelligence: Cover Letter ----
+    if (route === '/intelligence/cover-letter' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      return cors(NextResponse.json(await coverLetterService.generate({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription, company: b.company, geography: b.geography, industry: b.industry, tone: b.tone })))
+    }
+
+    // ---- Intelligence: Full Resume Review (12-dimension) ----
+    if (route === '/intelligence/resume-review' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      const resume = await repos.resume.findById(b.resumeId, userId); if (!resume) return cors(NextResponse.json({ error: 'Resume not found' }, { status: 404 }))
+      return cors(NextResponse.json(await resumeReviewService.fullReview({ userId, resumeText: resume.resume_text, jobTitle: resume.job_title })))
+    }
 
     // ---- Companies ----
     if (route === '/companies/summarize' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const { name } = await request.json(); return cors(NextResponse.json(await companiesService.summarize({ userId, name }))) }

@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Award, AlertTriangle, ChevronRight, Target, TrendingUp, Lightbulb, Sparkles, X, CheckCircle2, Briefcase, Wand2, Loader2 } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
+import { SuccessProbabilityCard } from '@/packages/ui/intelligence/SuccessProbabilityCard'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -25,6 +26,9 @@ export function AnalysisResults({ resume, onReset }) {
         </div>
         {onReset && <Button variant="outline" onClick={onReset} className="rounded-2xl border-border/60">Analyze another</Button>}
       </div>
+
+      {/* Flagship: Career Success Probability Engine */}
+      <SuccessProbabilityCard resumeId={resume.id} />
 
       <div className="grid lg:grid-cols-4 gap-4">
         <GlassCard strong className="lg:col-span-2 p-6 flex flex-col md:flex-row items-center gap-6">
