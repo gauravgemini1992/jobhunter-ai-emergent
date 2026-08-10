@@ -25,7 +25,7 @@ const TodaysCareerBrief = dynamic(() => import('@/packages/ui/intelligence/Today
 })
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { greeting, timeAgo } from '@/packages/utils/format'
+import { greeting, timeAgo, titleCaseName } from '@/packages/utils/format'
 import { renderText, toStringArray } from '@/packages/utils/renderText'
 
 const ACTIVITY_ICONS = {
@@ -70,7 +70,8 @@ function EmptyState() {
 
 export default function DashboardPage() {
   const { user } = useUser()
-  const firstName = user?.firstName || user?.fullName?.split(' ')[0] || 'there'
+  const rawFirstName = user?.firstName || user?.fullName?.split(' ')[0] || 'there'
+  const firstName = titleCaseName(rawFirstName)
   const [summary, setSummary] = useState(null)
   const [loading, setLoading] = useState(true)
 

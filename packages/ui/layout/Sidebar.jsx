@@ -2,6 +2,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { NAV_GROUPS, BRAND } from '@/packages/config/navigation'
+import { titleCaseName } from '@/packages/utils/format'
 import { cn } from '@/packages/utils/cn'
 import { Crown, LogOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -62,7 +63,7 @@ export function Sidebar() {
         <div className="flex items-center gap-3 mb-3">
           <UserButton appearance={{ elements: { avatarBox: 'w-10 h-10 rounded-2xl' } }} afterSignOutUrl="/" />
           <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium truncate">{user?.fullName || 'Signed in'}</div>
+            <div className="text-sm font-medium truncate">{titleCaseName(user?.fullName) || 'Signed in'}</div>
             <div className="text-[11px] text-muted-foreground truncate">{user?.primaryEmailAddress?.emailAddress || ''}</div>
           </div>
         </div>
