@@ -15,6 +15,10 @@ import { renderAtsReportPdf } from '@/services/pdf/pdf.service.jsx'
 import { successProbabilityService } from '@/services/intelligence/success-probability.service'
 import { coverLetterService } from '@/services/intelligence/cover-letter.service'
 import { resumeReviewService } from '@/services/intelligence/resume-review.service'
+import { careerIntelligenceService } from '@/services/intelligence/career-intelligence.service'
+import { interviewIntelligenceService } from '@/services/interview/interview.service'
+import { careerRoadmapService } from '@/services/intelligence/career-roadmap.service'
+import { opportunityIntelligenceService } from '@/services/intelligence/opportunity.service'
 import { repos } from '@/repositories'
 import { CoachChatRequestSchema } from '@/packages/types/schemas'
 import { rateLimit, LIMITS } from '@/lib/rate-limit'
@@ -45,7 +49,7 @@ async function handler(request, { params }) {
 
   try {
     // ---- Public ----
-    if (route === '/root' || route === '/health') return cors(NextResponse.json({ service: 'JobHunter AI', version: '2.0.0-phase-A', status: 'online', default_ai_provider: process.env.DEFAULT_AI_PROVIDER || 'openai' }))
+    if (route === '/root' || route === '/health') return cors(NextResponse.json({ service: 'JobHunter AI', version: '2.2.0-career-os', status: 'online', default_ai_provider: process.env.DEFAULT_AI_PROVIDER || 'openai' }))
     if (route === '/pricing/plans' && method === 'GET') return cors(NextResponse.json({ items: await pricingService.list({ activeOnly: true }) }))
 
     // ---- Auth gate ----
@@ -114,6 +118,8 @@ async function handler(request, { params }) {
 
     // ---- ATS Intelligence ----
     if (route === '/ats/analyze' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); return cors(NextResponse.json(await atsService.analyze({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) }
+    if (route === '/ats/semantic/role-match' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); return cors(NextResponse.json(await atsService.semanticRoleMatch({ candidateTitle: b.candidateTitle, targetTitle: b.targetTitle }))) }
+    if (route === '/ats/semantic/skill-diff' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await atsService.semanticSkillDiff({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
     if (route === '/ats/list' && method === 'GET') return cors(NextResponse.json({ items: await atsService.list(userId) }))
     const am2 = route.match(/^\/ats\/([^/]+)(?:\/(pdf))?$/)
     if (am2) {
@@ -139,7 +145,35 @@ async function handler(request, { params }) {
     const appm = route.match(/^\/applications\/([^/]+)$/)
     if (appm) { const [, id] = appm; if (method === 'PATCH' || method === 'PUT') return cors(NextResponse.json(await applicationsService.update(id, userId, await request.json()))); if (method === 'DELETE') return cors(NextResponse.json({ ok: await applicationsService.remove(id, userId) })) }
 
-    // ---- Intelligence: Success Probability Engine (flagship) ----
+    // ---- Intelligence: Career Intelligence Layer (unified) ----
+    if (route === '/intelligence/career-score' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await careerIntelligenceService.computeScore({ userId, targetRole: b.targetRole, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/intelligence/copilot' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); return cors(NextResponse.json(await careerIntelligenceService.copilotRecommendations(userId))) }
+    if (route === '/intelligence/job-strategy' && method === 'GET') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await careerIntelligenceService.jobStrategy(userId))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/intelligence/weekly-report' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); return cors(NextResponse.json(await careerIntelligenceService.weeklyReport(userId))) }
+    if (route === '/intelligence/career-graph' && method === 'GET') { return cors(NextResponse.json(await careerIntelligenceService.getCareerGraph(userId))) }
+
+    // ---- Interview Intelligence ----
+    if (route === '/interview/start' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.startSession({ userId, ...b }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/interview/sessions' && method === 'GET') return cors(NextResponse.json({ items: await interviewIntelligenceService.listSessions(userId) }))
+    const im = route.match(/^\/interview\/([^/]+)(?:\/(evaluate|complete))?$/)
+    if (im) {
+      const [, id, sub] = im
+      if (!sub && method === 'GET') { const d = await interviewIntelligenceService.getSession(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+      if (sub === 'evaluate' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.evaluateAnswer({ userId, sessionId: id, questionId: b.questionId, answer: b.answer }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
+      if (sub === 'complete' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.completeSession({ userId, sessionId: id }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
+    }
+
+    // ---- Career Roadmap ----
+    if (route === '/roadmap/generate' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await careerRoadmapService.generate({ userId, targetRole: b.targetRole, targetSalaryLpa: b.targetSalaryLpa, geography: b.geography, regenerate: b.regenerate }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/roadmap/latest' && method === 'GET') return cors(NextResponse.json((await careerRoadmapService.latest(userId)) || { empty: true }))
+    if (route === '/roadmap/list' && method === 'GET') return cors(NextResponse.json({ items: await careerRoadmapService.list(userId) }))
+    const rm2 = route.match(/^\/roadmap\/([^/]+)$/)
+    if (rm2 && method === 'GET') { const d = await careerRoadmapService.get(rm2[1], userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+
+    // ---- Opportunity Intelligence (per-job analysis) ----
+    if (route === '/opportunity/analyze' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await opportunityIntelligenceService.analyze({ userId, job: b.job }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+
+    // ---- Intelligence: Success Probability Engine (legacy alias) ----
     if (route === '/intelligence/success-probability' && method === 'POST') {
       const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
       const b = await request.json()

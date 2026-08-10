@@ -1,16 +1,56 @@
-import { LayoutDashboard, FileText, Target, Search, Building2, Sparkles, FileBarChart2, ListChecks, BarChart3, Settings } from 'lucide-react'
+import { LayoutDashboard, User, Search, GraduationCap, TrendingUp, Sparkles, Shield, Settings, FileText, MessageSquare, Compass } from 'lucide-react'
 
-export const NAV_ITEMS = [
-  { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, href: '/dashboard', enabled: true },
-  { key: 'resume', label: 'Resume Intelligence', icon: FileText, href: '/resume', enabled: true },
-  { key: 'ats', label: 'ATS Intelligence', icon: Target, href: '/ats', enabled: true },
-  { key: 'jobs', label: 'Smart Job Search', icon: Search, href: '/jobs', enabled: true },
-  { key: 'companies', label: 'Companies', icon: Building2, href: '/companies', enabled: true },
-  { key: 'coach', label: 'Career Coach', icon: Sparkles, href: '/coach', enabled: true },
-  { key: 'reports', label: 'Reports', icon: FileBarChart2, href: '/reports', enabled: true },
-  { key: 'applications', label: 'Applications', icon: ListChecks, href: '/applications', enabled: true },
-  { key: 'analytics', label: 'Analytics', icon: BarChart3, href: '/analytics', enabled: true },
-  { key: 'settings', label: 'Settings', icon: Settings, href: '/settings', enabled: true },
+// Career OS metaphor: Profile / Opportunities / Preparation / Growth / Insights
+export const NAV_GROUPS = [
+  {
+    label: 'Command Center',
+    items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, href: '/dashboard' }],
+  },
+  {
+    label: 'Profile',
+    items: [
+      { key: 'resume',   label: 'Resume Intelligence', icon: FileText, href: '/resume' },
+      { key: 'ats',      label: 'ATS Intelligence',    icon: Shield,   href: '/ats' },
+    ],
+  },
+  {
+    label: 'Opportunities',
+    items: [
+      { key: 'jobs',      label: 'Smart Job Search', icon: Search,      href: '/jobs' },
+      { key: 'companies', label: 'Companies',        icon: TrendingUp,  href: '/companies' },
+      { key: 'applications', label: 'Applications',  icon: User,        href: '/applications' },
+    ],
+  },
+  {
+    label: 'Preparation',
+    items: [
+      { key: 'interview', label: 'Interview Prep', icon: MessageSquare, href: '/interview' },
+      { key: 'coach',     label: 'Career Coach',   icon: Sparkles,      href: '/coach' },
+    ],
+  },
+  {
+    label: 'Growth',
+    items: [
+      { key: 'roadmap', label: 'Career Roadmap', icon: Compass, href: '/roadmap' },
+    ],
+  },
+  {
+    label: 'Insights',
+    items: [
+      { key: 'reports',   label: 'Reports',   icon: FileText,   href: '/reports' },
+      { key: 'analytics', label: 'Analytics', icon: TrendingUp, href: '/analytics' },
+    ],
+  },
+  {
+    label: 'Account',
+    items: [
+      { key: 'settings', label: 'Settings', icon: Settings, href: '/settings' },
+      { key: 'admin',    label: 'Admin',    icon: Shield,   href: '/admin' },
+    ],
+  },
 ]
 
-export const BRAND = { name: 'JobHunter AI', tagline: 'AI Career Copilot', version: '1.0.0' }
+// Flat list kept for backward compat where used
+export const NAV_ITEMS = NAV_GROUPS.flatMap(g => g.items.map(i => ({ ...i, group: g.label })))
+
+export const BRAND = { name: 'JobHunter AI', tagline: 'AI Career Operating System', version: '2.2.0' }

@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
-import { Search, MapPin, Bookmark, BookmarkCheck, ExternalLink, Loader2 } from 'lucide-react'
+import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
+import { Search, MapPin, Bookmark, BookmarkCheck, ExternalLink, Loader2, Sparkles } from 'lucide-react'
 import { timeAgo } from '@/packages/utils/format'
 import { toast } from 'sonner'
 import { cn } from '@/packages/utils/cn'
@@ -16,6 +17,7 @@ export default function JobsPage() {
   const [loading, setLoading] = useState(false)
   const [jobs, setJobs] = useState([])
   const [tab, setTab] = useState('discover')
+  const [oppJob, setOppJob] = useState(null)
 
   const search = async () => {
     setLoading(true)
@@ -72,14 +74,20 @@ export default function JobsPage() {
               </div>
               <div className="flex items-center gap-1 text-xs text-muted-foreground mb-3"><MapPin className="w-3 h-3" /> {j.location} {j.remote && '· Remote'} · {timeAgo(j.posted_at)}</div>
               <div className="flex flex-wrap gap-1.5 mb-3">{(j.tags || []).slice(0, 5).map((t, i) => <Badge key={i} variant="outline" className="text-[10px] border-border/60 rounded-md">{t}</Badge>)}</div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div className={cn('text-sm font-semibold', j.match >= 80 ? 'text-emerald-400' : j.match >= 60 ? 'text-purple-400' : 'text-amber-400')}>{j.match ?? 50}% Match</div>
-                <a href={j.url} target="_blank" rel="noreferrer" className="text-xs text-purple-400 hover:underline flex items-center gap-1">View <ExternalLink className="w-3 h-3" /></a>
+                <div className="flex items-center gap-2">
+                  <Button size="sm" variant="ghost" onClick={() => setOppJob(j)} className="h-7 px-2 gap-1 text-xs text-purple-400 hover:text-purple-300 hover:bg-purple-500/10 rounded-lg">
+                    <Sparkles className="w-3 h-3" /> AI Analyse
+                  </Button>
+                  <a href={j.url} target="_blank" rel="noreferrer" className="text-xs text-muted-foreground hover:text-foreground hover:underline flex items-center gap-1">View <ExternalLink className="w-3 h-3" /></a>
+                </div>
               </div>
             </GlassCard>
           ))}
         </div>
       }
+      <OpportunityIntelligenceDialog open={!!oppJob} onOpenChange={(o) => !o && setOppJob(null)} job={oppJob} />
     </div>
   )
 }

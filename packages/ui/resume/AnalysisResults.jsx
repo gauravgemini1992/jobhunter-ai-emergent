@@ -6,6 +6,7 @@ import { Award, AlertTriangle, ChevronRight, Target, TrendingUp, Lightbulb, Spar
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
 import { SuccessProbabilityCard } from '@/packages/ui/intelligence/SuccessProbabilityCard'
+import { CareerIntelligenceCard } from '@/packages/ui/intelligence/CareerIntelligenceCard'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
@@ -27,8 +28,8 @@ export function AnalysisResults({ resume, onReset }) {
         {onReset && <Button variant="outline" onClick={onReset} className="rounded-2xl border-border/60">Analyze another</Button>}
       </div>
 
-      {/* Flagship: Career Success Probability Engine */}
-      <SuccessProbabilityCard resumeId={resume.id} />
+      {/* Flagship: Career Intelligence Score (unified graph analysis) */}
+      <CareerIntelligenceCard />
 
       <div className="grid lg:grid-cols-4 gap-4">
         <GlassCard strong className="lg:col-span-2 p-6 flex flex-col md:flex-row items-center gap-6">

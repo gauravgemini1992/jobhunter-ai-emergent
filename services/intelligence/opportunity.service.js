@@ -1,0 +1,120 @@
+// Opportunity Intelligence — per-job pre-application AI analysis.
+// One of JobHunter AI's core differentiators.
+// For each job the user considers, compute:
+//   - Overall Match %  (blended)
+//   - ATS Probability
+//   - Interview Probability
+//   - Offer Probability
+//   - Missing Skills
+//   - Resume Version Recommendation
+//   - Cover Letter Recommendation
+//   - Recruiter Interest Estimate
+//   - Suggested Next Action
+// All powered by the user's Career Graph — never generic.
+import { aiService, AIService } from '@/services/ai/ai.service'
+import { repos } from '@/repositories'
+import { careerIntelligenceService } from '@/services/intelligence/career-intelligence.service'
+import { semanticAtsService } from '@/services/ats/semantic.service'
+
+export class OpportunityIntelligenceService {
+  constructor(providerName) { this.ai = providerName ? new AIService(providerName) : aiService }
+
+  /**
+   * Analyze a single job opportunity against the user's Career Graph.
+   * @param {object} params
+   * @param {string} params.userId
+   * @param {object} params.job — { external_id, title, company, description, location, salary, url }
+   */
+  async analyze({ userId, job }) {
+    if (!job?.title || !job?.company) throw new Error('Job title and company required')
+    const graph = await careerIntelligenceService.getCareerGraph(userId)
+    if (!graph.latest_resume) throw Object.assign(new Error('Upload a resume first'), { code: 'NO_RESUME' })
+
+    const analysis = graph.latest_resume.analysis || {}
+    const cp = graph.career_profile || {}
+    const resumeText = graph.latest_resume.resume_text || ''
+
+    // Fast semantic layer (deterministic scores)
+    const semantic = await semanticAtsService.analyze({
+      resumeText,
+      resumeSkills: analysis.skills || analysis.top_skills || [],
+      jobTitle: job.title,
+      jobDescription: job.description || '',
+      currentTitle: analysis.detected_title || cp.current_role,
+    }).catch(() => ({ semantic_ats_score: 60, skill_match: { coverage_score: 60 }, role_fit: { role_fit_score: 60 } }))
+
+    const p = this.ai.provider()
+    const system = `You are JobHunter AI's Opportunity Intelligence Engine. Given a specific job posting AND a specific candidate's Career Graph, produce a rigorous, EXPLAINABLE recommendation. Never generic. Every probability must include reasoning based on real signals. Output STRICT JSON.`
+    const user = `CANDIDATE:
+Current title: ${analysis.detected_title || cp.current_role || 'unspecified'}
+Years: ${cp.years_experience || analysis.years_of_experience || '?'}
+Seniority: ${cp.seniority || analysis.experience_level || 'mid'}
+ATS baseline: ${graph.latest_ats?.overall_ats_score ?? analysis.ats_score ?? '?'}%
+Key skills: ${(analysis.skills || analysis.top_skills || []).slice(0, 15).join(', ')}
+Strengths: ${(analysis.top_strengths || []).slice(0, 3).join('; ')}
+Existing gaps: ${(analysis.missing_keywords || []).slice(0, 8).join(', ')}
+Recent applications: ${graph.applications.length} (${graph.applications.map(a => a.status).slice(0, 8).join(', ')})
+
+JOB OPPORTUNITY:
+Title: ${job.title}
+Company: ${job.company}
+Location: ${job.location || 'not specified'}
+Salary: ${job.salary || 'not specified'}
+Description: ${(job.description || '').slice(0, 3000)}
+
+SEMANTIC LAYER (deterministic):
+Semantic ATS score: ${semantic.semantic_ats_score}
+Skill coverage: ${semantic.skill_match?.coverage_score}% (${semantic.skill_match?.summary?.exact || 0} exact, ${semantic.skill_match?.summary?.semantic || 0} semantic, ${semantic.skill_match?.summary?.missing || 0} missing)
+Role fit: ${semantic.role_fit?.role_fit_score}%
+Role equivalency: ${JSON.stringify(semantic.role_equivalency || {})}
+
+Return JSON:
+{
+  "overall_match": {"value": 0-100, "verdict": "excellent|strong|fair|stretch|weak", "explanation": "why this % based on their real profile"},
+  "probabilities": {
+    "ats_pass":       {"value": 0-100, "reasoning": string, "confidence": 0-1, "top_factors": [strings]},
+    "interview_call": {"value": 0-100, "reasoning": string, "confidence": 0-1, "top_factors": [strings]},
+    "offer":          {"value": 0-100, "reasoning": string, "confidence": 0-1, "top_factors": [strings]}
+  },
+  "missing_skills": [
+    {"skill": string, "why_matters": string, "how_to_bridge": string, "time_to_learn": string, "critical": true|false}
+  ],
+  "resume_recommendation": {
+    "verdict": "use_as_is|light_tweaks|targeted_rewrite|new_version_needed",
+    "changes_needed": [strings],
+    "keywords_to_add": [strings],
+    "bullets_to_reframe": [{"original_theme": string, "reframe_as": string}],
+    "expected_ats_boost": "+X%"
+  },
+  "cover_letter_recommendation": {
+    "should_write": true|false,
+    "hook_angle": "the specific angle to lead with",
+    "3_key_points": [strings],
+    "tone": "warm|analytical|bold|humble",
+    "length_words": "150-250 style"
+  },
+  "recruiter_interest_estimate": {"value": 0-100, "reasoning": string, "signals": [strings]},
+  "suggested_next_action": {
+    "action": "apply_now|tweak_resume_first|build_skill_first|save_for_later|skip",
+    "reasoning": "why this action given the analysis",
+    "priority": "high|medium|low",
+    "estimated_effort": "e.g., 15 min | 2 hours | 1 week"
+  },
+  "why_this_recommendation": "2-3 sentence explanation of the overall recommendation, linking the probabilities to the action"
+}`
+    const ai = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.35, userId, operation: 'opportunity_intelligence' })
+    return {
+      job: { external_id: job.external_id || null, title: job.title, company: job.company, location: job.location || null, url: job.url || null },
+      semantic,
+      ...ai,
+      _meta: {
+        provider: p.name,
+        model: p.defaultModel,
+        generated_at: new Date().toISOString(),
+        disclaimer: 'Probabilities are analytical estimates, not guarantees. They reflect the fit between your Career Graph and this job posting.',
+      },
+    }
+  }
+}
+
+export const opportunityIntelligenceService = new OpportunityIntelligenceService()

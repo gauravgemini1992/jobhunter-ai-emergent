@@ -1,7 +1,7 @@
 'use client'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { NAV_ITEMS, BRAND } from '@/packages/config/navigation'
+import { NAV_GROUPS, BRAND } from '@/packages/config/navigation'
 import { cn } from '@/packages/utils/cn'
 import { Crown, LogOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -24,19 +24,26 @@ export function Sidebar() {
       </div>
 
       <ScrollArea className="flex-1 px-3">
-        <nav className="flex flex-col gap-1 py-2">
-          {NAV_ITEMS.map(item => {
-            const Icon = item.icon
-            const active = pathname === item.href || (item.href !== '/dashboard' && pathname?.startsWith(item.href))
-            return (
-              <Link key={item.key} href={item.href} className={cn('group relative flex items-center gap-3 px-3 py-2.5 rounded-2xl text-sm transition-all',
-                active ? 'bg-purple-500/15 text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-[hsl(var(--sidebar-hover))]')}>
-                {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-purple-500 rounded-r-full" />}
-                <Icon className={cn('w-4 h-4', active && 'text-purple-400')} />
-                <span className="font-medium">{item.label}</span>
-              </Link>
-            )
-          })}
+        <nav className="flex flex-col gap-4 py-2">
+          {NAV_GROUPS.map(group => (
+            <div key={group.label}>
+              <div className="px-3 pb-1.5 text-[10px] uppercase tracking-wider text-muted-foreground/70 font-semibold">{group.label}</div>
+              <div className="flex flex-col gap-0.5">
+                {group.items.map(item => {
+                  const Icon = item.icon
+                  const active = pathname === item.href || (item.href !== '/dashboard' && pathname?.startsWith(item.href))
+                  return (
+                    <Link key={item.key} href={item.href} className={cn('group relative flex items-center gap-3 px-3 py-2 rounded-2xl text-sm transition-all',
+                      active ? 'bg-purple-500/15 text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-[hsl(var(--sidebar-hover))]')}>
+                      {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-purple-500 rounded-r-full" />}
+                      <Icon className={cn('w-4 h-4', active && 'text-purple-400')} />
+                      <span className="font-medium">{item.label}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
       </ScrollArea>
 

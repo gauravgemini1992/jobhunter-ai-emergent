@@ -8,6 +8,8 @@ import { PreferencesMongoRepository } from './mongo/preferences.mongo.repo.js'
 import { CareerProfileMongoRepository } from './mongo/career_profile.mongo.repo.js'
 import { PricingPlanMongoRepository, SubscriptionMongoRepository } from './mongo/pricing.mongo.repo.js'
 import { AiUsageMongoRepository } from './mongo/ai_usage.mongo.repo.js'
+import { InterviewMongoRepository } from './mongo/interview.mongo.repo.js'
+import { RoadmapMongoRepository } from './mongo/roadmap.mongo.repo.js'
 
 export const repos = {
   resume: new ResumeMongoRepository(),
@@ -21,4 +23,6 @@ export const repos = {
   pricing: new PricingPlanMongoRepository(),
   subscription: new SubscriptionMongoRepository(),
   aiUsage: new AiUsageMongoRepository(),
+  interview: new InterviewMongoRepository(),
+  roadmap: new RoadmapMongoRepository(),
 }

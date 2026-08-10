@@ -1,22 +1,35 @@
 import { aiService, AIService } from '@/services/ai/ai.service'
 import { repos } from '@/repositories'
+import { semanticAtsService } from './semantic.service'
 
 export class AtsService {
   constructor(providerName) { this.ai = providerName ? new AIService(providerName) : aiService }
 
-  /** Deep ATS analysis — combines rule-based checks + AI reasoning. */
+  /** Deep ATS analysis — combines rule-based checks + AI reasoning + semantic understanding. */
   async analyze({ userId, resumeId, jobDescription }) {
     const resume = await repos.resume.findById(resumeId, userId)
     if (!resume) throw new Error('Resume not found')
     const resumeText = resume.resume_text || ''
+    const resumeAnalysis = resume.analysis || {}
+    const currentTitle = resumeAnalysis.detected_title || resumeAnalysis.current_role || null
+    const resumeSkills = resumeAnalysis.skills || resumeAnalysis.top_skills || []
 
     // Rule-based signals
     const rule = this._ruleBasedSignals(resumeText)
 
+    // Semantic analysis — role equivalency + skill similarity
+    const semantic = await semanticAtsService.analyze({
+      resumeText,
+      resumeSkills,
+      jobTitle: resume.job_title || '',
+      jobDescription: jobDescription || '',
+      currentTitle,
+    }).catch(e => ({ error: e.message, semantic_ats_score: null }))
+
     // AI deep analysis
     const p = this.ai.provider()
-    const system = `You are JobHunter AI's ATS Intelligence Engine — the most advanced resume analyzer on the market. Combine rule-based analysis, AI reasoning, semantic understanding, resume structure analysis, and recruiter perspective. Return STRICT JSON. Every recommendation must include why it matters, its impact on ATS, how to improve it, and a suggested rewrite when applicable. Never fabricate.`
-    const user = `RESUME TEXT:\n${resumeText.slice(0, 14000)}\n\nTARGET ROLE: ${resume.job_title || 'not specified'}\n${jobDescription ? `\nJOB DESCRIPTION:\n${jobDescription.slice(0, 4000)}` : ''}\n\nRULE-BASED SIGNALS (raw):\n${JSON.stringify(rule)}\n\nReturn JSON EXACTLY:\n{
+    const system = `You are JobHunter AI's ATS Intelligence Engine — the most advanced resume analyzer on the market. You now have SEMANTIC UNDERSTANDING built in via embedding-powered role equivalency and skill similarity. Combine rule-based analysis, AI reasoning, semantic role/skill matching, resume structure analysis, and recruiter perspective. Return STRICT JSON. Every recommendation must include why it matters, its impact on ATS, how to improve it, and a suggested rewrite when applicable. Never fabricate. When the semantic layer says a skill is 'related but not equivalent', explain the transferable value.`
+    const user = `RESUME TEXT:\n${resumeText.slice(0, 14000)}\n\nTARGET ROLE: ${resume.job_title || 'not specified'}\n${jobDescription ? `\nJOB DESCRIPTION:\n${jobDescription.slice(0, 4000)}` : ''}\n\nRULE-BASED SIGNALS (raw):\n${JSON.stringify(rule)}\n\nSEMANTIC LAYER (embedding-based):\n${JSON.stringify(semantic).slice(0, 3000)}\n\nUse the semantic layer to identify TRANSFERABLE experience, ROLE EQUIVALENCE (even when titles differ), and TRUE skill gaps (not just missing keywords).\n\nReturn JSON EXACTLY:\n{
   "overall_ats_score": 0-100,
   "scores": {
     "formatting": 0-100,
@@ -51,7 +64,12 @@ export class AtsService {
       userId, resumeId,
       job_description: jobDescription || null,
       rule_signals: rule,
+      semantic,
       ...ai,
+      // Blend AI ats score with semantic score (70/30) for a more contextual composite
+      overall_ats_score: semantic?.semantic_ats_score
+        ? Math.round((ai.overall_ats_score || 0) * 0.7 + semantic.semantic_ats_score * 0.3)
+        : ai.overall_ats_score,
       provider: this.ai.provider().name,
     }
     const saved = await repos.ats.create(report)
@@ -61,6 +79,23 @@ export class AtsService {
 
   async list(userId) { return repos.ats.findByUser(userId, { limit: 30 }) }
   async get(id, userId) { return repos.ats.findById(id, userId) }
+
+  /** Standalone semantic role match — for role equivalency lookups. */
+  async semanticRoleMatch({ candidateTitle, targetTitle }) {
+    return semanticAtsService.matchRole(candidateTitle, targetTitle)
+  }
+
+  /** Standalone semantic skill diff — used by the UI to explain match/gap. */
+  async semanticSkillDiff({ userId, resumeId, jobDescription }) {
+    const resume = await repos.resume.findById(resumeId, userId)
+    if (!resume) throw new Error('Resume not found')
+    const analysis = resume.analysis || {}
+    return semanticAtsService.matchSkills({
+      resumeSkills: analysis.skills || analysis.top_skills || [],
+      resumeText: resume.resume_text || '',
+      jdSkills: semanticAtsService._extractJdSkills(jobDescription || ''),
+    })
+  }
 
   _ruleBasedSignals(text) {
     const lower = text.toLowerCase()

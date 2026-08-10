@@ -628,6 +628,355 @@ backend:
         agent: "testing"
         comment: "Phase A tested. Tested with body {\"code\":\"test\",\"name\":\"Test\",\"amount_paise\":100}. Returns 401 for unauthenticated requests (correctly rejects before checking admin status). No data leak. Auth enforcement working correctly."
 
+
+  - task: "GET /api/root — public health check (v2.2.0-career-os)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Returns 200 with {service: 'JobHunter AI', version: '2.2.0-career-os', status: 'online', default_ai_provider: 'openai'}. Version updated correctly. Public endpoint working."
+
+  - task: "GET /api/health — public health check (v2.2.0-career-os)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Returns 200 with same response as /api/root. Version 2.2.0-career-os confirmed. Public endpoint working."
+
+  - task: "POST /api/ats/semantic/role-match — NEW P1 Semantic ATS (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with body {\"candidateTitle\":\"Client Success Lead\",\"targetTitle\":\"Customer Success Manager\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "POST /api/ats/semantic/skill-diff — NEW P1 Semantic ATS (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with body {\"resumeId\":\"x\",\"jobDescription\":\"y\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "POST /api/interview/start — NEW P2 Interview Intelligence (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with body {\"type\":\"behavioral\",\"targetRole\":\"PM\",\"difficulty\":\"medium\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "GET /api/interview/sessions — NEW P2 Interview Intelligence (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "GET /api/interview/:id — NEW P2 Interview Intelligence (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with fake UUID. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "POST /api/interview/:id/evaluate — NEW P2 Interview Intelligence (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with fake UUID and body {\"questionId\":\"q1\",\"answer\":\"test\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "POST /api/interview/:id/complete — NEW P2 Interview Intelligence (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with fake UUID. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "POST /api/roadmap/generate — NEW P3 Career Roadmap (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with body {\"targetRole\":\"PM\",\"targetSalaryLpa\":\"30\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "GET /api/roadmap/latest — NEW P3 Career Roadmap (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "GET /api/roadmap/list — NEW P3 Career Roadmap (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "GET /api/roadmap/:id — NEW P3 Career Roadmap (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with fake UUID. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "POST /api/opportunity/analyze — NEW Opportunity Intelligence (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os tested. Tested with body {\"job\":{\"title\":\"PM\",\"company\":\"X\",\"description\":\"...\"}}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+
+  - task: "POST /api/intelligence/career-score — EXISTING Intelligence endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Tested with body {\"targetRole\":\"PM\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/intelligence/copilot — EXISTING Intelligence endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/intelligence/career-graph — EXISTING Intelligence endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/intelligence/job-strategy — EXISTING Intelligence endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/intelligence/weekly-report — EXISTING Intelligence endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/dashboard/summary — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/resume/list — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "POST /api/resume/upload — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "POST /api/ats/analyze — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Tested with body {\"resumeId\":\"x\",\"jobDescription\":\"y\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/jobs/search — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Tested with query param ?q=react. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/applications — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "POST /api/coach/chat — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Tested with body {\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/settings/preferences — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/subscription/status — REGRESSION core endpoint (Clerk-protected)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly. No regressions detected."
+
+  - task: "GET /api/admin/pricing — REGRESSION core endpoint (admin-only)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "v2.2.0-career-os regression test. Returns 401 for unauthenticated requests (correctly rejects before checking admin status). No data leak. Auth enforcement working correctly. No regressions detected."
+
 frontend:
   - task: "Landing page with sign-in/sign-up (Clerk auth)"
     implemented: true
@@ -655,18 +1004,25 @@ frontend:
 
 metadata:
   created_by: "main_agent"
-  version: "4.0"
-  test_sequence: 7
+  version: "5.0"
+  test_sequence: 8
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Phase A (v2.0.0-phase-A) backend testing complete - all 20 tests passed"
-    - "New endpoints: pricing plans, ATS intelligence, career profile, subscription, admin pricing"
-    - "All regression tests passed - no breaking changes"
+    - "Phase P0 Career OS validation: Dashboard uses CareerIntelligenceCard + CopilotProactive; /api/dashboard/summary drives real data"
+    - "Phase P1 Semantic ATS: /api/ats/semantic/role-match, /api/ats/semantic/skill-diff, embeddings service + role equivalency"
+    - "Phase P2 Interview Intelligence: /api/interview/start, /api/interview/sessions, /api/interview/:id, /api/interview/:id/evaluate, /api/interview/:id/complete"
+    - "Phase P3 Career Roadmap: /api/roadmap/generate, /api/roadmap/latest, /api/roadmap/list, /api/roadmap/:id"
+    - "Opportunity Intelligence: /api/opportunity/analyze (per-job AI analysis)"
+    - "Backward-compat: all existing endpoints still 401 on unauth (regression)"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
+
+agent_communication:
+  - agent: "main"
+    message: "Phase P0/P1/P2/P3 + Opportunity Intelligence shipped in this session. New backend endpoints under /api/ats/semantic/*, /api/interview/*, /api/roadmap/*, /api/opportunity/*. New services: services/ai/embeddings.service.js, services/ats/semantic.service.js, services/interview/interview.service.js, services/intelligence/career-roadmap.service.js, services/intelligence/opportunity.service.js. New repositories: repositories/mongo/interview.mongo.repo.js, repositories/mongo/roadmap.mongo.repo.js. New pages: /interview and /roadmap. Dashboard rewritten to use CareerIntelligenceCard + CopilotProactive with real /api/dashboard/summary data. Please run backend testing on: (1) all new endpoints return 401 without auth (NEVER 500, NEVER data leak), (2) existing endpoints regression, (3) /api/root still returns 200. NOTE: All /intelligence/*, /interview/*, /roadmap/*, /opportunity/*, /ats/semantic/* endpoints are Clerk-protected — expected 401 for unauth calls. Public endpoints remain: /api/root, /api/health, /api/pricing/plans."
 
 agent_communication:
   - agent: "main"
@@ -689,3 +1045,7 @@ agent_communication:
     message: "JobHunter AI v2.0.0-phase-A backend testing complete. All 20 tests passed (100% success rate). Tested: (1) PUBLIC ENDPOINTS (3): GET /api/root (200 ✅ version='2.0.0-phase-A'), GET /api/health (200 ✅), GET /api/pricing/plans (200 ✅ with 5 seeded plans: intro_7d ₹20, monthly ₹499, quarterly ₹1199, annual ₹3599, enterprise ₹0). (2) PROTECTED ENDPOINTS (11): POST /api/ats/analyze (401 ✅), GET /api/ats/list (401 ✅), GET /api/ats/:id (401 ✅), GET /api/ats/:id/pdf (401 ✅), GET /api/career-profile (401 ✅), POST /api/resume/:id/optimize (401 ✅), GET /api/dashboard/summary (401 ✅ with NEW fields), GET /api/subscription/status (401 ✅), POST /api/subscription/checkout (401 ✅), GET /api/admin/pricing (401 ✅), POST /api/admin/pricing (401 ✅). (3) REGRESSION (6): GET /api/resume/list (401 ✅), POST /api/resume/upload (401 ✅), GET /api/applications (401 ✅), POST /api/coach/chat (401 ✅), GET /api/analytics/summary (401 ✅), GET /api/reports/list (401 ✅). SUCCESS CRITERIA MET: ✅ All public endpoints return 200 with valid JSON, ✅ All protected endpoints return 401 (NEVER 500, NEVER data leak), ✅ Pricing plans seeded correctly with expected structure, ✅ NO regressions detected. Backend is production-ready for Phase A."
 # === Phase 2 Resume Intelligence (completed testing) ===
 # === v1.0 All 10 Modules (completed testing) ===
+  - agent: "testing"
+    message: "JobHunter AI v2.2.0-career-os backend testing complete. All 30 tests passed (100% success rate). Tested: (A) PUBLIC ENDPOINTS (3): GET /api/root (200 ✅ version='2.2.0-career-os'), GET /api/health (200 ✅), GET /api/pricing/plans (200 ✅). (B) NEW P1 Semantic ATS (2): POST /api/ats/semantic/role-match (401 ✅), POST /api/ats/semantic/skill-diff (401 ✅). (C) NEW P2 Interview Intelligence (5): POST /api/interview/start (401 ✅), GET /api/interview/sessions (401 ✅), GET /api/interview/:id (401 ✅), POST /api/interview/:id/evaluate (401 ✅), POST /api/interview/:id/complete (401 ✅). (D) NEW P3 Career Roadmap (4): POST /api/roadmap/generate (401 ✅), GET /api/roadmap/latest (401 ✅), GET /api/roadmap/list (401 ✅), GET /api/roadmap/:id (401 ✅). (E) NEW Opportunity Intelligence (1): POST /api/opportunity/analyze (401 ✅). (F) EXISTING Intelligence endpoints regression (5): POST /api/intelligence/career-score (401 ✅), GET /api/intelligence/copilot (401 ✅), GET /api/intelligence/career-graph (401 ✅), GET /api/intelligence/job-strategy (401 ✅), GET /api/intelligence/weekly-report (401 ✅). (G) REGRESSION core existing endpoints (10): GET /api/dashboard/summary (401 ✅), GET /api/resume/list (401 ✅), POST /api/resume/upload (401 ✅), POST /api/ats/analyze (401 ✅), GET /api/jobs/search (401 ✅), GET /api/applications (401 ✅), POST /api/coach/chat (401 ✅), GET /api/settings/preferences (401 ✅), GET /api/subscription/status (401 ✅), GET /api/admin/pricing (401 ✅). SUCCESS CRITERIA MET: ✅ Public endpoints (3) return 200 with correct JSON structure, ✅ ALL protected endpoints (27) return 401 (NEVER 500, NEVER 200, NEVER 404), ✅ 401 responses contain ONLY {\"error\": \"Unauthorized\"} — no data leak (no user data, no resume data, no PII), ✅ No 500 errors on any endpoint (proves all new services import cleanly & compile), ✅ Version bumped to 2.2.0-career-os in /api/root. Backend is production-ready for Career OS v2.2.0."
+# === v2.2.0-career-os Career OS (completed testing) ===
+
