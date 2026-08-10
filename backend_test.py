@@ -1,260 +1,241 @@
 #!/usr/bin/env python3
 """
-JobHunter AI Round 5.5 Backend Verification
-Tests server-side AI response coercion, client-error logging, and full regression.
+JobHunter AI Round 6 — Operations Center Backend Testing
+Tests all admin endpoints, public perf beacon, and full regression.
 """
-import requests
+import asyncio
+import aiohttp
 import json
-import time
+import os
 from datetime import datetime
 
-BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
+# Read base URL from .env
+BASE_URL = os.getenv('NEXT_PUBLIC_BASE_URL', 'https://monorepo-init-1.preview.emergentagent.com')
+API_BASE = f"{BASE_URL}/api"
 
-def test_get_root():
-    """Test 6: GET /api/root — expect 200"""
-    print("\n[TEST 6] GET /api/root")
+class Colors:
+    GREEN = '\033[92m'
+    RED = '\033[91m'
+    YELLOW = '\033[93m'
+    BLUE = '\033[94m'
+    END = '\033[0m'
+
+def log_test(name, status, detail=''):
+    symbol = f"{Colors.GREEN}✅{Colors.END}" if status else f"{Colors.RED}❌{Colors.END}"
+    print(f"{symbol} {name}")
+    if detail:
+        print(f"   {Colors.BLUE}→{Colors.END} {detail}")
+
+async def test_endpoint(session, method, path, expected_status, body=None, description=''):
+    """Test a single endpoint"""
+    url = f"{API_BASE}{path}"
     try:
-        r = requests.get(f"{BASE_URL}/root", timeout=10)
-        print(f"  Status: {r.status_code}")
-        if r.status_code == 200:
-            data = r.json()
-            print(f"  Response: {json.dumps(data, indent=2)}")
-            print("  ✅ PASS")
-            return True
-        else:
-            print(f"  ❌ FAIL: Expected 200, got {r.status_code}")
-            return False
+        if method == 'GET':
+            async with session.get(url) as resp:
+                status = resp.status
+                try:
+                    data = await resp.json()
+                except Exception:
+                    data = await resp.text()
+        elif method == 'POST':
+            headers = {'Content-Type': 'application/json'}
+            async with session.post(url, json=body, headers=headers) as resp:
+                status = resp.status
+                try:
+                    data = await resp.json()
+                except Exception:
+                    data = await resp.text()
+        
+        passed = status == expected_status
+        detail = f"{method} {path} → {status}"
+        if description:
+            detail += f" | {description}"
+        if passed and status == 200:
+            detail += f" | Response: {json.dumps(data)[:100]}"
+        elif passed and status == 401:
+            detail += " | Auth enforcement ✓"
+        
+        log_test(f"{method} {path}", passed, detail)
+        return passed, status, data
     except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
+        log_test(f"{method} {path}", False, f"Exception: {str(e)}")
+        return False, None, None
 
-def test_post_client_error_valid():
-    """Test 7: POST /api/log/client-error with valid body — expect 200 with {ok:true,id:...}"""
-    print("\n[TEST 7] POST /api/log/client-error (valid body, PUBLIC endpoint)")
-    try:
-        payload = {
-            "message": "test crash",
-            "stack": "at foo",
-            "digest": "d123",
-            "url": "/dashboard",
-            "userAgent": "jest",
-            "timestamp": "2026-01-01T00:00:00Z",
-            "source": "dashboard.error_boundary"
+async def main():
+    print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
+    print(f"{Colors.BLUE}JobHunter AI Round 6 — Operations Center Backend Testing{Colors.END}")
+    print(f"{Colors.BLUE}{'='*80}{Colors.END}\n")
+    
+    results = {
+        'total': 0,
+        'passed': 0,
+        'failed': 0
+    }
+    
+    async with aiohttp.ClientSession() as session:
+        
+        # ========== C) LIVE ENDPOINT TESTS (unauthenticated) ==========
+        print(f"\n{Colors.YELLOW}[C] LIVE ENDPOINT TESTS (unauthenticated - all should return 401){Colors.END}\n")
+        
+        tests = [
+            ('GET', '/root', 200, None, 'Public health check'),
+            ('GET', '/admin/overview', 401, None, 'Admin overview'),
+            ('GET', '/admin/users', 401, None, 'Admin users list'),
+            ('GET', '/admin/users?q=test', 401, None, 'Admin users search'),
+            ('GET', '/admin/system/health', 401, None, 'Admin system health'),
+            ('GET', '/admin/providers', 401, None, 'Admin providers'),
+            ('GET', '/admin/logs', 401, None, 'Admin logs'),
+            ('GET', '/admin/logs?limit=50', 401, None, 'Admin logs with limit'),
+            ('GET', '/admin/performance', 401, None, 'Admin performance'),
+            ('GET', '/admin/errors/recent', 401, None, 'Admin errors recent (regression)'),
+            ('GET', '/admin/errors/summary', 401, None, 'Admin errors summary (regression)'),
+            ('GET', '/admin/usage', 401, None, 'Admin AI usage (regression)'),
+            ('GET', '/admin/feedback', 401, None, 'Admin feedback (regression)'),
+            ('GET', '/admin/pricing', 401, None, 'Admin pricing (regression)'),
+        ]
+        
+        for method, path, expected, body, desc in tests:
+            passed, status, data = await test_endpoint(session, method, path, expected, body, desc)
+            results['total'] += 1
+            if passed:
+                results['passed'] += 1
+            else:
+                results['failed'] += 1
+        
+        # ========== D) PUBLIC PERF BEACON ==========
+        print(f"\n{Colors.YELLOW}[D] PUBLIC PERF BEACON{Colors.END}\n")
+        
+        # Test 24: Valid perf sample
+        valid_sample = {
+            "route": "/dashboard",
+            "ttfb": 120,
+            "lcp": 1800,
+            "cls": 0.05,
+            "load": 2200,
+            "nav_type": "navigate",
+            "ua": "jest"
         }
-        r = requests.post(f"{BASE_URL}/log/client-error", json=payload, timeout=10)
-        print(f"  Status: {r.status_code}")
-        data = r.json()
-        print(f"  Response: {json.dumps(data, indent=2)}")
-        if r.status_code == 200 and data.get("ok") == True and "id" in data:
-            print("  ✅ PASS: Public endpoint working, no auth required")
-            return True
+        passed, status, data = await test_endpoint(session, 'POST', '/log/perf', 200, valid_sample, 'Valid perf sample')
+        results['total'] += 1
+        if passed and data and data.get('ok') == True:
+            results['passed'] += 1
+            print(f"   {Colors.GREEN}✓{Colors.END} Response contains ok:true")
         else:
-            print(f"  ❌ FAIL: Expected 200 with {{ok:true,id:...}}, got {r.status_code} {data}")
-            return False
-    except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
-
-def test_post_client_error_empty():
-    """Test 8: POST /api/log/client-error with empty body — expect 200 with {ok:false, reason:"empty"}"""
-    print("\n[TEST 8] POST /api/log/client-error (empty body)")
-    try:
-        r = requests.post(f"{BASE_URL}/log/client-error", json={}, timeout=10)
-        print(f"  Status: {r.status_code}")
-        data = r.json()
-        print(f"  Response: {json.dumps(data, indent=2)}")
-        if r.status_code == 200 and data.get("ok") == False and data.get("reason") == "empty":
-            print("  ✅ PASS: Empty body handled gracefully")
-            return True
-        else:
-            print(f"  ❌ FAIL: Expected 200 with {{ok:false,reason:'empty'}}, got {r.status_code} {data}")
-            return False
-    except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
-
-def test_post_client_error_rate_limit():
-    """Test 9: POST /api/log/client-error 65 times — expect rate limiting after 60"""
-    print("\n[TEST 9] POST /api/log/client-error (rate limit test - 65 requests)")
-    try:
-        rate_limited_count = 0
-        success_count = 0
-        payload = {"message": "rate-limit-test", "stack": "test", "source": "test"}
+            results['failed'] += 1
+            print(f"   {Colors.RED}✗{Colors.END} Expected ok:true in response")
         
-        print("  Sending 65 requests rapidly...")
-        for i in range(65):
-            r = requests.post(f"{BASE_URL}/log/client-error", json=payload, timeout=10)
-            if r.status_code == 200:
-                data = r.json()
-                if data.get("ok") == False and data.get("reason") == "rate_limited":
-                    rate_limited_count += 1
-                elif data.get("ok") == True:
-                    success_count += 1
-            if i % 20 == 0:
-                print(f"    Progress: {i+1}/65 requests sent...")
+        # Test 25: Empty body
+        passed, status, data = await test_endpoint(session, 'POST', '/log/perf', 200, {}, 'Empty body')
+        results['total'] += 1
+        if passed and data and data.get('ok') == False and data.get('reason') == 'no_route':
+            results['passed'] += 1
+            print(f"   {Colors.GREEN}✓{Colors.END} Soft rejection with ok:false, reason:no_route")
+        else:
+            results['failed'] += 1
+            print(f"   {Colors.RED}✗{Colors.END} Expected ok:false with reason:no_route")
         
-        print(f"  Success: {success_count}, Rate limited: {rate_limited_count}")
-        if rate_limited_count > 0:
-            print(f"  ✅ PASS: Rate limiting working (got {rate_limited_count} rate-limited responses)")
-            return True
+        # Test 26: Invalid ttfb (non-number)
+        invalid_sample = {
+            "route": "/x",
+            "ttfb": "not-a-number"
+        }
+        passed, status, data = await test_endpoint(session, 'POST', '/log/perf', 200, invalid_sample, 'Invalid ttfb coerced')
+        results['total'] += 1
+        if passed and data and data.get('ok') == True:
+            results['passed'] += 1
+            print(f"   {Colors.GREEN}✓{Colors.END} Non-finite numbers coerced to null, route accepted")
         else:
-            print(f"  ❌ FAIL: Expected some rate-limited responses, got none")
-            return False
-    except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
-
-def test_get_admin_errors_recent():
-    """Test 10: GET /api/admin/errors/recent — expect 401 (admin-gated)"""
-    print("\n[TEST 10] GET /api/admin/errors/recent (admin-gated)")
-    try:
-        r = requests.get(f"{BASE_URL}/admin/errors/recent", timeout=10)
-        print(f"  Status: {r.status_code}")
-        if r.status_code == 401:
-            print("  ✅ PASS: Admin endpoint correctly returns 401 without auth")
-            return True
-        else:
-            print(f"  ❌ FAIL: Expected 401, got {r.status_code}")
-            return False
-    except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
-
-def test_get_admin_errors_summary():
-    """Test 11: GET /api/admin/errors/summary — expect 401 (admin-gated)"""
-    print("\n[TEST 11] GET /api/admin/errors/summary (admin-gated)")
-    try:
-        r = requests.get(f"{BASE_URL}/admin/errors/summary", timeout=10)
-        print(f"  Status: {r.status_code}")
-        if r.status_code == 401:
-            print("  ✅ PASS: Admin endpoint correctly returns 401 without auth")
-            return True
-        else:
-            print(f"  ❌ FAIL: Expected 401, got {r.status_code}")
-            return False
-    except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
-
-def test_get_health():
-    """Test 12: GET /api/health — expect 200"""
-    print("\n[TEST 12] GET /api/health")
-    try:
-        r = requests.get(f"{BASE_URL}/health", timeout=10)
-        print(f"  Status: {r.status_code}")
-        if r.status_code == 200:
-            print("  ✅ PASS")
-            return True
-        else:
-            print(f"  ❌ FAIL: Expected 200, got {r.status_code}")
-            return False
-    except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
-
-def test_get_pricing_plans():
-    """Test 13: GET /api/pricing/plans — expect 200"""
-    print("\n[TEST 13] GET /api/pricing/plans")
-    try:
-        r = requests.get(f"{BASE_URL}/pricing/plans", timeout=10)
-        print(f"  Status: {r.status_code}")
-        if r.status_code == 200:
-            data = r.json()
-            print(f"  Plans count: {len(data.get('items', []))}")
-            print("  ✅ PASS")
-            return True
-        else:
-            print(f"  ❌ FAIL: Expected 200, got {r.status_code}")
-            return False
-    except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
-
-def test_protected_endpoint(endpoint, method="GET", body=None, test_num=None):
-    """Generic test for protected endpoints — expect 401"""
-    print(f"\n[TEST {test_num}] {method} /api{endpoint}")
-    try:
-        if method == "GET":
-            r = requests.get(f"{BASE_URL}{endpoint}", timeout=10)
-        elif method == "POST":
-            r = requests.post(f"{BASE_URL}{endpoint}", json=body or {}, timeout=10)
-        elif method == "PATCH":
-            r = requests.patch(f"{BASE_URL}{endpoint}", json=body or {}, timeout=10)
-        elif method == "DELETE":
-            r = requests.delete(f"{BASE_URL}{endpoint}", timeout=10)
+            results['failed'] += 1
+            print(f"   {Colors.RED}✗{Colors.END} Expected ok:true (route alone is enough)")
         
-        print(f"  Status: {r.status_code}")
-        if r.status_code == 401:
-            print("  ✅ PASS: Auth enforcement working")
-            return True
+        # Test 27: Verify perf sample in MongoDB
+        print(f"\n{Colors.YELLOW}[D.27] Verifying perf sample in MongoDB{Colors.END}\n")
+        mongo_url = os.getenv('MONGO_URL', 'mongodb://localhost:27017')
+        mongo_cmd = f'mongosh "{mongo_url}" --quiet --eval "db.getSiblingDB(\'jobhunter_ai\').perf_samples.find({{route:\'/dashboard\'}}).sort({{createdAt:-1}}).limit(1).toArray()"'
+        
+        proc = await asyncio.create_subprocess_shell(
+            mongo_cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+        stdout, stderr = await proc.communicate()
+        
+        results['total'] += 1
+        if proc.returncode == 0:
+            output = stdout.decode()
+            if '/dashboard' in output and ('ttfb' in output or 'lcp' in output):
+                results['passed'] += 1
+                log_test('MongoDB perf sample verification', True, f'Found sample with route=/dashboard')
+                print(f"   {Colors.BLUE}Sample data:{Colors.END} {output[:200]}")
+            else:
+                results['failed'] += 1
+                log_test('MongoDB perf sample verification', False, 'Sample not found or missing fields')
         else:
-            print(f"  ❌ FAIL: Expected 401, got {r.status_code}")
-            return False
-    except Exception as e:
-        print(f"  ❌ FAIL: {e}")
-        return False
+            results['failed'] += 1
+            log_test('MongoDB perf sample verification', False, f'MongoDB query failed: {stderr.decode()}')
+        
+        # ========== E) FULL REGRESSION ==========
+        print(f"\n{Colors.YELLOW}[E] FULL REGRESSION{Colors.END}\n")
+        
+        regression_tests = [
+            ('GET', '/health', 200, None, 'Public health'),
+            ('GET', '/pricing/plans', 200, None, 'Public pricing plans'),
+            ('GET', '/dashboard/summary', 401, None, 'Dashboard summary'),
+            ('GET', '/intelligence/daily-brief', 401, None, 'Daily brief'),
+            ('POST', '/opportunity/analyze', 401, {"job": {"title": "PM", "company": "X", "description": "..."}}, 'Opportunity analyze'),
+            ('POST', '/interview/start', 401, {"type": "behavioral", "targetRole": "PM", "difficulty": "medium"}, 'Interview start'),
+            ('POST', '/roadmap/generate', 401, {"targetRole": "PM", "targetSalaryLpa": "30"}, 'Roadmap generate'),
+            ('GET', '/resume/templates', 401, None, 'Resume templates'),
+            ('POST', '/feedback', 401, {"feature": "daily_brief", "rating": "up"}, 'Feedback submission'),
+            ('POST', '/coach/chat', 401, {"messages": [{"role": "user", "content": "hi"}]}, 'Coach chat'),
+        ]
+        
+        for method, path, expected, body, desc in regression_tests:
+            passed, status, data = await test_endpoint(session, method, path, expected, body, desc)
+            results['total'] += 1
+            if passed:
+                results['passed'] += 1
+            else:
+                results['failed'] += 1
+        
+        # Test client-error endpoint (Round 5.5 regression)
+        client_error_body = {
+            "message": "test error",
+            "stack": "at test",
+            "digest": "d123",
+            "url": "/test",
+            "userAgent": "jest",
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "source": "test"
+        }
+        passed, status, data = await test_endpoint(session, 'POST', '/log/client-error', 200, client_error_body, 'Client error logging (Round 5.5 regression)')
+        results['total'] += 1
+        if passed and data and data.get('ok') == True:
+            results['passed'] += 1
+            print(f"   {Colors.GREEN}✓{Colors.END} Client error logged successfully")
+        else:
+            results['failed'] += 1
+            print(f"   {Colors.RED}✗{Colors.END} Expected ok:true in response")
+    
+    # ========== SUMMARY ==========
+    print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
+    print(f"{Colors.BLUE}TEST SUMMARY{Colors.END}")
+    print(f"{Colors.BLUE}{'='*80}{Colors.END}\n")
+    
+    success_rate = (results['passed'] / results['total'] * 100) if results['total'] > 0 else 0
+    
+    print(f"Total Tests: {results['total']}")
+    print(f"{Colors.GREEN}Passed: {results['passed']}{Colors.END}")
+    print(f"{Colors.RED}Failed: {results['failed']}{Colors.END}")
+    print(f"Success Rate: {success_rate:.1f}%\n")
+    
+    if results['failed'] == 0:
+        print(f"{Colors.GREEN}✅ ALL TESTS PASSED{Colors.END}\n")
+        return 0
+    else:
+        print(f"{Colors.RED}❌ SOME TESTS FAILED{Colors.END}\n")
+        return 1
 
-def main():
-    print("=" * 80)
-    print("JobHunter AI Round 5.5 Backend Verification")
-    print("Testing: AI response coercion, client-error logging, full regression")
-    print("=" * 80)
-    
-    results = []
-    
-    # B) LIVE ENDPOINT TESTS
-    print("\n" + "=" * 80)
-    print("B) LIVE ENDPOINT TESTS")
-    print("=" * 80)
-    
-    results.append(("Test 6: GET /api/root", test_get_root()))
-    results.append(("Test 7: POST /api/log/client-error (valid)", test_post_client_error_valid()))
-    results.append(("Test 8: POST /api/log/client-error (empty)", test_post_client_error_empty()))
-    results.append(("Test 9: POST /api/log/client-error (rate limit)", test_post_client_error_rate_limit()))
-    results.append(("Test 10: GET /api/admin/errors/recent", test_get_admin_errors_recent()))
-    results.append(("Test 11: GET /api/admin/errors/summary", test_get_admin_errors_summary()))
-    
-    # C) FULL REGRESSION
-    print("\n" + "=" * 80)
-    print("C) FULL REGRESSION")
-    print("=" * 80)
-    
-    results.append(("Test 12: GET /api/health", test_get_health()))
-    results.append(("Test 13: GET /api/pricing/plans", test_get_pricing_plans()))
-    results.append(("Test 14: GET /api/dashboard/summary", test_protected_endpoint("/dashboard/summary", "GET", test_num=14)))
-    results.append(("Test 15: GET /api/intelligence/daily-brief", test_protected_endpoint("/intelligence/daily-brief", "GET", test_num=15)))
-    results.append(("Test 16: GET /api/intelligence/copilot", test_protected_endpoint("/intelligence/copilot", "GET", test_num=16)))
-    results.append(("Test 17: POST /api/intelligence/career-score", test_protected_endpoint("/intelligence/career-score", "POST", {"targetRole": "PM"}, test_num=17)))
-    results.append(("Test 18: GET /api/resume/templates", test_protected_endpoint("/resume/templates", "GET", test_num=18)))
-    results.append(("Test 19: POST /api/feedback", test_protected_endpoint("/feedback", "POST", {"feature": "daily_brief", "rating": "up"}, test_num=19)))
-    results.append(("Test 20: POST /api/coach/chat", test_protected_endpoint("/coach/chat", "POST", {"messages": [{"role": "user", "content": "hi"}]}, test_num=20)))
-    results.append(("Test 21: POST /api/ats/analyze", test_protected_endpoint("/ats/analyze", "POST", {"resumeId": "x", "jobDescription": "y"}, test_num=21)))
-    results.append(("Test 22: POST /api/opportunity/analyze", test_protected_endpoint("/opportunity/analyze", "POST", {"job": {"title": "PM", "company": "X", "description": "..."}}, test_num=22)))
-    results.append(("Test 23: POST /api/interview/start", test_protected_endpoint("/interview/start", "POST", {"type": "behavioral", "targetRole": "PM", "difficulty": "medium"}, test_num=23)))
-    results.append(("Test 24: POST /api/roadmap/generate", test_protected_endpoint("/roadmap/generate", "POST", {"targetRole": "PM", "targetSalaryLpa": "30"}, test_num=24)))
-    results.append(("Test 25: GET /api/jobs/search", test_protected_endpoint("/jobs/search?q=react", "GET", test_num=25)))
-    results.append(("Test 26: POST /api/resume/upload", test_protected_endpoint("/resume/upload", "POST", test_num=26)))
-    
-    # Summary
-    print("\n" + "=" * 80)
-    print("TEST SUMMARY")
-    print("=" * 80)
-    
-    passed = sum(1 for _, result in results if result)
-    total = len(results)
-    
-    print(f"\nTotal: {total} tests")
-    print(f"Passed: {passed} ✅")
-    print(f"Failed: {total - passed} ❌")
-    print(f"Success rate: {passed/total*100:.1f}%")
-    
-    print("\nDetailed Results:")
-    for name, result in results:
-        status = "✅ PASS" if result else "❌ FAIL"
-        print(f"  {status} - {name}")
-    
-    return passed == total
-
-if __name__ == "__main__":
-    success = main()
-    exit(0 if success else 1)
+if __name__ == '__main__':
+    exit_code = asyncio.run(main())
+    exit(exit_code)

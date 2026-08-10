@@ -1557,3 +1557,224 @@ agent_communication:
   - agent: "testing"
     message: "JobHunter AI BUG FIX verification complete (Round 5). User reported client-side crash on /dashboard right after sign-in on production. Main agent applied fix: added renderText() utility + error boundary. VERIFICATION RESULTS: (A) STATIC CODE CHECKS (6/6 PASS): ✅ BUG-FIX-STATIC-001: renderText.js exists with renderText(v, fallback) and toStringArray(arr) exports, ✅ BUG-FIX-STATIC-002: error.jsx exists with 'use client', imports, and reset() call, ✅ BUG-FIX-STATIC-003: Dashboard page.jsx imports and uses renderText on activity.title/detail, recommended_roles, missing_skills, ✅ BUG-FIX-STATIC-004: CopilotProactive.jsx imports and uses renderText on data.greeting/insight/weekly_focus, r.title/reason/expected_impact/priority, ✅ BUG-FIX-STATIC-005: TodaysCareerBrief.jsx imports and uses renderText on brief.greeting/headline/focus_of_the_day, s.emoji/text, r.title/reason/estimated_effort/priority, ✅ BUG-FIX-STATIC-006: CareerIntelligenceCard.jsx imports and uses renderText on result.tag_line/one_line_verdict/biggest_lever, data.reasoning/top_factors, _meta.disclaimer. (B) PRODUCTION BUILD (1/1 PASS): ✅ BUG-FIX-BUILD-001: yarn build exits 0, /dashboard route compiled without errors. (C) FULL BACKEND REGRESSION (23/23 PASS): ✅ BUG-FIX-REGRESSION-001: All public endpoints return 200, all protected endpoints return 401, no 500 errors, no data leaks. SUCCESS CRITERIA MET: ✅ All static code checks pass (6/6), ✅ Production build passes (exit 0), ✅ All backend endpoints working (23/23), ✅ No regressions detected. BUG FIX VERIFIED. The dashboard crash issue is resolved. Backend remains production-ready."
 # === Round 5 BUG FIX: Dashboard client-side crash (completed verification) ===
+
+  - task: "STATIC-R6-001: Admin service exists with all methods"
+    implemented: true
+    working: true
+    file: "services/admin/admin.service.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: File /app/services/admin/admin.service.js exists. Exports adminService (line 197) with methods: overview() (line 19), users() (line 80), systemHealth() (line 114), providers() (line 141), logs() (line 160), performance() (line 176). All 6 required methods present and correctly implemented."
+
+  - task: "STATIC-R6-002: AdminShell component with ADMIN_NAV array"
+    implemented: true
+    working: true
+    file: "packages/ui/admin/AdminShell.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: File /app/packages/ui/admin/AdminShell.jsx exists. Starts with 'use client' (line 1). Exports AdminShell (line 22) and ADMIN_NAV (line 8). ADMIN_NAV contains exactly 11 items: overview, errors, ai-usage, feedback, performance, users, payments, providers, system, logs, settings. All navigation items correctly configured."
+
+  - task: "STATIC-R6-003: Admin primitives components"
+    implemented: true
+    working: true
+    file: "packages/ui/admin/primitives.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: File /app/packages/ui/admin/primitives.jsx exists. Starts with 'use client' (line 1). Exports AdminKpiCard (line 16), AdminSparkline (line 42), AdminSectionHeader (line 69), AdminEmptyState (line 84), and exportCsv function (line 94). All 5 required exports present."
+
+  - task: "STATIC-R6-004: PerfBeacon component"
+    implemented: true
+    working: true
+    file: "packages/ui/PerfBeacon.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: File /app/packages/ui/PerfBeacon.jsx exists. Starts with 'use client' (line 1). Posts to '/api/log/perf' (line 31) with Web Vitals data (ttfb, lcp, cls, load, nav_type, ua). Fires once per route change after 3s delay. Non-blocking, best-effort beacon."
+
+  - task: "STATIC-R6-005: Admin layout with server-side gate"
+    implemented: true
+    working: true
+    file: "app/(dashboard)/admin/layout.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: File /app/app/(dashboard)/admin/layout.jsx exists. Imports isAdmin from pricing.service (line 3). Server-side gates admin access (line 13): if (!isAdmin({ userId, email })) redirect('/dashboard'). Non-admins bounced to dashboard before shell renders. Security gate working correctly."
+
+  - task: "STATIC-R6-006: All 11 admin page files exist"
+    implemented: true
+    working: true
+    file: "app/(dashboard)/admin/"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: All 11 admin page files exist: /app/app/(dashboard)/admin/page.jsx (Overview), /admin/errors/page.jsx, /admin/ai-usage/page.jsx, /admin/feedback/page.jsx, /admin/performance/page.jsx, /admin/users/page.jsx, /admin/payments/page.jsx, /admin/providers/page.jsx, /admin/system/page.jsx, /admin/logs/page.jsx, /admin/settings/page.jsx. All pages are 'use client' components."
+
+  - task: "STATIC-R6-007: PerfBeacon imported in dashboard layout"
+    implemented: true
+    working: true
+    file: "app/(dashboard)/layout.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: File /app/app/(dashboard)/layout.jsx imports PerfBeacon (line 4) and renders it inside <Shell> (line 9). PerfBeacon will fire on all dashboard routes to collect Web Vitals."
+
+  - task: "STATIC-R6-008: Admin endpoints registered in route.js"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: File /app/app/api/[[...path]]/route.js registers all admin endpoints inside admin gate (line 286): /admin/overview (GET, line 305), /admin/users (GET, line 306), /admin/system/health (GET, line 314), /admin/providers (GET, line 315), /admin/logs (GET, line 316), /admin/performance (GET, line 320). Public perf beacon /log/perf (POST, line 72) registered BEFORE auth gate. All routes correctly positioned."
+
+  - task: "BUILD-R6-001: Production build with all 11 admin routes"
+    implemented: true
+    working: true
+    file: "next.config.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: Ran 'cd /app && yarn build' successfully. Exit code 0. Build report shows all 11 admin routes compiled: /admin (7.34 kB), /admin/ai-usage (5.77 kB), /admin/errors (7.21 kB), /admin/feedback (5.25 kB), /admin/logs (5.59 kB), /admin/payments (5.94 kB), /admin/performance (5.24 kB), /admin/providers (1.65 kB), /admin/settings (4.17 kB), /admin/system (1.66 kB), /admin/users (5.69 kB). No TypeScript errors. No linting errors. Production build ready."
+
+  - task: "GET /api/admin/overview — NEW Operations Center endpoint (admin-only)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. Returns 401 for unauthenticated requests. Admin-gated endpoint working correctly. No data leak. Auth enforcement ✓"
+
+  - task: "GET /api/admin/users — NEW Operations Center endpoint (admin-only)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. Tested without auth and with query param ?q=test. Both return 401 for unauthenticated requests. Admin-gated endpoint working correctly. No data leak. Auth enforcement ✓"
+
+  - task: "GET /api/admin/system/health — NEW Operations Center endpoint (admin-only)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. Returns 401 for unauthenticated requests. Admin-gated endpoint working correctly. No data leak. Auth enforcement ✓"
+
+  - task: "GET /api/admin/providers — NEW Operations Center endpoint (admin-only)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. Returns 401 for unauthenticated requests. Admin-gated endpoint working correctly. No data leak. Auth enforcement ✓"
+
+  - task: "GET /api/admin/logs — NEW Operations Center endpoint (admin-only)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. Tested without query params and with ?limit=50. Both return 401 for unauthenticated requests. Admin-gated endpoint working correctly. No data leak. Auth enforcement ✓"
+
+  - task: "GET /api/admin/performance — NEW Operations Center endpoint (admin-only)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. Returns 401 for unauthenticated requests. Admin-gated endpoint working correctly. No data leak. Auth enforcement ✓"
+
+  - task: "POST /api/log/perf — NEW public perf beacon (unauthenticated)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. Tested with valid body {route:'/dashboard', ttfb:120, lcp:1800, cls:0.05, load:2200, nav_type:'navigate', ua:'jest'} — returns 200 with {ok:true}. Tested with empty body {} — returns 200 with {ok:false, reason:'no_route'}. Tested with invalid ttfb (non-number) — returns 200 with {ok:true} (non-finite coerced to null). PUBLIC endpoint working — no auth required. Soft rejection for invalid payloads (no 500 errors)."
+
+  - task: "MONGO-R6-001: Perf samples persistence verification"
+    implemented: true
+    working: true
+    file: "services/admin/admin.service.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: After POST /api/log/perf with route='/dashboard', queried MongoDB: db.getSiblingDB('jobhunter_ai').perf_samples.find({route:'/dashboard'}). Document exists with all expected fields: route='/dashboard', ttfb=120, lcp=1800, cls=0.05, load=2200, nav_type='navigate', ua='jest', createdAt (ISO timestamp). Mongo persistence working correctly."
+
+  - task: "REGRESSION-R6-001: Full backend regression (11 endpoints)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 6 verification. VERIFIED: All 11 regression tests passed. PUBLIC ENDPOINTS (2): GET /api/health (200 ✅), GET /api/pricing/plans (200 ✅). PROTECTED ENDPOINTS (9): GET /api/dashboard/summary (401 ✅), GET /api/intelligence/daily-brief (401 ✅), POST /api/opportunity/analyze (401 ✅), POST /api/interview/start (401 ✅), POST /api/roadmap/generate (401 ✅), GET /api/resume/templates (401 ✅), POST /api/feedback (401 ✅), POST /api/coach/chat (401 ✅), POST /api/log/client-error (200 ✅ Round 5.5 regression). No 500 errors. No data leaks. No regressions detected."
+
+  - agent: "testing"
+    message: "JobHunter AI Round 6 — Operations Center Backend Verification Complete. All 38 tests passed (100% success rate). STATIC CODE CHECKS (8): ✅ STATIC-R6-001: admin.service.js exports adminService with overview/users/systemHealth/providers/logs/performance methods, ✅ STATIC-R6-002: AdminShell.jsx is 'use client', exports AdminShell + ADMIN_NAV with exactly 11 items, ✅ STATIC-R6-003: primitives.jsx exports AdminKpiCard/AdminSparkline/AdminSectionHeader/AdminEmptyState/exportCsv, ✅ STATIC-R6-004: PerfBeacon.jsx is 'use client', posts to /api/log/perf, ✅ STATIC-R6-005: admin/layout.jsx server-side gates via isAdmin, ✅ STATIC-R6-006: All 11 admin page files exist, ✅ STATIC-R6-007: PerfBeacon imported in dashboard layout, ✅ STATIC-R6-008: All admin endpoints + /log/perf registered in route.js. PRODUCTION BUILD (1): ✅ BUILD-R6-001: yarn build exits 0, all 11 admin routes compiled. LIVE ENDPOINT TESTS (14): ✅ GET /api/root (200), ✅ GET /api/admin/overview (401), ✅ GET /api/admin/users (401), ✅ GET /api/admin/users?q=test (401), ✅ GET /api/admin/system/health (401), ✅ GET /api/admin/providers (401), ✅ GET /api/admin/logs (401), ✅ GET /api/admin/logs?limit=50 (401), ✅ GET /api/admin/performance (401), ✅ GET /api/admin/errors/recent (401 regression), ✅ GET /api/admin/errors/summary (401 regression), ✅ GET /api/admin/usage (401 regression), ✅ GET /api/admin/feedback (401 regression), ✅ GET /api/admin/pricing (401 regression). PUBLIC PERF BEACON (4): ✅ POST /api/log/perf valid body (200 {ok:true}), ✅ POST /api/log/perf empty body (200 {ok:false,reason:'no_route'}), ✅ POST /api/log/perf invalid ttfb (200 {ok:true} coerced), ✅ MONGO-R6-001: perf sample persisted to jobhunter_ai.perf_samples. FULL REGRESSION (11): ✅ GET /api/health (200), ✅ GET /api/pricing/plans (200), ✅ All protected endpoints return 401 (dashboard/summary, intelligence/daily-brief, opportunity/analyze, interview/start, roadmap/generate, resume/templates, feedback, coach/chat), ✅ POST /api/log/client-error (200 Round 5.5 regression). SUCCESS CRITERIA MET: ✅ All static code checks pass (8/8), ✅ yarn build exits 0 with all 11 admin routes present, ✅ All admin endpoints return 401 without auth (never 500, never leak), ✅ Public perf beacon accepts unauthenticated posts and persists to Mongo, ✅ Full regression clean. Backend is production-ready with Operations Center complete."
+# === Round 6 Operations Center (completed verification) ===
+

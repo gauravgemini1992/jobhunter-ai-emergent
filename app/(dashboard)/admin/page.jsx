@@ -1,108 +1,116 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { useUser } from '@clerk/nextjs'
+import Link from 'next/link'
+import { motion } from 'framer-motion'
+import { Users, FileText, Shield, Briefcase, MessageSquare, Compass, ArrowRight, Bug, Brain, ThumbsUp, ThumbsDown, Sparkles, Activity, Loader2, RefreshCw } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
-import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
+import { AdminKpiCard, AdminSparkline, AdminSectionHeader } from '@/packages/ui/admin/primitives'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
-import { Shield, Coins, Users, Activity, Trash2, Plus, Save } from 'lucide-react'
-import { toast } from 'sonner'
 
-export default function AdminPage() {
-  const { user } = useUser()
-  const [status, setStatus] = useState('loading')  // loading | forbidden | ok
-  const [plans, setPlans] = useState([])
-  const [usage, setUsage] = useState([])
-  const [editing, setEditing] = useState(null)
+export default function OverviewPage() {
+  const [data, setData] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
 
-  useEffect(() => { (async () => {
-    const r = await fetch('/api/admin/pricing')
-    if (r.status === 403 || r.status === 401) { setStatus('forbidden'); return }
-    const d = await r.json(); setPlans(d.items || [])
-    const u = await fetch('/api/admin/usage'); if (u.ok) { const ud = await u.json(); setUsage(ud.items || []) }
-    setStatus('ok')
-  })() }, [])
-
-  const save = async (plan) => {
-    const r = await fetch('/api/admin/pricing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(plan) })
-    if (r.ok) { toast.success('Plan saved'); const d = await fetch('/api/admin/pricing').then(x => x.json()); setPlans(d.items || []); setEditing(null) }
-    else toast.error('Save failed')
+  const load = async () => {
+    setRefreshing(true)
+    try {
+      const r = await fetch('/api/admin/overview', { cache: 'no-store' })
+      if (r.ok) setData(await r.json())
+    } finally { setLoading(false); setRefreshing(false) }
   }
-  const remove = async (code) => { if (!confirm(`Delete plan ${code}?`)) return; await fetch(`/api/admin/pricing/${code}`, { method: 'DELETE' }); const d = await fetch('/api/admin/pricing').then(x => x.json()); setPlans(d.items || []) }
+  useEffect(() => { load() }, [])
+  // Auto-refresh every 60s
+  useEffect(() => { const t = setInterval(load, 60000); return () => clearInterval(t) }, [])
 
-  if (status === 'loading') return <LoadingSkeleton count={3} height="h-32" />
-  if (status === 'forbidden') return (
-    <div className="space-y-4">
-      <GlassCard className="p-10 text-center">
-        <Shield className="w-10 h-10 text-red-400 mx-auto mb-3" />
-        <div className="font-semibold">Admin access required</div>
-        <div className="text-sm text-muted-foreground mt-1">Add your Clerk user ID or email to <code className="bg-white/10 px-1 rounded">ADMIN_USER_IDS</code> or <code className="bg-white/10 px-1 rounded">ADMIN_EMAILS</code> in .env then restart the server.</div>
-        <div className="text-xs text-muted-foreground mt-3">Your userId: <code className="bg-white/10 px-1 rounded">{user?.id || 'sign in'}</code></div>
-      </GlassCard>
-    </div>
-  )
+  if (loading) return <div className="flex items-center gap-2 text-muted-foreground py-16 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Loading operations overview…</div>
 
+  const t = data?.totals || {}
+  const ai = data?.ai || {}
+  const fb = data?.feedback || {}
+  const errs = data?.errors || {}
   return (
     <div className="space-y-6">
-      <div>
-        <div className="text-xs uppercase tracking-wider text-purple-400 mb-2 flex items-center gap-2"><Shield className="w-3 h-3" /> Admin</div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Internal <span className="gradient-text">dashboard</span></h1>
-        <p className="text-muted-foreground mt-1">Pricing, subscriptions, AI usage. All changes take effect immediately.</p>
+      <AdminSectionHeader
+        title="Overview"
+        subtitle="Live snapshot of the Career OS. Auto-refreshes every 60s."
+        icon={Activity}
+        right={<Button size="sm" variant="outline" onClick={load} disabled={refreshing} className="rounded-xl gap-2">{refreshing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />} Refresh</Button>}
+      />
+
+      {/* Primary KPIs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <AdminKpiCard icon={Users}       label="Users total"          value={t.users}                sub={`${data?.signups_daily_14d?.slice(-7).reduce((s,x)=>s+x,0) || 0} joined last 7d`} tone="purple" delay={0.00} />
+        <AdminKpiCard icon={FileText}    label="Resumes parsed"       value={t.resumes}              sub="lifetime"        tone="sky"    delay={0.03} />
+        <AdminKpiCard icon={Shield}      label="ATS reports"          value={t.ats_reports}          sub="lifetime"        tone="emerald" delay={0.06} />
+        <AdminKpiCard icon={Briefcase}   label="Applications tracked" value={t.applications}         sub={`${t.saved_jobs || 0} jobs saved`} tone="amber"  delay={0.09} />
       </div>
 
-      <GlassCard strong className="p-6">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center gap-2"><Coins className="w-4 h-4 text-purple-400" /><h3 className="font-semibold">Pricing Plans</h3></div>
-          <Button onClick={() => setEditing({ code: '', name: '', currency: 'INR', amount_paise: 0, interval: 'month', interval_count: 1, features: [], active: true, order: (plans.length + 1) })} size="sm" className="gap-1 bg-purple-500 hover:bg-purple-600 rounded-xl"><Plus className="w-3 h-3" /> New Plan</Button>
-        </div>
+      {/* Feature adoption */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <AdminKpiCard icon={MessageSquare} label="Interview sessions" value={t.interview_sessions} tone="purple" delay={0.12} />
+        <AdminKpiCard icon={Compass}       label="Roadmaps generated" value={t.roadmaps}           tone="sky"    delay={0.15} />
+        <AdminKpiCard icon={Sparkles}      label="Coach chats"        value={t.coach_conversations} tone="emerald" delay={0.18} />
+        <AdminKpiCard icon={Users}         label="Active subs"        value={t.active_subscriptions} tone="amber"  delay={0.21} />
+      </div>
 
-        {editing && (
-          <div className="p-4 rounded-2xl bg-purple-500/5 border border-purple-500/30 mb-4 grid md:grid-cols-2 gap-3">
-            <Input placeholder="code (unique, e.g. monthly)" value={editing.code} onChange={e => setEditing({ ...editing, code: e.target.value })} className="h-9 bg-secondary/60 border-border/60 rounded-xl" />
-            <Input placeholder="name" value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })} className="h-9 bg-secondary/60 border-border/60 rounded-xl" />
-            <Input placeholder="amount_paise (2000 = ₹20)" type="number" value={editing.amount_paise} onChange={e => setEditing({ ...editing, amount_paise: Number(e.target.value) })} className="h-9 bg-secondary/60 border-border/60 rounded-xl" />
-            <div className="flex gap-2">
-              <Input placeholder="interval" value={editing.interval} onChange={e => setEditing({ ...editing, interval: e.target.value })} className="h-9 bg-secondary/60 border-border/60 rounded-xl" />
-              <Input placeholder="count" type="number" value={editing.interval_count} onChange={e => setEditing({ ...editing, interval_count: Number(e.target.value) })} className="h-9 bg-secondary/60 border-border/60 rounded-xl w-20" />
-            </div>
-            <Textarea placeholder="features (one per line)" value={(editing.features || []).join('\n')} onChange={e => setEditing({ ...editing, features: e.target.value.split('\n').filter(Boolean) })} className="md:col-span-2 bg-secondary/60 border-border/60 rounded-xl" />
-            <div className="md:col-span-2 flex gap-2">
-              <Button onClick={() => save(editing)} size="sm" className="gap-1 bg-emerald-500 hover:bg-emerald-600 rounded-xl"><Save className="w-3 h-3" /> Save</Button>
-              <Button onClick={() => setEditing(null)} size="sm" variant="ghost">Cancel</Button>
-            </div>
+      {/* AI Health, Feedback, Errors */}
+      <div className="grid md:grid-cols-3 gap-3">
+        <GlassCard className="p-5">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2"><Brain className="w-4 h-4 text-purple-400" /><div className="text-sm font-semibold">AI Health · 7d</div></div>
+            <Link href="/admin/ai-usage" className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
           </div>
-        )}
+          <div className="text-3xl font-semibold">{ai.calls_7d?.toLocaleString?.() ?? 0}</div>
+          <div className="text-[11px] text-muted-foreground">Total AI calls</div>
+          <div className="mt-3 flex items-center gap-2 text-xs">
+            <Badge className={ai.error_rate_pct > 5 ? 'bg-red-500/15 text-red-300 border-red-500/25' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25'}>{ai.error_rate_pct ?? 0}% errors</Badge>
+            <span className="text-muted-foreground">{ai.errors_7d ?? 0} failures</span>
+          </div>
+        </GlassCard>
 
-        <div className="grid md:grid-cols-2 gap-3">
-          {plans.map(p => (
-            <div key={p.code} className="p-4 rounded-2xl bg-background/40 border border-border/40">
-              <div className="flex items-center justify-between"><div><div className="font-medium text-sm">{p.name} <Badge className="ml-2 bg-white/5 border-white/10 text-[10px]">{p.code}</Badge></div><div className="text-xs text-muted-foreground mt-1">₹{(p.amount_paise / 100).toLocaleString('en-IN')} / {p.interval_count > 1 ? p.interval_count + ' ' : ''}{p.interval}{p.interval_count > 1 ? 's' : ''} · {p.active ? <span className="text-emerald-400">active</span> : <span className="text-red-400">inactive</span>}</div></div><div className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setEditing(p)}>Edit</Button><Button size="sm" variant="ghost" onClick={() => remove(p.code)} className="text-red-400"><Trash2 className="w-3 h-3" /></Button></div></div>
+        <GlassCard className="p-5">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2"><ThumbsUp className="w-4 h-4 text-emerald-400" /><div className="text-sm font-semibold">User Approval · 30d</div></div>
+            <Link href="/admin/feedback" className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
+          </div>
+          <div className="text-3xl font-semibold">{fb.approval_pct != null ? `${fb.approval_pct}%` : '—'}</div>
+          <div className="text-[11px] text-muted-foreground">Positive ratio</div>
+          <div className="mt-3 flex items-center gap-3 text-xs">
+            <div className="flex items-center gap-1 text-emerald-400"><ThumbsUp className="w-3 h-3" /> {fb.up_30d ?? 0}</div>
+            <div className="flex items-center gap-1 text-red-400"><ThumbsDown className="w-3 h-3" /> {fb.down_30d ?? 0}</div>
+          </div>
+        </GlassCard>
+
+        <GlassCard className="p-5">
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2"><Bug className="w-4 h-4 text-red-400" /><div className="text-sm font-semibold">Errors · 24h</div></div>
+            <Link href="/admin/errors" className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
+          </div>
+          <div className="text-3xl font-semibold">{errs.total_24h ?? 0}</div>
+          <div className="text-[11px] text-muted-foreground">{errs.distinct_24h ?? 0} distinct messages</div>
+          {errs.top_message && (
+            <div className="mt-3 text-[11px] text-muted-foreground truncate" title={errs.top_message}>
+              Top: <span className="text-red-300">{errs.top_message.slice(0, 60)}</span> ×{errs.top_message_count}
             </div>
-          ))}
+          )}
+        </GlassCard>
+      </div>
+
+      {/* Signups timeseries */}
+      <GlassCard className="p-5">
+        <div className="flex items-center justify-between mb-2">
+          <div>
+            <div className="text-sm font-semibold">Signups · last 14 days</div>
+            <div className="text-[11px] text-muted-foreground">Total {data?.signups_daily_14d?.reduce((s, x) => s + x, 0) || 0} · avg {Math.round(((data?.signups_daily_14d?.reduce((s, x) => s + x, 0) || 0) / 14) * 10) / 10}/day</div>
+          </div>
         </div>
+        <AdminSparkline data={data?.signups_daily_14d || []} color="#a855f7" height={80} />
+        <div className="flex justify-between text-[10px] text-muted-foreground mt-1"><span>14 days ago</span><span>Today</span></div>
       </GlassCard>
 
-      <GlassCard className="p-6">
-        <div className="flex items-center gap-2 mb-4"><Activity className="w-4 h-4 text-purple-400" /><h3 className="font-semibold">AI Usage (last 7 days)</h3></div>
-        {usage.length === 0 ? <div className="text-sm text-muted-foreground py-8 text-center">No LLM calls recorded yet.</div> : (
-          <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-muted-foreground uppercase tracking-wider"><th className="py-2">Provider</th><th>Operation</th><th>Calls</th><th>Prompt chars</th><th>Response chars</th><th>Avg latency</th><th>Errors</th></tr></thead>
-            <tbody>{usage.map((u, i) => (
-              <tr key={i} className="border-t border-border/30">
-                <td className="py-2"><Badge className="bg-purple-500/12 text-purple-300 border-purple-500/30">{u._id.provider}</Badge></td>
-                <td>{u._id.operation}</td>
-                <td className="font-medium">{u.count}</td>
-                <td>{u.total_prompt_chars?.toLocaleString()}</td>
-                <td>{u.total_response_chars?.toLocaleString()}</td>
-                <td>{Math.round(u.avg_latency || 0)}ms</td>
-                <td className={u.errors ? 'text-red-400' : 'text-emerald-400'}>{u.errors}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        )}
-      </GlassCard>
+      <div className="text-[10px] text-muted-foreground text-center">Generated {data?.generated_at}</div>
     </div>
   )
 }

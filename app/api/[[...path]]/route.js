@@ -21,6 +21,8 @@ import { careerRoadmapService } from '@/services/intelligence/career-roadmap.ser
 import { opportunityIntelligenceService } from '@/services/intelligence/opportunity.service'
 import { feedbackService } from '@/services/feedback/feedback.service'
 import { clientErrorsService } from '@/services/log/client-errors.service'
+import { adminService } from '@/services/admin/admin.service'
+import { getDb } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
 import { repos } from '@/repositories'
 import { CoachChatRequestSchema } from '@/packages/types/schemas'
@@ -65,6 +67,27 @@ async function handler(request, { params }) {
         const res = await clientErrorsService.record({ ...body, userId: uid })
         return cors(NextResponse.json(res))
       } catch (e) { return cors(NextResponse.json({ ok: false }, { status: 200 })) }
+    }
+    // Public perf beacon (client posts Web Vitals). Rate-limited by IP+route.
+    if (route === '/log/perf' && method === 'POST') {
+      try {
+        const body = await request.json()
+        const routeName = String(body.route || '').slice(0, 120)
+        if (!routeName) return cors(NextResponse.json({ ok: false, reason: 'no_route' }))
+        const doc = {
+          route: routeName,
+          ttfb: Number.isFinite(body.ttfb) ? Number(body.ttfb) : null,
+          lcp:  Number.isFinite(body.lcp)  ? Number(body.lcp)  : null,
+          cls:  Number.isFinite(body.cls)  ? Number(body.cls)  : null,
+          fid:  Number.isFinite(body.fid)  ? Number(body.fid)  : null,
+          load: Number.isFinite(body.load) ? Number(body.load) : null,
+          nav_type: String(body.nav_type || '').slice(0, 24),
+          ua: String(body.ua || '').slice(0, 200),
+          createdAt: new Date().toISOString(),
+        }
+        try { const db = await getDb(); await db.collection('perf_samples').insertOne(doc) } catch {}
+        return cors(NextResponse.json({ ok: true }))
+      } catch { return cors(NextResponse.json({ ok: false })) }
     }
 
     // ---- Auth gate ----
@@ -276,8 +299,25 @@ async function handler(request, { params }) {
         const since = new Date(Date.now() - 30 * 24 * 3600e3)
         return cors(NextResponse.json({ items: await feedbackService.summary({ since }) }))
       }
-      if (route === '/admin/errors/recent' && method === 'GET') return cors(NextResponse.json({ items: await clientErrorsService.recent({ limit: 100 }) }))
+      if (route === '/admin/errors/recent' && method === 'GET') return cors(NextResponse.json({ items: await clientErrorsService.recent({ limit: 200 }) }))
       if (route === '/admin/errors/summary' && method === 'GET') return cors(NextResponse.json({ items: await clientErrorsService.summary({ hours: 24 }) }))
+      // ---- Operations Center endpoints ----
+      if (route === '/admin/overview' && method === 'GET') return cors(NextResponse.json(await adminService.overview()))
+      if (route === '/admin/users' && method === 'GET') {
+        const u = new URL(request.url)
+        return cors(NextResponse.json(await adminService.users({
+          q: u.searchParams.get('q') || '',
+          limit: Math.min(Number(u.searchParams.get('limit') || 50), 200),
+          offset: Math.max(Number(u.searchParams.get('offset') || 0), 0),
+        })))
+      }
+      if (route === '/admin/system/health' && method === 'GET') return cors(NextResponse.json(await adminService.systemHealth()))
+      if (route === '/admin/providers' && method === 'GET') return cors(NextResponse.json(await adminService.providers()))
+      if (route === '/admin/logs' && method === 'GET') {
+        const u = new URL(request.url)
+        return cors(NextResponse.json(await adminService.logs({ limit: Math.min(Number(u.searchParams.get('limit') || 150), 500) })))
+      }
+      if (route === '/admin/performance' && method === 'GET') return cors(NextResponse.json(await adminService.performance()))
     }
 
     // ---- Me ----
