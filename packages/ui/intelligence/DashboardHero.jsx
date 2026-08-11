@@ -22,7 +22,9 @@ function localizedGreeting(brief, firstName) {
   if (!brief?.greeting) return `${g}${name} — let's move the needle today.`
   // Replace ANY leading "good morning/afternoon/evening/night" or "hi/hello/hey" with the client-computed period.
   return String(brief.greeting).replace(/^(good\s+(morning|afternoon|evening|night)|hi|hello|hey)([\s,—-]*)/i, `${g}$3`)
-}\n\nfunction Score({ v, label, color = 'text-purple-300' }) {
+}
+
+function Score({ v, label, color = 'text-purple-300' }) {
   return <div className="p-3 rounded-xl bg-background/40 min-w-0"><div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div><div className={`text-2xl font-semibold ${color}`}>{v}%</div></div>
 }
 
