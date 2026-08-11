@@ -2,12 +2,14 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { LayoutDashboard, Bug, Brain, ThumbsUp, Gauge, Users, CreditCard, Plug, HeartPulse, ScrollText, Settings, Shield, Command, BarChart3 } from 'lucide-react'
+import { LayoutDashboard, Bug, Brain, ThumbsUp, Gauge, Users, CreditCard, Plug, HeartPulse, ScrollText, Settings, Shield, Command, BarChart3, Rocket, Search } from 'lucide-react'
 import { cn } from '@/packages/utils/cn'
 
 export const ADMIN_NAV = [
   { key: 'overview',    label: 'Overview',        icon: LayoutDashboard, href: '/admin' },
   { key: 'analytics',   label: 'Visitor Analytics', icon: BarChart3,      href: '/admin/analytics' },
+  { key: 'seo',         label: 'SEO Content',     icon: Search,          href: '/admin/seo' },
+  { key: 'roadmap',     label: 'Public Roadmap',  icon: Rocket,          href: '/admin/roadmap' },
   { key: 'errors',      label: 'Errors',          icon: Bug,             href: '/admin/errors' },
   { key: 'ai-usage',    label: 'AI Usage',        icon: Brain,           href: '/admin/ai-usage' },
   { key: 'feedback',    label: 'User Feedback',   icon: ThumbsUp,        href: '/admin/feedback' },

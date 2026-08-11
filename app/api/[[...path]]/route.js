@@ -116,6 +116,12 @@ async function handler(request, { params }) {
       } catch { return cors(NextResponse.json({ ok: false })) }
     }
 
+    // Public roadmap \u2014 served to /product-roadmap
+    if (route === '/public/roadmap' && method === 'GET') {
+      const items = await repos.publicRoadmap.listPublic()
+      return cors(NextResponse.json({ items }))
+    }
+
     // ---- Auth gate ----
     const { userId } = await auth()
     if (!userId) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -375,6 +381,50 @@ async function handler(request, { params }) {
         const b = await request.json()
         const n = await notificationsService.broadcast({ type: b.type || 'announcement', title: b.title, body: b.body, url: b.url })
         return cors(NextResponse.json(n || { ok: false }))
+      }
+
+      // ---- Admin: Public roadmap CMS ----
+      if (route === '/admin/roadmap' && method === 'GET') {
+        return cors(NextResponse.json({ items: await repos.publicRoadmap.listAll() }))
+      }
+      if (route === '/admin/roadmap' && method === 'POST') {
+        const b = await request.json()
+        return cors(NextResponse.json(await repos.publicRoadmap.createItem(b)))
+      }
+      const rmadm = route.match(/^\/admin\/roadmap\/([^/]+)$/)
+      if (rmadm && (method === 'PATCH' || method === 'PUT')) {
+        const b = await request.json()
+        return cors(NextResponse.json(await repos.publicRoadmap.updateItem(rmadm[1], b)))
+      }
+      if (rmadm && method === 'DELETE') {
+        return cors(NextResponse.json({ ok: await repos.publicRoadmap.removeItem(rmadm[1]) }))
+      }
+
+      // ---- Admin: SEO Content CMS ----
+      if (route === '/admin/seo' && method === 'GET') {
+        const { seoService } = await import('@/services/seo/seo.service')
+        const u = new URL(request.url)
+        const items = await seoService.list({ category: u.searchParams.get('category') || undefined, limit: Math.min(Number(u.searchParams.get('limit') || 100), 500), offset: Math.max(Number(u.searchParams.get('offset') || 0), 0) })
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/seo' && method === 'DELETE') {
+        const { seoService } = await import('@/services/seo/seo.service')
+        const u = new URL(request.url)
+        return cors(NextResponse.json({ ok: await seoService.remove(u.searchParams.get('category'), u.searchParams.get('slug')) }))
+      }
+      if (route === '/admin/seo/regenerate' && method === 'POST') {
+        const { seoService } = await import('@/services/seo/seo.service')
+        const b = await request.json()
+        return cors(NextResponse.json(await seoService.getOrGenerate(b.category, b.slug, { regenerate: true })))
+      }
+      if (route === '/admin/seo/publish' && method === 'POST') {
+        const { seoService } = await import('@/services/seo/seo.service')
+        const b = await request.json()
+        return cors(NextResponse.json(await seoService.setPublished(b.category, b.slug, !!b.published)))
+      }
+      if (route === '/admin/seo/audit' && method === 'GET') {
+        const { seoAudit } = await import('@/services/seo/audit')
+        return cors(NextResponse.json(await seoAudit()))
       }
     }
 
