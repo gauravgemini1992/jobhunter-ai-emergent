@@ -18,7 +18,7 @@ const TOPICS = [
 export default function Page() {
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-4xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Help', href: '/help' }]} />
         <div className="flex items-center gap-3 mb-3"><LifeBuoy className="w-6 h-6 text-purple-400" /><h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Help & Knowledge Base</h1></div>

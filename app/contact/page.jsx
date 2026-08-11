@@ -8,7 +8,7 @@ export const metadata = { title: 'Contact Not Cooked Jobs', description: 'Reach 
 export default function Page() {
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-3xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Contact', href: '/contact' }]} />
         <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Contact us</h1>

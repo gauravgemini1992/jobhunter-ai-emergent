@@ -12,7 +12,7 @@ export default function Index() {
   for (const c of COMPANIES) { (byIndustry[c.industry] = byIndustry[c.industry] || []).push(c) }
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-6xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Companies', href: '/company' }]} />
         <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Company Career Guides</h1>

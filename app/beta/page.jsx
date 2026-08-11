@@ -14,7 +14,7 @@ export const metadata = {
 export default function BetaPage() {
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-5xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Join Public Beta', href: '/beta' }]} />
         <div className="grid md:grid-cols-2 gap-10 items-start">

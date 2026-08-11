@@ -11,7 +11,7 @@ export default function Index() {
   const popular = ROLES.slice(0, 24)
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-6xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Salary Guides', href: '/salary' }]} />
         <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Salary Guides</h1>

@@ -31,7 +31,7 @@ export default async function ProductRoadmapPage() {
   for (const it of items) (grouped[it.status] = grouped[it.status] || []).push(it)
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-4xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Product Roadmap', href: '/product-roadmap' }]} />
         <div className="flex items-center gap-3 mb-3"><Rocket className="w-6 h-6 text-purple-400" /><h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Product Roadmap</h1></div>

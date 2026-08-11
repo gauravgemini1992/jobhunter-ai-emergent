@@ -10,7 +10,7 @@ export const metadata = { title: 'Career Roadmaps for 100+ Roles — 2026', desc
 export default function Index() {
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-6xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Career Roadmap', href: '/career-roadmap' }]} />
         <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Career Roadmaps</h1>

@@ -22,7 +22,7 @@ export default async function Page({ params }) {
   const related = await seoService.related('salary', slug)
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <ArticleJsonLd headline={c.title} description={c.meta_description} datePublished={p.createdAt || p.updatedAt} dateModified={p.updatedAt} />
       <FAQJsonLd faqs={c.faqs} />
       <OccupationJsonLd role={role} salary={{ currency: country?.currency, median: c.ranges?.[1]?.median, low: c.ranges?.[0]?.low, high: c.ranges?.[3]?.high }} />

@@ -7,7 +7,7 @@ export const metadata = { title: 'Refund Policy — Not Cooked Jobs', descriptio
 export default function Page() {
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-3xl mx-auto px-6 md:px-10 py-10 prose prose-invert">
         <Breadcrumbs items={[{ label: 'Refund', href: '/refund' }]} />
         <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Refund Policy</h1>

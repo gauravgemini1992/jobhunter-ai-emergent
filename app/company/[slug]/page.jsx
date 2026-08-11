@@ -22,7 +22,7 @@ export default async function Page({ params }) {
   const c = p.content || p; const co = findCompany(slug); const related = await seoService.related('company', slug)
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <ArticleJsonLd headline={c.title} description={c.meta_description} datePublished={p.createdAt || p.updatedAt} dateModified={p.updatedAt} image={co?.logo} />
       <FAQJsonLd faqs={c.faqs} />
       <main className="max-w-4xl mx-auto px-6 md:px-10 py-10">

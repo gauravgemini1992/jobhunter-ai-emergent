@@ -7,7 +7,7 @@ export const metadata = { title: 'Privacy Policy — Not Cooked Jobs', descripti
 export default function Page() {
   return (
     <div className="min-h-screen grid-bg">
-      <MarketingHeader /><OrganizationJsonLd />
+      <MarketingHeader />
       <main className="max-w-3xl mx-auto px-6 md:px-10 py-10 prose prose-invert">
         <Breadcrumbs items={[{ label: 'Privacy', href: '/privacy' }]} />
         <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Privacy Policy</h1>

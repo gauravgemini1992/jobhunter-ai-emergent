@@ -15,7 +15,7 @@ export default function Index() {
   return (
     <div className="min-h-screen grid-bg">
       <MarketingHeader />
-      <OrganizationJsonLd />
+      
       <main className="max-w-6xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Interview Questions', href: '/interview-questions' }]} />
         <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Interview Questions Library</h1>

@@ -6,6 +6,7 @@ import { Toaster } from 'sonner'
 import { AnalyticsProviders } from '@/packages/ui/analytics/AnalyticsProviders'
 import { CookieConsent } from '@/packages/ui/consent/CookieConsent'
 import { WelcomeWizard } from '@/packages/ui/onboarding/WelcomeWizard'
+import { OrganizationJsonLd, WebsiteJsonLd } from '@/packages/seo/JsonLd'
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
 
@@ -60,6 +61,9 @@ export default function RootLayout({ children }) {
     >
       <html lang="en" className={inter.variable} suppressHydrationWarning>
         <body className="font-sans antialiased bg-background text-foreground">
+          {/* Site-wide structured data — server-rendered so crawlers pick it up in initial HTML. */}
+          <OrganizationJsonLd />
+          <WebsiteJsonLd />
           <Providers>{children}</Providers>
           <Toaster theme="dark" position="top-right" richColors />
           <AnalyticsProviders />
