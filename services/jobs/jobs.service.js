@@ -1,6 +1,7 @@
 import { providerRegistry } from './providers/registry.js'
 import { generateDeepLinks } from './deeplinks.js'
 import { repos } from '@/repositories'
+import { diag } from '@/services/observability/rc22-log'
 
 // 1-hour in-memory cache for job search results. Prevents hammering upstream APIs
 // on every keystroke and gives us stable fresh-hourly semantics.
@@ -10,8 +11,12 @@ function cacheKey({ query, location, country }) {
   return `${(query || '').toLowerCase().trim()}::${(location || '').toLowerCase().trim()}::${(country || '').toLowerCase().trim()}`
 }
 async function fetchProviders({ query, location, country }) {
-  const { jobs } = await providerRegistry.searchAll({ query, location, country, limit: 12 })
-  return jobs
+  const t = diag.start('jobs.providers.fetchAll', { query, location, country })
+  try {
+    const res = await providerRegistry.searchAll({ query, location, country, limit: 12 })
+    t.ok({ jobs_count: res.jobs?.length || 0, providers: (res.providers || []).map(p => `${p.name}:${p.status || p.count || 0}`) })
+    return res.jobs
+  } catch (e) { t.fail(e); throw e }
 }
 
 function matchScore(job, resumeAnalysis, careerProfile) {

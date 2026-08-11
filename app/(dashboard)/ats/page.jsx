@@ -30,7 +30,9 @@ export default function AtsPage() {
     if (requestedReportId) {
       const rr = await fetch(`/api/ats/${requestedReportId}`)
       if (rr.ok) { setReport(await rr.json()); return }
-      // requested report not found (deleted, wrong user, etc.) — silently fall through
+      // requested report not found (deleted, older account, wrong user) —
+      // show a friendly notice and fall through to the latest report.
+      toast.message('That ATS report is no longer available. Showing your latest report instead.')
     }
     const ar = await fetch('/api/ats/list'); const ad = await ar.json()
     if (ar.ok && ad.items?.length) setReport(ad.items[0])

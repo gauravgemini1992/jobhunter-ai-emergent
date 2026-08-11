@@ -33,10 +33,22 @@ export function OpportunityIntelligenceDialog({ open, onOpenChange, job }) {
           description: job.description || '', location: job.location, salary: job.salary_summary, url: job.url,
         } })
       })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Failed')
+      // Read body once — works for both success and failure paths.
+      let d
+      try { d = await r.json() } catch { d = null }
+      if (!r.ok) {
+        const detail = d?.error || `HTTP ${r.status}`
+        const code = d?.code ? ` [${d.code}]` : ''
+        // Surface enough detail so RC2.2 diagnostics can be pinpointed in prod.
+        console.error('[opportunity.analyze] failed', { status: r.status, code: d?.code, error: d?.error })
+        throw new Error(`${detail}${code}`)
+      }
+      if (!d || !d.overall_match) {
+        console.error('[opportunity.analyze] empty result', d)
+        throw new Error('AI returned an empty result. Please try again.')
+      }
       setResult(d)
-    } catch (e) { toast.error(e.message) } finally { setLoading(false) }
+    } catch (e) { toast.error(e.message || 'Analysis failed') } finally { setLoading(false) }
   }
 
   const action = result?.suggested_next_action

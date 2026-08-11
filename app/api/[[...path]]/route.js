@@ -28,6 +28,7 @@ import { aiFeedbackService } from '@/services/feedback/ai-feedback.service'
 import { companyMatchService } from '@/services/company/company-match.service'
 import { rateLimit as securityRateLimit, clientIp, rateLimitHeaders, auditLog } from '@/services/security/rate-limit'
 import { adminService } from '@/services/admin/admin.service'
+import { diag } from '@/services/observability/rc22-log'
 import { getDb } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
 import { repos } from '@/repositories'
@@ -242,15 +243,18 @@ async function handler(request, { params }) {
     // ---- Jobs ----
     if (route === '/jobs/search' && method === 'GET') {
       const u = new URL(request.url)
-      const result = await jobsService.search({
-        userId,
-        query: u.searchParams.get('q') || '',
-        location: u.searchParams.get('location') || '',
-        forceRefresh: u.searchParams.get('refresh') === '1',
-        limit: 30,
-      })
-      // Result is now { items, deep_links, providers, _meta } — preserve back-compat by also exposing items at the top level.
-      return cors(NextResponse.json({ items: result.items, deep_links: result.deep_links, providers: result.providers, _meta: result._meta }))
+      const q = u.searchParams.get('q') || ''
+      const location = u.searchParams.get('location') || ''
+      const forceRefresh = u.searchParams.get('refresh') === '1'
+      const t = diag.start('jobs.search', { userId, q, location, forceRefresh })
+      try {
+        const result = await jobsService.search({ userId, query: q, location, forceRefresh, limit: 30 })
+        t.ok({ items: result.items?.length || 0, providers: (result.providers || []).map(p => `${p.name}:${p.status || p.count}`), meta: result._meta })
+        return cors(NextResponse.json({ items: result.items, deep_links: result.deep_links, providers: result.providers, _meta: result._meta }))
+      } catch (e) {
+        t.fail(e)
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'JOBS_SEARCH_FAILED' }, { status: 500 }))
+      }
     }
     if (route === '/jobs/deep-links' && method === 'GET') {
       const { generateDeepLinks } = await import('@/services/jobs/deeplinks')
@@ -306,7 +310,31 @@ async function handler(request, { params }) {
     }
 
     // ---- Opportunity Intelligence (per-job analysis) ----
-    if (route === '/opportunity/analyze' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await opportunityIntelligenceService.analyze({ userId, job: b.job }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/opportunity/analyze' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      const t = diag.start('opportunity.analyze', {
+        userId,
+        job_title: b.job?.title,
+        job_company: b.job?.company,
+        job_has_description: !!(b.job?.description && b.job.description.length > 20),
+        job_desc_len: b.job?.description?.length || 0,
+      })
+      try {
+        const result = await opportunityIntelligenceService.analyze({ userId, job: b.job })
+        t.ok({
+          provider: result?._meta?.provider,
+          model: result?._meta?.model,
+          overall_match: result?.overall_match?.value,
+          missing_skills_count: (result?.missing_skills || []).length,
+          suggested_action: result?.suggested_next_action?.action,
+        })
+        return cors(NextResponse.json(result))
+      } catch (e) {
+        t.fail(e, { job_title: b.job?.title, code: e.code })
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'OPPORTUNITY_ANALYZE_FAILED' }, { status: e.code === 'NO_RESUME' ? 400 : 500 }))
+      }
+    }
 
     // ---- Feedback & Ratings ----
     if (route === '/feedback' && method === 'POST') {

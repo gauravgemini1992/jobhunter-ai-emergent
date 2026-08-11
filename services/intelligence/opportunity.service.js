@@ -15,6 +15,7 @@ import { aiService, AIService } from '@/services/ai/ai.service'
 import { repos } from '@/repositories'
 import { careerIntelligenceService } from '@/services/intelligence/career-intelligence.service'
 import { semanticAtsService } from '@/services/ats/semantic.service'
+import { diag } from '@/services/observability/rc22-log'
 
 export class OpportunityIntelligenceService {
   constructor(providerName) { this.ai = providerName ? new AIService(providerName) : aiService }
@@ -26,9 +27,18 @@ export class OpportunityIntelligenceService {
    * @param {object} params.job — { external_id, title, company, description, location, salary, url }
    */
   async analyze({ userId, job }) {
-    if (!job?.title || !job?.company) throw new Error('Job title and company required')
+    const t = diag.start('opportunity.svc.analyze', { userId, title: job?.title, company: job?.company })
+    if (!job?.title || !job?.company) { t.fail(new Error('missing job.title/company')); throw new Error('Job title and company required') }
     const graph = await careerIntelligenceService.getCareerGraph(userId)
-    if (!graph.latest_resume) throw Object.assign(new Error('Upload a resume first'), { code: 'NO_RESUME' })
+    t.log('graph_loaded', {
+      has_resume: !!graph.latest_resume,
+      resume_text_len: graph.latest_resume?.resume_text?.length || 0,
+      resume_encryption_error: graph.latest_resume?._encryption_error || null,
+      skills_count: (graph.latest_resume?.analysis?.skills || graph.latest_resume?.analysis?.top_skills || []).length,
+      applications: graph.applications?.length || 0,
+    })
+    if (!graph.latest_resume) { t.fail(new Error('no_resume')); throw Object.assign(new Error('Upload a resume first'), { code: 'NO_RESUME' }) }
+    if (graph.latest_resume._encryption_error) { t.fail(new Error('resume_encryption_error: ' + graph.latest_resume._encryption_error)); throw Object.assign(new Error(graph.latest_resume._encryption_error_message || 'Resume data unavailable'), { code: 'RESUME_UNREADABLE' }) }
 
     const analysis = graph.latest_resume.analysis || {}
     const cp = graph.career_profile || {}
@@ -42,11 +52,25 @@ export class OpportunityIntelligenceService {
       jobTitle: job.title,
       jobDescription: job.description || '',
       currentTitle: analysis.detected_title || cp.current_role,
-    }).catch(() => ({ semantic_ats_score: 60, skill_match: { coverage_score: 60, summary: {} }, role_fit: { role_fit_score: 60 } }))
+    }).catch(e => { t.log('semantic_error', { msg: e.message }); return ({ semantic_ats_score: 60, skill_match: { coverage_score: 60, summary: {} }, role_fit: { role_fit_score: 60 } }) })
 
     const sem = await semanticPromise
+    t.log('semantic_done', { semantic_ats_score: sem?.semantic_ats_score, role_fit: sem?.role_fit?.role_fit_score })
 
     const p = this.ai.provider()
+    t.log('llm_request', { provider: p.name, model: p.defaultModel, prompt_chars_user: user.length })
+    let ai
+    try {
+      ai = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.35, userId, operation: 'opportunity_intelligence' })
+    } catch (e) {
+      t.fail(e, { stage: 'llm_generateJSON', provider: p.name, model: p.defaultModel })
+      throw e
+    }
+    t.log('llm_response', {
+      has_overall_match: !!ai?.overall_match,
+      overall_value: ai?.overall_match?.value,
+      keys: Object.keys(ai || {}).slice(0, 10),
+    })
     const system = `You are JobHunter AI's Opportunity Intelligence Engine. Given a specific job posting AND a specific candidate's Career Graph, produce a rigorous, EXPLAINABLE recommendation. Never generic. Every probability must include reasoning based on real signals. Output STRICT JSON.`
     const user = `CANDIDATE:
 Current title: ${analysis.detected_title || cp.current_role || 'unspecified'}
@@ -114,11 +138,12 @@ Return JSON:
   },
   "why_this_recommendation": "2-3 sentence explanation of the overall recommendation, linking the probabilities to the action"
 }`
-    const ai = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.35, userId, operation: 'opportunity_intelligence' })
+    const ai_finalized = ai
+    t.ok({ provider: p.name, model: p.defaultModel, overall_match: ai?.overall_match?.value })
     return {
       job: { external_id: job.external_id || null, title: job.title, company: job.company, location: job.location || null, url: job.url || null },
       semantic: sem,
-      ...ai,
+      ...ai_finalized,
       _meta: {
         provider: p.name,
         model: p.defaultModel,
