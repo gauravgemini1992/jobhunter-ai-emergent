@@ -81,7 +81,7 @@ export class AtsService {
         type: 'ats_ready',
         title: 'ATS report ready',
         body: `Your resume scored ${report.overall_ats_score}% against ${resume.job_title || 'your target role'}. Tap to review.`,
-        url: `/ats/${saved.id}`,
+        url: `/ats?report=${saved.id}`,
         dedupeKey: `ats:${saved.id}`,
       })
     } catch {}

@@ -1,6 +1,6 @@
 // React PDF renderer for JobHunter AI reports.
 import React from 'react'
-import { Document, Page, Text, View, StyleSheet, Font, renderToStream } from '@react-pdf/renderer'
+import { Document, Page, Text, View, StyleSheet, Font, renderToBuffer } from '@react-pdf/renderer'
 
 const styles = StyleSheet.create({
   page: { padding: 36, fontFamily: 'Helvetica', fontSize: 10, color: '#0f0f14', backgroundColor: '#fff' },
@@ -98,6 +98,8 @@ export function AtsReportPdf({ report, resume, user }) {
 }
 
 export async function renderAtsReportPdf(props) {
-  const stream = await renderToStream(<AtsReportPdf {...props} />)
-  return stream
+  // renderToBuffer returns a Node Buffer that's fully compatible with `new Response(...)`.
+  // (renderToStream returns a Node Readable, which Web Fetch's Response constructor does NOT accept —
+  //  that was the root cause of the previously broken Download PDF button.)
+  return await renderToBuffer(<AtsReportPdf {...props} />)
 }

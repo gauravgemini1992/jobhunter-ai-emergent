@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
 import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
@@ -13,6 +14,8 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 
 export default function AtsPage() {
+  const searchParams = useSearchParams()
+  const requestedReportId = searchParams?.get('report') || null
   const [loadingResume, setLoadingResume] = useState(true)
   const [resume, setResume] = useState(null)
   const [jd, setJd] = useState('')
@@ -22,10 +25,16 @@ export default function AtsPage() {
   useEffect(() => { (async () => {
     const r = await fetch('/api/resume/list'); const d = await r.json()
     setResume(d.items?.[0] || null); setLoadingResume(false)
-    // load latest ats report too
+    // Prefer the specific report requested via `?report=<id>` (from notifications),
+    // else fall back to the latest saved ATS report.
+    if (requestedReportId) {
+      const rr = await fetch(`/api/ats/${requestedReportId}`)
+      if (rr.ok) { setReport(await rr.json()); return }
+      // requested report not found (deleted, wrong user, etc.) — silently fall through
+    }
     const ar = await fetch('/api/ats/list'); const ad = await ar.json()
     if (ar.ok && ad.items?.length) setReport(ad.items[0])
-  })() }, [])
+  })() }, [requestedReportId])
 
   const runAnalysis = async () => {
     if (!resume) return
