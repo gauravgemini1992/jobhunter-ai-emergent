@@ -6,6 +6,10 @@ import { Package, Sparkles } from 'lucide-react'
 export const metadata = { title: 'Changelog — Not Cooked Jobs', description: 'Every release, feature and fix that shipped to Not Cooked Jobs.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/changelog` } }
 
 const RELEASES = [
+  { version: '3.0.1-rc1.1', date: '2026-06-15', tag: 'Release Candidate', changes: [
+    { type: 'fixed',   title: 'Timezone-aware greeting', body: 'Dashboard hero now says Good morning / afternoon / evening based on your browser\u2019s local time instead of the server\u2019s UTC clock.' },
+    { type: 'changed', title: 'Simplified greeting periods', body: 'Three periods only: morning (05:00\u201312:00), afternoon (12:00\u201317:00), evening (all other hours). Proper capitalization enforced.' },
+  ]},
   { version: '3.0.0-seo', date: '2026-06-15', tag: 'Public Beta', changes: [
     { type: 'added', title: 'Programmatic SEO framework', body: '5 dynamic categories (resume examples, interview questions, career roadmap, salary, company) with lazy AI generation and permanent caching.' },
     { type: 'added', title: 'sitemap.xml + robots.txt',   body: 'Dynamic sitemap enumerates 900+ URLs. Search engines can now index everything.' },

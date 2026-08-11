@@ -7,7 +7,22 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { AIFeedback } from '@/packages/ui/feedback/AIFeedback'
 
-function timeGreeting() {\n  if (typeof window === 'undefined') return 'Hello'\n  const h = new Date().getHours()\n  if (h < 5) return 'Still up'\n  if (h < 12) return 'Good morning'\n  if (h < 17) return 'Good afternoon'\n  if (h < 21) return 'Good evening'\n  return 'Good night'\n}\n\nfunction localizedGreeting(brief, firstName) {\n  // Re-write the AI\u2019s greeting so the time-of-day matches the user\u2019s browser locale, not the server\u2019s UTC clock.\n  const g = timeGreeting()\n  const name = firstName ? `, ${firstName}` : ''\n  if (!brief?.greeting) return `${g}${name} \u2014 let\u2019s move the needle today.`\n  // Replace any leading \"Good <period>\" phrase with the client-computed one.\n  return String(brief.greeting).replace(/^(good\\s+(morning|afternoon|evening|night)|hi|hello|hey)([\\s,\\u2014-]*)/i, `${g}$3`)\n}\n\nfunction Score({ v, label, color = 'text-purple-300' }) {
+function timeGreeting() {
+  if (typeof window === 'undefined') return 'Hello'
+  const h = new Date().getHours()
+  // 24-hour cycle → three periods only. Capital G always.
+  if (h >= 5 && h < 12) return 'Good morning'
+  if (h >= 12 && h < 17) return 'Good afternoon'
+  return 'Good evening'
+}
+
+function localizedGreeting(brief, firstName) {
+  const g = timeGreeting()
+  const name = firstName ? `, ${firstName}` : ''
+  if (!brief?.greeting) return `${g}${name} — let's move the needle today.`
+  // Replace ANY leading "good morning/afternoon/evening/night" or "hi/hello/hey" with the client-computed period.
+  return String(brief.greeting).replace(/^(good\s+(morning|afternoon|evening|night)|hi|hello|hey)([\s,—-]*)/i, `${g}$3`)
+}\n\nfunction Score({ v, label, color = 'text-purple-300' }) {
   return <div className="p-3 rounded-xl bg-background/40 min-w-0"><div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div><div className={`text-2xl font-semibold ${color}`}>{v}%</div></div>
 }
 

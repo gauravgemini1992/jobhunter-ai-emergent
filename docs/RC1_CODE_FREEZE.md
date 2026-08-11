@@ -1,6 +1,7 @@
 # RC1 Code Freeze
 
 **Effective**: June 2026
+**Current build**: **RC1.1** (greeting timezone fix)
 **Scope**: All feature development.
 
 ## Allowed changes during code freeze
