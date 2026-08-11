@@ -1,6 +1,7 @@
 import { extractResumeText } from './parser.js'
 import { aiService, AIService } from '@/services/ai/ai.service'
 import { repos } from '@/repositories'
+import { encryptText, decryptText } from '@/services/security/encryption'
 
 export class ResumeService {
   constructor(providerName) { this.ai = providerName ? new AIService(providerName) : aiService }
@@ -26,7 +27,7 @@ export class ResumeService {
       pages,
       job_title: jobTitle || null,
       job_description: jobDescription || null,
-      resume_text: resumeText,
+      resume_text: encryptText(resumeText), // AES-256-GCM at rest when RESUME_ENCRYPTION_KEY set
       analysis: raw,
       provider: this.ai.provider().name,
     })
@@ -80,12 +81,12 @@ export class ResumeService {
     else await repos.careerProfile.create({ userId, profile, updated_from_resume_at: new Date().toISOString() })
   }
 
-  async list(userId, opt) { return repos.resume.findByUser(userId, opt) }
-  async get(id, userId) { return repos.resume.findById(id, userId) }
+  async list(userId, opt) { const items = await repos.resume.findByUser(userId, opt); return items.map(r => ({ ...r, resume_text: decryptText(r.resume_text) })) }
+  async get(id, userId) { const r = await repos.resume.findById(id, userId); if (!r) return null; return { ...r, resume_text: decryptText(r.resume_text) } }
   async remove(id, userId) { return repos.resume.delete(id, userId) }
 
   async rewriteBullet({ userId, resumeId, original, tone = 'impact' }) {
-    const resume = await repos.resume.findById(resumeId, userId); if (!resume) throw new Error('Resume not found')
+    const resume = await this.get(resumeId, userId); if (!resume) throw new Error('Resume not found')
     const p = this.ai.provider()
     const system = `You are JobHunter AI's Resume Optimizer. Rewrite bullets to be stronger, action-first, quantified WHEN THE RESUME PROVIDES THE NUMBERS. NEVER invent metrics, tools, companies, dates, or achievements not present in the original. Return JSON: {"improved": string, "why": string}. Keep under 35 words.`
     const user = `Target role: ${resume.job_title || 'the target role'}\nTone: ${tone}\n\nOriginal: ${original}`
@@ -93,7 +94,7 @@ export class ResumeService {
   }
 
   async optimizeFull({ userId, resumeId, target, geo }) {
-    const resume = await repos.resume.findById(resumeId, userId); if (!resume) throw new Error('Resume not found')
+    const resume = await this.get(resumeId, userId); if (!resume) throw new Error('Resume not found')
     const p = this.ai.provider()
     const geoHint = { in: 'India', ae: 'UAE', us: 'US', uk: 'UK', eu: 'Europe', au: 'Australia' }[geo] || 'Global'
     const system = `You are JobHunter AI's Resume Optimizer. Rewrite the entire resume preserving 100% factual accuracy. NEVER fabricate experience, skills, tools, dates, or metrics. Improve wording, tone, action verbs, structure, and ATS keyword coverage aligned to the target role.`

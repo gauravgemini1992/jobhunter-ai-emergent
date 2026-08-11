@@ -25,6 +25,7 @@ import { notificationsService } from '@/services/notifications/notifications.ser
 import { visitsService } from '@/services/analytics/visits.service'
 import { aiFeedbackService } from '@/services/feedback/ai-feedback.service'
 import { companyMatchService } from '@/services/company/company-match.service'
+import { rateLimit as securityRateLimit, clientIp, rateLimitHeaders, auditLog } from '@/services/security/rate-limit'
 import { adminService } from '@/services/admin/admin.service'
 import { getDb } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
@@ -118,14 +119,14 @@ async function handler(request, { params }) {
 
     // Public visitor beacon — records anonymous pageviews for admin analytics.
     if (route === '/log/visit' && method === 'POST') {
+      const ip0 = clientIp(request)
+      const rl = securityRateLimit(`visit:${ip0}`, { limit: 120, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
       try {
         const body = await request.json().catch(() => ({}))
         let uid = null
         try { const a = await auth(); uid = a?.userId || null } catch {}
-        const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-          || request.headers.get('x-real-ip')
-          || null
-        const result = await visitsService.record({ ...body, userId: uid, ip })
+        const result = await visitsService.record({ ...body, userId: uid, ip: ip0 })
         return cors(NextResponse.json(result))
       } catch { return cors(NextResponse.json({ ok: false })) }
     }
@@ -467,6 +468,29 @@ async function handler(request, { params }) {
         const { computeBusinessIntelligence } = await import('@/services/intelligence/momentum.service')
         const u = new URL(request.url)
         return cors(NextResponse.json(await computeBusinessIntelligence({ days: Math.max(1, Math.min(90, Number(u.searchParams.get('days') || 30))) })))
+      }
+      // ---- Admin: Security + Performance + Beta Readiness ----
+      if (route === '/admin/security-audit' && method === 'GET') {
+        const { securityAudit } = await import('@/services/security/audit')
+        await auditLog({ userId, action: 'view.security_audit', resource: 'admin', ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(await securityAudit()))
+      }
+      if (route === '/admin/performance' && method === 'GET') {
+        // Overrides the earlier stub \u2014 richer web-vitals summary.
+        const { performanceStats } = await import('@/services/security/audit')
+        const u = new URL(request.url)
+        return cors(NextResponse.json(await performanceStats({ days: Math.max(1, Math.min(30, Number(u.searchParams.get('days') || 7))) })))
+      }
+      if (route === '/admin/beta-readiness' && method === 'GET') {
+        const { betaReadiness } = await import('@/services/security/audit')
+        return cors(NextResponse.json(await betaReadiness()))
+      }
+      if (route === '/admin/audit-log' && method === 'GET') {
+        const { getDb } = await import('@/repositories/mongo/mongo.client')
+        const db = await getDb()
+        const u = new URL(request.url)
+        const items = await db.collection('admin_audit_log').find({}).sort({ createdAt: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 200), 500)).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
       }
     }
 

@@ -11,6 +11,8 @@ export const ADMIN_NAV = [
   { key: 'ai-feedback', label: 'AI Feedback',     icon: ThumbsUp,        href: '/admin/ai-feedback' },
   { key: 'business',    label: 'Business Intel',  icon: TrendingUp,      href: '/admin/business' },
   { key: 'launch-audit',label: 'Launch Audit',    icon: Command,         href: '/admin/launch-audit' },
+  { key: 'beta-readiness', label: 'Beta Readiness', icon: Gauge,        href: '/admin/beta-readiness' },
+  { key: 'security-audit', label: 'Security Audit', icon: Shield,       href: '/admin/security-audit' },
   { key: 'seo',         label: 'SEO Content',     icon: Search,          href: '/admin/seo' },
   { key: 'roadmap',     label: 'Public Roadmap',  icon: Rocket,          href: '/admin/roadmap' },
   { key: 'errors',      label: 'Errors',          icon: Bug,             href: '/admin/errors' },

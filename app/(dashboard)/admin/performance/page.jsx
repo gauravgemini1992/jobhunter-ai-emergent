@@ -1,73 +1,51 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { Gauge, Loader2, RefreshCw, Download } from 'lucide-react'
+import { Gauge, Loader2, RefreshCw, TrendingUp } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
-import { AdminKpiCard, AdminSectionHeader, AdminEmptyState, exportCsv } from '@/packages/ui/admin/primitives'
-import { Badge } from '@/components/ui/badge'
+import { AdminKpiCard, AdminSectionHeader, AdminEmptyState } from '@/packages/ui/admin/primitives'
 import { Button } from '@/components/ui/button'
-import { cn } from '@/packages/utils/cn'
+import { Badge } from '@/components/ui/badge'
 
-function ms(n) { return n == null ? '—' : `${Math.round(n)}ms` }
-function lcpTone(v) { if (v == null) return 'slate'; if (v <= 2500) return 'emerald'; if (v <= 4000) return 'amber'; return 'red' }
-function clsTone(v) { if (v == null) return 'slate'; if (v <= 0.1) return 'emerald'; if (v <= 0.25) return 'amber'; return 'red' }
+function fmt(v) { return typeof v === 'number' ? Math.round(v * 100) / 100 : v }
 
-export default function PerformancePage() {
-  const [rows, setRows] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [since, setSince] = useState(null)
-
-  const load = async () => {
-    setLoading(true)
-    try { const r = await fetch('/api/admin/performance'); const d = await r.json(); setRows(d.routes || []); setSince(d.since) }
-    finally { setLoading(false) }
-  }
+export default function AdminPerformancePage() {
+  const [data, setData] = useState(null); const [loading, setLoading] = useState(true)
+  const load = async () => { setLoading(true); try { const r = await fetch('/api/admin/performance?days=7', { cache: 'no-store' }); if (r.ok) setData(await r.json()) } finally { setLoading(false) } }
   useEffect(() => { load() }, [])
+  if (loading && !data) return <div className="flex items-center gap-2 text-muted-foreground py-16 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Loading web vitals…</div>
+  if (!data) return null
 
-  const total = rows.reduce((s, r) => s + (r.samples || 0), 0)
-  const avgLcp  = total ? rows.reduce((s, r) => s + (r.p50_lcp  || 0) * (r.samples || 0), 0) / total : null
-  const avgTtfb = total ? rows.reduce((s, r) => s + (r.p50_ttfb || 0) * (r.samples || 0), 0) / total : null
-  const avgLoad = total ? rows.reduce((s, r) => s + (r.p50_load || 0) * (r.samples || 0), 0) / total : null
-
+  const targets = { LCP: 2500, FCP: 1800, CLS: 0.1, INP: 200, TTFB: 800 }
   return (
     <div className="space-y-6">
-      <AdminSectionHeader
-        title="Performance"
-        subtitle="Real-user Web Vitals per route — last 24 hours."
-        icon={Gauge}
-        right={<div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => exportCsv('perf.csv', rows)} className="rounded-xl gap-2"><Download className="w-3.5 h-3.5" /> Export</Button><Button size="sm" variant="outline" onClick={load} className="rounded-xl gap-2"><RefreshCw className="w-3.5 h-3.5" /> Refresh</Button></div>}
+      <AdminSectionHeader title="Performance" subtitle="Real User Monitoring — Web Vitals reported by client beacons." icon={Gauge}
+        right={<Button size="sm" variant="outline" onClick={load} className="rounded-xl gap-2"><RefreshCw className="w-3.5 h-3.5" /> Refresh</Button>}
       />
-
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <AdminKpiCard icon={Gauge} label="Samples"       value={total} tone="purple" />
-        <AdminKpiCard icon={Gauge} label="Avg LCP"       value={ms(avgLcp)}  tone={lcpTone(avgLcp)}  sub="Largest Contentful Paint" />
-        <AdminKpiCard icon={Gauge} label="Avg TTFB"      value={ms(avgTtfb)} tone="sky"    sub="Time to First Byte" />
-        <AdminKpiCard icon={Gauge} label="Avg Load"      value={ms(avgLoad)} tone="amber"  sub="Full load event" />
+        <AdminKpiCard icon={TrendingUp} label={`Samples · ${data.days}d`} value={data.total} tone="purple" />
+        {(data.byMetric || []).map(m => (
+          <AdminKpiCard key={m._id} icon={Gauge} label={m._id} value={fmt(m.avg)} sub={`n=${m.count} · target ${targets[m._id] || '—'}`} tone={targets[m._id] && m.avg <= targets[m._id] ? 'emerald' : 'amber'} />
+        ))}
       </div>
-
       <GlassCard className="p-4">
-        <div className="text-sm font-semibold mb-3">Per-route performance</div>
-        {loading ? <div className="flex items-center gap-2 text-muted-foreground py-6 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
-          : rows.length === 0 ? <AdminEmptyState icon={Gauge} title="No perf samples yet" hint="The client-side Web Vitals beacon posts to /api/log/perf. Data will appear here shortly." />
-          : (
+        <div className="text-sm font-semibold mb-3">Per-route metrics (top 40)</div>
+        {(data.byRoute || []).length === 0 ? <AdminEmptyState icon={Gauge} title="No web-vitals data yet" hint="Once real users browse the app, LCP/CLS/INP/TTFB metrics will populate here." />
+         : (
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
-              <thead><tr className="text-left text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border/30"><th className="py-2 pr-2">Route</th><th className="pr-2 text-right">Samples</th><th className="pr-2 text-right">LCP</th><th className="pr-2 text-right">TTFB</th><th className="pr-2 text-right">CLS</th><th className="pr-2 text-right">Load</th></tr></thead>
-              <tbody>
-                {rows.map((r, i) => (
-                  <tr key={i} className="border-b border-border/20">
-                    <td className="py-2 pr-2 font-mono text-purple-300">{r.route}</td>
-                    <td className="pr-2 text-right">{r.samples}</td>
-                    <td className={cn('pr-2 text-right', `text-${lcpTone(r.p50_lcp)}-400`)}>{ms(r.p50_lcp)}</td>
-                    <td className="pr-2 text-right">{ms(r.p50_ttfb)}</td>
-                    <td className={cn('pr-2 text-right', `text-${clsTone(r.p50_cls)}-400`)}>{r.p50_cls != null ? r.p50_cls.toFixed(3) : '—'}</td>
-                    <td className="pr-2 text-right">{ms(r.p50_load)}</td>
-                  </tr>
-                ))}
-              </tbody>
+              <thead><tr className="text-left text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border/30"><th className="py-2 pr-2">Metric</th><th className="pr-2">Path</th><th className="pr-2 text-right">Avg</th><th className="pr-2 text-right">P75</th><th className="pr-2 text-right">Samples</th></tr></thead>
+              <tbody>{data.byRoute.map((r, i) => (
+                <tr key={i} className="border-b border-border/20 hover:bg-white/5">
+                  <td className="py-2 pr-2"><Badge className="bg-purple-500/15 text-purple-300 border-purple-500/30">{r._id.name}</Badge></td>
+                  <td className="pr-2 font-mono text-purple-300 max-w-[280px] truncate">{r._id.path}</td>
+                  <td className="pr-2 text-right">{fmt(r.avg)}</td>
+                  <td className="pr-2 text-right">{Array.isArray(r.p75) ? fmt(r.p75[0]) : fmt(r.p75)}</td>
+                  <td className="pr-2 text-right">{r.count}</td>
+                </tr>
+              ))}</tbody>
             </table>
           </div>
-        )}
-        <div className="text-[10px] text-muted-foreground mt-3">Green = good · amber = needs improvement · red = poor (Web Vitals thresholds)</div>
+         )}
       </GlassCard>
     </div>
   )
