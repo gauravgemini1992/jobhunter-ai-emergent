@@ -1,7 +1,7 @@
 import { extractResumeText } from './parser.js'
 import { aiService, AIService } from '@/services/ai/ai.service'
 import { repos } from '@/repositories'
-import { encryptText, decryptText } from '@/services/security/encryption'
+import { encryptText } from '@/services/security/encryption'
 
 export class ResumeService {
   constructor(providerName) { this.ai = providerName ? new AIService(providerName) : aiService }
@@ -81,8 +81,8 @@ export class ResumeService {
     else await repos.careerProfile.create({ userId, profile, updated_from_resume_at: new Date().toISOString() })
   }
 
-  async list(userId, opt) { const items = await repos.resume.findByUser(userId, opt); return items.map(r => ({ ...r, resume_text: decryptText(r.resume_text) })) }
-  async get(id, userId) { const r = await repos.resume.findById(id, userId); if (!r) return null; return { ...r, resume_text: decryptText(r.resume_text) } }
+  async list(userId, opt) { return repos.resume.findByUser(userId, opt) } // repo auto-decrypts
+  async get(id, userId) { return repos.resume.findById(id, userId) }      // repo auto-decrypts
   async remove(id, userId) { return repos.resume.delete(id, userId) }
 
   async rewriteBullet({ userId, resumeId, original, tone = 'impact' }) {

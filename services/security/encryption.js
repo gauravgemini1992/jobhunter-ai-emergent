@@ -34,20 +34,36 @@ export function encryptText(plaintext) {
   return `${ENC_MARKER}:${iv.toString('base64')}:${tag.toString('base64')}:${ct.toString('base64')}`
 }
 
+// Thrown when a value LOOKS encrypted (has the marker) but decryption fails.
+// Callers (typically the repository layer) catch this, log an audit event,
+// and surface a meaningful error to the user without leaking crypto details.
+export class DecryptionError extends Error {
+  constructor(reason, cause) {
+    super(`resume decryption failed: ${reason}`)
+    this.name = 'DecryptionError'
+    this.code = 'DECRYPTION_FAILED'
+    this.reason = reason // 'missing_key' | 'corrupted' | 'bad_format'
+    if (cause) this.cause = cause
+  }
+}
+
 export function decryptText(value) {
-  if (!isEncrypted(value)) return value
+  if (!isEncrypted(value)) return value // plaintext / null / non-string — passthrough (legacy support)
   const key = getKey()
-  if (!key) return value // cannot decrypt without key; return marker (avoid crash)
+  if (!key) throw new DecryptionError('missing_key')
+  const parts = value.split(':')
+  if (parts.length < 5) throw new DecryptionError('bad_format')
   try {
-    // Parse ciphertext safely regardless of how many ':' the marker/version contains.
     // Format: `<MARKER>:<IV_b64>:<TAG_b64>:<CT_b64>` — last 3 parts are always IV, TAG, CT.
-    const parts = value.split(':')
     const ctB64 = parts.pop(); const tagB64 = parts.pop(); const ivB64 = parts.pop()
     const iv = Buffer.from(ivB64, 'base64'); const tag = Buffer.from(tagB64, 'base64'); const ct = Buffer.from(ctB64, 'base64')
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv)
     decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(ct), decipher.final()]).toString('utf8')
-  } catch { return value }
+  } catch (e) {
+    // GCM auth-tag mismatch (tampering) or malformed IV/CT
+    throw new DecryptionError('corrupted', e)
+  }
 }
 
 // Encrypt/decrypt sensitive fields on a document with a list of field paths (top-level only).
