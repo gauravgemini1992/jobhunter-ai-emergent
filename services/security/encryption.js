@@ -39,7 +39,10 @@ export function decryptText(value) {
   const key = getKey()
   if (!key) return value // cannot decrypt without key; return marker (avoid crash)
   try {
-    const [, , ivB64, tagB64, ctB64] = value.split(':')
+    // Parse ciphertext safely regardless of how many ':' the marker/version contains.
+    // Format: `<MARKER>:<IV_b64>:<TAG_b64>:<CT_b64>` — last 3 parts are always IV, TAG, CT.
+    const parts = value.split(':')
+    const ctB64 = parts.pop(); const tagB64 = parts.pop(); const ivB64 = parts.pop()
     const iv = Buffer.from(ivB64, 'base64'); const tag = Buffer.from(tagB64, 'base64'); const ct = Buffer.from(ctB64, 'base64')
     const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv)
     decipher.setAuthTag(tag)
