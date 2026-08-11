@@ -35,6 +35,17 @@ export class ResumeService {
     this._extractCareerProfileAsync(userId, resumeText).catch(() => {})
 
     try { await repos.activity.create({ userId, type: 'resume_uploaded', title: 'Resume analyzed', detail: `${saved.file_name} · ATS ${raw.ats_score ?? '—'}%`, ref: saved.id }) } catch {}
+    try {
+      const { notificationsService } = await import('@/services/notifications/notifications.service')
+      await notificationsService.push({
+        userId,
+        type: 'resume_optimized',
+        title: 'Resume analysis is ready',
+        body: `${saved.file_name} · ATS score ${raw.ats_score ?? '—'}%. Open your resume dashboard for improvements.`,
+        url: '/resume',
+        dedupeKey: `resume:${saved.id}`,
+      })
+    } catch {}
     return saved
   }
 

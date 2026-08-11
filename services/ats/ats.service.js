@@ -74,6 +74,17 @@ export class AtsService {
     }
     const saved = await repos.ats.create(report)
     try { await repos.activity.create({ userId, type: 'ats_report_generated', title: 'ATS report generated', detail: `Score ${ai.overall_ats_score}%`, ref: saved.id }) } catch {}
+    try {
+      const { notificationsService } = await import('@/services/notifications/notifications.service')
+      await notificationsService.push({
+        userId,
+        type: 'ats_ready',
+        title: 'ATS report ready',
+        body: `Your resume scored ${report.overall_ats_score}% against ${resume.job_title || 'your target role'}. Tap to review.`,
+        url: `/ats/${saved.id}`,
+        dedupeKey: `ats:${saved.id}`,
+      })
+    } catch {}
     return saved
   }
 

@@ -3,6 +3,7 @@ import { Inter } from 'next/font/google'
 import { ClerkProvider } from '@clerk/nextjs'
 import { Providers } from './providers'
 import { Toaster } from 'sonner'
+import { AnalyticsProviders } from '@/packages/ui/analytics/AnalyticsProviders'
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
 
@@ -26,6 +27,10 @@ export const metadata = {
     title: 'Not Cooked Jobs — Career OS',
     description: 'Career Operating System powered by JobHunter AI.',
   },
+  verification: {
+    google: process.env.NEXT_PUBLIC_GSC_VERIFICATION || undefined,
+  },
+  metadataBase: process.env.NEXT_PUBLIC_BASE_URL ? new URL(process.env.NEXT_PUBLIC_BASE_URL) : undefined,
 }
 
 export default function RootLayout({ children }) {
@@ -55,6 +60,7 @@ export default function RootLayout({ children }) {
         <body className="font-sans antialiased bg-background text-foreground">
           <Providers>{children}</Providers>
           <Toaster theme="dark" position="top-right" richColors />
+          <AnalyticsProviders />
         </body>
       </html>
     </ClerkProvider>

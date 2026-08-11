@@ -1,9 +1,8 @@
-import { adzunaProvider } from './providers/adzuna.provider.js'
-import { arbeitnowProvider } from './providers/arbeitnow.provider.js'
-import { remoteokProvider } from './providers/remoteok.provider.js'
+import { providerRegistry } from './providers/registry.js'
+import { generateDeepLinks } from './deeplinks.js'
 import { repos } from '@/repositories'
 
-// 1-hour in-memory cache for job search results. Prevents hammering Adzuna
+// 1-hour in-memory cache for job search results. Prevents hammering upstream APIs
 // on every keystroke and gives us stable fresh-hourly semantics.
 const CACHE_TTL_MS = 60 * 60 * 1000
 const _jobsCache = new Map() // key -> { at: number, jobs: Job[] }
@@ -11,19 +10,8 @@ function cacheKey({ query, location, country }) {
   return `${(query || '').toLowerCase().trim()}::${(location || '').toLowerCase().trim()}::${(country || '').toLowerCase().trim()}`
 }
 async function fetchProviders({ query, location, country }) {
-  const [adz, arbeit, remote] = await Promise.allSettled([
-    adzunaProvider.search({ query, location, country, limit: 25 }),
-    arbeitnowProvider.search({ query, location, limit: 15 }),
-    remoteokProvider.search({ query, location, limit: 15 }),
-  ])
-  const jobs = [
-    ...(adz.status === 'fulfilled' ? adz.value : []),
-    ...(arbeit.status === 'fulfilled' ? arbeit.value : []),
-    ...(remote.status === 'fulfilled' ? remote.value : []),
-  ]
-  const seen = new Set(); const deduped = []
-  for (const j of jobs) { const k = `${j.source}:${j.external_id || j.title}`; if (!seen.has(k)) { seen.add(k); deduped.push(j) } }
-  return deduped
+  const { jobs } = await providerRegistry.searchAll({ query, location, country, limit: 12 })
+  return jobs
 }
 
 function matchScore(job, resumeAnalysis, careerProfile) {
@@ -103,6 +91,8 @@ export class JobsService {
     }).sort((a, b) => b.match - a.match)
     return {
       items: results,
+      deep_links: generateDeepLinks({ query, location, country }),
+      providers: providerRegistry.list(),
       _meta: {
         cache: source,
         cached_at: new Date(cached_at).toISOString(),

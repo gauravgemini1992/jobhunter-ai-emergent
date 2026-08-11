@@ -83,6 +83,16 @@ Return JSON:
       status: 'in_progress',
       readiness_score: null,
     })
+    try {
+      const { notificationsService } = await import('@/services/notifications/notifications.service')
+      await notificationsService.push({
+        userId, type: 'interview_reminder',
+        title: 'Interview practice session ready',
+        body: `${(raw.questions || []).length} tailored ${type} questions for ${role}. Start when you're ready.`,
+        url: `/interview/${session.id}`,
+        dedupeKey: `interview:start:${session.id}`,
+      })
+    } catch {}
     return { ...session, meta: raw.session_meta }
   }
 

@@ -1,9 +1,10 @@
 'use client'
-import { Search, Bell, Sparkles, LogOut } from 'lucide-react'
+import { Search, Sparkles, LogOut } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { ThemeToggle } from '../ThemeToggle'
 import { UserButton, SignOutButton } from '@clerk/nextjs'
+import { NotificationBell } from './NotificationBell'
 
 export function Topbar({ actionButton }) {
   return (
@@ -15,10 +16,7 @@ export function Topbar({ actionButton }) {
       </div>
       <div className="flex items-center gap-2">
         <ThemeToggle />
-        <button className="relative w-11 h-11 rounded-2xl grid place-items-center bg-secondary/60 hover:bg-secondary">
-          <Bell className="w-4 h-4" />
-          <span className="absolute top-2 right-2 min-w-4 h-4 px-1 rounded-full bg-purple-500 text-[9px] font-bold text-white grid place-items-center">3</span>
-        </button>
+        <NotificationBell />
         {actionButton || (
           <Button className="hidden md:flex bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2 h-11 px-4"><Sparkles className="w-4 h-4" /> AI Summary</Button>
         )}

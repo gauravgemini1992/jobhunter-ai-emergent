@@ -11,6 +11,7 @@ import { AiUsageMongoRepository } from './mongo/ai_usage.mongo.repo.js'
 import { InterviewMongoRepository } from './mongo/interview.mongo.repo.js'
 import { RoadmapMongoRepository } from './mongo/roadmap.mongo.repo.js'
 import { FeedbackMongoRepository } from './mongo/feedback.mongo.repo.js'
+import { NotificationMongoRepository } from './mongo/notification.mongo.repo.js'
 
 export const repos = {
   resume: new ResumeMongoRepository(),
@@ -27,4 +28,5 @@ export const repos = {
   interview: new InterviewMongoRepository(),
   roadmap: new RoadmapMongoRepository(),
   feedback: new FeedbackMongoRepository(),
+  notification: new NotificationMongoRepository(),
 }

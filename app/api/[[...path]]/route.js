@@ -21,6 +21,8 @@ import { careerRoadmapService } from '@/services/intelligence/career-roadmap.ser
 import { opportunityIntelligenceService } from '@/services/intelligence/opportunity.service'
 import { feedbackService } from '@/services/feedback/feedback.service'
 import { clientErrorsService } from '@/services/log/client-errors.service'
+import { notificationsService } from '@/services/notifications/notifications.service'
+import { visitsService } from '@/services/analytics/visits.service'
 import { adminService } from '@/services/admin/admin.service'
 import { getDb } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
@@ -97,6 +99,20 @@ async function handler(request, { params }) {
         }
         try { const db = await getDb(); await db.collection('perf_samples').insertOne(doc) } catch {}
         return cors(NextResponse.json({ ok: true }))
+      } catch { return cors(NextResponse.json({ ok: false })) }
+    }
+
+    // Public visitor beacon — records anonymous pageviews for admin analytics.
+    if (route === '/log/visit' && method === 'POST') {
+      try {
+        const body = await request.json().catch(() => ({}))
+        let uid = null
+        try { const a = await auth(); uid = a?.userId || null } catch {}
+        const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
+          || request.headers.get('x-real-ip')
+          || null
+        const result = await visitsService.record({ ...body, userId: uid, ip })
+        return cors(NextResponse.json(result))
       } catch { return cors(NextResponse.json({ ok: false })) }
     }
 
@@ -200,8 +216,17 @@ async function handler(request, { params }) {
         forceRefresh: u.searchParams.get('refresh') === '1',
         limit: 30,
       })
-      // Result is now { items, _meta } — preserve back-compat by also exposing items at the top level.
-      return cors(NextResponse.json({ items: result.items, _meta: result._meta }))
+      // Result is now { items, deep_links, providers, _meta } — preserve back-compat by also exposing items at the top level.
+      return cors(NextResponse.json({ items: result.items, deep_links: result.deep_links, providers: result.providers, _meta: result._meta }))
+    }
+    if (route === '/jobs/deep-links' && method === 'GET') {
+      const { generateDeepLinks } = await import('@/services/jobs/deeplinks')
+      const u = new URL(request.url)
+      return cors(NextResponse.json({ items: generateDeepLinks({ query: u.searchParams.get('q') || '', location: u.searchParams.get('location') || '', country: u.searchParams.get('country') || 'in' }) }))
+    }
+    if (route === '/jobs/providers/status' && method === 'GET') {
+      const { providerRegistry } = await import('@/services/jobs/providers/registry')
+      return cors(NextResponse.json({ items: providerRegistry.list() }))
     }
     if (route === '/jobs/saved' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.savedList(userId) }))
     if (route === '/jobs/save' && method === 'POST') return cors(NextResponse.json(await jobsService.save(userId, await request.json())))
@@ -339,7 +364,26 @@ async function handler(request, { params }) {
         return cors(NextResponse.json(await adminService.logs({ limit: Math.min(Number(u.searchParams.get('limit') || 150), 500) })))
       }
       if (route === '/admin/performance' && method === 'GET') return cors(NextResponse.json(await adminService.performance()))
+      // Visitor analytics (admin)
+      if (route === '/admin/analytics/visits' && method === 'GET') {
+        const u = new URL(request.url)
+        const days = Math.max(1, Math.min(90, Number(u.searchParams.get('days') || 7)))
+        return cors(NextResponse.json(await visitsService.summary({ days })))
+      }
+      // Admin broadcast notification
+      if (route === '/admin/notifications/broadcast' && method === 'POST') {
+        const b = await request.json()
+        const n = await notificationsService.broadcast({ type: b.type || 'announcement', title: b.title, body: b.body, url: b.url })
+        return cors(NextResponse.json(n || { ok: false }))
+      }
     }
+
+    // ---- Notifications ----
+    if (route === '/notifications' && method === 'GET') return cors(NextResponse.json(await notificationsService.list(userId, { limit: 30 })))
+    if (route === '/notifications/unread-count' && method === 'GET') return cors(NextResponse.json({ count: await notificationsService.unreadCount(userId) }))
+    if (route === '/notifications/mark-all-read' && method === 'POST') { await notificationsService.markAllRead(userId); return cors(NextResponse.json({ ok: true })) }
+    const nm = route.match(/^\/notifications\/([^/]+)\/read$/)
+    if (nm && method === 'POST') { await notificationsService.markRead(nm[1], userId); return cors(NextResponse.json({ ok: true })) }
 
     // ---- Me ----
     if (route === '/me/is-admin' && method === 'GET') {

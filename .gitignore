@@ -4,10 +4,9 @@ out/
 build/
 dist/
 
-# env & secrets
-.env
-.env.local
-.env.*.local
+# env & secrets (managed by Emergent platform — do not gitignore .env)
+# .env — MUST be committed for Emergent deployment
+
 
 # logs
 *.log
@@ -37,8 +36,7 @@ temp/
 # test_result.md  -- keep in repo per protocol
 node_modules/@next/swc-linux-arm64-musl/next-swc.linux-arm64-musl.node
 node_modules/@next/swc-linux-arm64-gnu/next-swc.linux-arm64-gnu.node
-.env.*
-*.env
+# .env.* and *.env — intentionally NOT ignored (Emergent needs to deploy .env)
 credentials.json
 *.pem
 *.key
