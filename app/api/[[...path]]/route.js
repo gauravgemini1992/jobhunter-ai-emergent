@@ -137,6 +137,17 @@ async function handler(request, { params }) {
       return cors(NextResponse.json({ items }))
     }
 
+    // Public beta waitlist \u2014 anonymous sign-up
+    if (route === '/beta/waitlist' && method === 'POST') {
+      const ip = clientIp(request)
+      const rl = securityRateLimit(`beta:${ip}`, { limit: 5, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const body = await request.json().catch(() => ({}))
+      const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
+      const result = await betaWaitlistService.create(body, { ip, userAgent: request.headers.get('user-agent') || '' })
+      return cors(NextResponse.json(result))
+    }
+
     // ---- Auth gate ----
     const { userId } = await auth()
     if (!userId) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -491,6 +502,23 @@ async function handler(request, { params }) {
         const u = new URL(request.url)
         const items = await db.collection('admin_audit_log').find({}).sort({ createdAt: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 200), 500)).project({ _id: 0 }).toArray()
         return cors(NextResponse.json({ items }))
+      }
+      // ---- Admin: Beta Waitlist ----
+      if (route === '/admin/beta/waitlist' && method === 'GET') {
+        const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
+        const u = new URL(request.url)
+        return cors(NextResponse.json({ items: await betaWaitlistService.list({ status: u.searchParams.get('status') || undefined }) }))
+      }
+      if (route === '/admin/beta/waitlist/summary' && method === 'GET') {
+        const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
+        return cors(NextResponse.json(await betaWaitlistService.summary()))
+      }
+      const bwm = route.match(/^\/admin\/beta\/waitlist\/([^/]+)$/)
+      if (bwm && method === 'PATCH') {
+        const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
+        const body = await request.json()
+        await auditLog({ userId, action: 'waitlist.update', resource: bwm[1], details: body, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(await betaWaitlistService.updateStatus(bwm[1], body.status, body.notes)))
       }
     }
 

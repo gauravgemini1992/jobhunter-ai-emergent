@@ -1,70 +1,46 @@
-# Deployment Guide — JobHunter AI
+# Deployment Guide — Not Cooked Jobs
 
-**JobHunter AI is platform-independent.** The codebase deploys unchanged to Vercel, any Docker host, Emergent, or self-hosted Next.js. All environment-specific behavior is controlled via env vars.
+## Emergent (recommended)
+1. Click **Deploy** in the Emergent chat sidebar.
+2. Confirm the domain: `notcookedjobs.com` and `www.notcookedjobs.com`.
+3. Emergent handles SSL, ingress, DNS validation and env injection.
+4. Post-deploy, verify:
+   - `https://notcookedjobs.com` renders the landing page.
+   - `https://notcookedjobs.com/api/root` returns 200 JSON.
+   - `https://notcookedjobs.com/sitemap.xml` returns 1300+ URLs.
+   - `https://notcookedjobs.com/robots.txt` returns 200.
 
-## Supported hosts
-- Vercel (recommended for production)
-- Emergent (development / preview)
-- Docker (via `output: 'standalone'` in `next.config.js`)
-- Any Node.js host running `next start`
+## Manual (self-host)
+1. `yarn install`
+2. Set env vars per `/app/docs/ENV_VARIABLES.md`.
+3. `yarn build` — produces optimized production build.
+4. `yarn start -p 3000` — runs Node server on port 3000.
+5. Reverse-proxy behind Nginx / Caddy with TLS termination.
+6. MongoDB Atlas SRV recommended for production.
 
-## Required environment variables
-
-### Core (all environments)
-| Var | Purpose | Example |
-|---|---|---|
-| `MONGO_URL` | MongoDB connection string | `mongodb+srv://user:pass@cluster.mongodb.net` |
-| `DB_NAME` | Mongo database name | `jobhunter_ai` |
-| `NEXT_PUBLIC_BASE_URL` | Public URL of the app | `https://jobhunter.ai` |
-| `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk key (pk_test_ dev / pk_live_ prod) | `pk_live_…` |
-| `CLERK_SECRET_KEY` | Clerk secret (sk_test_ dev / sk_live_ prod) | `sk_live_…` |
-| `DEFAULT_AI_PROVIDER` | `openai` \| `gemini` | `openai` |
-
-### AI provider credentials (pick ONE strategy)
-
-**Strategy A — Direct provider keys (recommended for production)**
-| Var | Purpose |
+## Post-deploy checks (Runbook)
+| Check | Command / URL |
 |---|---|
-| `OPENAI_API_KEY` | Your own OpenAI key from platform.openai.com |
-| `OPENAI_MODEL` | Optional, defaults to `gpt-4o-mini` |
-| `GEMINI_API_KEY` | Your own Gemini key from aistudio.google.com |
-| `GEMINI_MODEL` | Optional, defaults to `gemini-2.0-flash` |
+| Site up | `curl -I https://notcookedjobs.com` |
+| API up | `curl https://notcookedjobs.com/api/root` |
+| Sitemap | `curl https://notcookedjobs.com/sitemap.xml | grep -c '<url>'` (≥ 1200) |
+| Beta readiness | admin → `/admin/beta-readiness` (≥ 95) |
+| Security audit | admin → `/admin/security-audit` (zero FAIL) |
+| Launch audit | admin → `/admin/launch-audit` (zero critical FAIL) |
 
-**Strategy B — Emergent Universal LLM key (dev / preview only)**
-| Var | Purpose |
-|---|---|
-| `EMERGENT_LLM_KEY` | Single key routed through Emergent proxy for all providers |
-| `EMERGENT_LLM_BASE_URL` | `https://integrations.emergentagent.com/llm` (default) |
+## Rollback
+- Emergent: click previous release in deployments panel.
+- Manual: `git checkout <previous-sha> && yarn build && systemctl restart ncj`.
 
-Providers **prefer direct keys** and **fall back to Emergent** if direct keys are missing. To fully remove the Emergent dependency in production, leave `EMERGENT_LLM_KEY` unset.
+## Backup & recovery
+- MongoDB Atlas: enable **continuous cloud backup** with 7-day retention.
+- `mongodump --uri=$MONGO_URL --out=/backups/$(date +%F)` runs nightly via cron.
+- Restore: `mongorestore --uri=$MONGO_URL --drop /backups/YYYY-MM-DD`.
+- User resumes: encrypted with `RESUME_ENCRYPTION_KEY` — **backup this key separately in a secrets manager** (1Password / AWS Secrets Manager). Losing it = losing every resume.
 
-### Optional
-| Var | Purpose | Default |
-|---|---|---|
-| `CORS_ORIGINS` | Allowed CORS origins | `*` |
-| `ALLOW_IFRAME_EMBED` | Set `true` only on Emergent preview | `false` (secure) |
-
-## Deploy to Vercel
-1. Push this repo to GitHub
-2. Import into Vercel → auto-detects Next.js
-3. Add all env vars from the table above under **Settings → Environment Variables**
-4. Deploy
-
-No code changes required. Clerk `pk_live_/sk_live_` keys make prod auth work; direct OpenAI/Gemini keys remove the Emergent proxy dependency.
-
-## Deploy to Docker
-```bash
-docker build -t jobhunter-ai .
-docker run -p 3000:3000 --env-file .env jobhunter-ai
-```
-
-## Deploy to Emergent (current preview)
-Env vars are pre-configured. `ALLOW_IFRAME_EMBED=true` should be set for the preview iframe to work; leave it `false` on any other host.
-
-## Verifying platform-independence
-Run these greps — all should return **only env-driven references or comments**:
-```
-grep -rn "emergentagent" --include="*.js" --include="*.jsx" --exclude-dir=node_modules .
-grep -rn "localhost:3000" --include="*.js" --include="*.jsx" --exclude-dir=node_modules .
-```
-No runtime code should hardcode any hostname — all URLs must come from `process.env`.
+## Monitoring
+- `/admin/errors` — client-side crashes
+- `/admin/performance` — real user Web Vitals
+- `/admin/ai-feedback` — AI response quality trend
+- `/admin/business` — DAU / WAU / MAU + conversion funnel
+- Sentry (if `NEXT_PUBLIC_SENTRY_DSN` set) — aggregated error tracking

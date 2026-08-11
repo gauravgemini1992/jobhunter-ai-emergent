@@ -1,573 +1,438 @@
 #!/usr/bin/env python3
 """
-Public Beta Prep Sprint Verification Test
-Tests all admin endpoints, regression tests, static files, rate limiting, and static code checks.
+RC1 Sprint Backend Verification
+Tests cookie consent, welcome wizard, and beta waitlist endpoints
 """
 import requests
-import time
 import json
+import time
 import sys
-from typing import Dict, List, Tuple
+from pymongo import MongoClient
 
-# Base URL from environment
 BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
+MONGO_URL = "mongodb://localhost:27017"
+DB_NAME = "jobhunter_ai"
 
 # Test results tracking
-passed = 0
-failed = 0
-test_results = []
+results = {
+    "passed": 0,
+    "failed": 0,
+    "tests": []
+}
 
-def log_test(name: str, success: bool, details: str = ""):
+def log_test(name, passed, details=""):
     """Log test result"""
-    global passed, failed
-    status = "✅ PASS" if success else "❌ FAIL"
+    status = "✅ PASS" if passed else "❌ FAIL"
     print(f"{status}: {name}")
     if details:
         print(f"  Details: {details}")
     
-    test_results.append({
+    results["tests"].append({
         "name": name,
-        "success": success,
+        "passed": passed,
         "details": details
     })
     
-    if success:
-        passed += 1
+    if passed:
+        results["passed"] += 1
     else:
-        failed += 1
+        results["failed"] += 1
 
-def test_endpoint(method: str, path: str, expected_status: int, 
-                  expected_response_check=None, headers=None, data=None, 
-                  test_name=None) -> Tuple[bool, str]:
-    """Generic endpoint test"""
-    url = f"{BASE_URL}{path}"
-    try:
-        if method == "GET":
-            resp = requests.get(url, headers=headers, timeout=30)
-        elif method == "POST":
-            resp = requests.post(url, headers=headers, json=data, timeout=30)
-        elif method == "PATCH":
-            resp = requests.patch(url, headers=headers, json=data, timeout=30)
-        elif method == "DELETE":
-            resp = requests.delete(url, headers=headers, timeout=30)
-        else:
-            return False, f"Unsupported method: {method}"
-        
-        # Check status code
-        if resp.status_code != expected_status:
-            return False, f"Expected {expected_status}, got {resp.status_code}. Response: {resp.text[:200]}"
-        
-        # Check response content if provided
-        if expected_response_check:
-            try:
-                json_resp = resp.json()
-                check_result = expected_response_check(json_resp)
-                if not check_result[0]:
-                    return False, check_result[1]
-            except Exception as e:
-                return False, f"Response check failed: {str(e)}"
-        
-        return True, f"Status {resp.status_code}"
-    except Exception as e:
-        return False, f"Request failed: {str(e)}"
-
-def check_no_data_leak(json_resp: dict) -> Tuple[bool, str]:
-    """Check that 401 response doesn't leak data"""
-    if json_resp.get("error") != "Unauthorized":
-        return False, f"Expected error='Unauthorized', got: {json_resp}"
-    # Check for common data leak fields
-    leak_fields = ["items", "data", "user", "users", "count", "resumes", "applications", "jobs"]
-    for field in leak_fields:
-        if field in json_resp:
-            return False, f"Data leak detected: field '{field}' present in 401 response"
-    return True, "No data leak"
-
-def test_static_file(path: str, expected_status: int, content_check=None) -> Tuple[bool, str]:
-    """Test static file access"""
-    url = f"https://monorepo-init-1.preview.emergentagent.com{path}"
-    try:
-        resp = requests.get(url, timeout=30)
-        if resp.status_code != expected_status:
-            return False, f"Expected {expected_status}, got {resp.status_code}"
-        
-        if content_check:
-            check_result = content_check(resp.text)
-            if not check_result[0]:
-                return False, check_result[1]
-        
-        return True, f"Status {resp.status_code}"
-    except Exception as e:
-        return False, f"Request failed: {str(e)}"
-
-print("=" * 80)
-print("PUBLIC BETA PREP SPRINT VERIFICATION")
-print("=" * 80)
-print()
-
-# ============================================================================
-# ADMIN-ONLY ENDPOINTS (must return 401 without auth, NEVER 500)
-# ============================================================================
-print("Testing Admin-Only Endpoints (must return 401 without auth)...")
-print("-" * 80)
-
-admin_endpoints = [
-    ("GET", "/admin/security-audit", "Security Audit"),
-    ("GET", "/admin/beta-readiness", "Beta Readiness"),
-    ("GET", "/admin/performance", "Performance Stats (default)"),
-    ("GET", "/admin/performance?days=14", "Performance Stats (14 days)"),
-    ("GET", "/admin/audit-log", "Audit Log (default)"),
-    ("GET", "/admin/audit-log?limit=100", "Audit Log (limit 100)"),
-]
-
-for method, path, name in admin_endpoints:
-    success, details = test_endpoint(method, path, 401, check_no_data_leak)
-    log_test(f"{method} {path} — {name}", success, details)
-
-print()
-
-# ============================================================================
-# REGRESSION - ALL PREVIOUS ENDPOINTS
-# ============================================================================
-print("Testing Regression Endpoints...")
-print("-" * 80)
-
-# Public endpoints (should return 200)
-public_endpoints = [
-    ("GET", "/root", lambda r: (r.get("service") == "Not Cooked Jobs", "service field check")),
-    ("GET", "/health", lambda r: (r.get("status") == "online", "status field check")),
-]
-
-for method, path, check in public_endpoints:
-    success, details = test_endpoint(method, path, 200, check)
-    log_test(f"{method} {path} → 200", success, details)
-
-# Protected endpoints (should return 401)
-protected_endpoints = [
-    ("GET", "/admin/launch-audit", "Launch Audit"),
-    ("GET", "/admin/business", "Business Intelligence (default)"),
-    ("GET", "/admin/ai-feedback", "AI Feedback"),
-    ("GET", "/admin/seo", "SEO Admin"),
-    ("GET", "/admin/analytics/visits", "Visitor Analytics"),
-    ("GET", "/momentum", "Career Momentum"),
-    ("GET", "/readiness", "Recruiter Readiness"),
-    ("GET", "/achievements", "Achievements"),
-    ("GET", "/hero-brief", "Hero Brief"),
-    ("GET", "/company/google/match", "Company Match"),
-    ("GET", "/timeline", "Timeline"),
-    ("GET", "/notifications", "Notifications"),
-]
-
-for method, path, name in protected_endpoints:
-    success, details = test_endpoint(method, path, 401, check_no_data_leak)
-    log_test(f"{method} {path} — {name}", success, details)
-
-print()
-
-# ============================================================================
-# PUBLIC LOGGING ENDPOINTS
-# ============================================================================
-print("Testing Public Logging Endpoints...")
-print("-" * 80)
-
-# POST /api/log/visit — should return 200 with rate-limit headers
-try:
-    resp = requests.post(f"{BASE_URL}/log/visit", json={
-        "path": "/test",
-        "userAgent": "Mozilla/5.0 (Test)",
-        "referrer": "https://google.com",
-        "language": "en"
-    }, timeout=30)
+def test_public_endpoints():
+    """Test public endpoints"""
+    print("\n=== PUBLIC ENDPOINTS ===")
     
-    if resp.status_code == 200:
-        json_resp = resp.json()
-        if json_resp.get("ok") == True:
-            # Check for rate-limit headers
-            has_rate_limit_header = "X-RateLimit-Remaining" in resp.headers
-            log_test("POST /api/log/visit → 200", True, 
-                    f"Response: {json_resp}, Rate-limit header present: {has_rate_limit_header}")
-        else:
-            log_test("POST /api/log/visit → 200", False, f"Expected ok:true, got: {json_resp}")
-    else:
-        log_test("POST /api/log/visit → 200", False, f"Expected 200, got {resp.status_code}")
-except Exception as e:
-    log_test("POST /api/log/visit → 200", False, f"Request failed: {str(e)}")
-
-# POST /api/log/client-error — should return 200
-success, details = test_endpoint("POST", "/log/client-error", 200, 
-                                lambda r: (r.get("ok") == True, "ok field check"),
-                                data={"message": "test", "stack": "at test"})
-log_test("POST /api/log/client-error → 200", success, details)
-
-# POST /api/log/ai-feedback — should return 200 with {ok:false, reason:'auth_required'} for unauth
-success, details = test_endpoint("POST", "/log/ai-feedback", 200,
-                                lambda r: (r.get("ok") == False and r.get("reason") == "auth_required", 
-                                          "unauth response check"),
-                                data={"feature": "test", "rating": 5})
-log_test("POST /api/log/ai-feedback → 200 (unauth)", success, details)
-
-print()
-
-# ============================================================================
-# STATIC FILE CHECKS
-# ============================================================================
-print("Testing Static Files...")
-print("-" * 80)
-
-# robots.txt
-def check_robots(content: str) -> Tuple[bool, str]:
-    if "Disallow: /achievements" not in content:
-        return False, "Missing 'Disallow: /achievements'"
-    if "Sitemap:" not in content:
-        return False, "Missing 'Sitemap:' line"
-    return True, "Contains required directives"
-
-success, details = test_static_file("/robots.txt", 200, check_robots)
-log_test("GET /robots.txt → 200", success, details)
-
-# sitemap.xml
-def check_sitemap(content: str) -> Tuple[bool, str]:
-    url_count = content.count("<url>")
-    if url_count < 1200:
-        return False, f"Expected 1200+ <url> entries, found {url_count}"
-    return True, f"Found {url_count} <url> entries"
-
-success, details = test_static_file("/sitemap.xml", 200, check_sitemap)
-log_test("GET /sitemap.xml → 200", success, details)
-
-# Brand assets
-brand_assets = [
-    "/brand/logo-mark.svg",
-    "/brand/logo-wordmark.svg",
-    "/brand/og-image.svg",
-]
-
-for asset in brand_assets:
-    success, details = test_static_file(asset, 200)
-    log_test(f"GET {asset} → 200", success, details)
-
-print()
-
-# ============================================================================
-# RATE LIMITING BEHAVIOR
-# ============================================================================
-print("Testing Rate Limiting Behavior...")
-print("-" * 80)
-
-# Test POST /api/log/visit rate limiting (120/min per IP)
-# Send 5 requests rapidly with fake IPs (via X-Forwarded-For header)
-rate_limit_success = True
-rate_limit_details = []
-
-for i in range(5):
+    # Test 1: GET /api/root
     try:
-        resp = requests.post(f"{BASE_URL}/log/visit", 
-                           json={"path": f"/test-{i}", "userAgent": "Test"},
-                           headers={"X-Forwarded-For": f"192.168.1.{i}"},
-                           timeout=30)
-        if resp.status_code == 200:
-            has_header = "X-RateLimit-Remaining" in resp.headers
-            remaining = resp.headers.get("X-RateLimit-Remaining", "N/A")
-            rate_limit_details.append(f"Request {i+1}: 200, Remaining: {remaining}")
-        else:
-            rate_limit_success = False
-            rate_limit_details.append(f"Request {i+1}: {resp.status_code}")
+        r = requests.get(f"{BASE_URL}/root", timeout=10)
+        passed = r.status_code == 200
+        log_test("GET /api/root → 200", passed, f"Status: {r.status_code}, Response: {r.json()}")
     except Exception as e:
-        rate_limit_success = False
-        rate_limit_details.append(f"Request {i+1}: Error - {str(e)}")
+        log_test("GET /api/root → 200", False, str(e))
+    
+    # Test 2: GET /api/health
+    try:
+        r = requests.get(f"{BASE_URL}/health", timeout=10)
+        passed = r.status_code == 200
+        log_test("GET /api/health → 200", passed, f"Status: {r.status_code}")
+    except Exception as e:
+        log_test("GET /api/health → 200", False, str(e))
+    
+    # Test 3: GET /beta (page)
+    try:
+        r = requests.get("https://monorepo-init-1.preview.emergentagent.com/beta", timeout=10)
+        passed = r.status_code == 200
+        log_test("GET /beta (page) → 200", passed, f"Status: {r.status_code}")
+    except Exception as e:
+        log_test("GET /beta (page) → 200", False, str(e))
 
-log_test("POST /api/log/visit rate limiting (5 requests)", rate_limit_success, 
-        "; ".join(rate_limit_details))
+def test_beta_waitlist_public():
+    """Test beta waitlist public endpoints"""
+    print("\n=== BETA WAITLIST PUBLIC ENDPOINTS ===")
+    
+    # Test 4: POST /api/beta/waitlist with valid data
+    try:
+        payload = {
+            "name": "Alice Johnson",
+            "email": "alice@test.com",
+            "role": "Product Manager",
+            "experience": "5-8 yrs",
+            "country": "India",
+            "job_seeking": True
+        }
+        r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
+        data = r.json()
+        passed = r.status_code == 200 and data.get("ok") == True and "id" in data
+        log_test("POST /api/beta/waitlist (valid) → 200 {ok:true, id:...}", passed, 
+                f"Status: {r.status_code}, Response: {json.dumps(data)}")
+        
+        # Store the ID for later tests
+        if passed:
+            global test_waitlist_id
+            test_waitlist_id = data.get("id")
+    except Exception as e:
+        log_test("POST /api/beta/waitlist (valid) → 200 {ok:true, id:...}", False, str(e))
+    
+    # Test 5: POST /api/beta/waitlist with SAME email (idempotency)
+    try:
+        payload = {
+            "name": "Alice Johnson",
+            "email": "alice@test.com",
+            "role": "Product Manager",
+            "experience": "5-8 yrs",
+            "country": "India",
+            "job_seeking": True
+        }
+        r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
+        data = r.json()
+        passed = r.status_code == 200 and data.get("ok") == True and data.get("already") == True
+        log_test("POST /api/beta/waitlist (duplicate email) → 200 {ok:true, already:true}", passed,
+                f"Status: {r.status_code}, Response: {json.dumps(data)}")
+    except Exception as e:
+        log_test("POST /api/beta/waitlist (duplicate email) → 200 {ok:true, already:true}", False, str(e))
+    
+    # Test 6: POST /api/beta/waitlist with invalid email
+    try:
+        payload = {"email": "invalid-email"}
+        r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
+        data = r.json()
+        passed = r.status_code == 200 and data.get("ok") == False and data.get("reason") == "invalid_email"
+        log_test("POST /api/beta/waitlist (invalid email) → 200 {ok:false, reason:'invalid_email'}", passed,
+                f"Status: {r.status_code}, Response: {json.dumps(data)}")
+    except Exception as e:
+        log_test("POST /api/beta/waitlist (invalid email) → 200 {ok:false, reason:'invalid_email'}", False, str(e))
+    
+    # Test 7: POST /api/beta/waitlist with no email
+    try:
+        payload = {}
+        r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
+        data = r.json()
+        passed = r.status_code == 200 and data.get("ok") == False and data.get("reason") == "invalid_email"
+        log_test("POST /api/beta/waitlist (no email) → 200 {ok:false, reason:'invalid_email'}", passed,
+                f"Status: {r.status_code}, Response: {json.dumps(data)}")
+    except Exception as e:
+        log_test("POST /api/beta/waitlist (no email) → 200 {ok:false, reason:'invalid_email'}", False, str(e))
+    
+    # Test 8: Rate limiting - POST /api/beta/waitlist 6+ times rapidly
+    try:
+        print("  Testing rate limiting (5 requests/min)...")
+        rate_limited = False
+        for i in range(7):
+            payload = {"email": f"ratelimit{i}@test.com", "name": f"Test {i}"}
+            r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
+            if r.status_code == 429:
+                rate_limited = True
+                data = r.json()
+                has_retry_after = "Retry-After" in r.headers
+                log_test("POST /api/beta/waitlist (rate limit) → 429 {ok:false, reason:'rate_limited'} + Retry-After", 
+                        rate_limited and has_retry_after,
+                        f"Status: {r.status_code}, Response: {json.dumps(data)}, Retry-After: {r.headers.get('Retry-After')}")
+                break
+            time.sleep(0.1)
+        
+        if not rate_limited:
+            log_test("POST /api/beta/waitlist (rate limit) → 429", False, 
+                    "Rate limiting not triggered after 7 requests")
+    except Exception as e:
+        log_test("POST /api/beta/waitlist (rate limit) → 429", False, str(e))
 
-print()
+def test_admin_endpoints():
+    """Test admin endpoints (must return 401 without auth, NOT 500)"""
+    print("\n=== ADMIN ENDPOINTS (AUTH REQUIRED) ===")
+    
+    # Test 9: GET /api/admin/beta/waitlist
+    try:
+        r = requests.get(f"{BASE_URL}/admin/beta/waitlist", timeout=10)
+        passed = r.status_code == 401
+        log_test("GET /api/admin/beta/waitlist → 401", passed, 
+                f"Status: {r.status_code}, Response: {r.json()}")
+    except Exception as e:
+        log_test("GET /api/admin/beta/waitlist → 401", False, str(e))
+    
+    # Test 10: GET /api/admin/beta/waitlist?status=pending
+    try:
+        r = requests.get(f"{BASE_URL}/admin/beta/waitlist?status=pending", timeout=10)
+        passed = r.status_code == 401
+        log_test("GET /api/admin/beta/waitlist?status=pending → 401", passed,
+                f"Status: {r.status_code}")
+    except Exception as e:
+        log_test("GET /api/admin/beta/waitlist?status=pending → 401", False, str(e))
+    
+    # Test 11: GET /api/admin/beta/waitlist/summary
+    try:
+        r = requests.get(f"{BASE_URL}/admin/beta/waitlist/summary", timeout=10)
+        passed = r.status_code == 401
+        log_test("GET /api/admin/beta/waitlist/summary → 401", passed,
+                f"Status: {r.status_code}")
+    except Exception as e:
+        log_test("GET /api/admin/beta/waitlist/summary → 401", False, str(e))
+    
+    # Test 12: PATCH /api/admin/beta/waitlist/:id with status
+    try:
+        test_id = "550e8400-e29b-41d4-a716-446655440000"
+        payload = {"status": "approved"}
+        r = requests.patch(f"{BASE_URL}/admin/beta/waitlist/{test_id}", json=payload, timeout=10)
+        passed = r.status_code == 401
+        log_test("PATCH /api/admin/beta/waitlist/:id (status) → 401", passed,
+                f"Status: {r.status_code}")
+    except Exception as e:
+        log_test("PATCH /api/admin/beta/waitlist/:id (status) → 401", False, str(e))
+    
+    # Test 13: PATCH /api/admin/beta/waitlist/:id with status and notes
+    try:
+        test_id = "550e8400-e29b-41d4-a716-446655440000"
+        payload = {"status": "invited", "notes": "batch 1"}
+        r = requests.patch(f"{BASE_URL}/admin/beta/waitlist/{test_id}", json=payload, timeout=10)
+        passed = r.status_code == 401
+        log_test("PATCH /api/admin/beta/waitlist/:id (status+notes) → 401", passed,
+                f"Status: {r.status_code}")
+    except Exception as e:
+        log_test("PATCH /api/admin/beta/waitlist/:id (status+notes) → 401", False, str(e))
 
-# ============================================================================
-# STATIC CODE CHECKS
-# ============================================================================
-print("Testing Static Code Checks...")
-print("-" * 80)
+def test_regression_admin_endpoints():
+    """Test regression - all admin endpoints must return 401"""
+    print("\n=== REGRESSION TESTS (ADMIN ENDPOINTS) ===")
+    
+    admin_endpoints = [
+        ("GET", "/admin/security-audit"),
+        ("GET", "/admin/beta-readiness"),
+        ("GET", "/admin/performance"),
+        ("GET", "/admin/audit-log"),
+        ("GET", "/admin/launch-audit"),
+        ("GET", "/admin/business"),
+        ("GET", "/admin/ai-feedback"),
+        ("GET", "/admin/seo"),
+    ]
+    
+    for method, endpoint in admin_endpoints:
+        try:
+            r = requests.request(method, f"{BASE_URL}{endpoint}", timeout=10)
+            passed = r.status_code == 401
+            log_test(f"{method} /api{endpoint} → 401", passed,
+                    f"Status: {r.status_code}")
+        except Exception as e:
+            log_test(f"{method} /api{endpoint} → 401", False, str(e))
 
-import os
-import re
+def test_regression_protected_endpoints():
+    """Test regression - protected endpoints must return 401"""
+    print("\n=== REGRESSION TESTS (PROTECTED ENDPOINTS) ===")
+    
+    protected_endpoints = [
+        ("GET", "/notifications"),
+        ("GET", "/momentum"),
+        ("GET", "/hero-brief"),
+    ]
+    
+    for method, endpoint in protected_endpoints:
+        try:
+            r = requests.request(method, f"{BASE_URL}{endpoint}", timeout=10)
+            passed = r.status_code == 401
+            log_test(f"{method} /api{endpoint} → 401", passed,
+                    f"Status: {r.status_code}")
+        except Exception as e:
+            log_test(f"{method} /api{endpoint} → 401", False, str(e))
 
-def check_file_exports(filepath: str, expected_exports: List[str]) -> Tuple[bool, str]:
-    """Check if file exists and exports expected symbols"""
-    if not os.path.exists(filepath):
-        return False, f"File not found: {filepath}"
+def test_static_files():
+    """Test static/data checks"""
+    print("\n=== STATIC/DATA CHECKS ===")
+    
+    # Test sitemap.xml contains '/beta'
+    try:
+        r = requests.get("https://monorepo-init-1.preview.emergentagent.com/sitemap.xml", timeout=10)
+        passed = r.status_code == 200 and "/beta" in r.text
+        log_test("/sitemap.xml contains '/beta' path", passed,
+                f"Status: {r.status_code}, Contains /beta: {'/beta' in r.text}")
+    except Exception as e:
+        log_test("/sitemap.xml contains '/beta' path", False, str(e))
+    
+    # Test robots.txt returns 200
+    try:
+        r = requests.get("https://monorepo-init-1.preview.emergentagent.com/robots.txt", timeout=10)
+        passed = r.status_code == 200
+        log_test("/robots.txt → 200", passed, f"Status: {r.status_code}")
+    except Exception as e:
+        log_test("/robots.txt → 200", False, str(e))
+
+def test_file_existence():
+    """Test file existence"""
+    print("\n=== FILE EXISTENCE CHECKS ===")
+    
+    import os
+    
+    files_to_check = [
+        ("/app/packages/ui/consent/CookieConsent.jsx", "starts with 'use client'"),
+        ("/app/packages/ui/onboarding/WelcomeWizard.jsx", "starts with 'use client'"),
+        ("/app/services/beta/beta-waitlist.service.js", "exports betaWaitlistService"),
+        ("/app/app/beta/page.jsx", None),
+        ("/app/app/beta/BetaWaitlistForm.jsx", "starts with 'use client'"),
+        ("/app/app/(dashboard)/admin/waitlist/page.jsx", None),
+        ("/app/docs/ENV_VARIABLES.md", None),
+        ("/app/docs/DEPLOYMENT.md", None),
+        ("/app/docs/API_DOCUMENTATION.md", None),
+        ("/app/docs/ARCHITECTURE.md", None),
+        ("/app/docs/RC1_CODE_FREEZE.md", None),
+    ]
+    
+    for file_path, check in files_to_check:
+        try:
+            exists = os.path.exists(file_path)
+            if exists and check:
+                with open(file_path, 'r') as f:
+                    content = f.read(500)
+                    if check == "starts with 'use client'":
+                        passed = content.strip().startswith("'use client'") or content.strip().startswith('"use client"')
+                    elif check == "exports betaWaitlistService":
+                        passed = "betaWaitlistService" in content
+                    else:
+                        passed = True
+            else:
+                passed = exists
+            
+            log_test(f"File exists: {file_path}" + (f" ({check})" if check else ""), passed,
+                    f"Exists: {exists}")
+        except Exception as e:
+            log_test(f"File exists: {file_path}", False, str(e))
+
+def test_layout_imports():
+    """Test layout.js imports CookieConsent and WelcomeWizard"""
+    print("\n=== LAYOUT IMPORTS ===")
     
     try:
-        with open(filepath, 'r') as f:
+        with open("/app/app/layout.js", 'r') as f:
             content = f.read()
-        
-        missing = []
-        for export in expected_exports:
-            # Check for various export patterns (more flexible regex)
-            if not re.search(rf'\bexport\s+(async\s+)?function\s+{export}\b', content) and \
-               not re.search(rf'\bexport\s+const\s+{export}\b', content) and \
-               not re.search(rf'\bexport\s*\{{\s*{export}', content) and \
-               not re.search(rf'\bexports\.{export}\b', content):
-                missing.append(export)
-        
-        if missing:
-            return False, f"Missing exports: {', '.join(missing)}"
-        return True, f"All exports present: {', '.join(expected_exports)}"
+            has_cookie_consent = "CookieConsent" in content and "from '@/packages/ui/consent/CookieConsent'" in content
+            has_welcome_wizard = "WelcomeWizard" in content and "from '@/packages/ui/onboarding/WelcomeWizard'" in content
+            renders_cookie_consent = "<CookieConsent" in content
+            renders_welcome_wizard = "<WelcomeWizard" in content
+            
+            passed = has_cookie_consent and has_welcome_wizard and renders_cookie_consent and renders_welcome_wizard
+            log_test("app/layout.js imports and renders CookieConsent and WelcomeWizard", passed,
+                    f"Imports CookieConsent: {has_cookie_consent}, Imports WelcomeWizard: {has_welcome_wizard}, Renders CookieConsent: {renders_cookie_consent}, Renders WelcomeWizard: {renders_welcome_wizard}")
     except Exception as e:
-        return False, f"Error reading file: {str(e)}"
+        log_test("app/layout.js imports and renders CookieConsent and WelcomeWizard", False, str(e))
 
-# Check encryption.js exports
-success, details = check_file_exports(
-    "/app/services/security/encryption.js",
-    ["encryptText", "decryptText", "isEncrypted", "encryptFields", "decryptFields", "encryptionStatus"]
-)
-log_test("encryption.js exports", success, details)
+def test_analytics_consent_gating():
+    """Test AnalyticsProviders gates GA4/Clarity behind consent"""
+    print("\n=== ANALYTICS CONSENT GATING ===")
+    
+    try:
+        with open("/app/packages/ui/analytics/AnalyticsProviders.jsx", 'r') as f:
+            content = f.read()
+            imports_get_consent = "getConsent" in content and "from '@/packages/ui/consent/CookieConsent'" in content
+            has_allow_analytics = "allowAnalytics" in content
+            gates_ga4 = "allowAnalytics && gaId" in content
+            gates_clarity = "allowAnalytics && clarityId" in content
+            
+            passed = imports_get_consent and has_allow_analytics and gates_ga4 and gates_clarity
+            log_test("AnalyticsProviders.jsx gates GA4/Clarity behind consent", passed,
+                    f"Imports getConsent: {imports_get_consent}, Has allowAnalytics: {has_allow_analytics}, Gates GA4: {gates_ga4}, Gates Clarity: {gates_clarity}")
+    except Exception as e:
+        log_test("AnalyticsProviders.jsx gates GA4/Clarity behind consent", False, str(e))
 
-# Check rate-limit.js exports
-success, details = check_file_exports(
-    "/app/services/security/rate-limit.js",
-    ["rateLimit", "clientIp", "rateLimitHeaders", "auditLog"]
-)
-log_test("rate-limit.js exports", success, details)
-
-# Check audit.js exports
-success, details = check_file_exports(
-    "/app/services/security/audit.js",
-    ["securityAudit", "betaReadiness", "performanceStats"]
-)
-log_test("audit.js exports", success, details)
-
-# Check mongo.client.js has ensureIndexes
-success, details = check_file_exports(
-    "/app/repositories/mongo/mongo.client.js",
-    ["getDb"]
-)
-if success:
-    # Also check for ensureIndexes function
-    with open("/app/repositories/mongo/mongo.client.js", 'r') as f:
-        content = f.read()
-        if "async function ensureIndexes" in content:
-            success, details = True, "getDb and ensureIndexes function present"
-        else:
-            success, details = False, "ensureIndexes function not found"
-log_test("mongo.client.js has ensureIndexes", success, details)
-
-# Check resume.service.js imports encryption
-def check_resume_encryption() -> Tuple[bool, str]:
-    filepath = "/app/services/resume/resume.service.js"
-    if not os.path.exists(filepath):
-        return False, "File not found"
+def test_mongodb_persistence():
+    """Test MongoDB persistence for beta_waitlist"""
+    print("\n=== MONGODB VERIFICATION ===")
     
-    with open(filepath, 'r') as f:
-        content = f.read()
-    
-    checks = []
-    if "encryptText" in content and "decryptText" in content:
-        checks.append("imports encryption functions")
-    else:
-        return False, "Missing encryptText/decryptText imports"
-    
-    if "encryptText(resumeText)" in content or "encryptText(resume_text)" in content:
-        checks.append("calls encryptText on resume")
-    else:
-        return False, "Missing encryptText call"
-    
-    if "decryptText" in content:
-        checks.append("calls decryptText")
-    else:
-        return False, "Missing decryptText call"
-    
-    return True, "; ".join(checks)
-
-success, details = check_resume_encryption()
-log_test("resume.service.js uses encryption", success, details)
-
-# Check next.config.js security headers
-def check_next_config_headers() -> Tuple[bool, str]:
-    filepath = "/app/next.config.js"
-    if not os.path.exists(filepath):
-        return False, "File not found"
-    
-    with open(filepath, 'r') as f:
-        content = f.read()
-    
-    required_headers = [
-        "Strict-Transport-Security",
-        "Permissions-Policy",
-        "PATCH"
-    ]
-    
-    missing = []
-    for header in required_headers:
-        if header not in content:
-            missing.append(header)
-    
-    if missing:
-        return False, f"Missing headers: {', '.join(missing)}"
-    return True, "All required headers present"
-
-success, details = check_next_config_headers()
-log_test("next.config.js security headers", success, details)
-
-# Check route.js registers new admin endpoints
-def check_route_registrations() -> Tuple[bool, str]:
-    filepath = "/app/app/api/[[...path]]/route.js"
-    if not os.path.exists(filepath):
-        return False, "File not found"
-    
-    with open(filepath, 'r') as f:
-        content = f.read()
-    
-    required_routes = [
-        "/admin/security-audit",
-        "/admin/beta-readiness",
-        "/admin/performance",
-        "/admin/audit-log"
-    ]
-    
-    missing = []
-    for route in required_routes:
-        if route not in content:
-            missing.append(route)
-    
-    if missing:
-        return False, f"Missing routes: {', '.join(missing)}"
-    
-    # Check for securityRateLimit import (aliased)
-    if "securityRateLimit" not in content and "rateLimit as securityRateLimit" not in content:
-        return False, "Missing securityRateLimit import"
-    
-    return True, "All routes and imports present"
-
-success, details = check_route_registrations()
-log_test("route.js registers admin endpoints", success, details)
-
-# Check brand assets exist
-brand_files = [
-    "/app/public/brand/logo-mark.svg",
-    "/app/public/brand/logo-wordmark.svg",
-    "/app/public/brand/og-image.svg",
-    "/app/app/icon.svg",
-    "/app/app/apple-icon.svg",
-]
-
-for filepath in brand_files:
-    success = os.path.exists(filepath)
-    log_test(f"{filepath} exists", success, "File found" if success else "File not found")
-
-# Check docs exist
-docs_files = [
-    "/app/docs/brand/BRAND_GUIDE.md",
-    "/app/docs/launch/LAUNCH_CHECKLIST.md",
-    "/app/docs/launch/linkedin-posts.md",
-    "/app/docs/launch/interview-tips.md",
-    "/app/docs/launch/ats-tips.md",
-    "/app/docs/launch/resume-transformations.md",
-    "/app/docs/launch/product-hunt-kit.md",
-]
-
-for filepath in docs_files:
-    success = os.path.exists(filepath)
-    log_test(f"{filepath} exists", success, "File found" if success else "File not found")
-
-# Check linkedin-posts.md has 20 posts
-def check_linkedin_posts() -> Tuple[bool, str]:
-    filepath = "/app/docs/launch/linkedin-posts.md"
-    if not os.path.exists(filepath):
-        return False, "File not found"
-    
-    with open(filepath, 'r') as f:
-        content = f.read()
-    
-    # Count posts (look for "## " at start of line - markdown h2 headers)
-    post_count = len(re.findall(r'^## ', content, re.MULTILINE))
-    if post_count < 20:
-        return False, f"Expected 20 posts, found {post_count}"
-    return True, f"Found {post_count} posts"
-
-success, details = check_linkedin_posts()
-log_test("linkedin-posts.md has 20 posts", success, details)
-
-print()
-
-# ============================================================================
-# ENCRYPTION VERIFICATION
-# ============================================================================
-print("Testing Encryption Module...")
-print("-" * 80)
-
-# Test encryption module behavior
-try:
-    import subprocess
-    
-    # Test without RESUME_ENCRYPTION_KEY
-    test_script = """
-import sys
-sys.path.insert(0, '/app')
-from services.security.encryption import encryptText, decryptText, isEncrypted
-
-# Test without key (dev fallback)
-result = encryptText('hello')
-print(f"Without key: {result}")
-print(f"Is encrypted: {isEncrypted(result)}")
-print(f"Decrypt: {decryptText(result)}")
-"""
-    
-    result = subprocess.run(['python3', '-c', test_script], 
-                          capture_output=True, text=True, timeout=10,
-                          env={**os.environ, 'RESUME_ENCRYPTION_KEY': ''})
-    
-    if result.returncode == 0:
-        output = result.stdout
-        if "Without key: hello" in output and "Is encrypted: False" in output:
-            log_test("Encryption dev fallback (no key)", True, "Returns plaintext when key not set")
-        else:
-            log_test("Encryption dev fallback (no key)", False, f"Unexpected output: {output}")
-    else:
-        log_test("Encryption dev fallback (no key)", False, f"Script error: {result.stderr}")
+    try:
+        client = MongoClient(MONGO_URL)
+        db = client[DB_NAME]
         
-except Exception as e:
-    log_test("Encryption dev fallback (no key)", False, f"Test failed: {str(e)}")
+        # Check if document exists for alice@test.com
+        doc = db.beta_waitlist.find_one({"email": "alice@test.com"})
+        
+        if doc:
+            has_required_fields = all(field in doc for field in ["id", "name", "email", "status", "createdAt"])
+            status_is_pending = doc.get("status") == "pending"
+            
+            passed = has_required_fields and status_is_pending
+            log_test("MongoDB: beta_waitlist document exists with required fields", passed,
+                    f"Document found: {doc is not None}, Has required fields: {has_required_fields}, Status is pending: {status_is_pending}")
+        else:
+            log_test("MongoDB: beta_waitlist document exists with required fields", False,
+                    "Document not found for alice@test.com")
+        
+        client.close()
+    except Exception as e:
+        log_test("MongoDB: beta_waitlist document exists with required fields", False, str(e))
 
-print()
+def test_zero_500_responses():
+    """Verify zero 500 responses"""
+    print("\n=== CRITICAL: ZERO 500 RESPONSES ===")
+    
+    # Check all test results for any 500 responses
+    has_500 = False
+    for test in results["tests"]:
+        if "Status: 500" in test.get("details", ""):
+            has_500 = True
+            print(f"  ⚠️  Found 500 response in: {test['name']}")
+    
+    log_test("Zero 500 responses anywhere", not has_500,
+            "All endpoints returned appropriate status codes (no 500 errors)")
 
-# ============================================================================
-# SUMMARY
-# ============================================================================
-print("=" * 80)
-print("TEST SUMMARY")
-print("=" * 80)
-print(f"Total Tests: {passed + failed}")
-print(f"✅ Passed: {passed}")
-print(f"❌ Failed: {failed}")
-print(f"Success Rate: {(passed / (passed + failed) * 100):.1f}%")
-print()
+def print_summary():
+    """Print test summary"""
+    print("\n" + "="*60)
+    print("TEST SUMMARY")
+    print("="*60)
+    print(f"Total tests: {results['passed'] + results['failed']}")
+    print(f"✅ Passed: {results['passed']}")
+    print(f"❌ Failed: {results['failed']}")
+    print(f"Success rate: {results['passed'] / (results['passed'] + results['failed']) * 100:.1f}%")
+    print("="*60)
+    
+    if results['failed'] > 0:
+        print("\nFailed tests:")
+        for test in results["tests"]:
+            if not test["passed"]:
+                print(f"  ❌ {test['name']}")
+                if test["details"]:
+                    print(f"     {test['details']}")
 
-# Report critical issues
-critical_failures = [t for t in test_results if not t["success"] and 
-                     ("500" in t["details"] or "admin" in t["name"].lower())]
+def main():
+    """Main test runner"""
+    print("="*60)
+    print("RC1 SPRINT BACKEND VERIFICATION")
+    print("Cookie Consent, Welcome Wizard, Beta Waitlist")
+    print("="*60)
+    
+    # Run all tests
+    test_public_endpoints()
+    test_beta_waitlist_public()
+    test_admin_endpoints()
+    test_regression_admin_endpoints()
+    test_regression_protected_endpoints()
+    test_static_files()
+    test_file_existence()
+    test_layout_imports()
+    test_analytics_consent_gating()
+    test_mongodb_persistence()
+    test_zero_500_responses()
+    
+    # Print summary
+    print_summary()
+    
+    # Exit with appropriate code
+    sys.exit(0 if results['failed'] == 0 else 1)
 
-if critical_failures:
-    print("CRITICAL FAILURES:")
-    print("-" * 80)
-    for test in critical_failures:
-        print(f"❌ {test['name']}")
-        print(f"   {test['details']}")
-    print()
-
-# Report missing static assets
-missing_assets = [t for t in test_results if not t["success"] and 
-                  ("not found" in t["details"].lower() or "missing" in t["details"].lower())]
-
-if missing_assets:
-    print("MISSING ASSETS:")
-    print("-" * 80)
-    for test in missing_assets:
-        print(f"❌ {test['name']}")
-        print(f"   {test['details']}")
-    print()
-
-# Overall status
-if failed == 0:
-    print("✅ ALL TESTS PASSED - Backend is production-ready!")
-    sys.exit(0)
-else:
-    print(f"❌ {failed} TEST(S) FAILED - Review issues above")
-    sys.exit(1)
+if __name__ == "__main__":
+    main()

@@ -4,6 +4,8 @@ import { ClerkProvider } from '@clerk/nextjs'
 import { Providers } from './providers'
 import { Toaster } from 'sonner'
 import { AnalyticsProviders } from '@/packages/ui/analytics/AnalyticsProviders'
+import { CookieConsent } from '@/packages/ui/consent/CookieConsent'
+import { WelcomeWizard } from '@/packages/ui/onboarding/WelcomeWizard'
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
 
@@ -61,6 +63,8 @@ export default function RootLayout({ children }) {
           <Providers>{children}</Providers>
           <Toaster theme="dark" position="top-right" richColors />
           <AnalyticsProviders />
+          <CookieConsent />
+          <WelcomeWizard />
         </body>
       </html>
     </ClerkProvider>

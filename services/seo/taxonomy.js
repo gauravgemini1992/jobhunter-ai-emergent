@@ -200,7 +200,7 @@ export function enumerateSeoUrls(baseUrl = '') {
   const push = (loc, priority = 0.7, changefreq = 'weekly') => urls.push({ loc: `${baseUrl}${loc}`, priority, changefreq })
 
   // Static public pages
-  for (const p of ['/', '/pricing', '/product-roadmap', '/changelog', '/contact', '/help', '/privacy', '/terms', '/refund'])
+  for (const p of ['/', '/pricing', '/beta', '/product-roadmap', '/changelog', '/contact', '/help', '/privacy', '/terms', '/refund'])
     push(p, p === '/' ? 1.0 : 0.6)
 
   // Category landing pages
