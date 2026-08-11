@@ -36,8 +36,8 @@ export default function PricingPage() {
     <div className="min-h-screen grid-bg">
       <header className="px-6 md:px-10 py-5 flex items-center justify-between max-w-7xl mx-auto">
         <Link href="/" className="flex items-center gap-3">
-          <div className="w-10 h-10 hexagon gradient-purple grid place-items-center purple-glow"><span className="text-white font-bold text-xs">AI</span></div>
-          <div><div className="font-semibold text-sm tracking-tight">JobHunter AI</div><div className="text-[10px] text-muted-foreground uppercase tracking-wider">Pricing</div></div>
+          <div className="w-10 h-10 hexagon gradient-purple grid place-items-center purple-glow"><span className="text-white font-bold text-[10px]">NCJ</span></div>
+          <div><div className="font-semibold text-sm tracking-tight">Not Cooked Jobs</div><div className="text-[10px] text-muted-foreground uppercase tracking-wider">Pricing</div></div>
         </Link>
         <div className="flex items-center gap-3">
           <SignedOut><Link href="/sign-in"><Button variant="ghost" className="rounded-2xl">Sign in</Button></Link></SignedOut>

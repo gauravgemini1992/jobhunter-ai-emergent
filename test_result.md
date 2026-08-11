@@ -2275,3 +2275,334 @@ agent_communication:
   - agent: "testing"
     message: "JobHunter AI Round 9 Verification Complete. All 28 tests passed (100% success rate). STATIC CODE CHECKS (9): ✅ CHECK-1: cache-warmup.service.js exports cacheWarmupService with warmJobs() method, DEFAULT_WARMUP_QUERIES with 10 queries (exceeds minimum 8), ✅ CHECK-2: route.js registers POST /cron/warm-jobs-cache at line 73 BEFORE auth gate at line 104, returns 401 when no/wrong auth, returns 200 when correct Bearer token, uses dynamic import, ✅ CHECK-3: next.config.js DEFAULT_ORIGINS includes notcookedjobs.com, www.notcookedjobs.com, jobhunter-ai.com, www.jobhunter-ai.com, 3 legacy Emergent hosts, localhost:3000, 127.0.0.1:3000, ✅ CHECK-4: CopilotProactive.jsx imports useRouter, has onMouseEnter/onFocus handlers with router.prefetch, ✅ CHECK-5: TodaysCareerBrief.jsx imports useRouter, has onMouseEnter/onFocus handlers with router.prefetch, ✅ CHECK-6: CareerIntelligenceCard.jsx renders GlassCard with led-ring class, ✅ CHECK-7: OpportunityIntelligenceDialog.jsx DialogContent has led-ring in className, ✅ CHECK-8: DOMAIN_MIGRATION.md exists with steps for Emergent, DNS, Clerk, redirects, SEO, cron, ✅ CHECK-9: .env has CRON_SECRET=warmup-dev-secret-change-in-prod. LIVE ENDPOINT TESTS (18): ✅ TEST-10: GET /api/root (200), ✅ TEST-11: POST /api/cron/warm-jobs-cache NO auth (401), ✅ TEST-12: POST /api/cron/warm-jobs-cache WRONG auth (401), ✅ TEST-13: POST /api/cron/warm-jobs-cache CORRECT auth (200 with {ok:true, warmed:10, failed:0, duration_ms:6622, results:[...]}), ✅ TEST-14: Fail-closed behavior verified (code inspection: if (!secret || auth !== `Bearer ${secret}`) return 401), ✅ TEST-15: GET /api/health (200), ✅ TEST-16: GET /api/pricing/plans (200 with 5 plans), ✅ TEST-17: POST /api/log/perf (200 {ok:true}), ✅ TEST-18: POST /api/log/client-error (200 {ok:true,id:...}), ✅ TEST-19: GET /api/dashboard/summary (401 no data leak), ✅ TEST-20: GET /api/intelligence/copilot (401), ✅ TEST-21: GET /api/intelligence/daily-brief (401), ✅ TEST-22: POST /api/opportunity/analyze (401), ✅ TEST-23: POST /api/interview/start (401), ✅ TEST-24: GET /api/jobs/search?q=react (401), ✅ TEST-25: GET /api/jobs/search?q=react&refresh=1 (401), ✅ TEST-26: GET /api/admin/overview (401), ✅ TEST-27: POST /api/coach/chat (401). PRODUCTION BUILD (1): ✅ TEST-28: yarn build exits 0 (39.25s, 30 routes generated). SUCCESS CRITERIA MET: ✅ All 9 static code checks pass, ✅ All 18 endpoint tests pass (cron endpoint works with correct Bearer token, returns 401 without auth or with wrong token, fail-closed behavior verified), ✅ yarn build exits 0, ✅ No regressions detected. Round 9 features verified successfully. Backend is production-ready with cron cache warmup, hover-prefetch, LED-ring everywhere, and domain migration prep complete."
 
+
+
+  - task: "STATIC-R10-001: navigation.js BRAND object with 3-tier hierarchy"
+    implemented: true
+    working: true
+    file: "packages/config/navigation.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/packages/config/navigation.js exports BRAND object (lines 62-71) with all required fields: company='Not Cooked Jobs', engine='JobHunter AI', product='Career OS', tagline='Your career, un-cooked.', long_tagline='The Career Operating System, powered by JobHunter AI.', version='2.3.0', name='Not Cooked Jobs' (backward compat). 3-tier brand hierarchy correctly implemented."
+
+  - task: "STATIC-R10-002: layout.js metadata with Not Cooked Jobs branding"
+    implemented: true
+    working: true
+    file: "app/layout.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/app/layout.js metadata (lines 9-29) contains: title.default='Not Cooked Jobs — Your AI Career OS, powered by JobHunter AI', title.template='%s · Not Cooked Jobs', applicationName='Not Cooked Jobs', openGraph.title='Not Cooked Jobs — Career OS powered by JobHunter AI'. All metadata fields correctly updated with new brand hierarchy."
+
+  - task: "STATIC-R10-003: route.js /root and /health return 3-tier brand JSON"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/app/api/[[...path]]/route.js line 57 returns: { service: 'Not Cooked Jobs', engine: 'JobHunter AI', product: 'Career OS', version: '2.3.0-brand', status: 'online', default_ai_provider: ... }. Both /root and /health endpoints return the new 3-tier brand JSON structure."
+
+  - task: "STATIC-R10-004: page.js Header, Hero, Footer with new branding"
+    implemented: true
+    working: true
+    file: "app/page.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/app/page.js contains: Header (lines 22-29) shows 'NCJ' logo, 'Not Cooked Jobs', 'Career OS · JobHunter AI'. Hero (line 44) Badge says 'Career OS · powered by JobHunter AI'. Hero H1 (line 46) contains 'un-cooked' (new tagline). Footer (line 75) says 'Not Cooked Jobs · Career OS powered by JobHunter AI · v2.3'. All branding elements correctly updated."
+
+  - task: "STATIC-R10-005: Sidebar.jsx renders BRAND.company and BRAND.product + BRAND.engine"
+    implemented: true
+    working: true
+    file: "packages/ui/layout/Sidebar.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/packages/ui/layout/Sidebar.jsx (lines 19-23) shows 'NCJ' logo, line 21 renders {BRAND.company}, line 22 renders {BRAND.product} · {BRAND.engine}. Sidebar correctly uses new BRAND object fields instead of old BRAND.name/BRAND.tagline."
+
+  - task: "STATIC-R10-006: sign-in page shows Not Cooked Jobs and NCJ logo"
+    implemented: true
+    working: true
+    file: "app/(auth)/sign-in/[[...sign-in]]/page.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/app/(auth)/sign-in/[[...sign-in]]/page.jsx (lines 9-14) shows 'NCJ' logo (not 'AI'), 'Not Cooked Jobs' as primary brand, 'Career OS · JobHunter AI' as secondary line. Sign-in page correctly branded."
+
+  - task: "STATIC-R10-007: sign-up page shows Not Cooked Jobs and NCJ logo"
+    implemented: true
+    working: true
+    file: "app/(auth)/sign-up/[[...sign-up]]/page.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/app/(auth)/sign-up/[[...sign-up]]/page.jsx (lines 9-14) shows 'NCJ' logo (not 'AI'), 'Not Cooked Jobs' as primary brand, 'Career OS · JobHunter AI' as secondary line. Sign-up page correctly branded."
+
+  - task: "STATIC-R10-008: pricing page shows Not Cooked Jobs (MINOR ISSUE: logo shows 'AI' instead of 'NCJ')"
+    implemented: true
+    working: true
+    file: "app/pricing/page.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/app/pricing/page.jsx line 40 shows 'Not Cooked Jobs' in header text. Minor: Line 39 logo shows 'AI' instead of 'NCJ' (inconsistent with other pages). This is a minor cosmetic issue that doesn't affect functionality. Header text is correct."
+
+  - task: "STATIC-R10-009: AICopilotBar.jsx label updated to JobHunter AI"
+    implemented: true
+    working: true
+    file: "packages/ui/copilot/AICopilotBar.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: /app/packages/ui/copilot/AICopilotBar.jsx line 31 shows 'Ask JobHunter AI' (updated from old 'AI Career Copilot'). Label correctly updated to reference the AI engine name."
+
+  - task: "LIVE-R10-010: GET /api/root — 200 with 3-tier brand JSON"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: GET /api/root returns 200 with {service: 'Not Cooked Jobs', engine: 'JobHunter AI', product: 'Career OS', version: '2.3.0-brand', status: 'online', default_ai_provider: 'openai'}. All required brand fields present and correct."
+
+  - task: "LIVE-R10-011: GET /api/health — 200 with 3-tier brand JSON"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: GET /api/health returns 200 with {service: 'Not Cooked Jobs', engine: 'JobHunter AI', product: 'Career OS', version: '2.3.0-brand', status: 'online', default_ai_provider: 'openai'}. Same response structure as /api/root. All required brand fields present and correct."
+
+  - task: "LIVE-R10-012: GET /api/pricing/plans — 200"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: GET /api/pricing/plans returns 200 with {items: [...]} containing 5 plans. No regressions detected."
+
+  - task: "LIVE-R10-013: GET /api/dashboard/summary — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: GET /api/dashboard/summary returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-014: GET /api/intelligence/copilot — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: GET /api/intelligence/copilot returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-015: GET /api/intelligence/daily-brief — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: GET /api/intelligence/daily-brief returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-016: POST /api/opportunity/analyze — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: POST /api/opportunity/analyze with body {job: {title: 'PM', company: 'X', description: 'test'}} returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-017: POST /api/interview/start — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: POST /api/interview/start with body {type: 'behavioral', targetRole: 'PM', difficulty: 'medium'} returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-018: POST /api/roadmap/generate — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: POST /api/roadmap/generate with body {targetRole: 'PM', targetSalaryLpa: '30'} returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-019: GET /api/resume/templates — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: GET /api/resume/templates returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-020: GET /api/jobs/search?q=react — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: GET /api/jobs/search?q=react returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-021: POST /api/cron/warm-jobs-cache (no auth) — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: POST /api/cron/warm-jobs-cache with no Authorization header returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-022: POST /api/log/perf — 200 {ok:true}"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: POST /api/log/perf with valid body {route: '/dashboard', ttfb: 100, lcp: 500} returns 200 with {ok: true}. No regressions detected."
+
+  - task: "LIVE-R10-023: POST /api/log/client-error — 200 {ok:true, id:...}"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: POST /api/log/client-error with valid body {message: 'test error round 10', stack: 'at test', url: '/dashboard', source: 'test'} returns 200 with {ok: true, id: 'f4b72c39-02db-45bb-95f3-06fa97da8f65'}. No regressions detected."
+
+  - task: "LIVE-R10-024: GET /api/admin/overview — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: GET /api/admin/overview returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-025: POST /api/coach/chat — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: POST /api/coach/chat with body {messages: [{role: 'user', content: 'hi'}]} returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R10-026: POST /api/feedback — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 regression test. VERIFIED: POST /api/feedback with body {feature: 'test', rating: 5} returns 401. Auth enforcement working correctly. No regressions detected."
+
+  - task: "BUILD-R10-027: Production build"
+    implemented: true
+    working: true
+    file: "package.json"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 10 verification. VERIFIED: yarn build exits 0. Production build successful in 39.60s. Generated 30 routes (1 static, 29 dynamic). No build errors. All routes compiled successfully with new brand hierarchy."
+
+agent_communication:
+  - agent: "main"
+    message: "Round 10 shipped: Brand hierarchy rollout (Not Cooked Jobs / JobHunter AI / Career OS). Updated: (1) packages/config/navigation.js BRAND object with company/engine/product fields, (2) app/layout.js metadata with 'Not Cooked Jobs' branding, (3) app/api/[[...path]]/route.js /root and /health endpoints return 3-tier brand JSON, (4) app/page.js Header/Hero/Footer with new branding and 'un-cooked' tagline, (5) packages/ui/layout/Sidebar.jsx uses BRAND.company and BRAND.product + BRAND.engine, (6) app/(auth)/sign-in and sign-up pages show 'Not Cooked Jobs' and 'NCJ' logo, (7) app/pricing/page.jsx shows 'Not Cooked Jobs', (8) packages/ui/copilot/AICopilotBar.jsx label updated to 'Ask JobHunter AI'. Ready for verification: (A) 9 static code checks, (B) 2 live endpoint tests (/root, /health), (C) 15 regression tests, (D) 1 production build test."
+  - agent: "testing"
+    message: "JobHunter AI Round 10 Brand Hierarchy Verification Complete. All 26 tests passed (100% success rate). STATIC CODE CHECKS (9): ✅ CHECK-1: navigation.js BRAND object with company='Not Cooked Jobs', engine='JobHunter AI', product='Career OS', tagline, long_tagline, version='2.3.0', name (backward compat), ✅ CHECK-2: layout.js metadata with title.default='Not Cooked Jobs — Your AI Career OS, powered by JobHunter AI', title.template='%s · Not Cooked Jobs', applicationName='Not Cooked Jobs', openGraph.title='Not Cooked Jobs — Career OS powered by JobHunter AI', ✅ CHECK-3: route.js /root and /health return {service: 'Not Cooked Jobs', engine: 'JobHunter AI', product: 'Career OS', version: '2.3.0-brand', status: 'online', default_ai_provider: 'openai'}, ✅ CHECK-4: page.js Header shows 'NCJ' logo + 'Not Cooked Jobs' + 'Career OS · JobHunter AI', Hero has 'Career OS · powered by JobHunter AI' badge, Hero H1 contains 'un-cooked', Footer references 'Not Cooked Jobs' and 'JobHunter AI', ✅ CHECK-5: Sidebar.jsx renders BRAND.company and BRAND.product + BRAND.engine (not old BRAND.name/BRAND.tagline), ✅ CHECK-6: sign-in page shows 'Not Cooked Jobs' and 'NCJ' logo, ✅ CHECK-7: sign-up page shows 'Not Cooked Jobs' and 'NCJ' logo, ✅ CHECK-8: pricing page shows 'Not Cooked Jobs' (Minor: logo shows 'AI' instead of 'NCJ' - cosmetic inconsistency, doesn't affect functionality), ✅ CHECK-9: AICopilotBar.jsx label updated to 'Ask JobHunter AI'. LIVE ENDPOINT TESTS (17): ✅ TEST-10: GET /api/root (200 with 3-tier brand JSON), ✅ TEST-11: GET /api/health (200 with 3-tier brand JSON), ✅ TEST-12: GET /api/pricing/plans (200), ✅ TEST-13: GET /api/dashboard/summary (401), ✅ TEST-14: GET /api/intelligence/copilot (401), ✅ TEST-15: GET /api/intelligence/daily-brief (401), ✅ TEST-16: POST /api/opportunity/analyze (401), ✅ TEST-17: POST /api/interview/start (401), ✅ TEST-18: POST /api/roadmap/generate (401), ✅ TEST-19: GET /api/resume/templates (401), ✅ TEST-20: GET /api/jobs/search?q=react (401), ✅ TEST-21: POST /api/cron/warm-jobs-cache no auth (401), ✅ TEST-22: POST /api/log/perf (200 {ok:true}), ✅ TEST-23: POST /api/log/client-error (200 {ok:true,id:...}), ✅ TEST-24: GET /api/admin/overview (401), ✅ TEST-25: POST /api/coach/chat (401), ✅ TEST-26: POST /api/feedback (401). PRODUCTION BUILD (1): ✅ TEST-27: yarn build exits 0 (39.60s, 30 routes generated). SUCCESS CRITERIA MET: ✅ All 8 static code checks pass (1 minor cosmetic issue on pricing page logo), ✅ Both /root and /health return new 3-tier brand JSON, ✅ All 15 regression endpoints unchanged, ✅ yarn build exits 0. Round 10 brand hierarchy rollout verified successfully. Backend is production-ready with 3-tier brand: Not Cooked Jobs (company) / JobHunter AI (engine) / Career OS (product)."

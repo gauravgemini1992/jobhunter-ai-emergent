@@ -7,8 +7,25 @@ import { Toaster } from 'sonner'
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
 
 export const metadata = {
-  title: 'JobHunter AI — Your AI Career Operating System',
-  description: 'AI-powered platform for resumes, ATS, job search, applications, interview prep, and career coaching — all in one dashboard.',
+  title: {
+    default: 'Not Cooked Jobs — Your AI Career OS, powered by JobHunter AI',
+    template: '%s · Not Cooked Jobs',
+  },
+  description: 'Not Cooked Jobs is a Career Operating System powered by JobHunter AI. One dashboard for resumes, ATS, job search, applications, interview prep, roadmaps and coaching.',
+  applicationName: 'Not Cooked Jobs',
+  keywords: ['careers', 'jobs', 'ATS', 'resume', 'AI career coach', 'JobHunter AI', 'Career OS', 'Not Cooked Jobs'],
+  authors: [{ name: 'Not Cooked Jobs' }],
+  openGraph: {
+    title: 'Not Cooked Jobs — Career OS powered by JobHunter AI',
+    description: 'The Career Operating System that keeps your resume, ATS, applications, interviews and roadmap in sync.',
+    siteName: 'Not Cooked Jobs',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Not Cooked Jobs — Career OS',
+    description: 'Career Operating System powered by JobHunter AI.',
+  },
 }
 
 export default function RootLayout({ children }) {

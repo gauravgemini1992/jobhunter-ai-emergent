@@ -53,4 +53,19 @@ export const NAV_GROUPS = [
 // Flat list kept for backward compat where used
 export const NAV_ITEMS = NAV_GROUPS.flatMap(g => g.items.map(i => ({ ...i, group: g.label })))
 
-export const BRAND = { name: 'JobHunter AI', tagline: 'AI Career Operating System', version: '2.2.0' }
+// Brand hierarchy:
+//   Company / Platform: Not Cooked Jobs
+//   AI Engine:          JobHunter AI
+//   Product concept:    Career OS
+// The company name is what people see in nav; the AI engine is the machinery
+// under the hood; Career OS is the product metaphor for the whole experience.
+export const BRAND = {
+  company:  'Not Cooked Jobs',
+  engine:   'JobHunter AI',
+  product:  'Career OS',
+  tagline:  'Your career, un-cooked.',
+  long_tagline: 'The Career Operating System, powered by JobHunter AI.',
+  version:  '2.3.0',
+  // Kept for backward compat with any code still reading BRAND.name
+  name:     'Not Cooked Jobs',
+}

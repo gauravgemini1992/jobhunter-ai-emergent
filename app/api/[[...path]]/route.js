@@ -54,7 +54,7 @@ async function handler(request, { params }) {
 
   try {
     // ---- Public ----
-    if (route === '/root' || route === '/health') return cors(NextResponse.json({ service: 'JobHunter AI', version: '2.2.0-career-os', status: 'online', default_ai_provider: process.env.DEFAULT_AI_PROVIDER || 'openai' }))
+    if (route === '/root' || route === '/health') return cors(NextResponse.json({ service: 'Not Cooked Jobs', engine: 'JobHunter AI', product: 'Career OS', version: '2.3.0-brand', status: 'online', default_ai_provider: process.env.DEFAULT_AI_PROVIDER || 'openai' }))
     if (route === '/pricing/plans' && method === 'GET') return cors(NextResponse.json({ items: await pricingService.list({ activeOnly: true }) }))
     // Public error sink — needs to work even when the user isn't authed
     // (e.g. crash on public pages or after sign-out). Rate-limited server-side.

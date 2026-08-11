@@ -16,10 +16,10 @@ export function Sidebar() {
     <aside className="hidden lg:flex w-[260px] flex-col bg-[hsl(var(--sidebar))] border-r border-border/60 sticky top-0 h-screen">
       <div className="px-5 pt-6 pb-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 hexagon gradient-purple grid place-items-center purple-glow"><span className="text-white font-bold text-xs">AI</span></div>
+          <div className="w-10 h-10 hexagon gradient-purple grid place-items-center purple-glow"><span className="text-white font-bold text-[10px]">NCJ</span></div>
           <div>
-            <div className="font-semibold text-sm tracking-tight">{BRAND.name}</div>
-            <div className="text-[10px] text-muted-foreground uppercase tracking-wider">{BRAND.tagline}</div>
+            <div className="font-semibold text-sm tracking-tight">{BRAND.company}</div>
+            <div className="text-[10px] text-muted-foreground uppercase tracking-wider">{BRAND.product} · {BRAND.engine}</div>
           </div>
         </div>
       </div>

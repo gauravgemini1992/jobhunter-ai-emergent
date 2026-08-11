@@ -28,7 +28,7 @@ export function AICopilotBar({ onSend }) {
           <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-400 border-2 border-background" />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="font-semibold text-sm md:text-base">Ask AI Career Copilot</div>
+          <div className="font-semibold text-sm md:text-base">Ask JobHunter AI</div>
           <div className="text-xs text-muted-foreground truncate">Get personalized career advice, resume tips, job recommendations and more…</div>
         </div>
       </div>
