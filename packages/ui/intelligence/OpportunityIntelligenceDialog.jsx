@@ -44,7 +44,7 @@ export function OpportunityIntelligenceDialog({ open, onOpenChange, job }) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto bg-background/95 backdrop-blur border-border/60 rounded-3xl">
+      <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto bg-background/95 backdrop-blur border-border/60 rounded-3xl led-ring">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-lg">
             <div className="w-8 h-8 rounded-xl gradient-purple grid place-items-center soft-glow"><Sparkles className="w-4 h-4 text-white" /></div>

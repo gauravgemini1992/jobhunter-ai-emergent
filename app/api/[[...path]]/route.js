@@ -68,9 +68,19 @@ async function handler(request, { params }) {
         return cors(NextResponse.json(res))
       } catch (e) { return cors(NextResponse.json({ ok: false }, { status: 200 })) }
     }
+    // ---- Cron: cache warmup ----
+    // Public endpoint protected by bearer token so any external scheduler can hit it.
+    if (route === '/cron/warm-jobs-cache' && method === 'POST') {
+      const secret = process.env.CRON_SECRET
+      const auth = request.headers.get('authorization') || ''
+      if (!secret || auth !== `Bearer ${secret}`) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const { cacheWarmupService } = await import('@/services/cron/cache-warmup.service')
+      const result = await cacheWarmupService.warmJobs()
+      return cors(NextResponse.json(result))
+    }
+
     // Public perf beacon (client posts Web Vitals). Rate-limited by IP+route.
-    if (route === '/log/perf' && method === 'POST') {
-      try {
+    if (route === '/log/perf' && method === 'POST') {      try {
         const body = await request.json()
         const routeName = String(body.route || '').slice(0, 120)
         if (!routeName) return cors(NextResponse.json({ ok: false, reason: 'no_route' }))

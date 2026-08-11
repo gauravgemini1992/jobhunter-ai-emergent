@@ -62,7 +62,7 @@ export function CareerIntelligenceCard() {
   }
 
   return (
-    <GlassCard strong className="p-6">
+    <GlassCard strong className="p-6 led-ring">
       <div className="flex items-center justify-between mb-4 flex-wrap gap-3">
         <div className="flex items-center gap-2">
           <div className="w-9 h-9 rounded-2xl gradient-purple grid place-items-center soft-glow"><Sparkles className="w-4 h-4 text-white" /></div>

@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { Sparkles, ArrowRight, Zap, Loader2, MessageSquare } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
@@ -37,6 +38,8 @@ function actionHref(r) {
 export function CopilotProactive() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
+  const router = useRouter()
+  const prefetched = new Set() // module-local, per render
 
   useEffect(() => { (async () => {
     try {
@@ -71,19 +74,27 @@ export function CopilotProactive() {
         )}
 
         <div className="space-y-2">
-          {(data.recommendations || []).map((r, i) => (
-            <Link key={i} href={actionHref(r)} prefetch={false}>
-              <div className="flex items-start gap-3 p-3 rounded-2xl bg-background/40 hover:bg-purple-500/10 hover:border-purple-500/30 border border-transparent transition-all group cursor-pointer mb-2">
-                <Badge className={cn('shrink-0', PRI[r.priority] || PRI.medium)}>{renderText(r.priority) || 'medium'}</Badge>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-medium">{renderText(r.title)}</div>
-                  <div className="text-xs text-muted-foreground mt-0.5">{renderText(r.reason)}</div>
-                  {r.expected_impact && <div className="text-[10px] text-purple-400 mt-1">Expected impact: {renderText(r.expected_impact)}</div>}
+          {(data.recommendations || []).map((r, i) => {
+            const href = actionHref(r)
+            const onHover = () => {
+              if (prefetched.has(href)) return
+              prefetched.add(href)
+              try { router.prefetch(href) } catch {}
+            }
+            return (
+              <Link key={i} href={href} prefetch={false} onMouseEnter={onHover} onFocus={onHover}>
+                <div className="flex items-start gap-3 p-3 rounded-2xl bg-background/40 hover:bg-purple-500/10 hover:border-purple-500/30 border border-transparent transition-all group cursor-pointer mb-2">
+                  <Badge className={cn('shrink-0', PRI[r.priority] || PRI.medium)}>{renderText(r.priority) || 'medium'}</Badge>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-medium">{renderText(r.title)}</div>
+                    <div className="text-xs text-muted-foreground mt-0.5">{renderText(r.reason)}</div>
+                    {r.expected_impact && <div className="text-[10px] text-purple-400 mt-1">Expected impact: {renderText(r.expected_impact)}</div>}
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-purple-300 group-hover:translate-x-0.5 transition-all self-center" />
                 </div>
-                <ArrowRight className="w-4 h-4 text-muted-foreground group-hover:text-purple-300 group-hover:translate-x-0.5 transition-all self-center" />
-              </div>
-            </Link>
-          ))}
+              </Link>
+            )
+          })}
         </div>
 
         <div className="flex justify-end mt-3 pt-3 border-t border-border/30">

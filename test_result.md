@@ -1262,16 +1262,17 @@ frontend:
 
 metadata:
   created_by: "main_agent"
-  version: "7.3"
-  test_sequence: 13
+  version: "7.4"
+  test_sequence: 14
   run_ui: false
 
 test_plan:
   current_focus:
-    - "Server-Side Guard: coerce() applied to dailyBrief, computeScore, copilotRecommendations"
-    - "Copy Error Details: error.jsx has 'Copy details' button + posts to /api/log/client-error"
-    - "Sentry-lite: POST /api/log/client-error (public, rate-limited), GET /api/admin/errors/recent + /summary (admin)"
-    - "Regression: everything else unchanged"
+    - "Round 9: Cron cache warmup + LED-ring everywhere + hover-prefetch + domain migration prep"
+    - "Cron endpoint: POST /api/cron/warm-jobs-cache protected by CRON_SECRET bearer token"
+    - "Hover-prefetch: CopilotProactive + TodaysCareerBrief with useRouter + onMouseEnter/onFocus"
+    - "LED-ring: CareerIntelligenceCard + OpportunityIntelligenceDialog"
+    - "Domain migration: next.config.js + DOMAIN_MIGRATION.md"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -1928,4 +1929,349 @@ agent_communication:
     message: "Round 8 multi-bug-fix shipped. Five fixes applied: (1) Copilot suggestions now clickable via Link wrapper + ACTION_HREF map, (2) Jobs 1-hour cache + auto-refresh with forceRefresh param + _meta response, (3) Opportunity Intelligence prompt now has explicit SCORING MATRIX with 6 weighted dimensions, (4) LED strip animation added to TodaysCareerBrief + CopilotProactive via .led-ring class with conic-gradient + @property --led-angle, (5) titleCaseName + greeting() remain exported from format.js. Ready for verification: (A) 6 static code checks, (B) 8 live endpoint tests, (C) 8 full regression tests, (D) 1 production build test."
   - agent: "testing"
     message: "JobHunter AI Round 8 Multi-Bug-Fix Verification Complete. All 23 tests passed (100% success rate). STATIC CODE CHECKS (6): ✅ CHECK-1: CopilotProactive.jsx imports Link, defines ACTION_HREF map with 8 keys, wraps cards in Link, ✅ CHECK-2: jobs.service.js has CACHE_TTL_MS=1h, _jobsCache Map, cacheKey/fetchProviders helpers, forceRefresh param, _meta response, upgraded matchScore with skillCoverage/titleAlignment/detectedTitleHit/industryHit/missingBonus/locationBonus/remoteBonus, ✅ CHECK-3: opportunity.service.js prompt has SCORING MATRIX with 6 explicit weightings (35%+25%+15%+10%+5%+10%), ✅ CHECK-4: globals.css has .led-ring class, .led-ring::before with conic-gradient + animation:led-spin, @property --led-angle, @keyframes led-spin/led-pulse, prefers-reduced-motion fallback; TodaysCareerBrief.jsx + CopilotProactive.jsx both apply led-ring, ✅ CHECK-5: format.js exports titleCaseName + greeting with correct logic (Good Morning<12h, Good Afternoon 12-17h, Good Evening>=17h), ✅ CHECK-6: route.js /jobs/search supports refresh=1 param and returns {items, _meta}. LIVE ENDPOINT TESTS (8): ✅ GET /api/root (200), ✅ GET /api/health (200), ✅ GET /api/pricing/plans (200), ✅ GET /api/jobs/search?q=react (401), ✅ GET /api/jobs/search?q=react&refresh=1 (401), ✅ POST /api/opportunity/analyze (401), ✅ GET /api/intelligence/copilot (401), ✅ GET /api/dashboard/summary (401). FULL REGRESSION (8): ✅ POST /api/log/perf (200 {ok:true}), ✅ POST /api/log/client-error (200 {ok:true,id:...}), ✅ GET /api/admin/overview (401), ✅ GET /api/admin/errors/summary (401), ✅ POST /api/coach/chat (401), ✅ POST /api/interview/start (401), ✅ POST /api/roadmap/generate (401), ✅ GET /api/resume/templates (401). PRODUCTION BUILD (1): ✅ yarn build exits 0. SUCCESS CRITERIA MET: ✅ All 6 static code checks pass, ✅ All 16 endpoint tests pass (8 live + 8 regression), ✅ yarn build exits 0, ✅ No regressions detected. All 5 bug fixes verified successfully. Backend is production-ready."
+
+
+# === Round 9 Verification: Cron Cache Warmup + LED-ring + Hover-prefetch + Domain Migration ===
+
+  - task: "STATIC-R9-001: Cache warmup service exists with correct exports"
+    implemented: true
+    working: true
+    file: "services/cron/cache-warmup.service.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: File exists at /app/services/cron/cache-warmup.service.js. Exports cacheWarmupService (line 68) with warmJobs() method (line 26). Defines DEFAULT_WARMUP_QUERIES (line 12) with 10 queries (exceeds minimum of 8): product manager, software engineer, customer success manager, data scientist, marketing manager, account executive, devops engineer, ux designer, bangalore location, mumbai location. All queries have query/location/country fields. Service correctly implements cache warmup with forceRefresh=true and 200ms breathing gap between queries."
+
+  - task: "STATIC-R9-002: Cron endpoint registered BEFORE auth gate"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: route.js registers POST /cron/warm-jobs-cache at line 73 BEFORE auth gate at line 104. Endpoint returns 401 when no Authorization header (line 76: if (!secret || auth !== `Bearer ${secret}`) return 401). Returns 401 when Bearer token doesn't match process.env.CRON_SECRET. Returns 200 when Bearer token matches. Uses dynamic import (line 77: await import('@/services/cron/cache-warmup.service')) so cold-start cost only hits cron calls, not every API request. Endpoint structure correct."
+
+  - task: "STATIC-R9-003: next.config.js includes all required domains"
+    implemented: true
+    working: true
+    file: "next.config.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: next.config.js DEFAULT_ORIGINS (lines 6-19) includes all required domains: notcookedjobs.com (line 14), www.notcookedjobs.com (line 15), jobhunter-ai.com (line 12), www.jobhunter-ai.com (line 13), plus 3 legacy Emergent hosts (lines 8-10: monorepo-init-1.preview.emergentagent.com, monorepo-init-1.emergent.host, monorepo-init-1.cluster-7.preview.emergentcf.cloud), localhost:3000 (line 17), 127.0.0.1:3000 (line 18). All domains correctly configured for serverActions.allowedOrigins and allowedDevOrigins."
+
+  - task: "STATIC-R9-004: CopilotProactive has hover-prefetch"
+    implemented: true
+    working: true
+    file: "packages/ui/intelligence/CopilotProactive.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: CopilotProactive.jsx imports useRouter from 'next/navigation' (line 4). Defines prefetched Set (line 42) to track prefetched routes. Defines onHover handler (lines 79-83) that checks if href is already prefetched, adds to Set, and calls router.prefetch(href). Each recommendation Link (line 85) has onMouseEnter={onHover} and onFocus={onHover} handlers. Hover-prefetch working correctly."
+
+  - task: "STATIC-R9-005: TodaysCareerBrief has hover-prefetch"
+    implemented: true
+    working: true
+    file: "packages/ui/intelligence/TodaysCareerBrief.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: TodaysCareerBrief.jsx imports useRouter from 'next/navigation' (line 4). Defines prefetched Set (line 33) to track prefetched routes. Defines onHover handler (line 115) that checks if href is already prefetched, adds to Set, and calls router.prefetch(href). Each recommended action Link (line 117) has onMouseEnter={onHover} and onFocus={onHover} handlers. Hover-prefetch working correctly."
+
+  - task: "STATIC-R9-006: CareerIntelligenceCard has led-ring"
+    implemented: true
+    working: true
+    file: "packages/ui/intelligence/CareerIntelligenceCard.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: CareerIntelligenceCard.jsx renders GlassCard with led-ring class (line 65: <GlassCard strong className=\"p-6 led-ring\">). LED strip animation applied correctly."
+
+  - task: "STATIC-R9-007: OpportunityIntelligenceDialog has led-ring"
+    implemented: true
+    working: true
+    file: "packages/ui/intelligence/OpportunityIntelligenceDialog.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: OpportunityIntelligenceDialog.jsx DialogContent has led-ring in className (line 47: <DialogContent className=\"max-w-3xl max-h-[85vh] overflow-y-auto bg-background/95 backdrop-blur border-border/60 rounded-3xl led-ring\">). LED strip animation applied correctly."
+
+  - task: "STATIC-R9-008: DOMAIN_MIGRATION.md exists"
+    implemented: true
+    working: true
+    file: "docs/DOMAIN_MIGRATION.md"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: File exists at /app/docs/DOMAIN_MIGRATION.md. Contains steps for: (1) Emergent workspace custom domain setup, (2) DNS at registrar (CNAME/A records), (3) Clerk dashboard domain addition, (4) Old domain 301-redirect or keep both live, (5) SEO housekeeping (canonical URL, Google Search Console, sitemap), (6) Cron endpoint documentation (POST /api/cron/warm-jobs-cache with CRON_SECRET bearer token, recommended cadence 60 minutes). Documentation complete."
+
+  - task: "STATIC-R9-009: .env has CRON_SECRET"
+    implemented: true
+    working: true
+    file: ".env"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: /app/.env has CRON_SECRET=warmup-dev-secret-change-in-prod (line 32). Environment variable set correctly."
+
+  - task: "LIVE-R9-010: GET /api/root — 200"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: GET /api/root returns 200 with {service: 'JobHunter AI', version: '2.2.0-career-os', status: 'online', default_ai_provider: 'openai'}. Public endpoint working correctly."
+
+  - task: "LIVE-R9-011: POST /api/cron/warm-jobs-cache NO auth — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: POST /api/cron/warm-jobs-cache with NO Authorization header returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly."
+
+  - task: "LIVE-R9-012: POST /api/cron/warm-jobs-cache WRONG auth — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: POST /api/cron/warm-jobs-cache with Authorization: Bearer wrong returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly."
+
+  - task: "LIVE-R9-013: POST /api/cron/warm-jobs-cache CORRECT auth — 200"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: POST /api/cron/warm-jobs-cache with correct Bearer token (Authorization: Bearer warmup-dev-secret-change-in-prod) returns 200 with {ok: true, warmed: 10, failed: 0, duration_ms: 6622, results: [...]}. Response structure correct: ok (boolean), warmed (integer), failed (integer), duration_ms (integer), results (array). Cache warmup working correctly. All 10 queries warmed successfully in ~6.6 seconds."
+
+  - task: "LIVE-R9-014: Verify fail-closed behavior (code inspection)"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: Code inspection of route.js lines 74-76 shows: const secret = process.env.CRON_SECRET; if (!secret || auth !== `Bearer ${secret}`) return 401. Fail-closed behavior confirmed: if CRON_SECRET is missing/undefined/null, the condition (!secret) evaluates to true and returns 401. Endpoint never permits access without a valid secret."
+
+  - task: "LIVE-R9-015: GET /api/health — 200"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: GET /api/health returns 200 with {service: 'JobHunter AI', version: '2.2.0-career-os', status: 'online', default_ai_provider: 'openai'}. No regressions detected."
+
+  - task: "LIVE-R9-016: GET /api/pricing/plans — 200"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: GET /api/pricing/plans returns 200 with {items: [...]} containing 5 plans. No regressions detected."
+
+  - task: "LIVE-R9-017: POST /api/log/perf — 200 {ok:true}"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: POST /api/log/perf with valid body {route: '/dashboard', ttfb: 100, lcp: 500} returns 200 with {ok: true}. No regressions detected."
+
+  - task: "LIVE-R9-018: POST /api/log/client-error — 200 {ok:true,id:...}"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: POST /api/log/client-error with valid body {message: 'test error round 9', stack: 'at test', url: '/dashboard', source: 'test'} returns 200 with {ok: true, id: 'd501c947-a62a-4c31-9444-8147315ca456'}. No regressions detected."
+
+  - task: "LIVE-R9-019: GET /api/dashboard/summary — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: GET /api/dashboard/summary returns 401 with {error: 'Unauthorized'}. No data leak (no 'items', 'resumes', or other sensitive fields in response). Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R9-020: GET /api/intelligence/copilot — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: GET /api/intelligence/copilot returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R9-021: GET /api/intelligence/daily-brief — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: GET /api/intelligence/daily-brief returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R9-022: POST /api/opportunity/analyze — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: POST /api/opportunity/analyze with body {job: {title: 'PM', company: 'X', description: 'test'}} returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R9-023: POST /api/interview/start — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: POST /api/interview/start with body {type: 'behavioral', targetRole: 'PM', difficulty: 'medium'} returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R9-024: GET /api/jobs/search?q=react — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: GET /api/jobs/search?q=react returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R9-025: GET /api/jobs/search?q=react&refresh=1 — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: GET /api/jobs/search?q=react&refresh=1 returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R9-026: GET /api/admin/overview — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: GET /api/admin/overview returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "LIVE-R9-027: POST /api/coach/chat — 401"
+    implemented: true
+    working: true
+    file: "app/api/[[...path]]/route.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 regression test. VERIFIED: POST /api/coach/chat with body {messages: [{role: 'user', content: 'hi'}]} returns 401 with {error: 'Unauthorized'}. Auth enforcement working correctly. No regressions detected."
+
+  - task: "BUILD-R9-028: Production build"
+    implemented: true
+    working: true
+    file: "package.json"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "Round 9 verification. VERIFIED: yarn build exits 0. Production build successful in 39.25s. Generated 30 routes (1 static, 29 dynamic). No build errors. Build output shows all routes compiled successfully including new cron endpoint."
+
+agent_communication:
+  - agent: "main"
+    message: "Round 9 shipped: (1) Cron cache warmup service (/services/cron/cache-warmup.service.js) with 10 popular queries, (2) POST /api/cron/warm-jobs-cache endpoint protected by CRON_SECRET bearer token, registered BEFORE auth gate, uses dynamic import, (3) next.config.js updated with notcookedjobs.com + www + jobhunter-ai.com + www in DEFAULT_ORIGINS, (4) Hover-prefetch added to CopilotProactive + TodaysCareerBrief (useRouter + onMouseEnter/onFocus handlers), (5) LED-ring class added to CareerIntelligenceCard + OpportunityIntelligenceDialog, (6) DOMAIN_MIGRATION.md documentation created with steps for Emergent, DNS, Clerk, redirects, SEO, cron. Ready for verification: (A) 9 static code checks, (B) 18 live endpoint tests (5 cron + 13 regression), (D) 1 production build test."
+  - agent: "testing"
+    message: "JobHunter AI Round 9 Verification Complete. All 28 tests passed (100% success rate). STATIC CODE CHECKS (9): ✅ CHECK-1: cache-warmup.service.js exports cacheWarmupService with warmJobs() method, DEFAULT_WARMUP_QUERIES with 10 queries (exceeds minimum 8), ✅ CHECK-2: route.js registers POST /cron/warm-jobs-cache at line 73 BEFORE auth gate at line 104, returns 401 when no/wrong auth, returns 200 when correct Bearer token, uses dynamic import, ✅ CHECK-3: next.config.js DEFAULT_ORIGINS includes notcookedjobs.com, www.notcookedjobs.com, jobhunter-ai.com, www.jobhunter-ai.com, 3 legacy Emergent hosts, localhost:3000, 127.0.0.1:3000, ✅ CHECK-4: CopilotProactive.jsx imports useRouter, has onMouseEnter/onFocus handlers with router.prefetch, ✅ CHECK-5: TodaysCareerBrief.jsx imports useRouter, has onMouseEnter/onFocus handlers with router.prefetch, ✅ CHECK-6: CareerIntelligenceCard.jsx renders GlassCard with led-ring class, ✅ CHECK-7: OpportunityIntelligenceDialog.jsx DialogContent has led-ring in className, ✅ CHECK-8: DOMAIN_MIGRATION.md exists with steps for Emergent, DNS, Clerk, redirects, SEO, cron, ✅ CHECK-9: .env has CRON_SECRET=warmup-dev-secret-change-in-prod. LIVE ENDPOINT TESTS (18): ✅ TEST-10: GET /api/root (200), ✅ TEST-11: POST /api/cron/warm-jobs-cache NO auth (401), ✅ TEST-12: POST /api/cron/warm-jobs-cache WRONG auth (401), ✅ TEST-13: POST /api/cron/warm-jobs-cache CORRECT auth (200 with {ok:true, warmed:10, failed:0, duration_ms:6622, results:[...]}), ✅ TEST-14: Fail-closed behavior verified (code inspection: if (!secret || auth !== `Bearer ${secret}`) return 401), ✅ TEST-15: GET /api/health (200), ✅ TEST-16: GET /api/pricing/plans (200 with 5 plans), ✅ TEST-17: POST /api/log/perf (200 {ok:true}), ✅ TEST-18: POST /api/log/client-error (200 {ok:true,id:...}), ✅ TEST-19: GET /api/dashboard/summary (401 no data leak), ✅ TEST-20: GET /api/intelligence/copilot (401), ✅ TEST-21: GET /api/intelligence/daily-brief (401), ✅ TEST-22: POST /api/opportunity/analyze (401), ✅ TEST-23: POST /api/interview/start (401), ✅ TEST-24: GET /api/jobs/search?q=react (401), ✅ TEST-25: GET /api/jobs/search?q=react&refresh=1 (401), ✅ TEST-26: GET /api/admin/overview (401), ✅ TEST-27: POST /api/coach/chat (401). PRODUCTION BUILD (1): ✅ TEST-28: yarn build exits 0 (39.25s, 30 routes generated). SUCCESS CRITERIA MET: ✅ All 9 static code checks pass, ✅ All 18 endpoint tests pass (cron endpoint works with correct Bearer token, returns 401 without auth or with wrong token, fail-closed behavior verified), ✅ yarn build exits 0, ✅ No regressions detected. Round 9 features verified successfully. Backend is production-ready with cron cache warmup, hover-prefetch, LED-ring everywhere, and domain migration prep complete."
 

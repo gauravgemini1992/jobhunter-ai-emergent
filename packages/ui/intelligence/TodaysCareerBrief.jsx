@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { Sparkles, Loader2, ArrowRight, Target, Info, TrendingUp } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
@@ -28,6 +29,8 @@ export function TodaysCareerBrief({ firstName }) {
   const [loading, setLoading] = useState(true)
   const [brief, setBrief] = useState(null)
   const [error, setError] = useState(null)
+  const router = useRouter()
+  const prefetched = new Set()
 
   useEffect(() => {
     (async () => {
@@ -107,19 +110,23 @@ export function TodaysCareerBrief({ firstName }) {
         {(brief.recommended_actions || []).length > 0 && (
           <div className="relative space-y-2 mb-4">
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1 flex items-center gap-1"><TrendingUp className="w-3 h-3" /> Recommended actions</div>
-            {brief.recommended_actions.map((r, i) => (
-              <Link key={i} href={typeof r?.cta_href === 'string' ? r.cta_href : '/dashboard'}>
-                <div className="flex items-start gap-3 p-3 rounded-2xl bg-background/40 hover:bg-background/70 border border-border/30 transition-colors group cursor-pointer mb-2">
-                  <Badge className={cn('shrink-0', PRIORITY_STYLE[r?.priority] || PRIORITY_STYLE.medium)}>{renderText(r?.priority) || 'medium'}</Badge>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium">{renderText(r?.title)}</div>
-                    <div className="text-xs text-muted-foreground mt-0.5">{renderText(r?.reason)}</div>
-                    {r?.estimated_effort && <div className="text-[10px] text-purple-400 mt-1">⏱ {renderText(r.estimated_effort)}</div>}
+            {brief.recommended_actions.map((r, i) => {
+              const href = typeof r?.cta_href === 'string' ? r.cta_href : '/dashboard'
+              const onHover = () => { if (prefetched.has(href)) return; prefetched.add(href); try { router.prefetch(href) } catch {} }
+              return (
+                <Link key={i} href={href} prefetch={false} onMouseEnter={onHover} onFocus={onHover}>
+                  <div className="flex items-start gap-3 p-3 rounded-2xl bg-background/40 hover:bg-background/70 border border-border/30 transition-colors group cursor-pointer mb-2">
+                    <Badge className={cn('shrink-0', PRIORITY_STYLE[r?.priority] || PRIORITY_STYLE.medium)}>{renderText(r?.priority) || 'medium'}</Badge>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium">{renderText(r?.title)}</div>
+                      <div className="text-xs text-muted-foreground mt-0.5">{renderText(r?.reason)}</div>
+                      {r?.estimated_effort && <div className="text-[10px] text-purple-400 mt-1">⏱ {renderText(r.estimated_effort)}</div>}
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity self-center" />
                   </div>
-                  <ArrowRight className="w-4 h-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity self-center" />
-                </div>
-              </Link>
-            ))}
+                </Link>
+              )
+            })}
           </div>
         )}
 

@@ -4,9 +4,16 @@ const parseList = (s) => (s || '').split(',').map(x => x.trim()).filter(Boolean)
 // Hosts that this app can be reached at (preview + production + custom domain).
 // Keep this list explicit — do NOT use '*' in production once the app has real users.
 const DEFAULT_ORIGINS = [
+  // Legacy Emergent hosts
   'monorepo-init-1.preview.emergentagent.com',
   'monorepo-init-1.emergent.host',
   'monorepo-init-1.cluster-7.preview.emergentcf.cloud',
+  // Live domains
+  'jobhunter-ai.com',
+  'www.jobhunter-ai.com',
+  'notcookedjobs.com',
+  'www.notcookedjobs.com',
+  // Local dev
   'localhost:3000',
   '127.0.0.1:3000',
 ]
