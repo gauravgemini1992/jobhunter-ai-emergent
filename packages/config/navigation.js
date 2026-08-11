@@ -1,4 +1,4 @@
-import { LayoutDashboard, User, Search, GraduationCap, TrendingUp, Sparkles, Shield, Settings, FileText, MessageSquare, Compass, Milestone } from 'lucide-react'
+import { LayoutDashboard, User, Search, GraduationCap, TrendingUp, Sparkles, Shield, Settings, FileText, MessageSquare, Compass, Milestone, Trophy } from 'lucide-react'
 
 // Career OS metaphor: Profile / Opportunities / Preparation / Growth / Insights
 export const NAV_GROUPS = [
@@ -33,6 +33,7 @@ export const NAV_GROUPS = [
     items: [
       { key: 'roadmap', label: 'Career Roadmap', icon: Compass, href: '/roadmap' },
       { key: 'timeline', label: 'Success Timeline', icon: Milestone, href: '/timeline' },
+      { key: 'achievements', label: 'Milestones', icon: Trophy, href: '/achievements' },
     ],
   },
   {

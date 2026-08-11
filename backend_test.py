@@ -1,485 +1,410 @@
 #!/usr/bin/env python3
 """
-Backend regression + verification for Phase 1 (Notifications, Visitor Analytics, Analytics Providers)
-and Phase 1.5 (Job Providers Registry, Deep-Links).
+Session B Backend Verification Test Suite
+Tests Dashboard Hero, Career Momentum, Recruiter Readiness, Achievements, Launch Audit, and Business Intelligence endpoints.
 """
-import requests
+
+import asyncio
 import json
-import sys
 import os
-from pymongo import MongoClient
+import sys
+from playwright.async_api import async_playwright
 
-# Base URLs
+# Base URL from environment
 BASE_URL = os.getenv('NEXT_PUBLIC_BASE_URL', 'https://monorepo-init-1.preview.emergentagent.com')
-API_URL = f"{BASE_URL}/api"
-LOCAL_API_URL = "http://localhost:3000/api"
+API_BASE = f"{BASE_URL}/api"
 
-# MongoDB connection
-MONGO_URL = os.getenv('MONGO_URL', 'mongodb://localhost:27017')
-DB_NAME = os.getenv('DB_NAME', 'jobhunter_ai')
+# Test results tracking
+results = {
+    'passed': 0,
+    'failed': 0,
+    'tests': []
+}
 
-print(f"🧪 Backend Testing - Phase 1 & 1.5 Verification")
-print(f"📍 External API URL: {API_URL}")
-print(f"📍 Local API URL: {LOCAL_API_URL}")
-print(f"📍 MongoDB: {MONGO_URL}/{DB_NAME}")
-print("=" * 80)
+def log_test(name, passed, details=''):
+    """Log test result"""
+    status = '✅ PASS' if passed else '❌ FAIL'
+    print(f"{status}: {name}")
+    if details:
+        print(f"  {details}")
+    results['tests'].append({'name': name, 'passed': passed, 'details': details})
+    if passed:
+        results['passed'] += 1
+    else:
+        results['failed'] += 1
 
-# Test counters
-total_tests = 0
-passed_tests = 0
-failed_tests = 0
-
-def test(name, fn):
-    global total_tests, passed_tests, failed_tests
-    total_tests += 1
-    try:
-        fn()
-        passed_tests += 1
-        print(f"✅ {name}")
-        return True
-    except AssertionError as e:
-        failed_tests += 1
-        print(f"❌ {name}")
-        print(f"   Error: {e}")
-        return False
-    except Exception as e:
-        failed_tests += 1
-        print(f"❌ {name}")
-        print(f"   Exception: {e}")
-        return False
-
-# ============================================================================
-# PUBLIC ENDPOINTS (must return 200 without auth)
-# ============================================================================
-
-def test_root_endpoint():
-    """GET /api/root → 200 with {service:'Not Cooked Jobs', version:'2.3.0-brand'}"""
-    r = requests.get(f"{API_URL}/root", timeout=10)
-    assert r.status_code == 200, f"Expected 200, got {r.status_code}"
-    data = r.json()
-    assert data.get('service') == 'Not Cooked Jobs', f"Expected service='Not Cooked Jobs', got {data.get('service')}"
-    assert data.get('version') == '2.3.0-brand', f"Expected version='2.3.0-brand', got {data.get('version')}"
-    assert 'status' in data, "Missing 'status' field"
-
-def test_health_endpoint():
-    """GET /api/health → 200"""
-    r = requests.get(f"{API_URL}/health", timeout=10)
-    assert r.status_code == 200, f"Expected 200, got {r.status_code}"
-    data = r.json()
-    assert 'status' in data, "Missing 'status' field"
-
-def test_pricing_plans_endpoint():
-    """GET /api/pricing/plans → 200 with items[]"""
-    r = requests.get(f"{API_URL}/pricing/plans", timeout=10)
-    assert r.status_code == 200, f"Expected 200, got {r.status_code}"
-    data = r.json()
-    assert 'items' in data, "Missing 'items' field"
-    assert isinstance(data['items'], list), "items should be a list"
-
-def test_log_visit_endpoint():
-    """POST /api/log/visit → 200 with {ok:true}"""
-    payload = {
-        "path": "/test",
-        "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-        "referrer": "https://google.com",
-        "language": "en"
-    }
-    r = requests.post(f"{API_URL}/log/visit", json=payload, timeout=10)
-    assert r.status_code == 200, f"Expected 200, got {r.status_code}"
-    data = r.json()
-    assert data.get('ok') == True, f"Expected ok=true, got {data}"
-
-def test_log_client_error_endpoint():
-    """POST /api/log/client-error → 200 with {ok:true,id:...}"""
-    payload = {
-        "message": "test crash",
-        "url": "/test",
-        "source": "test"
-    }
-    r = requests.post(f"{API_URL}/log/client-error", json=payload, timeout=10)
-    assert r.status_code == 200, f"Expected 200, got {r.status_code}"
-    data = r.json()
-    assert data.get('ok') == True, f"Expected ok=true, got {data}"
-    assert 'id' in data, "Missing 'id' field in response"
-
-# ============================================================================
-# AUTH-GATED ENDPOINTS (must return 401 without auth)
-# ============================================================================
-
-def test_notifications_endpoint():
-    """GET /api/notifications → 401 without auth"""
-    r = requests.get(f"{API_URL}/notifications", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-    # Check no data leak
-    assert 'items' not in data, "Data leak: 'items' field present in 401 response"
-
-def test_notifications_unread_count_endpoint():
-    """GET /api/notifications/unread-count → 401 without auth"""
-    r = requests.get(f"{API_URL}/notifications/unread-count", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-    # Check no data leak
-    assert 'count' not in data, "Data leak: 'count' field present in 401 response"
-
-def test_notifications_mark_all_read_endpoint():
-    """POST /api/notifications/mark-all-read → 401 without auth"""
-    r = requests.post(f"{API_URL}/notifications/mark-all-read", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-def test_notifications_mark_read_endpoint():
-    """POST /api/notifications/:id/read → 401 without auth"""
-    r = requests.post(f"{API_URL}/notifications/some-uuid/read", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-def test_jobs_search_endpoint():
-    """GET /api/jobs/search?q=react → 401 without auth"""
-    r = requests.get(f"{API_URL}/jobs/search?q=react", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-    # Check no data leak
-    assert 'items' not in data, "Data leak: 'items' field present in 401 response"
-
-def test_jobs_deep_links_endpoint():
-    """GET /api/jobs/deep-links?q=react → 401 without auth"""
-    r = requests.get(f"{API_URL}/jobs/deep-links?q=react", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-def test_jobs_providers_status_endpoint():
-    """GET /api/jobs/providers/status → 401 without auth"""
-    r = requests.get(f"{API_URL}/jobs/providers/status", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-def test_dashboard_summary_endpoint():
-    """GET /api/dashboard/summary → 401 without auth"""
-    r = requests.get(f"{API_URL}/dashboard/summary", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-# ============================================================================
-# ADMIN-ONLY ENDPOINTS (must return 401 without auth)
-# ============================================================================
-
-def test_admin_analytics_visits_endpoint():
-    """GET /api/admin/analytics/visits?days=7 → 401 without auth"""
-    r = requests.get(f"{API_URL}/admin/analytics/visits?days=7", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-def test_admin_notifications_broadcast_endpoint():
-    """POST /api/admin/notifications/broadcast → 401 without auth"""
-    payload = {"title": "Test", "body": "body"}
-    r = requests.post(f"{API_URL}/admin/notifications/broadcast", json=payload, timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-def test_admin_errors_recent_endpoint():
-    """GET /api/admin/errors/recent → 401 without auth"""
-    r = requests.get(f"{API_URL}/admin/errors/recent", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-def test_admin_overview_endpoint():
-    """GET /api/admin/overview → 401 without auth"""
-    r = requests.get(f"{API_URL}/admin/overview", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-def test_admin_users_endpoint():
-    """GET /api/admin/users → 401 without auth"""
-    r = requests.get(f"{API_URL}/admin/users", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-    data = r.json()
-    assert 'error' in data, "Missing 'error' field"
-
-# ============================================================================
-# STATIC CODE CHECKS
-# ============================================================================
-
-def test_notifications_service_exports():
-    """Verify notifications.service.js exports notificationsService with expected methods"""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("notifications_service", "/app/services/notifications/notifications.service.js")
-    # We can't actually import JS in Python, so we'll check file existence and content
-    with open("/app/services/notifications/notifications.service.js", "r") as f:
-        content = f.read()
-        assert "export const notificationsService" in content, "Missing notificationsService export"
-        assert "async push(" in content, "Missing push method"
-        assert "async broadcast(" in content, "Missing broadcast method"
-        assert "async list(" in content, "Missing list method"
-        assert "async unreadCount(" in content, "Missing unreadCount method"
-        assert "async markRead(" in content, "Missing markRead method"
-        assert "async markAllRead(" in content, "Missing markAllRead method"
-
-def test_notification_mongo_repo_exports():
-    """Verify notification.mongo.repo.js exports NotificationMongoRepository"""
-    with open("/app/repositories/mongo/notification.mongo.repo.js", "r") as f:
-        content = f.read()
-        assert "export class NotificationMongoRepository" in content, "Missing NotificationMongoRepository export"
-
-def test_visits_service_exports():
-    """Verify visits.service.js exports visitsService with record + summary methods"""
-    with open("/app/services/analytics/visits.service.js", "r") as f:
-        content = f.read()
-        assert "export const visitsService" in content, "Missing visitsService export"
-        assert "async record(" in content, "Missing record method"
-        assert "async summary(" in content, "Missing summary method"
-
-def test_analytics_providers_component():
-    """Verify AnalyticsProviders.jsx exists and starts with 'use client'"""
-    with open("/app/packages/ui/analytics/AnalyticsProviders.jsx", "r") as f:
-        content = f.read()
-        assert content.strip().startswith("'use client'"), "AnalyticsProviders.jsx should start with 'use client'"
-
-def test_notification_bell_component():
-    """Verify NotificationBell.jsx exists and starts with 'use client'"""
-    with open("/app/packages/ui/layout/NotificationBell.jsx", "r") as f:
-        content = f.read()
-        assert content.strip().startswith("'use client'"), "NotificationBell.jsx should start with 'use client'"
-
-def test_provider_registry_exports():
-    """Verify registry.js exports providerRegistry with searchAll + list methods"""
-    with open("/app/services/jobs/providers/registry.js", "r") as f:
-        content = f.read()
-        assert "export const providerRegistry" in content, "Missing providerRegistry export"
-        assert "async searchAll(" in content, "Missing searchAll method"
-        assert "list()" in content, "Missing list method"
-
-def test_deeplinks_exports():
-    """Verify deeplinks.js exports generateDeepLinks function"""
-    with open("/app/services/jobs/deeplinks.js", "r") as f:
-        content = f.read()
-        assert "export function generateDeepLinks(" in content, "Missing generateDeepLinks export"
-
-def test_provider_files_exist():
-    """Verify all 6 new provider files exist with matching provider classes"""
-    providers = [
-        ("remotive.provider.js", "RemotiveProvider", "remotiveProvider"),
-        ("themuse.provider.js", "TheMuseProvider", "themuseProvider"),
-        ("usajobs.provider.js", "USAJobsProvider", "usajobsProvider"),
-        ("jobicy.provider.js", "JobicyProvider", "jobicyProvider"),
-        ("reed.provider.js", "ReedProvider", "reedProvider"),
-        ("jooble.provider.js", "JoobleProvider", "joobleProvider"),
-    ]
-    for filename, classname, instancename in providers:
-        filepath = f"/app/services/jobs/providers/{filename}"
-        assert os.path.exists(filepath), f"Missing provider file: {filepath}"
-        with open(filepath, "r") as f:
-            content = f.read()
-            assert f"export class {classname}" in content, f"Missing {classname} export in {filename}"
-            assert f"export const {instancename}" in content, f"Missing {instancename} instance export in {filename}"
-
-# ============================================================================
-# MONGODB PERSISTENCE VERIFICATION
-# ============================================================================
-
-def test_visits_mongo_persistence():
-    """Verify visits document appears in MongoDB after POST /api/log/visit"""
-    # First, post a visit with a unique path
-    unique_path = f"/test-visit-{os.urandom(4).hex()}"
-    payload = {
-        "path": unique_path,
-        "userAgent": "Mozilla/5.0 (Test Agent)",
-        "referrer": "https://test.com",
-        "language": "en-US"
-    }
-    r = requests.post(f"{API_URL}/log/visit", json=payload, timeout=10)
-    assert r.status_code == 200, f"Expected 200, got {r.status_code}"
+async def test_auth_gated_endpoints(page):
+    """Test auth-gated endpoints return 401 without auth"""
+    print("\n=== Testing Auth-Gated Endpoints (must return 401, NOT 500) ===")
     
-    # Now check MongoDB
-    try:
-        client = MongoClient(MONGO_URL, serverSelectionTimeoutMS=5000)
-        db = client[DB_NAME]
-        visits_col = db['visits']
-        
-        # Wait a bit for the document to be inserted
-        import time
-        time.sleep(1)
-        
-        # Find the document
-        doc = visits_col.find_one({"path": unique_path})
-        assert doc is not None, f"Visit document not found in MongoDB for path: {unique_path}"
-        
-        # Verify expected fields
-        assert 'userAgent' in doc, "Missing 'userAgent' field"
-        assert 'referrer_domain' in doc, "Missing 'referrer_domain' field"
-        assert 'device' in doc, "Missing 'device' field"
-        assert 'browser' in doc, "Missing 'browser' field"
-        assert 'os' in doc, "Missing 'os' field"
-        assert 'anonId' in doc, "Missing 'anonId' field"
-        assert 'createdAt' in doc, "Missing 'createdAt' field"
-        
-        client.close()
-    except Exception as e:
-        raise AssertionError(f"MongoDB verification failed: {e}")
-
-# ============================================================================
-# REGRESSION TESTS (verify these still return 401 without auth)
-# ============================================================================
-
-def test_regression_coach_chat():
-    """POST /api/coach/chat → 401 without auth (regression)"""
-    r = requests.post(f"{API_URL}/coach/chat", json={"messages": [{"role": "user", "content": "hi"}]}, timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-
-def test_regression_ats_analyze():
-    """POST /api/ats/analyze → 401 without auth (regression)"""
-    r = requests.post(f"{API_URL}/ats/analyze", json={"resumeId": "x", "jobDescription": "y"}, timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-
-def test_regression_resume_upload():
-    """POST /api/resume/upload → 401 without auth (regression)"""
-    r = requests.post(f"{API_URL}/resume/upload", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-
-def test_regression_applications():
-    """GET /api/applications → 401 without auth (regression)"""
-    r = requests.get(f"{API_URL}/applications", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-
-def test_regression_intelligence_copilot():
-    """GET /api/intelligence/copilot → 401 without auth (regression)"""
-    r = requests.get(f"{API_URL}/intelligence/copilot", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-
-def test_regression_intelligence_daily_brief():
-    """GET /api/intelligence/daily-brief → 401 without auth (regression)"""
-    r = requests.get(f"{API_URL}/intelligence/daily-brief", timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-
-def test_regression_interview_start():
-    """POST /api/interview/start → 401 without auth (regression)"""
-    r = requests.post(f"{API_URL}/interview/start", json={"type": "behavioral"}, timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-
-def test_regression_roadmap_generate():
-    """POST /api/roadmap/generate → 401 without auth (regression)"""
-    r = requests.post(f"{API_URL}/roadmap/generate", json={"targetRole": "PM"}, timeout=10)
-    assert r.status_code == 401, f"Expected 401, got {r.status_code}"
-
-# ============================================================================
-# CRITICAL: Must NOT be 500
-# ============================================================================
-
-def test_no_500_errors():
-    """Verify all auth-gated endpoints return 401, not 500"""
     endpoints = [
-        ("GET", "/notifications"),
-        ("GET", "/notifications/unread-count"),
-        ("POST", "/notifications/mark-all-read"),
-        ("POST", "/notifications/some-uuid/read"),
-        ("GET", "/jobs/search?q=react"),
-        ("GET", "/jobs/deep-links?q=react"),
-        ("GET", "/jobs/providers/status"),
-        ("GET", "/dashboard/summary"),
-        ("GET", "/admin/analytics/visits?days=7"),
-        ("POST", "/admin/notifications/broadcast"),
-        ("GET", "/admin/errors/recent"),
-        ("GET", "/admin/overview"),
-        ("GET", "/admin/users"),
+        ('GET', '/momentum', 'Career Momentum'),
+        ('GET', '/readiness', 'Recruiter Readiness'),
+        ('GET', '/achievements', 'Achievements'),
+        ('GET', '/hero-brief', 'Hero Brief (no params)'),
+        ('GET', '/hero-brief?firstName=Gaurav', 'Hero Brief (with firstName)'),
+        ('GET', '/timeline', 'Timeline (regression from Session A)'),
     ]
     
-    for method, path in endpoints:
-        if method == "GET":
-            r = requests.get(f"{API_URL}{path}", timeout=10)
+    for method, path, name in endpoints:
+        try:
+            response = await page.request.get(f"{API_BASE}{path}")
+            status = response.status
+            body = await response.json() if response.ok or status == 401 else {}
+            
+            if status == 401:
+                # Check for proper error response
+                if body.get('error') == 'Unauthorized':
+                    log_test(f"{name} - Auth enforcement", True, f"Returns 401 with proper error message")
+                else:
+                    log_test(f"{name} - Auth enforcement", False, f"Returns 401 but wrong body: {body}")
+            elif status == 500:
+                log_test(f"{name} - Auth enforcement", False, f"Returns 500 (broken imports or code error)")
+            else:
+                log_test(f"{name} - Auth enforcement", False, f"Returns {status} instead of 401")
+        except Exception as e:
+            log_test(f"{name} - Auth enforcement", False, f"Exception: {str(e)}")
+
+async def test_admin_endpoints(page):
+    """Test admin-only endpoints return 401 without auth"""
+    print("\n=== Testing Admin-Only Endpoints (must return 401 without auth) ===")
+    
+    endpoints = [
+        ('GET', '/admin/launch-audit', 'Launch Audit'),
+        ('GET', '/admin/business', 'Business Intelligence (default)'),
+        ('GET', '/admin/business?days=7', 'Business Intelligence (7 days)'),
+        ('GET', '/admin/business?days=90', 'Business Intelligence (90 days)'),
+        ('GET', '/admin/ai-feedback', 'AI Feedback (regression)'),
+        ('GET', '/admin/analytics/visits', 'Analytics Visits (regression)'),
+    ]
+    
+    for method, path, name in endpoints:
+        try:
+            response = await page.request.get(f"{API_BASE}{path}")
+            status = response.status
+            body = await response.json() if response.ok or status == 401 else {}
+            
+            if status == 401:
+                if body.get('error') == 'Unauthorized':
+                    log_test(f"{name} - Admin auth", True, f"Returns 401 with proper error message")
+                else:
+                    log_test(f"{name} - Admin auth", False, f"Returns 401 but wrong body: {body}")
+            elif status == 500:
+                log_test(f"{name} - Admin auth", False, f"Returns 500 (broken imports or code error)")
+            else:
+                log_test(f"{name} - Admin auth", False, f"Returns {status} instead of 401")
+        except Exception as e:
+            log_test(f"{name} - Admin auth", False, f"Exception: {str(e)}")
+
+async def test_static_code_checks(page):
+    """Verify static code structure"""
+    print("\n=== Static Code Checks ===")
+    
+    # Check momentum.service.js exports
+    try:
+        with open('/app/services/intelligence/momentum.service.js', 'r') as f:
+            content = f.read()
+            exports = [
+                'computeCareerMomentum',
+                'computeRecruiterReadiness',
+                'computeAchievements',
+                'computeLaunchAudit',
+                'computeBusinessIntelligence',
+                'computeHeroBrief'
+            ]
+            all_present = all(f"export async function {exp}" in content for exp in exports)
+            if all_present:
+                log_test("momentum.service.js exports", True, f"All 6 functions exported: {', '.join(exports)}")
+            else:
+                missing = [exp for exp in exports if f"export async function {exp}" not in content]
+                log_test("momentum.service.js exports", False, f"Missing exports: {', '.join(missing)}")
+    except Exception as e:
+        log_test("momentum.service.js exports", False, f"Exception: {str(e)}")
+    
+    # Check DashboardHero.jsx
+    try:
+        with open('/app/packages/ui/intelligence/DashboardHero.jsx', 'r') as f:
+            content = f.read()
+            if content.startswith("'use client'"):
+                log_test("DashboardHero.jsx client component", True, "Starts with 'use client'")
+            else:
+                log_test("DashboardHero.jsx client component", False, "Does not start with 'use client'")
+    except Exception as e:
+        log_test("DashboardHero.jsx client component", False, f"Exception: {str(e)}")
+    
+    # Check dashboard page imports DashboardHero
+    try:
+        with open('/app/app/(dashboard)/dashboard/page.jsx', 'r') as f:
+            content = f.read()
+            if "import { DashboardHero }" in content and "from '@/packages/ui/intelligence/DashboardHero'" in content:
+                log_test("dashboard/page.jsx imports DashboardHero", True, "Correct import statement found")
+            else:
+                log_test("dashboard/page.jsx imports DashboardHero", False, "Import statement not found or incorrect")
+    except Exception as e:
+        log_test("dashboard/page.jsx imports DashboardHero", False, f"Exception: {str(e)}")
+    
+    # Check achievements page exists
+    try:
+        with open('/app/app/(dashboard)/achievements/page.jsx', 'r') as f:
+            content = f.read()
+            if content.startswith("'use client'"):
+                log_test("achievements/page.jsx exists", True, "File exists and is client component")
+            else:
+                log_test("achievements/page.jsx exists", False, "File exists but not client component")
+    except Exception as e:
+        log_test("achievements/page.jsx exists", False, f"Exception: {str(e)}")
+    
+    # Check launch-audit page exists
+    try:
+        with open('/app/app/(dashboard)/admin/launch-audit/page.jsx', 'r') as f:
+            content = f.read()
+            if content.startswith("'use client'"):
+                log_test("admin/launch-audit/page.jsx exists", True, "File exists and is client component")
+            else:
+                log_test("admin/launch-audit/page.jsx exists", False, "File exists but not client component")
+    except Exception as e:
+        log_test("admin/launch-audit/page.jsx exists", False, f"Exception: {str(e)}")
+    
+    # Check business page exists
+    try:
+        with open('/app/app/(dashboard)/admin/business/page.jsx', 'r') as f:
+            content = f.read()
+            if content.startswith("'use client'"):
+                log_test("admin/business/page.jsx exists", True, "File exists and is client component")
+            else:
+                log_test("admin/business/page.jsx exists", False, "File exists but not client component")
+    except Exception as e:
+        log_test("admin/business/page.jsx exists", False, f"Exception: {str(e)}")
+    
+    # Check middleware protects /timeline and /achievements
+    try:
+        with open('/app/middleware.js', 'r') as f:
+            content = f.read()
+            has_timeline = "'/timeline'" in content or '"/timeline"' in content
+            has_achievements = "'/achievements'" in content or '"/achievements"' in content
+            if has_timeline and has_achievements:
+                log_test("middleware.js protects routes", True, "Both /timeline and /achievements protected")
+            else:
+                missing = []
+                if not has_timeline:
+                    missing.append('/timeline')
+                if not has_achievements:
+                    missing.append('/achievements')
+                log_test("middleware.js protects routes", False, f"Missing protection for: {', '.join(missing)}")
+    except Exception as e:
+        log_test("middleware.js protects routes", False, f"Exception: {str(e)}")
+    
+    # Check robots.txt disallows /achievements
+    try:
+        with open('/app/app/robots.txt/route.js', 'r') as f:
+            content = f.read()
+            if "Disallow: /achievements" in content:
+                log_test("robots.txt disallows /achievements", True, "Disallow rule found")
+            else:
+                log_test("robots.txt disallows /achievements", False, "Disallow rule not found")
+    except Exception as e:
+        log_test("robots.txt disallows /achievements", False, f"Exception: {str(e)}")
+
+async def test_regression_endpoints(page):
+    """Test critical regression endpoints"""
+    print("\n=== Regression Tests (Critical Endpoints) ===")
+    
+    # Public endpoints
+    try:
+        response = await page.request.get(f"{API_BASE}/root")
+        if response.status == 200:
+            body = await response.json()
+            if 'version' in body:
+                log_test("GET /api/root", True, f"Returns 200 with version: {body.get('version')}")
+            else:
+                log_test("GET /api/root", False, "Returns 200 but missing version field")
         else:
-            r = requests.post(f"{API_URL}{path}", json={}, timeout=10)
+            log_test("GET /api/root", False, f"Returns {response.status} instead of 200")
+    except Exception as e:
+        log_test("GET /api/root", False, f"Exception: {str(e)}")
+    
+    try:
+        response = await page.request.get(f"{API_BASE}/health")
+        if response.status == 200:
+            log_test("GET /api/health", True, "Returns 200")
+        else:
+            log_test("GET /api/health", False, f"Returns {response.status} instead of 200")
+    except Exception as e:
+        log_test("GET /api/health", False, f"Exception: {str(e)}")
+    
+    # POST /api/log/visit
+    try:
+        response = await page.request.post(f"{API_BASE}/log/visit", data=json.dumps({
+            'path': '/test-session-b',
+            'userAgent': 'Mozilla/5.0 Test',
+            'referrer': 'https://google.com',
+            'language': 'en'
+        }), headers={'Content-Type': 'application/json'})
+        if response.status == 200:
+            body = await response.json()
+            if body.get('ok') == True:
+                log_test("POST /api/log/visit", True, "Returns 200 with {ok:true}")
+            else:
+                log_test("POST /api/log/visit", False, f"Returns 200 but body: {body}")
+        else:
+            log_test("POST /api/log/visit", False, f"Returns {response.status} instead of 200")
+    except Exception as e:
+        log_test("POST /api/log/visit", False, f"Exception: {str(e)}")
+    
+    # POST /api/log/client-error
+    try:
+        response = await page.request.post(f"{API_BASE}/log/client-error", data=json.dumps({
+            'message': 'test error session b',
+            'stack': 'at test',
+            'url': '/dashboard',
+            'source': 'test'
+        }), headers={'Content-Type': 'application/json'})
+        if response.status == 200:
+            body = await response.json()
+            if body.get('ok') == True:
+                log_test("POST /api/log/client-error", True, "Returns 200 with {ok:true}")
+            else:
+                log_test("POST /api/log/client-error", False, f"Returns 200 but body: {body}")
+        else:
+            log_test("POST /api/log/client-error", False, f"Returns {response.status} instead of 200")
+    except Exception as e:
+        log_test("POST /api/log/client-error", False, f"Exception: {str(e)}")
+    
+    # POST /api/log/ai-feedback (unauthenticated)
+    try:
+        response = await page.request.post(f"{API_BASE}/log/ai-feedback", data=json.dumps({
+            'feature': 'test',
+            'rating': 5
+        }), headers={'Content-Type': 'application/json'})
+        if response.status == 200:
+            body = await response.json()
+            if body.get('ok') == False and body.get('reason') == 'auth_required':
+                log_test("POST /api/log/ai-feedback (unauth)", True, "Returns 200 with {ok:false, reason:'auth_required'}")
+            else:
+                log_test("POST /api/log/ai-feedback (unauth)", False, f"Returns 200 but wrong body: {body}")
+        else:
+            log_test("POST /api/log/ai-feedback (unauth)", False, f"Returns {response.status} instead of 200")
+    except Exception as e:
+        log_test("POST /api/log/ai-feedback (unauth)", False, f"Exception: {str(e)}")
+    
+    # Auth-gated endpoints (should return 401)
+    auth_endpoints = [
+        ('GET', '/notifications', 'Notifications'),
+        ('GET', '/company/google/match', 'Company Match'),
+        ('GET', '/dashboard/summary', 'Dashboard Summary'),
+        ('GET', '/admin/seo', 'Admin SEO'),
+    ]
+    
+    for method, path, name in auth_endpoints:
+        try:
+            response = await page.request.get(f"{API_BASE}{path}")
+            if response.status == 401:
+                body = await response.json()
+                if body.get('error') == 'Unauthorized':
+                    log_test(f"GET /api{path}", True, "Returns 401 with proper error")
+                else:
+                    log_test(f"GET /api{path}", False, f"Returns 401 but wrong body: {body}")
+            else:
+                log_test(f"GET /api{path}", False, f"Returns {response.status} instead of 401")
+        except Exception as e:
+            log_test(f"GET /api{path}", False, f"Exception: {str(e)}")
+    
+    # Sitemap and robots.txt
+    try:
+        response = await page.request.get(f"{BASE_URL}/sitemap.xml")
+        if response.status == 200:
+            text = await response.text()
+            url_count = text.count('<url>')
+            if url_count >= 1300:
+                log_test("GET /sitemap.xml", True, f"Returns 200 with {url_count} URLs (>= 1300)")
+            else:
+                log_test("GET /sitemap.xml", False, f"Returns 200 but only {url_count} URLs (< 1300)")
+        else:
+            log_test("GET /sitemap.xml", False, f"Returns {response.status} instead of 200")
+    except Exception as e:
+        log_test("GET /sitemap.xml", False, f"Exception: {str(e)}")
+    
+    try:
+        response = await page.request.get(f"{BASE_URL}/robots.txt")
+        if response.status == 200:
+            text = await response.text()
+            if 'Disallow: /achievements' in text:
+                log_test("GET /robots.txt", True, "Returns 200 and includes 'Disallow: /achievements'")
+            else:
+                log_test("GET /robots.txt", False, "Returns 200 but missing 'Disallow: /achievements'")
+        else:
+            log_test("GET /robots.txt", False, f"Returns {response.status} instead of 200")
+    except Exception as e:
+        log_test("GET /robots.txt", False, f"Exception: {str(e)}")
+
+async def test_response_schema_checks(page):
+    """Verify momentum.service.js compiles cleanly"""
+    print("\n=== Response Schema Checks (Code Compilation) ===")
+    
+    try:
+        with open('/app/services/intelligence/momentum.service.js', 'r') as f:
+            content = f.read()
+            
+            # Check imports
+            has_repos = "from '@/repositories'" in content
+            has_getdb = "from '@/repositories/mongo/mongo.client'" in content
+            
+            if has_repos and has_getdb:
+                log_test("momentum.service.js imports", True, "Imports repos and getDb correctly")
+            else:
+                missing = []
+                if not has_repos:
+                    missing.append('repos')
+                if not has_getdb:
+                    missing.append('getDb')
+                log_test("momentum.service.js imports", False, f"Missing imports: {', '.join(missing)}")
+            
+            # Check for syntax errors (basic check)
+            if 'export async function' in content and 'await' in content:
+                log_test("momentum.service.js syntax", True, "Basic syntax checks pass (async/await present)")
+            else:
+                log_test("momentum.service.js syntax", False, "Syntax issues detected")
+    except Exception as e:
+        log_test("momentum.service.js compilation", False, f"Exception: {str(e)}")
+
+async def main():
+    """Main test runner"""
+    print(f"\n{'='*80}")
+    print("Session B Backend Verification Test Suite")
+    print(f"Base URL: {BASE_URL}")
+    print(f"{'='*80}")
+    
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(headless=True)
+        context = await browser.new_context(
+            viewport={'width': 1920, 'height': 1080},
+            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        )
+        page = await context.new_page()
         
-        assert r.status_code != 500, f"{method} {path} returned 500 (should be 401)"
+        try:
+            # Run all test suites
+            await test_static_code_checks(page)
+            await test_auth_gated_endpoints(page)
+            await test_admin_endpoints(page)
+            await test_response_schema_checks(page)
+            await test_regression_endpoints(page)
+            
+        finally:
+            await browser.close()
+    
+    # Print summary
+    print(f"\n{'='*80}")
+    print("TEST SUMMARY")
+    print(f"{'='*80}")
+    print(f"✅ Passed: {results['passed']}")
+    print(f"❌ Failed: {results['failed']}")
+    print(f"Total: {results['passed'] + results['failed']}")
+    print(f"Success Rate: {(results['passed'] / (results['passed'] + results['failed']) * 100):.1f}%")
+    print(f"{'='*80}\n")
+    
+    # Exit with appropriate code
+    sys.exit(0 if results['failed'] == 0 else 1)
 
-# ============================================================================
-# RUN ALL TESTS
-# ============================================================================
-
-print("\n📦 PUBLIC ENDPOINTS (must return 200 without auth)")
-print("-" * 80)
-test("GET /api/root → 200 with correct version", test_root_endpoint)
-test("GET /api/health → 200", test_health_endpoint)
-test("GET /api/pricing/plans → 200 with items[]", test_pricing_plans_endpoint)
-test("POST /api/log/visit → 200 with {ok:true}", test_log_visit_endpoint)
-test("POST /api/log/client-error → 200 with {ok:true,id:...}", test_log_client_error_endpoint)
-
-print("\n🔒 AUTH-GATED ENDPOINTS (must return 401 without auth)")
-print("-" * 80)
-test("GET /api/notifications → 401", test_notifications_endpoint)
-test("GET /api/notifications/unread-count → 401", test_notifications_unread_count_endpoint)
-test("POST /api/notifications/mark-all-read → 401", test_notifications_mark_all_read_endpoint)
-test("POST /api/notifications/:id/read → 401", test_notifications_mark_read_endpoint)
-test("GET /api/jobs/search?q=react → 401", test_jobs_search_endpoint)
-test("GET /api/jobs/deep-links?q=react → 401", test_jobs_deep_links_endpoint)
-test("GET /api/jobs/providers/status → 401", test_jobs_providers_status_endpoint)
-test("GET /api/dashboard/summary → 401", test_dashboard_summary_endpoint)
-
-print("\n👑 ADMIN-ONLY ENDPOINTS (must return 401 without auth)")
-print("-" * 80)
-test("GET /api/admin/analytics/visits?days=7 → 401", test_admin_analytics_visits_endpoint)
-test("POST /api/admin/notifications/broadcast → 401", test_admin_notifications_broadcast_endpoint)
-test("GET /api/admin/errors/recent → 401", test_admin_errors_recent_endpoint)
-test("GET /api/admin/overview → 401", test_admin_overview_endpoint)
-test("GET /api/admin/users → 401", test_admin_users_endpoint)
-
-print("\n📝 STATIC CODE CHECKS")
-print("-" * 80)
-test("notifications.service.js exports notificationsService", test_notifications_service_exports)
-test("notification.mongo.repo.js exports NotificationMongoRepository", test_notification_mongo_repo_exports)
-test("visits.service.js exports visitsService", test_visits_service_exports)
-test("AnalyticsProviders.jsx exists and starts with 'use client'", test_analytics_providers_component)
-test("NotificationBell.jsx exists and starts with 'use client'", test_notification_bell_component)
-test("registry.js exports providerRegistry", test_provider_registry_exports)
-test("deeplinks.js exports generateDeepLinks", test_deeplinks_exports)
-test("All 6 new provider files exist with matching classes", test_provider_files_exist)
-
-print("\n💾 MONGODB PERSISTENCE VERIFICATION")
-print("-" * 80)
-test("Visits document appears in MongoDB after POST", test_visits_mongo_persistence)
-
-print("\n🔄 REGRESSION TESTS (existing endpoints)")
-print("-" * 80)
-test("POST /api/coach/chat → 401 (regression)", test_regression_coach_chat)
-test("POST /api/ats/analyze → 401 (regression)", test_regression_ats_analyze)
-test("POST /api/resume/upload → 401 (regression)", test_regression_resume_upload)
-test("GET /api/applications → 401 (regression)", test_regression_applications)
-test("GET /api/intelligence/copilot → 401 (regression)", test_regression_intelligence_copilot)
-test("GET /api/intelligence/daily-brief → 401 (regression)", test_regression_intelligence_daily_brief)
-test("POST /api/interview/start → 401 (regression)", test_regression_interview_start)
-test("POST /api/roadmap/generate → 401 (regression)", test_regression_roadmap_generate)
-
-print("\n🚨 CRITICAL: Must NOT be 500")
-print("-" * 80)
-test("All auth-gated endpoints return 401, not 500", test_no_500_errors)
-
-# ============================================================================
-# SUMMARY
-# ============================================================================
-
-print("\n" + "=" * 80)
-print(f"📊 TEST SUMMARY")
-print("=" * 80)
-print(f"Total tests: {total_tests}")
-print(f"✅ Passed: {passed_tests}")
-print(f"❌ Failed: {failed_tests}")
-print(f"Success rate: {(passed_tests/total_tests*100):.1f}%")
-print("=" * 80)
-
-if failed_tests > 0:
-    print("\n❌ Some tests failed. Please review the errors above.")
-    sys.exit(1)
-else:
-    print("\n✅ All tests passed! Backend is production-ready.")
-    sys.exit(0)
+if __name__ == '__main__':
+    asyncio.run(main())

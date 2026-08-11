@@ -458,6 +458,16 @@ async function handler(request, { params }) {
         const since = days > 0 ? new Date(Date.now() - days * 24 * 3600e3).toISOString() : undefined
         return cors(NextResponse.json(await aiFeedbackService.summary({ since })))
       }
+      // ---- Admin: Launch Audit + Business Intelligence ----
+      if (route === '/admin/launch-audit' && method === 'GET') {
+        const { computeLaunchAudit } = await import('@/services/intelligence/momentum.service')
+        return cors(NextResponse.json(await computeLaunchAudit()))
+      }
+      if (route === '/admin/business' && method === 'GET') {
+        const { computeBusinessIntelligence } = await import('@/services/intelligence/momentum.service')
+        const u = new URL(request.url)
+        return cors(NextResponse.json(await computeBusinessIntelligence({ days: Math.max(1, Math.min(90, Number(u.searchParams.get('days') || 30))) })))
+      }
     }
 
     // ---- Notifications ----
@@ -466,6 +476,12 @@ async function handler(request, { params }) {
     if (route === '/notifications/mark-all-read' && method === 'POST') { await notificationsService.markAllRead(userId); return cors(NextResponse.json({ ok: true })) }
     const nm = route.match(/^\/notifications\/([^/]+)\/read$/)
     if (nm && method === 'POST') { await notificationsService.markRead(nm[1], userId); return cors(NextResponse.json({ ok: true })) }
+
+    // ---- Career Momentum + Achievements + Recruiter Readiness + Hero Brief ----
+    if (route === '/momentum' && method === 'GET') { const { computeCareerMomentum } = await import('@/services/intelligence/momentum.service'); return cors(NextResponse.json(await computeCareerMomentum(userId))) }
+    if (route === '/readiness' && method === 'GET') { const { computeRecruiterReadiness } = await import('@/services/intelligence/momentum.service'); return cors(NextResponse.json(await computeRecruiterReadiness(userId))) }
+    if (route === '/achievements' && method === 'GET') { const { computeAchievements } = await import('@/services/intelligence/momentum.service'); return cors(NextResponse.json(await computeAchievements(userId))) }
+    if (route === '/hero-brief' && method === 'GET') { const { computeHeroBrief } = await import('@/services/intelligence/momentum.service'); const u = new URL(request.url); return cors(NextResponse.json(await computeHeroBrief(userId, { firstName: u.searchParams.get('firstName') || undefined }))) }
 
     // ---- Company Match (flagship) ----
     const cmm = route.match(/^\/company\/([^/]+)\/match$/)
