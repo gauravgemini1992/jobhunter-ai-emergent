@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { AIFeedback } from '@/packages/ui/feedback/AIFeedback'
 
-function Score({ v, label, color = 'text-purple-300' }) {
+function timeGreeting() {\n  if (typeof window === 'undefined') return 'Hello'\n  const h = new Date().getHours()\n  if (h < 5) return 'Still up'\n  if (h < 12) return 'Good morning'\n  if (h < 17) return 'Good afternoon'\n  if (h < 21) return 'Good evening'\n  return 'Good night'\n}\n\nfunction localizedGreeting(brief, firstName) {\n  // Re-write the AI\u2019s greeting so the time-of-day matches the user\u2019s browser locale, not the server\u2019s UTC clock.\n  const g = timeGreeting()\n  const name = firstName ? `, ${firstName}` : ''\n  if (!brief?.greeting) return `${g}${name} \u2014 let\u2019s move the needle today.`\n  // Replace any leading \"Good <period>\" phrase with the client-computed one.\n  return String(brief.greeting).replace(/^(good\\s+(morning|afternoon|evening|night)|hi|hello|hey)([\\s,\\u2014-]*)/i, `${g}$3`)\n}\n\nfunction Score({ v, label, color = 'text-purple-300' }) {
   return <div className="p-3 rounded-xl bg-background/40 min-w-0"><div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div><div className={`text-2xl font-semibold ${color}`}>{v}%</div></div>
 }
 
@@ -55,7 +55,7 @@ export function DashboardHero({ firstName }) {
           <div className="flex items-center justify-between mb-4">
             <div>
               <div className="text-xs uppercase tracking-wider text-purple-300 mb-1">Today’s Career Brief</div>
-              <h1 className="text-2xl md:text-3xl font-semibold">{b.greeting || `Hey${firstName ? ', ' + firstName : ''} — let’s move the needle today.`}</h1>
+              <h1 className="text-2xl md:text-3xl font-semibold">{localizedGreeting(b, firstName)}</h1>
             </div>
             <div className="text-right">
               <div className="text-5xl font-semibold text-emerald-300">{m.career_health || 0}%</div>
