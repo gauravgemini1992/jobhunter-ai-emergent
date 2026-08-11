@@ -4,6 +4,8 @@ import { findCompany, COMPANIES } from '@/services/seo/taxonomy'
 import { Breadcrumbs, RelatedLinks, ReadingTime, LastUpdated, ShareButtons } from '@/packages/seo/Breadcrumbs'
 import { ArticleJsonLd, FAQJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
+import { CompanyMatchCard } from '@/packages/ui/company/CompanyMatchCard'
+import { AIFeedback } from '@/packages/ui/feedback/AIFeedback'
 
 export const revalidate = 3600
 
@@ -32,8 +34,10 @@ export default async function Page({ params }) {
             <div className="text-xs text-muted-foreground mt-1">{co?.hq} · {co?.industry}</div>
           </div>
         </div>
-        <div className="flex items-center gap-4 mt-3 mb-6"><ReadingTime text={c.intro} /><LastUpdated iso={p.updatedAt} /></div>
+        <div className="flex items-center gap-4 mt-3 mb-6"><ReadingTime text={c.intro} /><LastUpdated iso={p.updatedAt} /><span className="text-[10px] px-2 py-0.5 rounded-md bg-purple-500/15 text-purple-300 border border-purple-500/30">AI-generated · verify before decisions</span></div>
         <p className="text-muted-foreground leading-relaxed">{c.intro}</p>
+
+        <div className="mt-6"><CompanyMatchCard companySlug={slug} companyName={co?.name || slug} /></div>
 
         {c.hiring_trends?.length > 0 && (
           <section className="mt-8"><h2 className="text-xl font-semibold mb-3">Hiring trends</h2><ul className="space-y-2 text-sm text-muted-foreground list-disc pl-6">{c.hiring_trends.map((m, i) => <li key={i}>{m}</li>)}</ul></section>
@@ -80,6 +84,7 @@ export default async function Page({ params }) {
         )}
 
         <ShareButtons url={`${process.env.NEXT_PUBLIC_BASE_URL || ''}/company/${slug}`} title={c.title} />
+        <div className="mt-4 flex justify-end"><AIFeedback feature="company_guide" responseId={`${slug}:${p.updatedAt}`} /></div>
         <RelatedLinks items={related} />
       </main>
       <MarketingFooter />

@@ -23,6 +23,8 @@ import { feedbackService } from '@/services/feedback/feedback.service'
 import { clientErrorsService } from '@/services/log/client-errors.service'
 import { notificationsService } from '@/services/notifications/notifications.service'
 import { visitsService } from '@/services/analytics/visits.service'
+import { aiFeedbackService } from '@/services/feedback/ai-feedback.service'
+import { companyMatchService } from '@/services/company/company-match.service'
 import { adminService } from '@/services/admin/admin.service'
 import { getDb } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
@@ -81,8 +83,20 @@ async function handler(request, { params }) {
       return cors(NextResponse.json(result))
     }
 
+    // Public AI feedback beacon — signed-in only (userId required)
+    if (route === '/log/ai-feedback' && method === 'POST') {
+      try {
+        let uid = null; try { const a = await auth(); uid = a?.userId || null } catch {}
+        if (!uid) return cors(NextResponse.json({ ok: false, reason: 'auth_required' }, { status: 200 }))
+        const body = await request.json().catch(() => ({}))
+        const result = await aiFeedbackService.record({ ...body, userId: uid, userAgent: request.headers.get('user-agent') || '' })
+        return cors(NextResponse.json(result))
+      } catch { return cors(NextResponse.json({ ok: false })) }
+    }
+
     // Public perf beacon (client posts Web Vitals). Rate-limited by IP+route.
-    if (route === '/log/perf' && method === 'POST') {      try {
+    if (route === '/log/perf' && method === 'POST') {
+      try {
         const body = await request.json()
         const routeName = String(body.route || '').slice(0, 120)
         if (!routeName) return cors(NextResponse.json({ ok: false, reason: 'no_route' }))
@@ -426,6 +440,24 @@ async function handler(request, { params }) {
         const { seoAudit } = await import('@/services/seo/audit')
         return cors(NextResponse.json(await seoAudit()))
       }
+      // ---- Admin: AI Feedback dashboard ----
+      if (route === '/admin/ai-feedback' && method === 'GET') {
+        const u = new URL(request.url)
+        const filter = {}
+        const feat = u.searchParams.get('feature'); if (feat) filter.feature = feat
+        const rat = u.searchParams.get('rating'); if (rat) filter.rating = rat
+        const prov = u.searchParams.get('provider'); if (prov) filter.provider = prov
+        const days = Number(u.searchParams.get('days') || 30)
+        if (days > 0) filter.createdAt = { $gte: new Date(Date.now() - days * 24 * 3600e3).toISOString() }
+        const items = await aiFeedbackService.list({ limit: Math.min(Number(u.searchParams.get('limit') || 200), 500), filter })
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/ai-feedback/summary' && method === 'GET') {
+        const u = new URL(request.url)
+        const days = Number(u.searchParams.get('days') || 30)
+        const since = days > 0 ? new Date(Date.now() - days * 24 * 3600e3).toISOString() : undefined
+        return cors(NextResponse.json(await aiFeedbackService.summary({ since })))
+      }
     }
 
     // ---- Notifications ----
@@ -434,6 +466,24 @@ async function handler(request, { params }) {
     if (route === '/notifications/mark-all-read' && method === 'POST') { await notificationsService.markAllRead(userId); return cors(NextResponse.json({ ok: true })) }
     const nm = route.match(/^\/notifications\/([^/]+)\/read$/)
     if (nm && method === 'POST') { await notificationsService.markRead(nm[1], userId); return cors(NextResponse.json({ ok: true })) }
+
+    // ---- Company Match (flagship) ----
+    const cmm = route.match(/^\/company\/([^/]+)\/match$/)
+    if (cmm && method === 'GET') {
+      const u = new URL(request.url)
+      const force = u.searchParams.get('force') === '1'
+      const result = await companyMatchService.getOrCompute({ userId, companySlug: cmm[1], force })
+      if (!result) return cors(NextResponse.json({ error: 'Company not found' }, { status: 404 }))
+      return cors(NextResponse.json(result))
+    }
+
+    // ---- Career Success Timeline (public per-user) ----
+    if (route === '/timeline' && method === 'GET') {
+      const u = new URL(request.url)
+      const limit = Math.max(1, Math.min(100, Number(u.searchParams.get('limit') || 30)))
+      const items = await repos.activity.findByUser(userId, { limit })
+      return cors(NextResponse.json({ items }))
+    }
 
     // ---- Me ----
     if (route === '/me/is-admin' && method === 'GET') {

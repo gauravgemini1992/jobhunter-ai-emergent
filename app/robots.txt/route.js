@@ -18,6 +18,7 @@ export async function GET() {
     'Disallow: /coach',
     'Disallow: /interview',
     'Disallow: /roadmap',
+    'Disallow: /timeline',
     'Disallow: /reports',
     'Disallow: /analytics',
     'Disallow: /settings',

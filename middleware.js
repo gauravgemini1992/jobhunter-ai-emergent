@@ -27,6 +27,8 @@ const isProtectedRoute = createRouteMatcher([
   '/interview/:path*',
   '/roadmap',
   '/roadmap/:path*',
+  '/timeline',
+  '/timeline/:path*',
 ])
 
 // Public API endpoints (health check + pricing catalog). Everything else under /api requires auth.

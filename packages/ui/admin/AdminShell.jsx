@@ -8,6 +8,7 @@ import { cn } from '@/packages/utils/cn'
 export const ADMIN_NAV = [
   { key: 'overview',    label: 'Overview',        icon: LayoutDashboard, href: '/admin' },
   { key: 'analytics',   label: 'Visitor Analytics', icon: BarChart3,      href: '/admin/analytics' },
+  { key: 'ai-feedback', label: 'AI Feedback',     icon: ThumbsUp,        href: '/admin/ai-feedback' },
   { key: 'seo',         label: 'SEO Content',     icon: Search,          href: '/admin/seo' },
   { key: 'roadmap',     label: 'Public Roadmap',  icon: Rocket,          href: '/admin/roadmap' },
   { key: 'errors',      label: 'Errors',          icon: Bug,             href: '/admin/errors' },

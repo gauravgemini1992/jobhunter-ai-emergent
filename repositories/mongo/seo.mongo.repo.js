@@ -13,9 +13,13 @@ export class SeoPageMongoRepository extends BaseMongoRepository {
   async upsertByKey(category, slug, data) {
     const col = await this.col()
     const now = new Date().toISOString()
+    // Ensure defaults exist on insert only; $set handles updates.
+    const { published, ...rest } = data || {}
+    const $set = { ...rest, category, slug, updatedAt: now }
+    if (published !== undefined) $set.published = published
     await col.updateOne(
       { category: String(category), slug: String(slug) },
-      { $set: { ...data, category, slug, updatedAt: now }, $setOnInsert: { id: crypto.randomUUID?.() || Math.random().toString(36).slice(2), createdAt: now, published: true } },
+      { $set, $setOnInsert: { id: crypto.randomUUID?.() || Math.random().toString(36).slice(2), createdAt: now, ...(published === undefined ? { published: true } : {}) } },
       { upsert: true }
     )
     return this.findByKey(category, slug)

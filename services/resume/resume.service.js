@@ -35,6 +35,11 @@ export class ResumeService {
     this._extractCareerProfileAsync(userId, resumeText).catch(() => {})
 
     try { await repos.activity.create({ userId, type: 'resume_uploaded', title: 'Resume analyzed', detail: `${saved.file_name} · ATS ${raw.ats_score ?? '—'}%`, ref: saved.id }) } catch {}
+    // Invalidate any cached company match scores \u2014 resume changed.
+    try {
+      const { companyMatchService } = await import('@/services/company/company-match.service')
+      await companyMatchService.invalidateForUser(userId)
+    } catch {}
     try {
       const { notificationsService } = await import('@/services/notifications/notifications.service')
       await notificationsService.push({
