@@ -1,6 +1,6 @@
 // Marketing header + footer shared across public SEO pages.
 import Link from 'next/link'
-import { ArrowRight, Menu } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { SignedIn, SignedOut } from '@clerk/nextjs'
 import { Button } from '@/components/ui/button'
 
@@ -46,11 +46,25 @@ export function MarketingFooter() {
         </div>
         <div>
           <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Product</div>
+          {/*
+            v3.0.2: protected routes never render for anonymous visitors.
+            Signed-in users see the product links; signed-out users see sign-up CTAs
+            with the target route preserved via ?redirect_url= (Clerk's canonical
+            post-auth redirect param).
+          */}
           <ul className="space-y-2 text-muted-foreground">
-            <li><Link href="/dashboard" className="hover:text-foreground">Dashboard</Link></li>
-            <li><Link href="/resume" className="hover:text-foreground">Resume AI</Link></li>
-            <li><Link href="/ats" className="hover:text-foreground">ATS Score</Link></li>
-            <li><Link href="/coach" className="hover:text-foreground">Career Coach</Link></li>
+            <SignedIn>
+              <li><Link href="/dashboard" className="hover:text-foreground">Dashboard</Link></li>
+              <li><Link href="/resume" className="hover:text-foreground">Resume AI</Link></li>
+              <li><Link href="/ats" className="hover:text-foreground">ATS Score</Link></li>
+              <li><Link href="/coach" className="hover:text-foreground">Career Coach</Link></li>
+            </SignedIn>
+            <SignedOut>
+              <li><Link href="/sign-up?redirect_url=%2Fdashboard" className="hover:text-foreground">Dashboard</Link></li>
+              <li><Link href="/sign-up?redirect_url=%2Fresume" className="hover:text-foreground">Resume AI</Link></li>
+              <li><Link href="/sign-up?redirect_url=%2Fats" className="hover:text-foreground">ATS Score</Link></li>
+              <li><Link href="/sign-up?redirect_url=%2Fcoach" className="hover:text-foreground">Career Coach</Link></li>
+            </SignedOut>
             <li><Link href="/pricing" className="hover:text-foreground">Pricing</Link></li>
           </ul>
         </div>
