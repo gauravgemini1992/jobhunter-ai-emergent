@@ -11,6 +11,7 @@ import { coachService } from '@/services/coach/coach.service'
 import { analyticsService } from '@/services/analytics/analytics.service'
 import { reportsService } from '@/services/reports/reports.service'
 import { pricingService, subscriptionService, isAdmin } from '@/services/billing/pricing.service'
+import { isAdminUser, adminUsersService } from '@/services/admin/admin-users.service'
 import { renderAtsReportPdf } from '@/services/pdf/pdf.service.jsx'
 import { successProbabilityService } from '@/services/intelligence/success-probability.service'
 import { coverLetterService } from '@/services/intelligence/cover-letter.service'
@@ -364,7 +365,14 @@ async function handler(request, { params }) {
     if (route.startsWith('/admin/')) {
       const user = await currentUser()
       const email = user?.emailAddresses?.[0]?.emailAddress
-      if (!isAdmin({ userId, email })) return cors(NextResponse.json({ error: 'Forbidden' }, { status: 403 }))
+      const allowed = await isAdminUser({ userId, email }) || isAdmin({ userId, email })
+      if (!allowed) return cors(NextResponse.json({ error: 'Forbidden' }, { status: 403 }))
+      // ---- Admin users management (super_admin only) ----
+      if (route === '/admin/users/list' && method === 'GET') return cors(NextResponse.json({ items: await adminUsersService.list() }))
+      if (route === '/admin/users/add' && method === 'POST') { const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
+      const admatch = route.match(/^\/admin\/users\/([^/]+)$/)
+      if (admatch && method === 'DELETE') { await auditLog({ userId, action: 'admin.remove', resource: admatch[1], ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.remove(admatch[1], userId))) }
+      if (admatch && method === 'PATCH') { const b = await request.json(); await auditLog({ userId, action: 'admin.role_change', resource: admatch[1], details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.setRole(admatch[1], b.role, userId))) }
       if (route === '/admin/pricing' && method === 'GET') return cors(NextResponse.json({ items: await pricingService.list({ activeOnly: false }) }))
       if (route === '/admin/pricing' && method === 'POST') return cors(NextResponse.json(await pricingService.upsert(await request.json())))
       const rmp = route.match(/^\/admin\/pricing\/([^/]+)$/)
@@ -557,7 +565,8 @@ async function handler(request, { params }) {
     if (route === '/me/is-admin' && method === 'GET') {
       const user = await currentUser()
       const email = user?.emailAddresses?.[0]?.emailAddress
-      return cors(NextResponse.json({ is_admin: isAdmin({ userId, email }) }))
+      const dbAdmin = await isAdminUser({ userId, email })
+      return cors(NextResponse.json({ is_admin: dbAdmin || isAdmin({ userId, email }) }))
     }
 
     return cors(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))
