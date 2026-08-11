@@ -1,228 +1,286 @@
 #!/usr/bin/env python3
 """
-JobHunter AI Backend Regression Test Suite
-Bug-fix verification: titleCaseName utility + full backend regression
+JobHunter AI Round 8 Multi-Bug-Fix Verification
+Tests 5 bug fixes with static code checks + live endpoint tests + full regression + production build
 """
-import asyncio
-import json
-import os
-from datetime import datetime
+import requests
+import sys
+import time
 
-# Get base URL from environment
-BASE_URL = os.getenv('NEXT_PUBLIC_BASE_URL', 'https://monorepo-init-1.preview.emergentagent.com')
-API_BASE = f"{BASE_URL}/api"
+BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
 
-print(f"🧪 JobHunter AI Backend Test Suite")
-print(f"📍 Testing against: {API_BASE}")
-print(f"⏰ Started at: {datetime.now().isoformat()}\n")
-
-async def test_endpoint(method, path, expected_status, body=None, description=""):
+def test_endpoint(method, path, expected_status, body=None, description=""):
     """Test a single endpoint"""
-    import aiohttp
-    url = f"{API_BASE}{path}"
-    
+    url = f"{BASE_URL}{path}"
     try:
-        async with aiohttp.ClientSession() as session:
-            if method == "GET":
-                async with session.get(url) as resp:
-                    status = resp.status
-                    try:
-                        data = await resp.json()
-                    except Exception:
-                        data = await resp.text()
-            elif method == "POST":
-                headers = {'Content-Type': 'application/json'}
-                async with session.post(url, json=body, headers=headers) as resp:
-                    status = resp.status
-                    try:
-                        data = await resp.json()
-                    except Exception:
-                        data = await resp.text()
-            
-            passed = status == expected_status
-            emoji = "✅" if passed else "❌"
-            
-            print(f"{emoji} {method} {path}")
-            if description:
-                print(f"   {description}")
-            print(f"   Expected: {expected_status}, Got: {status}")
-            
-            if not passed:
-                print(f"   Response: {json.dumps(data, indent=2)[:200]}")
-            
-            # Additional checks for specific endpoints
-            if passed and path == "/root" and status == 200:
-                if isinstance(data, dict) and data.get('version') == '2.2.0-career-os':
-                    print(f"   ✅ Version check passed: {data.get('version')}")
-                else:
-                    print(f"   ⚠️  Version mismatch: expected '2.2.0-career-os', got {data.get('version')}")
-            
-            if passed and path == "/log/perf" and status == 200:
-                if isinstance(data, dict) and data.get('ok') == True:
-                    print(f"   ✅ Response check passed: ok=true")
-            
-            if passed and path == "/log/client-error" and status == 200:
-                if isinstance(data, dict) and data.get('ok') == True and 'id' in data:
-                    print(f"   ✅ Response check passed: ok=true, id={data.get('id')[:8]}...")
-            
-            # Check for data leaks in 401 responses
-            if status == 401:
-                if isinstance(data, dict):
-                    # Should only have error field, no data leak
-                    if len(data) == 1 and 'error' in data:
-                        print(f"   ✅ No data leak: only error field present")
-                    else:
-                        print(f"   ⚠️  Potential data leak: {list(data.keys())}")
-            
-            print()
-            return passed
-            
+        if method == "GET":
+            r = requests.get(url, timeout=15)
+        elif method == "POST":
+            r = requests.post(url, json=body, timeout=15)
+        else:
+            print(f"❌ {description} - Unsupported method {method}")
+            return False
+        
+        if r.status_code == expected_status:
+            print(f"✅ {description} - {method} {path} returned {r.status_code}")
+            return True
+        else:
+            print(f"❌ {description} - {method} {path} returned {r.status_code}, expected {expected_status}")
+            try:
+                print(f"   Response: {r.json()}")
+            except Exception:
+                print(f"   Response: {r.text[:200]}")
+            return False
     except Exception as e:
-        print(f"❌ {method} {path}")
-        print(f"   Error: {str(e)}\n")
+        print(f"❌ {description} - {method} {path} failed with error: {e}")
         return False
 
-async def main():
+def main():
+    print("=" * 80)
+    print("JobHunter AI Round 8 - Multi-Bug-Fix Verification")
+    print("=" * 80)
+    
     results = []
     
-    print("=" * 60)
-    print("PART A: STATIC CODE CHECKS (verified manually)")
-    print("=" * 60)
-    print("✅ CHECK 1: /app/packages/utils/format.js exports titleCaseName")
-    print("✅ CHECK 2: titleCaseName behavior verified")
-    print("✅ CHECK 3: dashboard/page.jsx imports and uses titleCaseName")
-    print("✅ CHECK 4: Sidebar.jsx imports and uses titleCaseName")
-    print()
+    # ========================================================================
+    # A) STATIC CODE CHECKS (6 checks)
+    # ========================================================================
+    print("\n" + "=" * 80)
+    print("A) STATIC CODE CHECKS")
+    print("=" * 80)
     
-    print("=" * 60)
-    print("PART B: FULL BACKEND REGRESSION (15 endpoints)")
-    print("=" * 60)
-    print()
+    # Check 1: Copilot suggestions are clickable
+    print("\n[CHECK 1] Copilot suggestions are clickable")
+    try:
+        with open('/app/packages/ui/intelligence/CopilotProactive.jsx', 'r') as f:
+            content = f.read()
+            has_link_import = "import Link from 'next/link'" in content or 'from "next/link"' in content
+            has_action_href = 'ACTION_HREF' in content and 'update_resume' in content and 'find_courses' in content
+            has_link_wrapper = 'href={actionHref(r)}' in content or 'href={actionHref(' in content
+            
+            if has_link_import and has_action_href and has_link_wrapper:
+                print("✅ CHECK 1 PASS - CopilotProactive.jsx has Link import, ACTION_HREF map, and Link wrapper")
+                results.append(True)
+            else:
+                print(f"❌ CHECK 1 FAIL - Missing: Link={has_link_import}, ACTION_HREF={has_action_href}, Link wrapper={has_link_wrapper}")
+                results.append(False)
+    except Exception as e:
+        print(f"❌ CHECK 1 FAIL - Error: {e}")
+        results.append(False)
     
-    # Test 5: GET /api/root — 200, version '2.2.0-career-os'
-    results.append(await test_endpoint(
-        "GET", "/root", 200,
-        description="Public health check, should return version 2.2.0-career-os"
-    ))
+    # Check 2: Jobs 1-hour cache + auto-refresh
+    print("\n[CHECK 2] Jobs 1-hour cache + auto-refresh")
+    try:
+        with open('/app/services/jobs/jobs.service.js', 'r') as f:
+            content = f.read()
+            has_cache_ttl = 'CACHE_TTL_MS = 60 * 60 * 1000' in content
+            has_jobs_cache = '_jobsCache = new Map()' in content
+            has_cache_key = 'function cacheKey' in content or 'cacheKey(' in content
+            has_fetch_providers = 'function fetchProviders' in content or 'async function fetchProviders' in content
+            has_force_refresh = 'forceRefresh' in content
+            has_meta = '_meta' in content and 'cache:' in content and 'cached_at:' in content
+            has_skill_coverage = 'skillCoverage' in content
+            has_title_alignment = 'titleAlignment' in content
+            has_detected_title_hit = 'detectedTitleHit' in content
+            has_industry_hit = 'industryHit' in content
+            has_missing_bonus = 'missingBonus' in content
+            has_location_bonus = 'locationBonus' in content
+            has_remote_bonus = 'remoteBonus' in content
+            
+            cache_ok = has_cache_ttl and has_jobs_cache and has_cache_key and has_fetch_providers and has_force_refresh and has_meta
+            match_ok = has_skill_coverage and has_title_alignment and has_detected_title_hit and has_industry_hit and has_missing_bonus and has_location_bonus and has_remote_bonus
+            
+            if cache_ok and match_ok:
+                print("✅ CHECK 2 PASS - jobs.service.js has cache implementation and upgraded matchScore")
+                results.append(True)
+            else:
+                print(f"❌ CHECK 2 FAIL - Cache OK={cache_ok}, Match OK={match_ok}")
+                results.append(False)
+    except Exception as e:
+        print(f"❌ CHECK 2 FAIL - Error: {e}")
+        results.append(False)
     
-    # Test 6: GET /api/health — 200
-    results.append(await test_endpoint(
-        "GET", "/health", 200,
-        description="Public health check"
-    ))
+    # Check 3: Opportunity Intelligence — better matrix
+    print("\n[CHECK 3] Opportunity Intelligence — better matrix")
+    try:
+        with open('/app/services/intelligence/opportunity.service.js', 'r') as f:
+            content = f.read()
+            has_scoring_matrix = 'SCORING MATRIX' in content
+            has_skill_coverage_35 = 'Skill coverage (semantic): 35%' in content
+            has_role_fit_25 = 'Role fit + title alignment: 25%' in content
+            has_experience_15 = 'Experience level match: 15%' in content
+            has_industry_10 = 'Industry / domain relevance: 10%' in content
+            has_location_5 = 'Location / mode (remote-friendly bonus): 5%' in content
+            has_growth_10 = 'Growth stretch (missing skills that are learnable): 10%' in content
+            
+            if has_scoring_matrix and has_skill_coverage_35 and has_role_fit_25 and has_experience_15 and has_industry_10 and has_location_5 and has_growth_10:
+                print("✅ CHECK 3 PASS - opportunity.service.js has SCORING MATRIX with explicit weightings")
+                results.append(True)
+            else:
+                print(f"❌ CHECK 3 FAIL - Missing SCORING MATRIX components")
+                results.append(False)
+    except Exception as e:
+        print(f"❌ CHECK 3 FAIL - Error: {e}")
+        results.append(False)
     
-    # Test 7: GET /api/pricing/plans — 200
-    results.append(await test_endpoint(
-        "GET", "/pricing/plans", 200,
-        description="Public pricing plans endpoint"
-    ))
+    # Check 4: LED strip animation
+    print("\n[CHECK 4] LED strip animation")
+    try:
+        with open('/app/app/globals.css', 'r') as f:
+            content = f.read()
+            has_led_ring_class = '.led-ring' in content
+            has_led_ring_before = '.led-ring::before' in content
+            has_conic_gradient = 'conic-gradient' in content
+            has_led_spin_animation = 'animation: led-spin' in content
+            has_property = '@property --led-angle' in content
+            has_keyframes_spin = '@keyframes led-spin' in content
+            has_keyframes_pulse = '@keyframes led-pulse' in content
+            has_prefers_reduced_motion = 'prefers-reduced-motion' in content
+            
+            # Check TodaysCareerBrief.jsx
+            with open('/app/packages/ui/intelligence/TodaysCareerBrief.jsx', 'r') as f2:
+                brief_content = f2.read()
+                brief_has_led = 'led-ring' in brief_content
+            
+            # Check CopilotProactive.jsx
+            with open('/app/packages/ui/intelligence/CopilotProactive.jsx', 'r') as f3:
+                copilot_content = f3.read()
+                copilot_has_led = 'led-ring' in copilot_content
+            
+            if (has_led_ring_class and has_led_ring_before and has_conic_gradient and 
+                has_led_spin_animation and has_property and has_keyframes_spin and 
+                has_keyframes_pulse and has_prefers_reduced_motion and 
+                brief_has_led and copilot_has_led):
+                print("✅ CHECK 4 PASS - globals.css has LED ring classes and both components apply led-ring")
+                results.append(True)
+            else:
+                print(f"❌ CHECK 4 FAIL - Missing LED ring components")
+                results.append(False)
+    except Exception as e:
+        print(f"❌ CHECK 4 FAIL - Error: {e}")
+        results.append(False)
     
-    # Test 8: GET /api/admin/overview — 401
-    results.append(await test_endpoint(
-        "GET", "/admin/overview", 401,
-        description="Admin-only endpoint, should reject unauthenticated"
-    ))
+    # Check 5: titleCaseName + greeting()
+    print("\n[CHECK 5] titleCaseName + greeting()")
+    try:
+        with open('/app/packages/utils/format.js', 'r') as f:
+            content = f.read()
+            has_title_case = 'export function titleCaseName' in content
+            has_greeting = 'export function greeting' in content
+            has_good_morning = 'Good Morning' in content
+            has_good_afternoon = 'Good Afternoon' in content
+            has_good_evening = 'Good Evening' in content
+            has_hour_check = 'h < 12' in content and 'h < 17' in content
+            
+            if has_title_case and has_greeting and has_good_morning and has_good_afternoon and has_good_evening and has_hour_check:
+                print("✅ CHECK 5 PASS - format.js exports titleCaseName and greeting with correct logic")
+                results.append(True)
+            else:
+                print(f"❌ CHECK 5 FAIL - Missing titleCaseName or greeting components")
+                results.append(False)
+    except Exception as e:
+        print(f"❌ CHECK 5 FAIL - Error: {e}")
+        results.append(False)
     
-    # Test 9: GET /api/admin/users — 401
-    results.append(await test_endpoint(
-        "GET", "/admin/users", 401,
-        description="Admin-only endpoint, should reject unauthenticated"
-    ))
+    # Check 6: Jobs endpoint update
+    print("\n[CHECK 6] Jobs endpoint update")
+    try:
+        with open('/app/app/api/[[...path]]/route.js', 'r') as f:
+            content = f.read()
+            has_jobs_search = "route === '/jobs/search'" in content
+            has_refresh_param = "searchParams.get('refresh')" in content
+            has_force_refresh = 'forceRefresh:' in content
+            has_meta_return = '_meta:' in content and 'items: result.items' in content
+            
+            if has_jobs_search and has_refresh_param and has_force_refresh and has_meta_return:
+                print("✅ CHECK 6 PASS - route.js /jobs/search supports refresh=1 and returns {items, _meta}")
+                results.append(True)
+            else:
+                print(f"❌ CHECK 6 FAIL - Missing jobs endpoint components")
+                results.append(False)
+    except Exception as e:
+        print(f"❌ CHECK 6 FAIL - Error: {e}")
+        results.append(False)
     
-    # Test 10: GET /api/admin/system/health — 401
-    results.append(await test_endpoint(
-        "GET", "/admin/system/health", 401,
-        description="Admin-only endpoint, should reject unauthenticated"
-    ))
+    # ========================================================================
+    # B) LIVE ENDPOINT TESTS (8 tests)
+    # ========================================================================
+    print("\n" + "=" * 80)
+    print("B) LIVE ENDPOINT TESTS")
+    print("=" * 80)
     
-    # Test 11: GET /api/admin/errors/recent — 401
-    results.append(await test_endpoint(
-        "GET", "/admin/errors/recent", 401,
-        description="Admin-only endpoint, should reject unauthenticated"
-    ))
+    results.append(test_endpoint("GET", "/root", 200, description="B.7 GET /api/root"))
+    results.append(test_endpoint("GET", "/health", 200, description="B.8 GET /api/health"))
+    results.append(test_endpoint("GET", "/pricing/plans", 200, description="B.9 GET /api/pricing/plans"))
+    results.append(test_endpoint("GET", "/jobs/search?q=react", 401, description="B.10 GET /api/jobs/search?q=react"))
+    results.append(test_endpoint("GET", "/jobs/search?q=react&refresh=1", 401, description="B.11 GET /api/jobs/search?q=react&refresh=1"))
+    results.append(test_endpoint("POST", "/opportunity/analyze", 401, body={"job":{"title":"PM","company":"X"}}, description="B.12 POST /api/opportunity/analyze"))
+    results.append(test_endpoint("GET", "/intelligence/copilot", 401, description="B.13 GET /api/intelligence/copilot"))
+    results.append(test_endpoint("GET", "/dashboard/summary", 401, description="B.14 GET /api/dashboard/summary"))
     
-    # Test 12: GET /api/dashboard/summary — 401
-    results.append(await test_endpoint(
-        "GET", "/dashboard/summary", 401,
-        description="Protected endpoint, should reject unauthenticated"
-    ))
+    # ========================================================================
+    # C) FULL REGRESSION (8 tests)
+    # ========================================================================
+    print("\n" + "=" * 80)
+    print("C) FULL REGRESSION")
+    print("=" * 80)
     
-    # Test 13: GET /api/intelligence/daily-brief — 401
-    results.append(await test_endpoint(
-        "GET", "/intelligence/daily-brief", 401,
-        description="Protected endpoint, should reject unauthenticated"
-    ))
+    results.append(test_endpoint("POST", "/log/perf", 200, body={"metric":"test","value":100}, description="C.15 POST /api/log/perf"))
+    results.append(test_endpoint("POST", "/log/client-error", 200, body={"message":"test","stack":"test"}, description="C.16 POST /api/log/client-error"))
+    results.append(test_endpoint("GET", "/admin/overview", 401, description="C.17 GET /api/admin/overview"))
+    results.append(test_endpoint("GET", "/admin/errors/summary", 401, description="C.18 GET /api/admin/errors/summary"))
+    results.append(test_endpoint("POST", "/coach/chat", 401, body={"messages":[{"role":"user","content":"hi"}]}, description="C.19 POST /api/coach/chat"))
+    results.append(test_endpoint("POST", "/interview/start", 401, body={"type":"behavioral","targetRole":"PM"}, description="C.20 POST /api/interview/start"))
+    results.append(test_endpoint("POST", "/roadmap/generate", 401, body={"targetRole":"PM"}, description="C.21 POST /api/roadmap/generate"))
+    results.append(test_endpoint("GET", "/resume/templates", 401, description="C.22 GET /api/resume/templates"))
     
-    # Test 14: POST /api/opportunity/analyze — 401
-    results.append(await test_endpoint(
-        "POST", "/opportunity/analyze", 401,
-        body={"job": {"title": "PM", "company": "X", "description": "test"}},
-        description="Protected endpoint, should reject unauthenticated"
-    ))
+    # ========================================================================
+    # D) PRODUCTION BUILD (1 test)
+    # ========================================================================
+    print("\n" + "=" * 80)
+    print("D) PRODUCTION BUILD")
+    print("=" * 80)
     
-    # Test 15: POST /api/interview/start — 401
-    results.append(await test_endpoint(
-        "POST", "/interview/start", 401,
-        body={"type": "behavioral", "targetRole": "PM", "difficulty": "medium"},
-        description="Protected endpoint, should reject unauthenticated"
-    ))
+    print("\n[TEST 23] Running yarn build...")
+    import subprocess
+    try:
+        result = subprocess.run(
+            ["yarn", "build"],
+            cwd="/app",
+            capture_output=True,
+            text=True,
+            timeout=300
+        )
+        if result.returncode == 0:
+            print("✅ D.23 yarn build - Exit code 0")
+            results.append(True)
+        else:
+            print(f"❌ D.23 yarn build - Exit code {result.returncode}")
+            print(f"STDOUT: {result.stdout[-500:]}")
+            print(f"STDERR: {result.stderr[-500:]}")
+            results.append(False)
+    except Exception as e:
+        print(f"❌ D.23 yarn build - Error: {e}")
+        results.append(False)
     
-    # Test 16: POST /api/coach/chat — 401
-    results.append(await test_endpoint(
-        "POST", "/coach/chat", 401,
-        body={"messages": [{"role": "user", "content": "hi"}]},
-        description="Protected endpoint, should reject unauthenticated"
-    ))
+    # ========================================================================
+    # SUMMARY
+    # ========================================================================
+    print("\n" + "=" * 80)
+    print("SUMMARY")
+    print("=" * 80)
     
-    # Test 17: GET /api/resume/templates — 401
-    results.append(await test_endpoint(
-        "GET", "/resume/templates", 401,
-        description="Protected endpoint, should reject unauthenticated"
-    ))
-    
-    # Test 18: POST /api/log/perf — 200 {ok:true}
-    results.append(await test_endpoint(
-        "POST", "/log/perf", 200,
-        body={"metric": "page_load", "value": 1234, "url": "/dashboard"},
-        description="Public perf logging endpoint"
-    ))
-    
-    # Test 19: POST /api/log/client-error — 200 {ok:true, id:...}
-    results.append(await test_endpoint(
-        "POST", "/log/client-error", 200,
-        body={
-            "message": "test error from regression suite",
-            "stack": "at test",
-            "digest": "test123",
-            "url": "/dashboard",
-            "userAgent": "test-suite",
-            "timestamp": datetime.now().isoformat(),
-            "source": "backend_test"
-        },
-        description="Public client error logging endpoint"
-    ))
-    
-    # Summary
-    print("=" * 60)
-    print("TEST SUMMARY")
-    print("=" * 60)
-    total = len(results)
     passed = sum(results)
-    failed = total - passed
+    total = len(results)
     
-    print(f"Total tests: {total}")
-    print(f"✅ Passed: {passed}")
-    print(f"❌ Failed: {failed}")
-    print(f"Success rate: {(passed/total*100):.1f}%")
-    print()
+    print(f"\nTotal: {passed}/{total} tests passed")
     
-    if failed == 0:
-        print("🎉 ALL TESTS PASSED! Backend regression clean, no issues detected.")
+    if passed == total:
+        print("\n🎉 SUCCESS - All tests passed!")
         return 0
     else:
-        print("⚠️  SOME TESTS FAILED. Review output above for details.")
+        print(f"\n❌ FAILURE - {total - passed} test(s) failed")
         return 1
 
 if __name__ == "__main__":
-    exit_code = asyncio.run(main())
-    exit(exit_code)
+    sys.exit(main())

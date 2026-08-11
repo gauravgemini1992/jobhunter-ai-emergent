@@ -44,3 +44,4 @@ credentials.json
 *.key
 .credentials
 .next/cache/webpack/server-production/0.pack
+jobhunter-ai-latest.tar.gz

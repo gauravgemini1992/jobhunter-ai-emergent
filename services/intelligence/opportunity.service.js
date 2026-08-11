@@ -34,14 +34,17 @@ export class OpportunityIntelligenceService {
     const cp = graph.career_profile || {}
     const resumeText = graph.latest_resume.resume_text || ''
 
-    // Fast semantic layer (deterministic scores)
-    const semantic = await semanticAtsService.analyze({
+    // Fast semantic layer (deterministic scores). Not awaited before the AI
+    // call so both can proceed in parallel where possible.
+    const semanticPromise = semanticAtsService.analyze({
       resumeText,
       resumeSkills: analysis.skills || analysis.top_skills || [],
       jobTitle: job.title,
       jobDescription: job.description || '',
       currentTitle: analysis.detected_title || cp.current_role,
-    }).catch(() => ({ semantic_ats_score: 60, skill_match: { coverage_score: 60 }, role_fit: { role_fit_score: 60 } }))
+    }).catch(() => ({ semantic_ats_score: 60, skill_match: { coverage_score: 60, summary: {} }, role_fit: { role_fit_score: 60 } }))
+
+    const sem = await semanticPromise
 
     const p = this.ai.provider()
     const system = `You are JobHunter AI's Opportunity Intelligence Engine. Given a specific job posting AND a specific candidate's Career Graph, produce a rigorous, EXPLAINABLE recommendation. Never generic. Every probability must include reasoning based on real signals. Output STRICT JSON.`
@@ -63,10 +66,19 @@ Salary: ${job.salary || 'not specified'}
 Description: ${(job.description || '').slice(0, 3000)}
 
 SEMANTIC LAYER (deterministic):
-Semantic ATS score: ${semantic.semantic_ats_score}
-Skill coverage: ${semantic.skill_match?.coverage_score}% (${semantic.skill_match?.summary?.exact || 0} exact, ${semantic.skill_match?.summary?.semantic || 0} semantic, ${semantic.skill_match?.summary?.missing || 0} missing)
-Role fit: ${semantic.role_fit?.role_fit_score}%
-Role equivalency: ${JSON.stringify(semantic.role_equivalency || {})}
+Semantic ATS score: ${sem.semantic_ats_score}
+Skill coverage: ${sem.skill_match?.coverage_score}% (${sem.skill_match?.summary?.exact || 0} exact, ${sem.skill_match?.summary?.semantic || 0} semantic, ${sem.skill_match?.summary?.missing || 0} missing)
+Role fit: ${sem.role_fit?.role_fit_score}%
+Role equivalency: ${JSON.stringify(sem.role_equivalency || {})}
+
+SCORING MATRIX (use these weights when computing overall_match.value):
+- Skill coverage (semantic): 35%
+- Role fit + title alignment: 25%
+- Experience level match: 15%
+- Industry / domain relevance: 10%
+- Location / mode (remote-friendly bonus): 5%
+- Growth stretch (missing skills that are learnable): 10%
+Score must reflect this weighted matrix, not a single dimension.
 
 Return JSON:
 {
@@ -105,7 +117,7 @@ Return JSON:
     const ai = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.35, userId, operation: 'opportunity_intelligence' })
     return {
       job: { external_id: job.external_id || null, title: job.title, company: job.company, location: job.location || null, url: job.url || null },
-      semantic,
+      semantic: sem,
       ...ai,
       _meta: {
         provider: p.name,

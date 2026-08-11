@@ -18,15 +18,20 @@ export default function JobsPage() {
   const [loc, setLoc] = useState('')
   const [loading, setLoading] = useState(false)
   const [jobs, setJobs] = useState([])
+  const [meta, setMeta] = useState(null)
   const [tab, setTab] = useState('discover')
   const [oppJob, setOppJob] = useState(null)
 
-  const search = async () => {
+  const search = async ({ refresh = false } = {}) => {
     setLoading(true)
     try {
-      const url = tab === 'saved' ? '/api/jobs/saved' : `/api/jobs/search?q=${encodeURIComponent(q)}&location=${encodeURIComponent(loc)}`
+      const url = tab === 'saved'
+        ? '/api/jobs/saved'
+        : `/api/jobs/search?q=${encodeURIComponent(q)}&location=${encodeURIComponent(loc)}${refresh ? '&refresh=1' : ''}`
       const r = await fetch(url); const d = await r.json()
       setJobs(d.items || [])
+      setMeta(d._meta || null)
+      if (refresh) toast.success('Fresh jobs pulled from providers')
     } finally { setLoading(false) }
   }
   useEffect(() => { search() /* eslint-disable-next-line */ }, [tab])
@@ -51,8 +56,17 @@ export default function JobsPage() {
         <div className="flex flex-col md:flex-row gap-3">
           <div className="flex-1 relative"><Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="e.g. Product Manager, React, DevOps" className="pl-11 h-11 bg-secondary/60 border-border/60 rounded-2xl" onKeyDown={e => e.key === 'Enter' && search()} /></div>
           <div className="md:w-64 relative"><MapPin className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" /><Input value={loc} onChange={e => setLoc(e.target.value)} placeholder="Location or Remote" className="pl-11 h-11 bg-secondary/60 border-border/60 rounded-2xl" onKeyDown={e => e.key === 'Enter' && search()} /></div>
-          <Button onClick={search} className="h-11 bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2 px-6">{loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />} Search</Button>
+          <Button onClick={() => search()} className="h-11 bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2 px-6">{loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />} Search</Button>
+          <Button onClick={() => search({ refresh: true })} variant="outline" className="h-11 rounded-2xl gap-2 px-4 border-purple-500/30 text-purple-300" title="Force fresh fetch from providers">↻ Refresh</Button>
         </div>
+        {meta && tab !== 'saved' && (
+          <div className="text-[10px] text-muted-foreground mt-2 flex items-center gap-2">
+            <span className={meta.cache === 'fresh' ? 'text-emerald-400' : 'text-purple-300'}>
+              {meta.cache === 'fresh' ? '● Fresh' : `● Cached ${meta.cache_age_min}m ago`}
+            </span>
+            <span>· Auto-refresh hourly · Next: {new Date(meta.next_refresh).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          </div>
+        )}
         <div className="flex gap-1 mt-3">
           {['discover', 'saved'].map(t => (
             <button key={t} onClick={() => setTab(t)} className={cn('px-3 py-1.5 rounded-xl text-sm capitalize', tab === t ? 'bg-purple-500/20 text-purple-300' : 'text-muted-foreground hover:text-foreground')}>{t}</button>

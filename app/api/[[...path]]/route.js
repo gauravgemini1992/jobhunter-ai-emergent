@@ -181,7 +181,18 @@ async function handler(request, { params }) {
     }
 
     // ---- Jobs ----
-    if (route === '/jobs/search' && method === 'GET') { const u = new URL(request.url); return cors(NextResponse.json({ items: await jobsService.search({ userId, query: u.searchParams.get('q') || '', location: u.searchParams.get('location') || '', limit: 30 }) })) }
+    if (route === '/jobs/search' && method === 'GET') {
+      const u = new URL(request.url)
+      const result = await jobsService.search({
+        userId,
+        query: u.searchParams.get('q') || '',
+        location: u.searchParams.get('location') || '',
+        forceRefresh: u.searchParams.get('refresh') === '1',
+        limit: 30,
+      })
+      // Result is now { items, _meta } — preserve back-compat by also exposing items at the top level.
+      return cors(NextResponse.json({ items: result.items, _meta: result._meta }))
+    }
     if (route === '/jobs/saved' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.savedList(userId) }))
     if (route === '/jobs/save' && method === 'POST') return cors(NextResponse.json(await jobsService.save(userId, await request.json())))
     if (route === '/jobs/unsave' && method === 'POST') { const { external_id } = await request.json(); return cors(NextResponse.json(await jobsService.unsave(userId, external_id))) }

@@ -58,7 +58,7 @@ export function TodaysCareerBrief({ firstName }) {
 
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
-      <GlassCard strong className="p-6 relative overflow-hidden">
+      <GlassCard strong className="p-6 relative overflow-hidden led-ring">
         <div className="absolute inset-0 opacity-40 pointer-events-none bg-[radial-gradient(circle_at_top_right,rgba(168,85,247,0.15),transparent_60%)]" />
 
         {/* Header */}

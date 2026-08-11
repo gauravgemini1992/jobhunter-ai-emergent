@@ -99,6 +99,59 @@
   .dark .glass-strong { background: linear-gradient(135deg, rgba(168,85,247,0.1) 0%, rgba(255,255,255,0.02) 100%); border-color: rgba(168,85,247,0.18); }
   .purple-glow { box-shadow: 0 0 40px -10px rgba(168,85,247,0.4); }
   .soft-glow { box-shadow: 0 8px 32px -12px rgba(168,85,247,0.25); }
+
+  /* Flowing LED-strip border for premium hero cards. Uses a conic-gradient
+     rotated by a CSS custom property so it stays GPU-cheap. */
+  .led-ring {
+    position: relative;
+    isolation: isolate;
+  }
+  .led-ring::before {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    border-radius: inherit;
+    padding: 1.5px;
+    background: conic-gradient(
+      from var(--led-angle, 0deg),
+      rgba(168,85,247,0)   0deg,
+      rgba(168,85,247,0.9) 60deg,
+      rgba(236,72,153,0.9) 140deg,
+      rgba(59,130,246,0.9) 220deg,
+      rgba(168,85,247,0)   360deg
+    );
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+            mask-composite: exclude;
+    animation: led-spin 6s linear infinite;
+    filter: drop-shadow(0 0 6px rgba(168,85,247,0.35));
+    pointer-events: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .led-ring::before { animation: none; opacity: 0.6; }
+  }
+}
+
+/* Keyframes + @property must live at the top level, not inside @layer */
+@property --led-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+@keyframes led-spin {
+  to { --led-angle: 360deg; }
+}
+@keyframes led-pulse {
+  0%, 100% { opacity: 0.55; }
+  50%      { opacity: 1; }
+}
+/* Fallback for browsers without @property (Safari <16.4) */
+@supports not (background: conic-gradient(from 0deg, red, blue)) {
+  .led-ring::before { animation: led-pulse 3s ease-in-out infinite; }
+}
+
+@layer utilities {
   .gradient-text { background: linear-gradient(135deg, #c084fc 0%, #a855f7 50%, #7c3aed 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
   .gradient-purple { background: linear-gradient(135deg, #a855f7 0%, #7c3aed 100%); }
   .grid-bg {
