@@ -2,6 +2,7 @@
 import Link from 'next/link'
 import { Compass, Home, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { GatedLink } from '@/packages/ui/nav/GatedLink'
 
 export const metadata = {
   title: 'Page not found · Not Cooked Jobs',
@@ -29,11 +30,11 @@ export default function NotFound() {
               <Home className="w-4 h-4" /> Home
             </Button>
           </Link>
-          <Link href="/jobs">
+          <GatedLink href="/jobs">
             <Button variant="outline" className="rounded-2xl gap-2 h-11 px-6 border-border/60">
               <Search className="w-4 h-4" /> Browse jobs
             </Button>
-          </Link>
+          </GatedLink>
         </div>
       </div>
     </div>

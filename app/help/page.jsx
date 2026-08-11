@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Breadcrumbs } from '@/packages/seo/Breadcrumbs'
 import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
+import { GatedLink } from '@/packages/ui/nav/GatedLink'
 import { LifeBuoy, FileText, Upload, Shield, CreditCard, MessageSquare, Compass } from 'lucide-react'
 
 export const metadata = { title: 'Help & Knowledge Base — Not Cooked Jobs', description: 'Guides for uploading resumes, understanding ATS scores, using the AI Career Coach, managing subscriptions and interview prep.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/help` } }
@@ -26,10 +27,10 @@ export default function Page() {
         <div className="grid md:grid-cols-2 gap-4 mt-8">{TOPICS.map(t => {
           const Icon = t.icon
           return (
-            <Link key={t.title} href={t.href} className="p-5 rounded-2xl bg-secondary/40 border border-border/40 hover:border-purple-500/60 hover:bg-purple-500/5 transition flex items-start gap-3">
+            <GatedLink key={t.title} href={t.href} className="p-5 rounded-2xl bg-secondary/40 border border-border/40 hover:border-purple-500/60 hover:bg-purple-500/5 transition flex items-start gap-3">
               <Icon className="w-5 h-5 text-purple-400 mt-0.5" />
               <div><div className="font-medium">{t.title}</div><div className="text-xs text-muted-foreground mt-1 leading-relaxed">{t.body}</div></div>
-            </Link>
+            </GatedLink>
           )
         })}</div>
       </main>

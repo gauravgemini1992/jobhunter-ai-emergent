@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { Breadcrumbs } from '@/packages/seo/Breadcrumbs'
 import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
+import { GatedLink } from '@/packages/ui/nav/GatedLink'
 import { Rocket, CircleDashed, CircleDot, CheckCircle2, Flag, Archive } from 'lucide-react'
 
 export const metadata = { title: 'Product Roadmap — Not Cooked Jobs', description: 'What we\u2019re building, in progress, in beta, and recently shipped. Direct from the team.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/product-roadmap` } }
@@ -41,7 +42,7 @@ export default async function ProductRoadmapPage() {
           <div className="mt-10 p-8 rounded-2xl bg-secondary/30 border border-border/40 text-center">
             <CircleDashed className="w-8 h-8 text-muted-foreground/50 mx-auto mb-2" />
             <div className="text-sm text-muted-foreground">The roadmap is being finalized. Check back soon.</div>
-            <Link href="/dashboard" className="text-xs text-purple-400 hover:underline mt-3 inline-block">Explore the product →</Link>
+            <GatedLink href="/dashboard" className="text-xs text-purple-400 hover:underline mt-3 inline-block">Explore the product →</GatedLink>
           </div>
         ) : (
           <div className="mt-8 space-y-8">
