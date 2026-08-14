@@ -755,6 +755,62 @@ async function handler(request, { params }) {
       if (method === 'DELETE') return cors(NextResponse.json({ ok: await applicationsService.remove(id, userId) }))
     }
 
+    // ---- v3.1.8 Offer Intelligence & Negotiation Platform ----
+    if (route === '/offers/config' && method === 'GET') {
+      const { offerConfig } = await import('@/services/offers/config')
+      return cors(NextResponse.json(await offerConfig.snapshot()))
+    }
+    if (route === '/offers' && method === 'GET') {
+      const u = new URL(request.url)
+      const { offersService } = await import('@/services/offers/offers.service')
+      return cors(NextResponse.json({ items: await offersService.list({ userId, applicationId: u.searchParams.get('applicationId'), status: u.searchParams.get('status'), limit: Math.min(200, Math.max(1, Number(u.searchParams.get('limit') || 100))) }) }))
+    }
+    if (route === '/offers' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const { offersService } = await import('@/services/offers/offers.service')
+      try { return cors(NextResponse.json(await offersService.create(userId, b))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'CREATE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/offers/compare' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const { offersService } = await import('@/services/offers/offers.service')
+      try { return cors(NextResponse.json(await offersService.compare({ userId, offerIds: b.offerIds || [], targetCompensationAnnual: b.targetCompensationAnnual || null, weights: b.weights || null }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'COMPARE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    {
+      const m = route.match(/^\/offers\/by-application\/([^/]+)$/)
+      if (m && method === 'GET') {
+        const { offersService } = await import('@/services/offers/offers.service')
+        return cors(NextResponse.json({ items: await offersService.byApplication({ applicationId: m[1], userId }) }))
+      }
+    }
+    {
+      const m = route.match(/^\/offers\/([^/]+)\/(compensation|readiness|negotiation|decision|link|notes)$/)
+      if (m) {
+        const [, id, sub] = m
+        const bodyOrEmpty = async () => { try { return await request.json() } catch { return {} } }
+        const { offersService } = await import('@/services/offers/offers.service')
+        try {
+          if (sub === 'compensation' && method === 'POST') return cors(NextResponse.json(await offersService.compensationAnalysis({ id, userId })))
+          if (sub === 'readiness'   && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.readiness({ id, userId, targetCompensationAnnual: b.targetCompensationAnnual || null }))) }
+          if (sub === 'negotiation' && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.negotiation({ id, userId, competingOfferIds: b.competingOfferIds || [], targetCompensationAnnual: b.targetCompensationAnnual || null, tone: b.tone || 'professional' }))) }
+          if (sub === 'decision'    && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.decision({ id, userId, currentSalaryAnnual: b.currentSalaryAnnual || null, targetCompensationAnnual: b.targetCompensationAnnual || null }))) }
+          if (sub === 'link'        && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.link({ id, userId, links: b.links || b }))) }
+          if (sub === 'notes'       && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.addNote({ id, userId, note: b.note }))) }
+        } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'OFFER_OP_FAILED' }, { status: e.code === 'NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+      }
+    }
+    {
+      const m = route.match(/^\/offers\/([^/]+)$/)
+      if (m) {
+        const [, id] = m
+        const { offersService } = await import('@/services/offers/offers.service')
+        if (method === 'GET') { const d = await offersService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+        if (method === 'PATCH' || method === 'PUT') return cors(NextResponse.json(await offersService.update(id, userId, await request.json().catch(() => ({})))))
+        if (method === 'DELETE') return cors(NextResponse.json({ ok: await offersService.remove(id, userId) }))
+      }
+    }
+
     // ---- Intelligence: Career Intelligence Layer (unified) ----
     if (route === '/intelligence/career-score' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await careerIntelligenceService.computeScore({ userId, targetRole: b.targetRole, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
     if (route === '/intelligence/copilot' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); return cors(NextResponse.json(await careerIntelligenceService.copilotRecommendations(userId))) }
