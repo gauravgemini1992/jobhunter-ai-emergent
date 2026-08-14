@@ -1,43 +1,42 @@
 # NotCookedJobs — Product Requirements
-_Last updated: Wave 2 delivery (Founding Member Beta + Production Hardening)_
+_Last updated: Demo Mode delivery (marketing-primary route)_
 
-## Product
-The world's first AI Career Operating System. Cinematic, dark-luxury, backend-frozen.
+## Status Timeline
+- Homepage v3.2.4 — 10 cinematic scenes · APPROVED (Design Bible LOCKED)
+- Wave 1 — DONE (all dashboard workspaces + auth wrapped in Room primitives)
+- Wave 2 — DONE (Founding Member Beta positioning + Production Hardening: 404/500/loading)
+- **Demo Mode** — DONE (this sprint)
+- Next: Career Health System · AI Daily Brief · Wave 3 (Trust) · AI Memory · Spotlight Search · Guided Tour · Public Roadmap · Wave 4 · Wave 5
 
-## Wave Status
-- **Homepage v3.2.4** — 10 cinematic scenes · APPROVED (Design Bible LOCKED)
-- **Wave 1 (Cinematic UI Coverage)** — DONE
-- **Wave 2 (Founding Member Beta + Prod Hardening)** — DONE
-- Wave 3–5 queued
+## Demo Mode (delivered)
+Route: `/demo` — **fully public, zero authentication, zero database writes, zero real API calls.**
+- `app/demo/page.jsx` — server metadata + JSON-LD breadcrumbs
+- `app/demo/DemoClient.jsx` — cinematic single-page interactive tour with 7 tabs
 
-## Wave 1 (final coverage)
-Every dashboard workspace now wraps in `<Room tone="…">` with `RoomHeader`:
-Dashboard · Resume · ATS · Coach · Roadmap · Interview · Applications · Settings · Jobs · Companies · Analytics · Reports · Timeline · Achievements
-Plus cinematic Sign-in / Sign-up portals.
+Tabs (each has distinct atmosphere, chapter, narrator):
+1. **Command Center** — Career Health 84% orb + 4 readiness rings + brief cards
+2. **Resume** — AI recommendations rail + ivory document with highlighted lines
+3. **ATS** — 92 score dial + 4 sub-metric bars with explanations
+4. **Career Path** — 5-year milestone timeline + next-90-day sprint
+5. **Interview** — AI coach avatar + live waveform + transcript + 4 rubric rings
+6. **Applications** — 5-column pipeline with realistic sample cards
+7. **Offers** — Ramp $280k offer with AI market comparison + upcoming rounds
 
-## Wave 2 delivered
-### Founding Member Beta positioning
-- `packages/ui/os/BetaChip.jsx` — Crown-glyphed "Founding Member · Beta" chip + optional persistent `BetaBanner`
-- `packages/ui/layout/Topbar.jsx` — Topbar CTA renamed to "Founding Member"
-- `packages/ui/layout/Sidebar.jsx` — Sidebar chip = "Founding Member · Beta"
-- `app/pricing/page.jsx` — Server wrapper (metadata + `await searchParams`)
-- `app/pricing/BetaPricing.jsx` — Cinematic client component with "Free during Beta · Exclusive by design", 4 benefit cards, 4 plan teasers (Coming Soon), Waitlist/Feature-voting CTA
-- Existing Razorpay `PricingClient` preserved as `/pricing?preview=1` for internal preview. **No payment ever requested during Beta.**
-
-### Production Hardening
-- `app/not-found.jsx` — Cinematic 404 "Lost in space" (`use client`, gold-purple mandala, Return home + Open the OS CTAs)
-- `app/global-error.jsx` — Cinematic 500 "Something broke" with retry + ref digest; auto-forwards to `/api/log/client-error`
-- `app/(dashboard)/error.jsx` — Room-scoped error boundary "This room hit turbulence"
-- `app/loading.jsx` — Cinematic global loading state (mandala pulse + shimmer bar)
-- `app/(dashboard)/loading.jsx` — Room-shaped dashboard skeleton (chapter, KPIs, panels)
+Sample user: Alex Chen · Senior Product Manager · SF.
+Every scene has a "Ready to build your own?" CTA that funnels to `/sign-up` with Founding Member framing.
 
 ## Guardrails held
-- Zero backend changes
-- No new engines, no duplicate logic
-- Razorpay code path untouched — beta gate is purely UI-level
-- Provider-agnostic error logging via existing `/api/log/client-error` endpoint
+- Zero backend changes · No new APIs · No DB writes from /demo
+- Design tokens untouched · Cinematic language consistent with homepage & workspaces
+- Provider-agnostic error logging (`/api/log/client-error`) untouched
 
-## Waves queued
-- **Wave 3** — Account/Security + 15 legal/marketing pages + Feedback widget/NPS
-- **Wave 4** — Provider-agnostic adapters (email, analytics, error, notifications, voice) — stubs only
-- **Wave 5** — SEO, Blog, Waitlist, Product Hunt kit, Lighthouse 95+
+## Queued (in user-approved order)
+1. Career Health System (unified 0–100 composite score, consistent across every room)
+2. AI Daily Brief (replaces generic dashboard greeting with personalised briefing)
+3. Wave 3 — Trust, Account, Security + 15 legal/marketing pages + feedback/NPS/bug-report
+4. AI Memory (companion references resume/interview/application history)
+5. Spotlight Search (Cmd/Ctrl+K command palette · natural language routing)
+6. Guided Product Tour (first-login AI companion walkthrough of every workspace)
+7. Public Roadmap (Completed / In Progress / Coming Soon)
+8. Wave 4 — Provider-agnostic adapters (email · analytics · error-log · notifications · voice)
+9. Wave 5 — SEO · Blog · Waitlist · Product Hunt kit · Lighthouse 95+
