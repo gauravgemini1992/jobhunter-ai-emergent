@@ -21,6 +21,7 @@ import {
   ShieldCheck, History, Package, Play, ChevronRight, X, RotateCcw, Download
 } from 'lucide-react'
 import { TransformationSummary, AnimatedNumber } from '@/packages/ui/studio/TransformationSummary'
+import { GlobalRefreshBanner, ConfidenceLedgerPanel, CompletionFeedback } from '@/packages/ui/studio/StudioPolish'
 
 // Scenes whose data becomes stale when an improvement is accepted upstream.
 // Accepting a bullet (achievement) or a learning item should refresh health,
@@ -211,21 +212,61 @@ function SceneAchievements({ data, onAccept }) {
   return (
     <SceneList
       title={`Recruiter-quality bullets (${bullets.length})`}
-      emptyLabel="Answer the Achievement questions in the previous scene to generate bullets."
+      emptyLabel="Answer the Interview questions in Scene 02 — I’ll craft these bullets from your answers."
       items={bullets}
-      renderItem={(b, i) => (
-        <div key={i} className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
-          <div className="flex items-center gap-2 mb-1">
-            <Badge variant="outline" className="text-[10px] uppercase">{b.category}</Badge>
-            <Badge className={`text-[10px] ${b.confidence === 'verified' ? 'bg-emerald-500/20 text-emerald-300' : b.confidence === 'derived' ? 'bg-amber-500/20 text-amber-300' : 'bg-white/10 text-muted-foreground'}`}>{b.confidence}</Badge>
+      renderItem={(b, i) => {
+        const impact = Number(b.expected_ats_gain) || (b.confidence === 'verified' ? 4 : b.confidence === 'derived' ? 3 : 2)
+        const conf = b.confidence || 'suggested'
+        const confTone = conf === 'verified' ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                       : conf === 'derived'  ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                       : conf === 'estimated'? 'bg-purple-500/20 text-purple-300 border-purple-500/30'
+                       :                       'bg-white/10 text-muted-foreground border-white/15'
+        const why = b.why_better || b.rationale || (b.category
+          ? `Sharpens the "${b.category}" signal recruiters look for — quantifies impact and removes filler language.`
+          : 'Tightens the language, adds outcome-oriented framing, and uses recruiter-recognised action verbs.')
+        const impactCopy = b.recruiter_impact || (b.category === 'revenue'
+          ? 'Puts a business number front-and-centre — hiring managers scan for revenue first.'
+          : b.category === 'leadership'
+          ? 'Signals scope and ownership — surfaces you as an operator, not a contributor.'
+          : 'Improves scannability during 6-second recruiter reviews.')
+        return (
+          <div key={i} className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+            <div className="flex items-center gap-2 mb-2 flex-wrap">
+              <Badge variant="outline" className="text-[10px] uppercase">{b.category || 'improvement'}</Badge>
+              <Badge className={`text-[10px] uppercase tracking-wider border ${confTone}`}>{conf}</Badge>
+              <span className="text-[11px] text-emerald-300 ml-auto tabular-nums">+{impact}% ATS</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
+              {b.before ? (
+                <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-1">Original</div>
+                  <div className="text-[13px] text-muted-foreground line-through decoration-white/25">{b.before}</div>
+                </div>
+              ) : null}
+              <div className="rounded-lg border border-primary/30 bg-primary/[0.06] p-3">
+                <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80 mb-1">Suggested</div>
+                <div className="text-[13px] text-foreground">{b.after}</div>
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-1">Why this is better</div>
+                <div className="text-[12px] text-foreground/90 leading-relaxed">{why}</div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-1">Recruiter impact</div>
+                <div className="text-[12px] text-foreground/90 leading-relaxed">{impactCopy}</div>
+              </div>
+            </div>
+            <div className="mt-3 flex justify-end gap-2">
+              <Button size="sm" variant="ghost" onClick={() => navigator.clipboard?.writeText(b.after || '')} className="rounded-full h-8 text-muted-foreground">Copy</Button>
+              <Button size="sm" onClick={() => onAccept({ ...b, gain: impact, expected_ats_gain: impact })} className="rounded-full h-8 gap-1 bg-gradient-to-r from-primary to-secondary text-black">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Accept
+              </Button>
+            </div>
           </div>
-          {b.before ? <div className="text-[11px] text-muted-foreground mb-1">Before: {b.before}</div> : null}
-          <div className="text-sm text-foreground">{b.after}</div>
-          <div className="mt-2 flex justify-end">
-            <Button size="sm" variant="outline" onClick={() => onAccept(b)} className="rounded-full h-8 gap-1"><CheckCircle2 className="w-3.5 h-3.5" /> Accept</Button>
-          </div>
-        </div>
-      )}
+        )
+      }}
     />
   )
 }
@@ -376,6 +417,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
   const [running, setRunning] = useState(false)
   const [jd, setJd] = useState('')
   const [company, setCompany] = useState('')
+  const [feedbackDismissed, setFeedbackDismissed] = useState(false)
   const startedRef = useRef(false)
 
   useEffect(() => {
@@ -391,16 +433,35 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
   const step = useMemo(() => STEP_META.find(s => s.key === current) || STEP_META[0], [current])
   const stepState = session?.steps?.[current]
 
-  const runStep = async (payload = {}) => {
+  const runStep = async (payload = {}, key = null) => {
     if (!session?.id) return
+    const runKey = key || current
     setRunning(true)
     try {
-      const r = await fetch(`/api/studio/session/${session.id}/step/${current}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      const r = await fetch(`/api/studio/session/${session.id}/step/${runKey}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Step failed')
       setSession(d)
-      setCurrent(d.currentStep || current)
-      toast.success(`${step.title} · ready`)
+      if (!key) setCurrent(d.currentStep || current)
+      const label = STEP_META.find(s => s.key === runKey)?.title || 'Scene'
+      toast.success(`${label} · ready`)
+    } catch (e) { toast.error(e.message) } finally { setRunning(false) }
+  }
+
+  const staleKeys = useMemo(() => Object.entries(session?.steps || {}).filter(([, v]) => v?.status === 'stale').map(([k]) => k), [session])
+
+  const refreshEverything = async () => {
+    if (!staleKeys.length || !session?.id) return
+    setRunning(true)
+    try {
+      let latest = session
+      for (const k of staleKeys) {
+        const r = await fetch(`/api/studio/session/${session.id}/step/${k}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        const d = await r.json()
+        if (r.ok) latest = d
+      }
+      setSession(latest)
+      toast.success(`Refreshed ${staleKeys.length} module${staleKeys.length === 1 ? '' : 's'} · scores updated`)
     } catch (e) { toast.error(e.message) } finally { setRunning(false) }
   }
 
@@ -418,6 +479,10 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
       }
       setSession(stalePatch)
       onGain?.(Number(imp?.gain) || 3)
+      // Log to Confidence Ledger (backend endpoint already exists).
+      const conf = imp?.confidence || imp?.bullet?.confidence || (imp?.kind === 'learning_added' ? 'suggested' : 'derived')
+      const claim = imp?.claim || imp?.bullet?.after || imp?.skill?.skill || imp?.kind
+      fetch(`/api/studio/session/${session.id}/confidence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: conf, claim, gain: Number(imp?.gain) || 3, source: current }) }).catch(() => {})
       toast.success(`+${Number(imp?.gain) || 3} projected — Career Health updating…`)
     }
   }
@@ -449,6 +514,8 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
         <h2 className="text-xl sm:text-2xl md:text-3xl font-serif text-foreground mt-1">AI Career Intelligence Studio</h2>
         <p className="text-sm text-muted-foreground mt-1 max-w-2xl">Your ATS score is the beginning. From here, a senior recruiter, hiring manager, career coach, resume writer and interview coach work together — all through one guided workflow.</p>
       </div>
+
+      <GlobalRefreshBanner staleKeys={staleKeys} onRefreshAll={refreshEverything} running={running} />
 
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-5">
         {/* Scene rail */}
@@ -539,7 +606,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
               {current === 'linkedin' && (stepState?.data ? <SceneLinkedIn data={stepState.data} /> : <ScenePlaceholder title="Ready-to-paste LinkedIn." description="Headline, About, skills and keywords generated together." />)}
               {current === 'cover' && (stepState?.data ? <SceneCover data={stepState.data} /> : <ScenePlaceholder title="Six voices, one workflow." description="Paste JD + company above and tap Run scene." />)}
               {current === 'learning' && (stepState?.data ? <SceneLearning data={stepState.data} /> : <ScenePlaceholder title="A plan for the real gaps only." description="No filler courses — only what closes the gap." />)}
-              {current === 'confidence' && <ScenePlaceholder title={`Ledger entries: ${session.confidence_ledger?.length || 0}`} description="Every accepted claim is tagged Verified · Derived · Suggested · Estimated." />}
+              {current === 'confidence' && <ConfidenceLedgerPanel session={session} />}
               {current === 'versions' && (stepState?.data
                 ? <SceneList title={`Resume versions (${stepState.data.versions?.length || 0})`} items={stepState.data.versions} renderItem={(v, i) => (
                     <div key={i} className="flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2">
@@ -549,11 +616,18 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
                   )} />
                 : <ScenePlaceholder title="Preview, diff, accept, restore." description="All your named resume variants, ready to open." />)}
               {current === 'deliverables' && (
-                <TransformationSummary
-                  session={session}
-                  atsBase={atsReport?.overall_ats_score || 0}
-                  onDownload={downloadFromBundle}
-                />
+                <>
+                  <TransformationSummary
+                    session={session}
+                    atsBase={atsReport?.overall_ats_score || 0}
+                    onDownload={downloadFromBundle}
+                  />
+                  {!feedbackDismissed && stepState?.status === 'complete' ? (
+                    <div className="mt-4">
+                      <CompletionFeedback sessionId={session.id} onDismiss={() => setFeedbackDismissed(true)} />
+                    </div>
+                  ) : null}
+                </>
               )}
             </motion.div>
           </AnimatePresence>

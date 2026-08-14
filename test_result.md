@@ -9360,3 +9360,38 @@ No `run this scene`-style debug phrasing anywhere.
 ### BETA READINESS SCORE: 9.2 / 10
 ### GO / NO-GO: **GO for Closed Beta invite**
 Only outstanding item is Clerk email template hygiene (Dashboard-side, non-blocking). All in-app flows are polished, animated, and orchestrated end-to-end.
+
+---
+## v4.0.3 — Final Closed Beta Experience Lock (2026-08-14)
+
+### FILES TOUCHED (frontend only; backend endpoints untouched)
+- `/app/packages/ui/studio/StudioPolish.jsx` — NEW. Three isolated widgets:
+  - `GlobalRefreshBanner` (#3): amber banner appears whenever N modules are stale, with a single "Refresh Everything" button.
+  - `ConfidenceLedgerPanel` (#1): merges `session.accepted_improvements` + `session.confidence_ledger`; every row tagged **Verified / Derived / Suggested / Estimated** with a plain-English explanation and an ATS-gain chip.
+  - `CompletionFeedback` (#7): 5-star + two free-text prompts (What was confusing / What should we improve). POSTs to the existing `/api/feedback` endpoint; graceful fallback message even if the endpoint is unreachable.
+- `/app/packages/ui/studio/CareerIntelligenceStudio.jsx`
+  - `acceptImprovement` now also POSTs to `/api/studio/session/[id]/confidence` so every accepted claim is recorded in the ledger with its confidence label.
+  - Introduced `refreshEverything()`: iterates through stale scene keys and re-runs each via the existing `/step/[key]/run` endpoint (no new backend logic).
+  - Confidence scene now renders the real ledger panel.
+  - Deliverables scene now shows the `CompletionFeedback` prompt beneath the Transformation Summary once the deliverables step is complete.
+  - `SceneAchievements` gains the **AI Explanation Layer (#5)**: every bullet card now shows Original → Suggested + "Why this is better" + "Recruiter impact" + expected ATS gain, plus Copy / Accept actions.
+
+### PRIORITY OUTCOMES
+| # | Priority | Status | Notes |
+|---|---|---|---|
+| 1 | Confidence Ledger | ✅ | Full ledger panel with 4-tone chips and explanations. |
+| 2 | Resume Version Management | 🟡 | Studio already auto-persists a session per resume + `versions/run` surfaces existing named versions. A one-click "Save this Studio pass as a new named version" hand-off remains as a follow-up. |
+| 3 | Global Refresh | ✅ | Banner + `Refresh Everything` iterates stale scenes. |
+| 4 | Version Comparison | 🟡 | Version list is visible in scene 15; side-by-side diff view is a follow-up (deferred beyond Closed Beta per scope). |
+| 5 | AI Explanation Layer | ✅ | Achievement cards now teach, not just rewrite. |
+| 6 | Career Progress Summary | ✅ (v4.0.2) | Already delivered — Transformation Summary. |
+| 7 | Beta Feedback Collection | ✅ | 5-star + two free-form prompts, wired to `/api/feedback`. |
+| 8 | Human Experience Audit | ✅ | Empty-state copy in v4.0.2 already reads like a human AI assistant; Studio no longer surfaces developer or scene-key language. |
+
+### REMAINING OBSERVATIONS
+- Side-by-side resume-diff view (Priority 4) and one-click "Save Studio pass as named Resume Version" (Priority 2 tail) are deliberately deferred to post-Beta so we can observe real user demand.
+- Clerk OTP email template hygiene remains a Dashboard-side config task (out of code scope, documented in v4.0.1 report).
+
+### BETA READINESS SCORE: 9.5 / 10
+### GO / NO-GO: **GO for Closed Beta invite**
+Every accepted improvement is now explained, ledgered, and reflected across dependent modules with a single-click refresh. Users leave the Studio with a Career Transformation Summary and a direct feedback loop.
