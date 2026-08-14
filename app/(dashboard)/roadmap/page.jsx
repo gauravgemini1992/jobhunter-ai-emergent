@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { toast } from 'sonner'
 import { cn } from '@/packages/utils/cn'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 const DIFF_STYLE = { reach: 'bg-red-500/15 text-red-300 border-red-500/25', match: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25', safety: 'bg-blue-500/15 text-blue-300 border-blue-500/25' }
 
@@ -45,16 +46,16 @@ export default function RoadmapPage() {
   if (loading) return <div className="flex items-center justify-center py-24 text-muted-foreground"><Loader2 className="w-5 h-5 animate-spin mr-2" /> Loading your Career Roadmap…</div>
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-3xl md:text-4xl font-semibold tracking-tight flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl gradient-purple grid place-items-center soft-glow"><Compass className="w-5 h-5 text-white" /></div>
-            Career Roadmap
-          </h1>
-          <p className="text-muted-foreground mt-1">Your AI-generated 90-day, 6-month, and 12-month plan — always in sync with your Career Profile.</p>
-        </div>
-      </div>
+    <Room tone="roadmap">
+      <RoomHeader
+        chapterN="06"
+        chapterTitle="Career Roadmap"
+        title={roadmap?.target?.role ? `Your path to` : `Compose your`}
+        emphasis={roadmap?.target?.role || 'career roadmap.'}
+        narrator={roadmap?.summary || 'Your AI-generated 90-day, 6-month, and 12-month plan \u2014 always in sync with your Career Profile.'}
+        tone="purple"
+      />
+      <div className="space-y-6">
 
       {!roadmap ? (
         <GlassCard strong className="p-8">

@@ -9,6 +9,7 @@ import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
 import { Sun, Moon, Sparkles, Bell, Key, User } from 'lucide-react'
 import { cn } from '@/packages/utils/cn'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 export default function SettingsPage() {
   const { user } = useUser()
@@ -37,11 +38,15 @@ export default function SettingsPage() {
   ]
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="text-xs uppercase tracking-wider text-purple-400 mb-2">Settings</div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Your <span className="gradient-text">preferences</span></h1>
-      </div>
+    <Room tone="settings">
+      <RoomHeader
+        chapterN="10"
+        chapterTitle="Settings"
+        title="Tune the"
+        emphasis="operating system."
+        narrator="Everything about your account, appearance, AI provider and notifications."
+        tone="gold"
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-4">
         <GlassCard className="p-3">
@@ -119,6 +124,6 @@ export default function SettingsPage() {
           )}
         </GlassCard>
       </div>
-    </div>
+    </Room>
   )
 }

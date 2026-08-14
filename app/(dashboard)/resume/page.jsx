@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { timeAgo } from '@/packages/utils/format'
 import { toast } from 'sonner'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 export default function ResumePage() {
   const [loading, setLoading] = useState(false)
@@ -46,25 +47,23 @@ export default function ResumePage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between flex-wrap gap-4">
-        <div>
-          <div className="text-xs uppercase tracking-wider text-purple-400 mb-2">Resume Intelligence</div>
-          <h1 className="text-3xl md:text-4xl font-semibold tracking-tight flex items-center gap-2">
-            Analyze <span className="gradient-text">smarter</span>, apply faster
-          </h1>
-          <p className="text-muted-foreground mt-1">Upload your resume PDF and get instant AI-powered ATS scoring, keyword analysis, and personalized rewrites.</p>
-        </div>
-        <Badge className="bg-white/5 border-white/10 text-muted-foreground gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> gpt-4o-mini online</Badge>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        <Link href="/resume/templates">
-          <Button variant="outline" className="rounded-2xl h-9 gap-2 border-purple-500/30 text-purple-300 hover:bg-purple-500/10">
-            <Sparkles className="w-3.5 h-3.5" /> Browse 10 ATS-friendly Templates
-          </Button>
-        </Link>
-      </div>
+    <Room tone="resume">
+      <RoomHeader
+        chapterN="02"
+        chapterTitle="Resume Intelligence"
+        title="Your resume,"
+        emphasis="in the light."
+        narrator={history.length ? `${history.length} analysis${history.length > 1 ? 'es' : ''} on file. Upload another to compare, or open one below.` : 'Upload your resume. Watch the AI scan every line, highlight what recruiters miss, and lift your ATS score in real-time.'}
+        tone="gold"
+        actions={
+          <Link href="/resume/templates">
+            <Button variant="outline" className="rounded-full h-10 gap-2 border-primary/30 text-primary hover:bg-primary/10">
+              <Sparkles className="w-3.5 h-3.5" /> Browse 10 ATS-friendly templates
+            </Button>
+          </Link>
+        }
+      />
+      <div className="space-y-6">
 
       {!current && <UploadDropzone onUploaded={(d) => { setCurrent(d); refresh(); setTimeout(() => document.getElementById('results-anchor')?.scrollIntoView({ behavior: 'smooth' }), 200) }} loading={loading} setLoading={setLoading} />}
 
@@ -124,6 +123,7 @@ export default function ResumePage() {
           }
         </GlassCard>
       )}
-    </div>
+      </div>
+    </Room>
   )
 }

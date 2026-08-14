@@ -7,6 +7,7 @@ import { Send, Sparkles, Loader2, MessageSquare, Plus, PenLine, Video, FileText,
 import { motion, AnimatePresence } from 'framer-motion'
 import { timeAgo } from '@/packages/utils/format'
 import { toast } from 'sonner'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 const QUICK = [
   { icon: PenLine, label: 'Fix my resume summary', prompt: "Please review my resume summary and rewrite it to be more impactful." },
@@ -48,12 +49,15 @@ export default function CoachPage() {
   const newChat = () => { setMessages([]); setActiveConvId(null) }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="text-xs uppercase tracking-wider text-purple-400 mb-2">AI Career Coach</div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Your <span className="gradient-text">Career Copilot</span></h1>
-        <p className="text-muted-foreground mt-1">Context-aware coaching, personalized to your latest resume analysis.</p>
-      </div>
+    <Room tone="career">
+      <RoomHeader
+        chapterN="04"
+        chapterTitle="Career Copilot"
+        title="Your"
+        emphasis="Career Copilot."
+        narrator="Context-aware coaching, personalised to your latest resume, applications and roadmap."
+        tone="purple"
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-4 min-h-[560px]">
         <GlassCard className="p-3 flex flex-col">
@@ -105,6 +109,6 @@ export default function CoachPage() {
           </div>
         </GlassCard>
       </div>
-    </div>
+    </Room>
   )
 }

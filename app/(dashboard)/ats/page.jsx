@@ -18,6 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Target, AlertTriangle, CheckCircle2, Download, Sparkles, Loader2, Lightbulb, FileText, TrendingUp, Eye, Zap, Flame, ChevronRight, Wand2, RotateCcw, XCircle, Info, ArrowUpRight, HelpCircle } from 'lucide-react'
 import Link from 'next/link'
 import { toast } from 'sonner'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 // ---------------- helpers ----------------
 const scoreTone = (v) => v >= 80 ? 'text-emerald-400' : v >= 65 ? 'text-lime-400' : v >= 50 ? 'text-amber-400' : 'text-rose-400'
@@ -151,29 +152,25 @@ export default function AtsWorkspacePage() {
   const grouped = groupOrder.map(g => ({ group: g, items: fixes.filter(f => (f.priority || 'medium') === g) }))
 
   return (
-    <div className="space-y-6 pb-16">
-      {/* --------- Header --------- */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <FileText className="w-4 h-4" /> {resume.filename || 'Your resume'}
-            {report && <Badge variant="outline" className="ml-2 text-[10px]">engine {report.engine_version || meta.engine_version || 'legacy'}</Badge>}
-            {report && meta?.cache_hit ? <Badge variant="outline" className="text-[10px] border-emerald-500/40 text-emerald-300">cached</Badge> : null}
-            {report && meta?.elapsed_ms ? <Badge variant="outline" className="text-[10px]">{Math.round(meta.elapsed_ms)}ms</Badge> : null}
-          </div>
-          <h1 className="text-2xl font-semibold mt-1">Resume Intelligence Workspace</h1>
-          <p className="text-muted-foreground text-sm">Everything the ATS engine sees. Fix any recommendation in one click.</p>
-        </div>
-        {report ? (
+    <Room tone="ats">
+      <RoomHeader
+        chapterN="03"
+        chapterTitle="ATS Intelligence"
+        title="Your resume,"
+        emphasis="under the ATS microscope."
+        narrator={resume?.filename ? `${resume.filename} · ${report ? `engine ${report.engine_version || 'v3'} · score ${overall}` : 'awaiting deep analysis'}` : 'Everything the recruiter\u2019s scanner sees. Fix any gap in one click.'}
+        tone="gold"
+        actions={report ? (
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={downloadPdf} className="rounded-xl"><Download className="w-4 h-4 mr-1" /> PDF</Button>
-            <Button size="sm" variant="outline" onClick={downloadDocx} className="rounded-xl"><Download className="w-4 h-4 mr-1" /> DOCX</Button>
-            <Button size="sm" onClick={runAnalysis} disabled={running} className="rounded-xl bg-purple-500 hover:bg-purple-600 gap-1">
-              {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} Re-analyse
+            <Button size="sm" variant="outline" onClick={downloadPdf} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> PDF</Button>
+            <Button size="sm" variant="outline" onClick={downloadDocx} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> DOCX</Button>
+            <Button size="sm" onClick={runAnalysis} disabled={running} className="rounded-full h-9 gap-1.5 bg-gradient-to-r from-primary to-secondary text-black">
+              {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} Re-analyse
             </Button>
           </div>
         ) : null}
-      </div>
+      />
+      <div className="space-y-6 pb-16">
 
       {/* --------- Analyze form (shown until we have a report) --------- */}
       {!report && (
@@ -444,7 +441,8 @@ export default function AtsWorkspacePage() {
           ) : null}
         </DialogContent>
       </Dialog>
-    </div>
+      </div>
+    </Room>
   )
 }
 

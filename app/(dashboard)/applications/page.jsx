@@ -8,6 +8,7 @@ import { Plus, Trash2, Building2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { APPLICATION_STATUS, APPLICATION_STATUS_LABELS } from '@/packages/config/constants'
 import { motion } from 'framer-motion'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 const COLUMN_STYLES = {
   wishlist: 'from-slate-500/20 to-slate-500/0', saved: 'from-slate-400/20 to-slate-400/0',
@@ -34,13 +35,24 @@ export default function ApplicationsPage() {
   const move = async (id, status) => { await fetch(`/api/applications/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); load() }
   const del = async (id) => { if (!confirm('Delete?')) return; await fetch(`/api/applications/${id}`, { method: 'DELETE' }); load() }
 
+  const stageCount = (s) => items.filter(i => i.status === s).length
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="text-xs uppercase tracking-wider text-purple-400 mb-2">Application Tracker</div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Your <span className="gradient-text">full pipeline</span></h1>
-        <p className="text-muted-foreground mt-1">13-stage journey from wishlist to offer.</p>
-      </div>
+    <Room tone="applications">
+      <RoomHeader
+        chapterN="07"
+        chapterTitle="Command Center"
+        title="Every application"
+        emphasis="flows through your OS."
+        narrator={`${items.length} in pipeline · ${stageCount('offer') + stageCount('accepted')} offers · ${stageCount('interview_r1') + stageCount('interview_r2')} interviews live`}
+        tone="cyan"
+        kpis={[
+          { label: 'In pipeline', value: items.length },
+          { label: 'Interviewing', value: stageCount('interview_r1') + stageCount('interview_r2') + stageCount('manager') + stageCount('hr') },
+          { label: 'Offers', value: stageCount('offer') + stageCount('accepted') },
+          { label: 'Wishlist', value: stageCount('wishlist') + stageCount('saved') },
+        ]}
+      />
+      <div className="space-y-6">
 
       <GlassCard strong className="p-4 flex flex-col md:flex-row gap-3">
         <Input value={company} onChange={e => setCompany(e.target.value)} placeholder="Company" className="h-11 bg-secondary/60 border-border/60 rounded-2xl md:w-56" />
@@ -80,6 +92,7 @@ export default function ApplicationsPage() {
           })}
         </div>
       </div>
-    </div>
+      </div>
+    </Room>
   )
 }

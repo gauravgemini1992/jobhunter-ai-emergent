@@ -13,6 +13,7 @@ import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { toast } from 'sonner'
 import { cn } from '@/packages/utils/cn'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 const TYPES = [
   { key: 'behavioral', label: 'Behavioral',  icon: Users,        desc: 'STAR-format questions about past experience', color: 'text-purple-400' },
@@ -80,19 +81,21 @@ export default function InterviewPage() {
   const restart = () => { setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setCurrentIdx(0) }
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-start justify-between flex-wrap gap-3">
-        <div>
-          <h1 className="text-3xl md:text-4xl font-semibold tracking-tight flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl gradient-purple grid place-items-center soft-glow"><MessageSquare className="w-5 h-5 text-white" /></div>
-            Interview Intelligence
-          </h1>
-          <p className="text-muted-foreground mt-1">Personalized mock interviews powered by your Career Graph — never generic.</p>
-        </div>
-        <Link href="/interview/history">
-          <Button variant="outline" className="rounded-2xl h-10 gap-2 border-border/60"><History className="w-4 h-4" /> Session History</Button>
-        </Link>
-      </div>
+    <Room tone="interview">
+      <RoomHeader
+        chapterN="05"
+        chapterTitle="Interview Studio"
+        title="Rehearse until the"
+        emphasis="panel feels easy."
+        narrator="Personalised mock interviews powered by your Career Graph — never generic. Nine rubrics, scored deterministically."
+        tone="purple"
+        actions={
+          <Link href="/interview/history">
+            <Button variant="outline" className="rounded-full h-10 gap-2 border-white/10 hover:border-secondary/40"><History className="w-4 h-4" /> Session history</Button>
+          </Link>
+        }
+      />
+      <div className="space-y-6">
 
       <AnimatePresence mode="wait">
         {phase === 'setup' && (
@@ -160,6 +163,7 @@ export default function InterviewPage() {
         )}
       </AnimatePresence>
     </div>
+    </Room>
   )
 }
 
