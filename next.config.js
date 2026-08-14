@@ -57,6 +57,15 @@ const nextConfig = {
     maxInactiveAge: 10000,
     pagesBufferLength: 2,
   },
+  // Route Google Search Console's file-based verification URL to a Next.js route
+  // handler. Necessary because `output: 'standalone'` doesn't include /public/
+  // in the bundle by default — some deploys drop the file, returning 404. The
+  // rewrite makes the URL work regardless of whether the public file made it in.
+  async rewrites() {
+    return [
+      { source: '/googled30c94cc773321ef.html', destination: '/gsc-verify' },
+    ]
+  },
   async headers() {
     const allowFraming = process.env.ALLOW_IFRAME_EMBED === 'true' // opt-in for Emergent preview
     // SEC hardening: default to same-origin CORS. Set CORS_ORIGINS env for explicit allow-list.
