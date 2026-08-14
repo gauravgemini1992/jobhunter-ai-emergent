@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Trophy, Loader2, FileText, Shield, Award, Send, Handshake, Star, MessageSquare, BookOpen, GraduationCap, Compass, Search, Lock } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { Badge } from '@/components/ui/badge'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 const ICONS = { FileText, Shield, Award, Send, Handshake, Star, MessageSquare, BookOpen, GraduationCap, Compass, Search, Trophy }
 const TIER_COLOR = { starter: 'bg-purple-500/15 text-purple-300 border-purple-500/30', skill: 'bg-sky-500/15 text-sky-300 border-sky-500/30', milestone: 'bg-amber-500/15 text-amber-300 border-amber-500/30', elite: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' }
@@ -20,11 +21,16 @@ export default function AchievementsPage() {
   const pct = Math.round((data.unlocked_count / data.total) * 100)
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <div>
-        <div className="flex items-center gap-3 mb-2"><Trophy className="w-6 h-6 text-amber-400" /><h1 className="text-2xl md:text-3xl font-semibold">Career Milestones</h1></div>
-        <p className="text-sm text-muted-foreground max-w-2xl">Not participation trophies — real career-defining moments. Each milestone explains why it matters.</p>
-      </div>
+    <Room tone="dashboard">
+      <RoomHeader
+        chapterN="14"
+        chapterTitle="Milestones"
+        title="Real career-defining"
+        emphasis="moments."
+        narrator={`${data.unlocked_count} of ${data.total} milestones unlocked \u00b7 ${pct}% \u00b7 Each moment marks meaningful progress.`}
+        tone="gold"
+      />
+      <div className="max-w-5xl mx-auto space-y-6">
 
       <GlassCard className="p-6">
         <div className="flex items-center gap-4 mb-3">
@@ -75,6 +81,7 @@ export default function AchievementsPage() {
           })}</div>
         </section>
       )}
-    </div>
+      </div>
+    </Room>
   )
 }

@@ -32,10 +32,10 @@ export function Topbar({ actionButton }) {
       </div>
 
       <div className="flex items-center gap-2">
-        {/* Beta upgrade CTA — no payment during beta, links to pricing/waitlist */}
-        <Link href="/pricing" className="hidden sm:inline-flex items-center gap-2 h-11 rounded-full px-4 border border-primary/30 bg-gradient-to-r from-primary/12 to-secondary/12 text-primary hover:bg-primary/16 transition" aria-label="Beta · Free">
+        {/* Founding Member Beta CTA \u2014 no payment during beta */}
+        <Link href="/pricing" className="hidden sm:inline-flex items-center gap-2 h-11 rounded-full px-4 border border-primary/35 bg-gradient-to-r from-primary/15 via-primary/8 to-secondary/12 text-primary hover:from-primary/25 hover:to-secondary/20 transition" aria-label="Founding Member Beta">
           <Sparkles className="w-4 h-4" />
-          <span className="text-[11px] font-semibold uppercase tracking-[0.22em]">Beta · Free</span>
+          <span className="text-[11px] font-semibold uppercase tracking-[0.22em]">Founding Member</span>
         </Link>
         <Link href="/pricing" className="sm:hidden" aria-label="Beta">
           <span className="inline-flex w-11 h-11 rounded-full border border-primary/30 bg-primary/10 grid place-items-center">

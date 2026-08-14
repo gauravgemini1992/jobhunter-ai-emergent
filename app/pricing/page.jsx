@@ -1,26 +1,28 @@
-// Server component wrapper — exports metadata (canonical) + BreadcrumbList JSON-LD.
-// RC2.1: SEO metadata fix. UI/functionality preserved verbatim in PricingClient.jsx.
+// v3.4.0 — Server wrapper for Beta pricing. Handles metadata + searchParams gate.
 import { PricingClient } from './PricingClient'
+import { BetaPricing } from './BetaPricing'
 import { BreadcrumbJsonLd } from '@/packages/seo/JsonLd'
 
 export const metadata = {
-  title: 'Pricing — Not Cooked Jobs',
-  description: 'Simple, transparent pricing for Not Cooked Jobs. Start with a 7-day full-access trial for ₹20. Cancel anytime.',
+  title: 'Founding Member · Free During Beta — Not Cooked Jobs',
+  description: 'Not Cooked Jobs is free during Beta. Founding Members get unlimited access, early features, and help shape the Career OS. Premium plans coming soon.',
   alternates: { canonical: '/pricing' },
   openGraph: {
-    title: 'Pricing — Not Cooked Jobs',
-    description: 'Start with a 7-day full-access trial for ₹20. Cancel anytime.',
+    title: 'Founding Member · Free During Beta — Not Cooked Jobs',
+    description: 'Free during Beta. Founding Members shape the future of the AI Career OS.',
     url: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/pricing`,
     siteName: 'Not Cooked Jobs',
     type: 'website',
   },
 }
 
-export default function PricingPage() {
+export default async function PricingPage({ searchParams }) {
+  const sp = (await searchParams) || {}
+  const preview = sp.preview === '1'
   return (
     <>
       <BreadcrumbJsonLd items={[{ label: 'Home', href: '/' }, { label: 'Pricing', href: '/pricing' }]} />
-      <PricingClient />
+      {preview ? <PricingClient /> : <BetaPricing />}
     </>
   )
 }

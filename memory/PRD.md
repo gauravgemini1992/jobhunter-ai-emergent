@@ -1,60 +1,43 @@
 # NotCookedJobs — Product Requirements
-_Last updated: Wave 1 delivery (Public Beta prep)_
+_Last updated: Wave 2 delivery (Founding Member Beta + Production Hardening)_
 
 ## Product
-The world's first AI Career Operating System. Not a job board, not an ATS tool — a cinematic Career OS where every capability orbits the user.
+The world's first AI Career Operating System. Cinematic, dark-luxury, backend-frozen.
 
-## Positioning (locked)
-- Dark luxury: midnight-navy · gold · electric purple
-- Design Bible = 10-scene cinematic homepage (LOCKED, approved by user)
-- Backend is frozen. UI must expose every capability without hidden features.
+## Wave Status
+- **Homepage v3.2.4** — 10 cinematic scenes · APPROVED (Design Bible LOCKED)
+- **Wave 1 (Cinematic UI Coverage)** — DONE
+- **Wave 2 (Founding Member Beta + Prod Hardening)** — DONE
+- Wave 3–5 queued
 
-## Current State
-- Backend v3.1.x: 100% complete (ATS, Career, Interview, Application, Offer engines)
-- Homepage v3.2.4: 10 cinematic scenes with distinct atmospheres — APPROVED
-- Wave 1 (Cinematic UI Coverage): IN REVIEW
-- Waves 2–5 pending user go-ahead
+## Wave 1 (final coverage)
+Every dashboard workspace now wraps in `<Room tone="…">` with `RoomHeader`:
+Dashboard · Resume · ATS · Coach · Roadmap · Interview · Applications · Settings · Jobs · Companies · Analytics · Reports · Timeline · Achievements
+Plus cinematic Sign-in / Sign-up portals.
 
-## Wave 1 — Cinematic UI Coverage — DELIVERED
-Shared OS chrome + workspace atmospheres + auth portals.
+## Wave 2 delivered
+### Founding Member Beta positioning
+- `packages/ui/os/BetaChip.jsx` — Crown-glyphed "Founding Member · Beta" chip + optional persistent `BetaBanner`
+- `packages/ui/layout/Topbar.jsx` — Topbar CTA renamed to "Founding Member"
+- `packages/ui/layout/Sidebar.jsx` — Sidebar chip = "Founding Member · Beta"
+- `app/pricing/page.jsx` — Server wrapper (metadata + `await searchParams`)
+- `app/pricing/BetaPricing.jsx` — Cinematic client component with "Free during Beta · Exclusive by design", 4 benefit cards, 4 plan teasers (Coming Soon), Waitlist/Feature-voting CTA
+- Existing Razorpay `PricingClient` preserved as `/pricing?preview=1` for internal preview. **No payment ever requested during Beta.**
 
-### New shared primitives (`/packages/ui/os/`)
-- `Room.jsx` — atmospheric backdrop per workspace (13 tones), `RoomHeader`, `Chapter`, `Narrator`, `Panel`, `ScoreRing`
-- `BetaChip.jsx` — global "Beta · Free" chip
+### Production Hardening
+- `app/not-found.jsx` — Cinematic 404 "Lost in space" (`use client`, gold-purple mandala, Return home + Open the OS CTAs)
+- `app/global-error.jsx` — Cinematic 500 "Something broke" with retry + ref digest; auto-forwards to `/api/log/client-error`
+- `app/(dashboard)/error.jsx` — Room-scoped error boundary "This room hit turbulence"
+- `app/loading.jsx` — Cinematic global loading state (mandala pulse + shimmer bar)
+- `app/(dashboard)/loading.jsx` — Room-shaped dashboard skeleton (chapter, KPIs, panels)
 
-### Chrome rewrites (`/packages/ui/layout/`)
-- `Shell.jsx` — midnight ambient aurora backdrop behind every page
-- `Sidebar.jsx` — gold mandala mark, luxury typography, gradient active bar, beta chip
-- `Topbar.jsx` — glass rounded search, `Beta · Free` CTA (replaces Upgrade)
+## Guardrails held
+- Zero backend changes
+- No new engines, no duplicate logic
+- Razorpay code path untouched — beta gate is purely UI-level
+- Provider-agnostic error logging via existing `/api/log/client-error` endpoint
 
-### Workspaces redesigned (headers swapped to `RoomHeader`, body logic preserved)
-- `/dashboard` — full Career Command Center rewrite (`DashboardHero.jsx`) with health orb, KPI rings, 15-panel brief, "Ask Copilot" chips
-- `/resume` — Resume Intelligence room (gold tone)
-- `/ats` — ATS Intelligence room (gold tone, actions surfaced)
-- `/coach` — Career Copilot room (purple tone)
-- `/roadmap` — Career Roadmap room (purple tone)
-- `/interview` — Interview Studio room (purple tone)
-- `/applications` — Command Center pipeline room (cyan tone, 4 KPIs in hero)
-- `/settings` — Settings room (gold tone)
-
-### Auth portals
-- `/sign-in` — cinematic split: poetic pane left, Clerk form right (gold-purple gradient Continue)
-- `/sign-up` — poetic pane with 5-promise list, cinematic form styling
-
-## Wave 1 — Deferred to Wave 2/3
-- Jobs / Companies / Analytics / Reports / Timeline / Achievements — will inherit new Shell visually but keep their bodies until Wave 2 pass
-- Admin (~15 pages) — Wave 3 (Employer + Admin cluster)
-- Full mobile responsive polish — Wave 3 hardening
-
-## Non-negotiables
-- Zero backend changes. Consume existing `/api/*` only.
-- Design system tokens (globals.css + tailwind.config) unchanged.
-- No `layoutId` in Framer Motion (avoided consistently).
-- 3D orbits are CSS/SVG (no three/R3F due to React 19).
-- Beta mode: pricing visible, payment blocked. Razorpay code path kept, NOT activated.
-
-## Waves 2–5 (queued, awaiting Wave 1 sign-off)
-- W2: Beta Mode (waitlist, feature-voting, banner) + Production Hardening (404, 500, offline, skeletons, empty states, autosave, session-expiry, route guards)
-- W3: Account/Security (verify, reset, delete, export) + 15 legal/marketing pages + feedback widget/NPS
-- W4: Provider-agnostic adapters (email, analytics, error-logging, notifications) — stubs only, no credentials
-- W5: SEO (metadata, OG, sitemap, schema), Blog, Waitlist, Product Hunt kit, Lighthouse 95+, A11y AA
+## Waves queued
+- **Wave 3** — Account/Security + 15 legal/marketing pages + Feedback widget/NPS
+- **Wave 4** — Provider-agnostic adapters (email, analytics, error, notifications, voice) — stubs only
+- **Wave 5** — SEO, Blog, Waitlist, Product Hunt kit, Lighthouse 95+

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Building2, Search, Loader2, Users, Sparkles, Lightbulb, AlertTriangle } from 'lucide-react'
 import { toast } from 'sonner'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 export default function CompaniesPage() {
   const [name, setName] = useState('')
@@ -24,12 +25,16 @@ export default function CompaniesPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="text-xs uppercase tracking-wider text-purple-400 mb-2">Company Intelligence</div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Research <span className="gradient-text">smarter</span></h1>
-        <p className="text-muted-foreground mt-1">AI-powered company briefs — culture, hiring style, tech stack, and how to shine there.</p>
-      </div>
+    <Room tone="companies">
+      <RoomHeader
+        chapterN="09"
+        chapterTitle="Company Intelligence"
+        title="Research"
+        emphasis="smarter."
+        narrator="AI-powered company briefs \u2014 culture, hiring style, tech stack, and how to shine there."
+        tone="cyan"
+      />
+      <div className="space-y-6">
 
       <GlassCard strong className="p-4 flex flex-col md:flex-row gap-3">
         <div className="flex-1 relative"><Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" /><Input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && research()} placeholder="Enter a company name (e.g. Microsoft, Stripe, Anthropic)" className="pl-11 h-11 bg-secondary/60 border-border/60 rounded-2xl" /></div>
@@ -87,6 +92,7 @@ export default function CompaniesPage() {
           </GlassCard>
         </div>
       )}
-    </div>
+      </div>
+    </Room>
   )
 }

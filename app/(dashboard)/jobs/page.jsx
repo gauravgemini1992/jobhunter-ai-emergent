@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState, useCallback, useRef } from 'react'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { useSearchParams } from 'next/navigation'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
@@ -90,7 +91,16 @@ export default function JobsPage() {
   }
 
   return (
-    <div className="p-6 lg:p-10 space-y-6">
+    <Room tone="jobs">
+      <RoomHeader
+        chapterN="08"
+        chapterTitle="Opportunities"
+        title="The best roles,"
+        emphasis="matched to you."
+        narrator={items.length ? `${items.length} matches loaded${meta?.source ? ` \u00b7 ${meta.source}` : ''}` : 'Search live opportunities \u2014 filtered by fit, remoteness, salary and stack.'}
+        tone="gold"
+      />
+      <div className="space-y-6">
       {/* Search bar */}
       <GlassCard className="p-4">
         <div className="flex flex-wrap items-center gap-3">
@@ -218,6 +228,7 @@ export default function JobsPage() {
       }
 
       <OpportunityIntelligenceDialog open={!!oppJob} onOpenChange={() => setOppJob(null)} job={oppJob} />
-    </div>
+      </div>
+    </Room>
   )
 }

@@ -8,6 +8,7 @@ import { FileBarChart2, Download, ArrowLeft } from 'lucide-react'
 import Link from 'next/link'
 import { timeAgo } from '@/packages/utils/format'
 import { AnalysisResults } from '@/packages/ui/resume/AnalysisResults'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 export default function ReportsPage() {
   const [items, setItems] = useState([])
@@ -29,12 +30,16 @@ export default function ReportsPage() {
   )
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="text-xs uppercase tracking-wider text-purple-400 mb-2">Reports</div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Your <span className="gradient-text">reports</span></h1>
-        <p className="text-muted-foreground mt-1">Every resume analysis becomes a shareable, printable report.</p>
-      </div>
+    <Room tone="dashboard">
+      <RoomHeader
+        chapterN="12"
+        chapterTitle="Reports"
+        title="Every analysis,"
+        emphasis="a shareable story."
+        narrator={items.length ? `${items.length} report${items.length > 1 ? 's' : ''} on file. Open any to review, print or share.` : 'Every resume analysis becomes a shareable, printable report.'}
+        tone="gold"
+      />
+      <div className="space-y-6">
 
       {loading ? <LoadingSkeleton count={3} height="h-24" /> :
         items.length === 0 ? (
@@ -62,6 +67,7 @@ export default function ReportsPage() {
           </GlassCard>
         )
       }
-    </div>
+      </div>
+    </Room>
   )
 }

@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
+import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { StatCard } from '@/packages/ui/cards/StatCard'
 import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, BarChart, Bar, PieChart, Pie, Cell, Legend } from 'recharts'
 import { FileText, ListChecks, Bookmark, MessageSquare } from 'lucide-react'
@@ -18,12 +19,16 @@ export default function AnalyticsPage() {
   const chartTheme = { grid: '#2a2a3a', tick: '#71717a' }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="text-xs uppercase tracking-wider text-purple-400 mb-2">Analytics</div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Your <span className="gradient-text">career metrics</span></h1>
-        <p className="text-muted-foreground mt-1">Data-driven insights from your JobHunter AI activity.</p>
-      </div>
+    <Room tone="analytics">
+      <RoomHeader
+        chapterN="11"
+        chapterTitle="Analytics"
+        title="Your career,"
+        emphasis="in numbers."
+        narrator={`${data?.totals?.resumes || 0} resumes \u00b7 ${data?.totals?.applications || 0} applications \u00b7 ${data?.totals?.coach_chats || 0} coach conversations`}
+        tone="cyan"
+      />
+      <div className="space-y-6">
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <StatCard icon={FileText}      label="Resumes analyzed" value={data.totals.resumes} tone="purple" />
@@ -59,6 +64,7 @@ export default function AnalyticsPage() {
           </ResponsiveContainer>
         )}
       </GlassCard>
-    </div>
+      </div>
+    </Room>
   )
 }
