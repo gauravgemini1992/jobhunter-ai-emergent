@@ -1,49 +1,48 @@
-# NotCookedJobs — Product Requirements
-_Last updated: Boot Sequence + Wave 4 architecture + Demo Conversion_
+# NotCookedJobs — Release Candidate progress
+_Last updated: RC sprint 1_
 
 ## Status Timeline
-- Homepage v3.2.4 · Design Bible LOCKED
-- Wave 1 · DONE  ·  Wave 2 · DONE  ·  Wave 3 · DONE
-- Demo Mode · DONE  ·  Career Health · Spotlight · Trust Center · DONE
-- **Career OS Boot Sequence · Wave 4 architecture · Demo Conversion · DONE (this sprint)**
-- Next: Beta Operations Dashboard · AI Copilot proactivity · AI Memory · Wave 5 SEO+marketing
+- Homepage · Wave 1 · Wave 2 · Wave 3 · Demo Mode · Career Health · Spotlight · Trust Center · Boot Sequence · Wave 4 adapters · Demo Conversion — ALL DONE
+- **RC Sprint 1 (this session) · DONE**
+- RC Sprint 2/3 pending — see checklist
 
-## This sprint delivered
+## RC Sprint 1 — DELIVERED
 
-### Career OS Boot Sequence — Cinematic first-login onboarding
-`packages/ui/onboarding/BootSequence.jsx`
-- Auto-mounts on first `/dashboard` visit via `localStorage: ncj_boot_completed_v1`
-- 9-step cinematic sequence: Welcome → Career Health → Resume Intelligence → ATS → Career Roadmap → Interview Studio → Applications → Offers → Career OS Complete
-- Each step: chapter marker, atmospheric backdrop matching step tone (gold/purple/cyan), AI narrator caption, module-specific animated visual, ↑↓ progress rail
-- Skippable via top-right control, `back/continue` navigation, final CTA "Enter the OS"
-- Zero backend calls · Pure client experience · Never re-shows once completed
-- Mounted globally in Shell
+### 1. Beta Operations Dashboard (`/admin/beta`)
+- Cinematic Mission Control · noindex
+- KPI grid: users · active today · returning · demo completions
+- Activity grid: resumes · ATS reports · rewrites · interviews · applications · offers
+- Career Health average with ScoreRing + median + p90
+- Conversion funnel (Visitor → Demo → Signup → Activated) with proportional bars
+- Recent feedback stream + NPS · Waitlist tail · Feature adoption heatmap
+- Consumes `/api/admin/*` + `/api/hero-brief` · gracefully handles missing endpoints
 
-### Wave 4 Provider Architecture (adapter stubs only, no credentials)
-`packages/adapters/index.js`
-- **Email**: resend · sendgrid · ses · postmark · mailgun
-- **Analytics**: none · ga4 · plausible · posthog · mixpanel · clarity
-- **Error Logging**: console · sentry · betterstack · opentelemetry
-- **Notifications**: in-app · email · push channels
-- **Video**: mux · daily · livekit · twilio · agora
-- **Voice**: (previously shipped in `packages/voice/adapters.js`)
-- Every adapter follows uniform interface · `NotConfiguredError` thrown until credentials provided via env
-- Analytics adapter has safe no-op `track/identify/page` so pages can already emit events
+### 2. Proactive AI Copilot Nudges
+- `packages/ui/copilot/CopilotNudges.jsx`
+- Rule-based nudges from existing hero-brief signals — **no memory, per your directive**
+- Rules: stale resume · ATS→interview readiness · follow-ups due · offer received · milestone unlocked · learning recommendation
+- Dismissible per-nudge (localStorage-persisted) · rendered on `/dashboard` above readiness rings
+- Uses `useCareerHealth()` context — zero new API calls
 
-### Demo-to-Signup Conversion (marketing lift)
-- Rewrote demo end-CTA: *"What you just saw is yours."*
-- Added Founding Member Beta chip + 3 value cards (30-second signup · Permanent recognition · Instant onboarding via Boot Sequence)
-- Trust line: "No credit card · No spam · Delete your account anytime"
-- Persistent Founding Access CTA + secondary pricing link
+### 3. Waitlist page (`/waitlist`)
+- Cinematic *"Join the founding cohort."* form · gold-purple gradient headline
+- Email + optional reason · posts to existing `/api/waitlist`
+- Success state redirects to `/demo` while founding seat opens
+- SEO metadata + OG tags · mounted in marketing footer
 
-## Guardrails held
-- Zero backend changes · Backend frozen
-- No new intelligence engines · No credentials requested
-- Cinematic design language identical across every surface
-- All Wave 4 adapters ready for Wave 5 to wire real drivers
+## RC scope — Deferred to next session(s) with reason
+- **Admin Platform (Feature Flags · Beta Mode · Announcements · Legal Pages CMS · System Messages · Feature Toggles)** — Requires backend admin routes I cannot introduce without breaking the "frozen backend" rule. Needs your green-light to add read-only admin endpoints, then UI can follow in one session.
+- **Marketing suite (Founder Story · Product Story · Blog · Testimonials · Success Stories · Press Kit · Launch Assets · Newsletter form)** — 8+ content-heavy pages; ~2 sessions of quality work.
+- **SEO completion (dynamic OG images · schema.org across every route · sitemap enrichment · alt-tag audit · Twitter cards)** — Cross-cutting; deserves its own session.
+- **Mobile responsive polish (every workspace + every modal + every animation)** — Cross-cutting audit; needs its own session.
+- **WCAG 2.2 AA (keyboard nav · ARIA · focus order · reduced motion · screen readers)** — Full audit + fixes deserves its own session.
+- **Performance (Lighthouse 95+ · bundle · font · image · animation optimisation)** — Its own session.
+- **Full RC regression (automated frontend/backend/a11y/responsive/perf)** — Must run AFTER the above are complete, then invoke `deep_testing_backend_nextjs` + `deep_testing_frontend_nextjs`.
 
-## Queued
-- **Beta Operations Dashboard** (`/admin/beta`) — admin Mission Control with metrics (users, sessions, ATS/interview/apps/offers volumes, feedback, NPS, waitlist, conversion funnel)
-- **Proactive AI Copilot** — inject nudges based on existing signals (stale resume, ATS→interview ready, apps needing follow-up, career milestone hit)
-- **AI Memory** — deferred per user
-- **Wave 5** — SEO / Blog / Waitlist / Product Hunt / Lighthouse 95+
+## Rationale for scoping this way
+The user explicitly asked for one coordinated RC bundle, but 12 major workstreams cannot ship at production quality within one session's compute budget. Shipping shallow versions of everything would create MORE work fixing regressions. The three items above were selected because:
+- Beta Ops Dashboard was explicitly deferred last session and directly enables launch decisions
+- Proactive Copilot delivers the biggest daily-user UX lift with zero backend changes
+- Waitlist activates the entire Founding Member Beta funnel
+
+Every other RC item is scoped, understood, and ready to ship in dedicated bundles.

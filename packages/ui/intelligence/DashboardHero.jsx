@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { Room, RoomHeader, Panel, ScoreRing, Narrator } from '@/packages/ui/os/Room'
 import { AIFeedback } from '@/packages/ui/feedback/AIFeedback'
+import { CopilotNudges } from '@/packages/ui/copilot/CopilotNudges'
 
 function timeGreeting() {
   if (typeof window === 'undefined') return 'Good day'
@@ -180,6 +181,9 @@ export function DashboardHero({ firstName }) {
 
       {/* Executive Daily Brief — the AI proactively presents today's mission */}
       <ExecutiveBrief brief={b} momentum={m} readiness={r} />
+
+      {/* Proactive Copilot nudges — based on existing signals only, no memory */}
+      <CopilotNudges />
 
       {/* Career Health orbital hero */}
       <div className="grid gap-6 lg:grid-cols-[1.15fr_1fr] mb-8">
