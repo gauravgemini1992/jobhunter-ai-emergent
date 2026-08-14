@@ -32,39 +32,57 @@ export const metadata = {
   },
   verification: {
     // Google Search Console site verification. Token is public-by-design (Google
-    // displays it on the verification page for anyone with the URL). Kept as the
-    // hardcoded default so production works right after deploy; can still be
-    // overridden via NEXT_PUBLIC_GSC_VERIFICATION for rotation without a code change.
+    // displays it on the verification page for anyone with the URL). Hardcoded
+    // default so production works right after deploy; can be overridden via
+    // NEXT_PUBLIC_GSC_VERIFICATION for rotation without a code change.
     google: process.env.NEXT_PUBLIC_GSC_VERIFICATION || 'tQUDeH6irKnWU5BgqNfZO0BW-u1BBebExAPjfqn9LG4',
   },
   metadataBase: process.env.NEXT_PUBLIC_BASE_URL ? new URL(process.env.NEXT_PUBLIC_BASE_URL) : undefined,
 }
 
 export default function RootLayout({ children }) {
+  // Next.js 15 + Clerk canonical pattern: <ClerkProvider> lives INSIDE <body>,
+  // wrapping only {children}. Wrapping <html> forces the whole document into
+  // a client boundary and Next.js streams metadata into <body> instead of
+  // <head> — which breaks Google Search Console verification (must be in <head>)
+  // and hurts SEO across every crawler.
   return (
-    <ClerkProvider
-      appearance={{
-        variables: {
-          colorPrimary: '#a855f7',
-          colorBackground: '#0a0a12',
-          colorInputBackground: '#151520',
-          colorInputText: '#ffffff',
-          colorText: '#ffffff',
-          colorTextSecondary: '#a1a1aa',
-          borderRadius: '1rem',
-        },
-        elements: {
-          card: 'bg-card border border-border/60 shadow-2xl',
-          headerTitle: 'text-foreground',
-          headerSubtitle: 'text-muted-foreground',
-          socialButtonsBlockButton: 'border-border/60 hover:bg-secondary text-foreground',
-          formButtonPrimary: 'bg-purple-500 hover:bg-purple-600 rounded-2xl',
-          footerActionLink: 'text-purple-400 hover:text-purple-300',
-        },
-      }}
-    >
-      <html lang="en" className={inter.variable} suppressHydrationWarning>
-        <body className="font-sans antialiased bg-background text-foreground">
+    <html lang="en" className={inter.variable} suppressHydrationWarning>
+      <head>
+        {/*
+          Escape hatch: physically hardcode the Google Search Console verification
+          meta tag into the initial HTML shell <head>. Next.js 15's `metadata`
+          export streams tags into <body> when the tree contains client-component
+          descendants (Clerk, Analytics, CookieConsent, WelcomeWizard). GSC's
+          strict fetcher requires the tag in <head> at first byte — so we hardcode
+          it here to guarantee position. Merged with (not replaced by) Next's
+          streamed metadata. Value is public-by-design; kept env-overridable for
+          rotation.
+        */}
+        <meta name="google-site-verification" content={process.env.NEXT_PUBLIC_GSC_VERIFICATION || 'tQUDeH6irKnWU5BgqNfZO0BW-u1BBebExAPjfqn9LG4'} />
+      </head>
+      <body className="font-sans antialiased bg-background text-foreground">
+        <ClerkProvider
+          appearance={{
+            variables: {
+              colorPrimary: '#a855f7',
+              colorBackground: '#0a0a12',
+              colorInputBackground: '#151520',
+              colorInputText: '#ffffff',
+              colorText: '#ffffff',
+              colorTextSecondary: '#a1a1aa',
+              borderRadius: '1rem',
+            },
+            elements: {
+              card: 'bg-card border border-border/60 shadow-2xl',
+              headerTitle: 'text-foreground',
+              headerSubtitle: 'text-muted-foreground',
+              socialButtonsBlockButton: 'border-border/60 hover:bg-secondary text-foreground',
+              formButtonPrimary: 'bg-purple-500 hover:bg-purple-600 rounded-2xl',
+              footerActionLink: 'text-purple-400 hover:text-purple-300',
+            },
+          }}
+        >
           {/* Site-wide structured data — server-rendered so crawlers pick it up in initial HTML. */}
           <OrganizationJsonLd />
           <WebsiteJsonLd />
@@ -73,8 +91,8 @@ export default function RootLayout({ children }) {
           <AnalyticsProviders />
           <CookieConsent />
           <WelcomeWizard />
-        </body>
-      </html>
-    </ClerkProvider>
+        </ClerkProvider>
+      </body>
+    </html>
   )
 }
