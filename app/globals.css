@@ -2,170 +2,172 @@
 @tailwind components;
 @tailwind utilities;
 
+/* v3.2.0 — Dark-luxury tokens locked to the storyboard reference:
+   Midnight-navy base, deep-indigo cards, gold + purple accents, elegant serif display. */
 @layer base {
   :root {
-    /* Light mode (compatible with brand aesthetic) */
+    /* Light mode kept for accessibility fallback */
     --background: 240 20% 98%;
     --foreground: 240 15% 12%;
     --card: 0 0% 100%;
     --card-foreground: 240 15% 12%;
     --popover: 0 0% 100%;
     --popover-foreground: 240 15% 12%;
-    --primary: 270 91% 55%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 240 10% 94%;
-    --secondary-foreground: 240 15% 15%;
+    --primary: 40 87% 66%;                /* Gold */
+    --primary-foreground: 240 30% 6%;
+    --secondary: 258 90% 76%;             /* Purple */
+    --secondary-foreground: 0 0% 100%;
     --muted: 240 10% 92%;
     --muted-foreground: 240 6% 40%;
-    --accent: 270 91% 55%;
-    --accent-foreground: 0 0% 100%;
+    --accent: 40 87% 66%;
+    --accent-foreground: 240 30% 6%;
     --destructive: 0 84% 55%;
     --destructive-foreground: 0 0% 100%;
     --border: 240 10% 88%;
     --input: 240 10% 92%;
-    --ring: 270 91% 55%;
-    --radius: 1.5rem;
-    --chart-1: 270 91% 55%;
-    --chart-2: 200 91% 55%;
-    --chart-3: 155 70% 45%;
-    --chart-4: 40 95% 55%;
-    --chart-5: 340 85% 60%;
-
-    --sidebar: 240 20% 96%;
-    --sidebar-foreground: 240 15% 20%;
-    --sidebar-hover: 240 15% 92%;
-    --topbar: 240 20% 98%;
-
-    --glass-bg: 255, 255, 255;
-    --glass-alpha: 0.6;
-    --glass-border: 240, 10%, 85%;
+    --ring: 40 87% 66%;
+    --radius: 1.25rem;
+    --chart-1: 40 87% 66%;
+    --chart-2: 258 90% 76%;
+    --chart-3: 200 91% 60%;
+    --chart-4: 155 70% 55%;
+    --chart-5: 20 80% 62%;
+    --sidebar: 240 20% 98%;
+    --sidebar-foreground: 240 15% 12%;
   }
-
   .dark {
-    --background: 240 20% 5%;
-    --foreground: 0 0% 98%;
-    --card: 240 15% 8%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 15% 8%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 270 91% 65%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 240 12% 12%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 10% 14%;
-    --muted-foreground: 240 5% 65%;
-    --accent: 270 91% 65%;
-    --accent-foreground: 0 0% 100%;
-    --destructive: 0 84% 60%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 10% 18%;
-    --input: 240 10% 15%;
-    --ring: 270 91% 65%;
-    --chart-1: 270 91% 65%;
-    --chart-2: 200 91% 60%;
-    --chart-3: 155 70% 55%;
-    --chart-4: 45 95% 60%;
-    --chart-5: 340 85% 65%;
-
-    --sidebar: 240 20% 6%;
-    --sidebar-foreground: 0 0% 95%;
-    --sidebar-hover: 240 15% 12%;
-    --topbar: 240 20% 5%;
-
-    --glass-bg: 20, 20, 30;
-    --glass-alpha: 0.5;
-    --glass-border: 255, 255, 255, 0.06;
+    /* Midnight canvas */
+    --background: 232 44% 6%;             /* #0A0E1F */
+    --foreground: 40 30% 96%;             /* warm off-white */
+    --card: 232 40% 10%;                  /* #131A34 */
+    --card-foreground: 40 30% 96%;
+    --popover: 232 42% 8%;
+    --popover-foreground: 40 30% 96%;
+    --primary: 40 87% 66%;                /* Gold #F5C97B */
+    --primary-foreground: 232 60% 8%;
+    --secondary: 258 90% 76%;             /* Purple #A88BFA */
+    --secondary-foreground: 232 60% 8%;
+    --muted: 232 30% 14%;
+    --muted-foreground: 232 20% 66%;
+    --accent: 40 87% 66%;
+    --accent-foreground: 232 60% 8%;
+    --destructive: 0 74% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 232 30% 18%;
+    --input: 232 30% 14%;
+    --ring: 40 87% 66%;
+    --chart-1: 40 87% 66%;
+    --chart-2: 258 90% 76%;
+    --chart-3: 200 91% 62%;
+    --chart-4: 155 70% 55%;
+    --chart-5: 20 80% 62%;
+    --sidebar: 232 44% 5%;
+    --sidebar-foreground: 40 30% 96%;
   }
 }
 
 @layer base {
   * { @apply border-border; }
-  body { @apply bg-background text-foreground; font-feature-settings: 'cv02','cv03','cv04','cv11'; }
+  html { color-scheme: dark; }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "cv02","cv03","cv04","cv11";
+  }
+  ::selection { background: hsl(var(--primary) / 0.35); color: hsl(var(--primary-foreground)); }
 }
 
 @layer utilities {
+  .font-display { font-family: var(--font-instrument), 'Instrument Serif', ui-serif, Georgia, serif; letter-spacing: -0.02em; }
+  .font-sans-brand { font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif; }
+
+  /* Glassmorphism — reference-quality */
   .glass {
-    background: rgba(var(--glass-bg), var(--glass-alpha));
-    backdrop-filter: blur(24px) saturate(160%);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
-    border: 1px solid hsla(var(--border) / 0.6);
+    background: linear-gradient(135deg, hsl(232 40% 14% / 0.6), hsl(232 40% 8% / 0.4));
+    backdrop-filter: blur(24px) saturate(140%);
+    -webkit-backdrop-filter: blur(24px) saturate(140%);
+    border: 1px solid hsl(40 87% 66% / 0.12);
+    box-shadow:
+      inset 0 1px 0 hsl(40 87% 66% / 0.08),
+      0 8px 32px hsl(232 60% 4% / 0.4),
+      0 0 0 1px hsl(232 40% 20% / 0.4);
   }
-  .dark .glass { background: linear-gradient(135deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%); border-color: rgba(255,255,255,0.06); }
   .glass-strong {
-    background: linear-gradient(135deg, rgba(168,85,247,0.06) 0%, rgba(168,85,247,0.02) 100%);
-    backdrop-filter: blur(28px) saturate(160%);
-    border: 1px solid hsla(270 91% 55% / 0.15);
+    background: linear-gradient(135deg, hsl(232 40% 18% / 0.72), hsl(232 40% 10% / 0.5));
+    backdrop-filter: blur(32px) saturate(160%);
+    border: 1px solid hsl(40 87% 66% / 0.18);
   }
-  .dark .glass-strong { background: linear-gradient(135deg, rgba(168,85,247,0.1) 0%, rgba(255,255,255,0.02) 100%); border-color: rgba(168,85,247,0.18); }
-  .purple-glow { box-shadow: 0 0 40px -10px rgba(168,85,247,0.4); }
-  .soft-glow { box-shadow: 0 8px 32px -12px rgba(168,85,247,0.25); }
 
-  /* Flowing LED-strip border for premium hero cards. Uses a conic-gradient
-     rotated by a CSS custom property so it stays GPU-cheap. */
-  .led-ring {
-    position: relative;
-    isolation: isolate;
+  /* Gold gradient text */
+  .text-gold-gradient {
+    background: linear-gradient(135deg, #FFE4A8 0%, #F5C97B 40%, #C9962F 100%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
   }
-  .led-ring::before {
-    content: '';
-    position: absolute;
-    inset: -1px;
-    z-index: -1;
-    border-radius: inherit;
-    padding: 1.5px;
-    background: conic-gradient(
-      from var(--led-angle, 0deg),
-      rgba(168,85,247,0)   0deg,
-      rgba(168,85,247,0.9) 60deg,
-      rgba(236,72,153,0.9) 140deg,
-      rgba(59,130,246,0.9) 220deg,
-      rgba(168,85,247,0)   360deg
-    );
-    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-    -webkit-mask-composite: xor;
-            mask-composite: exclude;
-    animation: led-spin 6s linear infinite;
-    filter: drop-shadow(0 0 6px rgba(168,85,247,0.35));
-    pointer-events: none;
+  .text-purple-gradient {
+    background: linear-gradient(135deg, #E9DDFF 0%, #A88BFA 55%, #6C4CE0 100%);
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
   }
+  .text-aurora {
+    background: linear-gradient(90deg, #F5C97B 0%, #E9DDFF 40%, #A88BFA 70%, #F5C97B 100%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    animation: aurora-shift 8s ease-in-out infinite;
+  }
+  @keyframes aurora-shift { 0%,100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+
+  /* Soft glow rings */
+  .glow-gold  { box-shadow: 0 0 40px hsl(40 87% 66% / 0.25), 0 0 120px hsl(40 87% 66% / 0.12); }
+  .glow-purple{ box-shadow: 0 0 40px hsl(258 90% 76% / 0.28), 0 0 120px hsl(258 90% 76% / 0.14); }
+  .glow-soft  { box-shadow: 0 0 60px hsl(232 60% 40% / 0.20); }
+
+  /* Aurora background — pure CSS, GPU-friendly */
+  .aurora-bg { position: relative; overflow: hidden; isolation: isolate; }
+  .aurora-bg::before,
+  .aurora-bg::after {
+    content: ""; position: absolute; inset: -20%; z-index: -1;
+    filter: blur(80px); opacity: 0.55; pointer-events: none;
+  }
+  .aurora-bg::before {
+    background:
+      radial-gradient(35% 40% at 20% 30%, #6C4CE0 0%, transparent 70%),
+      radial-gradient(30% 35% at 80% 20%, #F5C97B 0%, transparent 70%),
+      radial-gradient(40% 45% at 60% 80%, #A88BFA 0%, transparent 70%);
+    animation: aurora-drift 20s ease-in-out infinite alternate;
+  }
+  .aurora-bg::after {
+    background:
+      radial-gradient(25% 30% at 10% 80%, #F5C97B 0%, transparent 70%),
+      radial-gradient(30% 35% at 90% 60%, #6C4CE0 0%, transparent 70%);
+    animation: aurora-drift 26s ease-in-out infinite alternate-reverse;
+  }
+  @keyframes aurora-drift {
+    0%   { transform: translate3d(0, 0, 0) scale(1); }
+    50%  { transform: translate3d(-4%, 3%, 0) scale(1.08); }
+    100% { transform: translate3d(3%, -2%, 0) scale(1.04); }
+  }
+
+  /* Grid + noise overlays for depth */
+  .grid-overlay {
+    background-image:
+      linear-gradient(hsl(40 87% 66% / 0.04) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(40 87% 66% / 0.04) 1px, transparent 1px);
+    background-size: 44px 44px;
+  }
+  .noise-overlay::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.05;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='120' height='120'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='0.5'/></svg>");
+    mix-blend-mode: overlay;
+  }
+
+  /* Motion helpers */
+  .will-animate { will-change: transform, opacity; }
   @media (prefers-reduced-motion: reduce) {
-    .led-ring::before { animation: none; opacity: 0.6; }
+    *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
   }
+
+  /* Rings for score dials */
+  .ring-track { stroke: hsl(232 30% 22%); }
+  .ring-progress { stroke: url(#gold-purple); filter: drop-shadow(0 0 8px hsl(40 87% 66% / 0.45)); }
 }
 
-/* Keyframes + @property must live at the top level, not inside @layer */
-@property --led-angle {
-  syntax: '<angle>';
-  initial-value: 0deg;
-  inherits: false;
-}
-@keyframes led-spin {
-  to { --led-angle: 360deg; }
-}
-@keyframes led-pulse {
-  0%, 100% { opacity: 0.55; }
-  50%      { opacity: 1; }
-}
-/* Fallback for browsers without @property (Safari <16.4) */
-@supports not (background: conic-gradient(from 0deg, red, blue)) {
-  .led-ring::before { animation: led-pulse 3s ease-in-out infinite; }
-}
-
-@layer utilities {
-  .gradient-text { background: linear-gradient(135deg, #c084fc 0%, #a855f7 50%, #7c3aed 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
-  .gradient-purple { background: linear-gradient(135deg, #a855f7 0%, #7c3aed 100%); }
-  .grid-bg {
-    background-image:
-      radial-gradient(circle at 15% 10%, hsla(270 91% 65% / 0.10) 0%, transparent 40%),
-      radial-gradient(circle at 85% 80%, hsla(220 91% 60% / 0.06) 0%, transparent 40%);
-  }
-  .light .grid-bg {
-    background-image:
-      radial-gradient(circle at 15% 10%, hsla(270 91% 55% / 0.06) 0%, transparent 40%),
-      radial-gradient(circle at 85% 80%, hsla(220 91% 55% / 0.04) 0%, transparent 40%);
-  }
-  .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
-  .scrollbar-thin::-webkit-scrollbar-thumb { background: hsl(var(--muted-foreground) / 0.3); border-radius: 3px; }
-  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
-  .hexagon { clip-path: polygon(25% 0%, 75% 0%, 100% 50%, 75% 100%, 25% 100%, 0% 50%); }
-}
+/* Utility class name aliases used across app */
+.container { max-width: 1400px; }

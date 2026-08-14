@@ -1,5 +1,5 @@
 import './globals.css'
-import { Inter } from 'next/font/google'
+import { Inter, Instrument_Serif } from 'next/font/google'
 import { ClerkProvider } from '@clerk/nextjs'
 import { Providers } from './providers'
 import { Toaster } from 'sonner'
@@ -9,6 +9,7 @@ import { WelcomeWizard } from '@/packages/ui/onboarding/WelcomeWizard'
 import { OrganizationJsonLd, WebsiteJsonLd } from '@/packages/seo/JsonLd'
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
+const instrument = Instrument_Serif({ subsets: ['latin'], weight: ['400'], style: ['normal', 'italic'], variable: '--font-instrument', display: 'swap' })
 
 export const metadata = {
   title: {
@@ -47,7 +48,7 @@ export default function RootLayout({ children }) {
   // <head> — which breaks Google Search Console verification (must be in <head>)
   // and hurts SEO across every crawler.
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${instrument.variable} dark`} suppressHydrationWarning>
       <head>
         {/*
           Escape hatch: physically hardcode the Google Search Console verification
