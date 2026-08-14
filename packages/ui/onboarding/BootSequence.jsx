@@ -266,11 +266,9 @@ export function BootSequence() {
                 {i > 0 && (
                   <button onClick={back} className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">← Back</button>
                 )}
-                <button onClick={next}>
-                  {i === STEPS.length - 1
-                    ? <GradientButton variant="gold" icon={Rocket}>Enter the OS</GradientButton>
-                    : <GradientButton variant="gold" icon={ArrowRight}>Continue</GradientButton>}
-                </button>
+                {i === STEPS.length - 1
+                  ? <GradientButton variant="gold" icon={Rocket} onClick={next}>Enter the OS</GradientButton>
+                  : <GradientButton variant="gold" icon={ArrowRight} onClick={next}>Continue</GradientButton>}
                 <span className="ml-auto text-[10px] uppercase tracking-[0.22em] text-muted-foreground">{String(i+1).padStart(2,'0')} / {STEPS.length}</span>
               </div>
 

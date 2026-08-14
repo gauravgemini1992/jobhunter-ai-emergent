@@ -1,7 +1,44 @@
-# Test Credentials
-# Clerk test-mode account (auto-created on first sign-in via magic link/OTP)
-# Format: any email → Clerk accepts fixed OTP "424242" for test-mode instances.
-# Test email to use: qa+clerk_test@notcookedjobs.dev
-# OTP code (test mode): 424242
+# Test Credentials — Not Cooked Jobs
+
+# =====================================================================
+# HOW AUTOMATED TESTING AGENTS SHOULD AUTHENTICATE
+# =====================================================================
+# The Clerk instance is in DEVELOPMENT mode. It enforces the
+# "unknown device" verification challenge. Bypass it with a Clerk
+# testing token — set as a COOKIE, not a query param.
+#
+# PLAYWRIGHT SNIPPET (do this before every navigation to a protected route):
+#
+#   await context.addCookies([{
+#     name: '__clerk_testing_token',
+#     value: process.env.CLERK_TESTING_TOKEN || '1786735200-786Ts3evxyIcgG5WQmYbf4Cg_Pvuz5s9QEVeEkOoy6k',
+#     domain: new URL(process.env.NEXT_PUBLIC_BASE_URL).hostname,
+#     path: '/',
+#     httpOnly: false,
+#     secure: true,
+#     sameSite: 'Lax',
+#   }])
+#
+# Also append the token as a URL query param on the FIRST navigation:
+#   `${BASE_URL}/sign-in?__clerk_testing_token=<TOKEN>`
+#
+# STEPS (Playwright pseudo-code):
+#   1. addCookies(__clerk_testing_token)                    // bypasses device-fingerprint prompt
+#   2. page.goto(`${BASE_URL}/sign-in?__clerk_testing_token=<TOKEN>`)
+#   3. Fill email input → Continue.
+#   4. Fill password input → Sign in.
+#   5. If any OTP screen appears anyway, type "424242".
+#   6. Should land on `/dashboard`.
+#
+# IF THE TOKEN IS EXPIRED, regenerate with:
+#   curl -sS -X POST -H "Authorization: Bearer sk_test_lTDVafLFyGWJEOQIBN7mOIq9i2DLLi1OcOBdHKFoHD" \
+#        https://api.clerk.com/v1/testing_tokens
+# =====================================================================
+
 CLERK_TEST_EMAIL=qa+clerk_test@notcookedjobs.dev
+CLERK_TEST_PASSWORD=NotCooked!Beta2026
 CLERK_TEST_OTP=424242
+CLERK_TESTING_TOKEN=1786735800-d_sECZkW2j3u33Ti1dwdZ2wYQ6n53qUTcE4zpMjVOXo
+# Token expires ~2026-08-14T20:20:00 UTC. Regenerate if expired.
+
+CLERK_TEST_USER_ID=user_3HusZfTgsUmPPRXhB4evlDiZmDh
