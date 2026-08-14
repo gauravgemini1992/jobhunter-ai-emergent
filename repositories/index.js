@@ -13,6 +13,9 @@ import { RoadmapMongoRepository } from './mongo/roadmap.mongo.repo.js'
 import { FeedbackMongoRepository } from './mongo/feedback.mongo.repo.js'
 import { NotificationMongoRepository } from './mongo/notification.mongo.repo.js'
 import { SeoPageMongoRepository, RoadmapMongoRepositoryPublic } from './mongo/seo.mongo.repo.js'
+import { SavedSearchMongoRepository } from './mongo/saved-search.mongo.repo.js'
+import { FavoriteJobMongoRepository } from './mongo/favorite-job.mongo.repo.js'
+import { JobViewHistoryMongoRepository } from './mongo/job-view-history.mongo.repo.js'
 
 export const repos = {
   resume: new ResumeMongoRepository(),
@@ -32,4 +35,7 @@ export const repos = {
   notification: new NotificationMongoRepository(),
   seoPage: new SeoPageMongoRepository(),
   publicRoadmap: new RoadmapMongoRepositoryPublic(),
+  savedSearch: new SavedSearchMongoRepository(),
+  favoriteJob: new FavoriteJobMongoRepository(),
+  jobViewHistory: new JobViewHistoryMongoRepository(),
 }

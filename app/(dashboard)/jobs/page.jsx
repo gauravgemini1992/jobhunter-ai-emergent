@@ -1,109 +1,223 @@
 'use client'
-import { useEffect, useState } from 'react'
-import dynamic from 'next/dynamic'
-import { Input } from '@/components/ui/input'
-import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
+import { useEffect, useState, useCallback, useRef } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
-// Perf: only load the AI opportunity dialog when the user actually clicks Analyse.
-const OpportunityIntelligenceDialog = dynamic(() => import('@/packages/ui/intelligence/OpportunityIntelligenceDialog').then(m => m.OpportunityIntelligenceDialog), { ssr: false })
-import { Search, MapPin, Bookmark, BookmarkCheck, ExternalLink, Loader2, Sparkles } from 'lucide-react'
-import { timeAgo } from '@/packages/utils/format'
+import { EmptyState } from '@/packages/ui/feedback/EmptyState'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Badge } from '@/components/ui/badge'
+import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye } from 'lucide-react'
 import { toast } from 'sonner'
-import { cn } from '@/packages/utils/cn'
+import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
+
+const PAGE_SIZES = [20, 50, 100]
+const SORTS = [
+  { code: 'best_match',      label: 'Best Match' },
+  { code: 'newest',          label: 'Newest' },
+  { code: 'oldest',          label: 'Oldest' },
+  { code: 'highest_salary',  label: 'Highest Salary' },
+  { code: 'lowest_salary',   label: 'Lowest Salary' },
+  { code: 'company_name',    label: 'Company (A–Z)' },
+]
 
 export default function JobsPage() {
-  const [q, setQ] = useState('')
-  const [loc, setLoc] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [jobs, setJobs] = useState([])
+  const searchParams = useSearchParams()
+  const [q, setQ] = useState(searchParams?.get('q') || '')
+  const [location, setLocation] = useState('')
+  const [sort, setSort] = useState('best_match')
+  const [pageSize, setPageSize] = useState(20)
+  const [page, setPage] = useState(1)
+  const [items, setItems] = useState([])         // accumulated across pages (infinite scroll)
+  const [pagination, setPagination] = useState(null)
   const [meta, setMeta] = useState(null)
-  const [tab, setTab] = useState('discover')
+  const [loading, setLoading] = useState(false)
+  const [filters, setFilters] = useState({})
+  const [showFilters, setShowFilters] = useState(false)
   const [oppJob, setOppJob] = useState(null)
+  const [savedSearches, setSavedSearches] = useState([])
+  const [recentlyViewed, setRecentlyViewed] = useState([])
+  const sentinelRef = useRef(null)
 
-  const search = async ({ refresh = false } = {}) => {
+  const search = useCallback(async ({ resetPage = true } = {}) => {
     setLoading(true)
+    const nextPage = resetPage ? 1 : page + 1
+    const params = new URLSearchParams({ q, location, page: String(nextPage), page_size: String(pageSize), sort })
+    for (const [k, v] of Object.entries(filters)) if (v) params.set(k, String(v))
     try {
-      const url = tab === 'saved'
-        ? '/api/jobs/saved'
-        : `/api/jobs/search?q=${encodeURIComponent(q)}&location=${encodeURIComponent(loc)}${refresh ? '&refresh=1' : ''}`
-      const r = await fetch(url); const d = await r.json()
-      setJobs(d.items || [])
-      setMeta(d._meta || null)
-      if (refresh) toast.success('Fresh jobs pulled from providers')
-    } finally { setLoading(false) }
-  }
-  useEffect(() => { search() /* eslint-disable-next-line */ }, [tab])
+      const r = await fetch(`/api/jobs/search?${params}`)
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || 'Search failed')
+      setPagination(d.pagination); setMeta(d._meta)
+      setItems(resetPage ? (d.items || []) : [...items, ...(d.items || [])])
+      setPage(nextPage)
+    } catch (e) { toast.error(e.message) } finally { setLoading(false) }
+  }, [q, location, page, pageSize, sort, filters, items])
 
-  const toggleSave = async (j) => {
-    try {
-      if (j.saved) { await fetch('/api/jobs/unsave', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ external_id: j.external_id }) }); toast.success('Removed') }
-      else { await fetch('/api/jobs/save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(j) }); toast.success('Saved') }
-      setJobs(prev => prev.map(x => x.external_id === j.external_id ? { ...x, saved: !x.saved } : x))
-    } catch (e) { toast.error(e.message) }
+  useEffect(() => { search({ resetPage: true }); loadSaved(); loadRecent() /* eslint-disable-next-line */ }, [])
+
+  // Infinite scroll sentinel
+  useEffect(() => {
+    if (!sentinelRef.current || !pagination?.has_next || loading) return
+    const io = new IntersectionObserver((entries) => {
+      if (entries[0].isIntersecting) search({ resetPage: false })
+    }, { rootMargin: '400px' })
+    io.observe(sentinelRef.current)
+    return () => io.disconnect()
+  }, [pagination, loading, search])
+
+  async function loadSaved() { const r = await fetch('/api/jobs/saved-searches'); if (r.ok) setSavedSearches((await r.json()).items || []) }
+  async function loadRecent() { const r = await fetch('/api/jobs/recently-viewed'); if (r.ok) setRecentlyViewed((await r.json()).items || []) }
+
+  async function toggleFavorite(job) {
+    const r = await fetch('/api/jobs/favorites/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job) })
+    const d = await r.json()
+    if (d.ok) {
+      setItems(items.map(i => i.external_id === job.external_id ? { ...i, is_favorite: d.favorited } : i))
+      toast.success(d.favorited ? 'Added to favorites' : 'Removed from favorites')
+    }
+  }
+
+  async function saveCurrentSearch() {
+    if (!q && !location) { toast.error('Enter a query or location first'); return }
+    const r = await fetch('/api/jobs/saved-searches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q, location, filters, sort }) })
+    if (r.ok) { toast.success('Search saved'); loadSaved() }
+  }
+
+  async function openJob(job) {
+    fetch('/api/jobs/recently-viewed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job) }).then(loadRecent).catch(() => {})
+    if (job.url) window.open(job.url, '_blank')
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <div className="text-xs uppercase tracking-wider text-purple-400 mb-2">Smart Job Match</div>
-        <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Find your <span className="gradient-text">next role</span></h1>
-        <p className="text-muted-foreground mt-1">Real jobs, AI-scored against your resume. Powered by Arbeitnow.</p>
-      </div>
-
-      <GlassCard strong className="p-4">
-        <div className="flex flex-col md:flex-row gap-3">
-          <div className="flex-1 relative"><Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" /><Input value={q} onChange={e => setQ(e.target.value)} placeholder="e.g. Product Manager, React, DevOps" className="pl-11 h-11 bg-secondary/60 border-border/60 rounded-2xl" onKeyDown={e => e.key === 'Enter' && search()} /></div>
-          <div className="md:w-64 relative"><MapPin className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" /><Input value={loc} onChange={e => setLoc(e.target.value)} placeholder="Location or Remote" className="pl-11 h-11 bg-secondary/60 border-border/60 rounded-2xl" onKeyDown={e => e.key === 'Enter' && search()} /></div>
-          <Button onClick={() => search()} className="h-11 bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2 px-6">{loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />} Search</Button>
-          <Button onClick={() => search({ refresh: true })} variant="outline" className="h-11 rounded-2xl gap-2 px-4 border-purple-500/30 text-purple-300" title="Force fresh fetch from providers">↻ Refresh</Button>
+    <div className="p-6 lg:p-10 space-y-6">
+      {/* Search bar */}
+      <GlassCard className="p-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && search({ resetPage: true })} placeholder="Job title, skill or company" className="pl-10 h-11 rounded-2xl" aria-label="Search query" />
+          </div>
+          <div className="relative min-w-[180px]">
+            <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Input value={location} onChange={e => setLocation(e.target.value)} onKeyDown={e => e.key === 'Enter' && search({ resetPage: true })} placeholder="Location" className="pl-10 h-11 rounded-2xl" aria-label="Location" />
+          </div>
+          <Button onClick={() => search({ resetPage: true })} disabled={loading} className="h-11 rounded-2xl bg-purple-500 hover:bg-purple-600 gap-2">{loading && <Loader2 className="w-4 h-4 animate-spin" />}Search</Button>
+          <Button variant="outline" className="h-11 rounded-2xl gap-2" onClick={() => setShowFilters(!showFilters)}><Filter className="w-4 h-4" />Filters</Button>
+          <Button variant="outline" className="h-11 rounded-2xl gap-2" onClick={saveCurrentSearch}><Save className="w-4 h-4" />Save Search</Button>
         </div>
-        {meta && tab !== 'saved' && (
-          <div className="text-[10px] text-muted-foreground mt-2 flex items-center gap-2">
-            <span className={meta.cache === 'fresh' ? 'text-emerald-400' : 'text-purple-300'}>
-              {meta.cache === 'fresh' ? '● Fresh' : `● Cached ${meta.cache_age_min}m ago`}
-            </span>
-            <span>· Auto-refresh hourly · Next: {new Date(meta.next_refresh).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+        {showFilters && (
+          <div className="mt-4 pt-4 border-t border-border/40 grid grid-cols-2 md:grid-cols-4 gap-3">
+            <Input placeholder="Company" value={filters.company || ''} onChange={e => setFilters({ ...filters, company: e.target.value })} className="h-10 rounded-xl" />
+            <select value={filters.remote || ''} onChange={e => setFilters({ ...filters, remote: e.target.value })} className="h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
+              <option value="">Any workstyle</option>
+              <option value="true">Remote only</option>
+            </select>
+            <select value={filters.hybrid || ''} onChange={e => setFilters({ ...filters, hybrid: e.target.value })} className="h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
+              <option value="">Any</option>
+              <option value="true">Hybrid only</option>
+            </select>
+            <select value={filters.posted_within_days || ''} onChange={e => setFilters({ ...filters, posted_within_days: e.target.value })} className="h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
+              <option value="">Any date</option>
+              <option value="1">Last 24h</option>
+              <option value="3">Last 3 days</option>
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+            <Input type="number" placeholder="Min salary" value={filters.min_salary || ''} onChange={e => setFilters({ ...filters, min_salary: e.target.value })} className="h-10 rounded-xl" />
+            <Input placeholder="Job type (e.g., permanent)" value={filters.job_type || ''} onChange={e => setFilters({ ...filters, job_type: e.target.value })} className="h-10 rounded-xl" />
+            <Button size="sm" onClick={() => search({ resetPage: true })} className="h-10 rounded-xl bg-purple-500 hover:bg-purple-600 md:col-span-2">Apply filters</Button>
           </div>
         )}
-        <div className="flex gap-1 mt-3">
-          {['discover', 'saved'].map(t => (
-            <button key={t} onClick={() => setTab(t)} className={cn('px-3 py-1.5 rounded-xl text-sm capitalize', tab === t ? 'bg-purple-500/20 text-purple-300' : 'text-muted-foreground hover:text-foreground')}>{t}</button>
-          ))}
-        </div>
       </GlassCard>
 
-      {loading ? <LoadingSkeleton count={4} height="h-32" /> :
-        jobs.length === 0 ? <GlassCard className="p-10 text-center text-sm text-muted-foreground">No jobs found. Try a different query.</GlassCard> :
+      {/* Stats + sort + page size */}
+      {pagination && (
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          <div className="px-3 py-1.5 rounded-full bg-secondary/60"><span className="font-semibold text-foreground">{pagination.total_found}</span> jobs found</div>
+          <div className="px-3 py-1.5 rounded-full bg-secondary/60">Page <span className="font-semibold text-foreground">{pagination.page}</span> of {pagination.total_pages}</div>
+          <div className="px-3 py-1.5 rounded-full bg-secondary/60 gap-1 inline-flex items-center"><Clock className="w-3 h-3" />{meta?.search_time_ms}ms {meta?.cache === 'hit' && <Badge className="ml-1 bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[10px]">cached</Badge>}</div>
+          <div className="ml-auto flex items-center gap-2">
+            <label className="inline-flex items-center gap-1.5"><ArrowUpDown className="w-3 h-3" />Sort:
+              <select value={sort} onChange={e => { setSort(e.target.value); search({ resetPage: true }) }} className="h-8 rounded-lg bg-secondary/60 border border-border/60 px-2 text-xs">
+                {SORTS.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}
+              </select>
+            </label>
+            <label className="inline-flex items-center gap-1.5">Per page:
+              <select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); search({ resetPage: true }) }} className="h-8 rounded-lg bg-secondary/60 border border-border/60 px-2 text-xs">
+                {PAGE_SIZES.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* Saved searches + recently viewed strip */}
+      {(savedSearches.length > 0 || recentlyViewed.length > 0) && (
         <div className="grid md:grid-cols-2 gap-4">
-          {jobs.map(j => (
-            <GlassCard key={j.external_id} className="p-5">
-              <div className="flex items-start justify-between mb-3">
-                <div className="flex-1 min-w-0">
-                  <div className="font-semibold truncate">{j.title}</div>
-                  <div className="text-sm text-muted-foreground truncate">{j.company}</div>
-                </div>
-                <button onClick={() => toggleSave(j)} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 grid place-items-center shrink-0 ml-2">
-                  {j.saved ? <BookmarkCheck className="w-4 h-4 text-purple-400" /> : <Bookmark className="w-4 h-4" />}
-                </button>
+          {savedSearches.length > 0 && (
+            <GlassCard className="p-4">
+              <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 inline-flex items-center gap-1.5"><Save className="w-3 h-3" />Saved searches</div>
+              <div className="flex flex-wrap gap-2">
+                {savedSearches.slice(0, 8).map(s => (
+                  <button key={s.id} onClick={() => { setQ(s.query || ''); setLocation(s.location || ''); setFilters(s.filters || {}); setSort(s.sort || 'best_match'); setTimeout(() => search({ resetPage: true }), 50) }} className="text-xs px-3 py-1.5 rounded-full bg-secondary/60 hover:bg-purple-500/15 hover:text-purple-300 transition">{s.name}</button>
+                ))}
               </div>
-              <div className="flex items-center gap-1 text-xs text-muted-foreground mb-3"><MapPin className="w-3 h-3" /> {j.location} {j.remote && '· Remote'} · {timeAgo(j.posted_at)}</div>
-              <div className="flex flex-wrap gap-1.5 mb-3">{(j.tags || []).slice(0, 5).map((t, i) => <Badge key={i} variant="outline" className="text-[10px] border-border/60 rounded-md">{t}</Badge>)}</div>
-              <div className="flex items-center justify-between gap-2">
-                <div className={cn('text-sm font-semibold', j.match >= 80 ? 'text-emerald-400' : j.match >= 60 ? 'text-purple-400' : 'text-amber-400')}>{j.match ?? 50}% Match</div>
-                <div className="flex items-center gap-2">
-                  <Button size="sm" variant="ghost" onClick={() => setOppJob(j)} className="h-7 px-2 gap-1 text-xs text-purple-400 hover:text-purple-300 hover:bg-purple-500/10 rounded-lg">
-                    <Sparkles className="w-3 h-3" /> AI Analyse
-                  </Button>
-                  <a href={j.url} target="_blank" rel="noreferrer" className="text-xs text-muted-foreground hover:text-foreground hover:underline flex items-center gap-1">View <ExternalLink className="w-3 h-3" /></a>
+            </GlassCard>
+          )}
+          {recentlyViewed.length > 0 && (
+            <GlassCard className="p-4">
+              <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 inline-flex items-center gap-1.5"><Eye className="w-3 h-3" />Recently viewed</div>
+              <div className="space-y-1.5">
+                {recentlyViewed.slice(0, 4).map(r => (
+                  <a key={r.external_id} href={r.url} target="_blank" rel="noreferrer" className="text-xs flex items-center gap-2 hover:text-purple-300 truncate"><ExternalLink className="w-3 h-3 shrink-0" /><span className="truncate"><span className="font-medium">{r.title}</span> · {r.company}</span></a>
+                ))}
+              </div>
+            </GlassCard>
+          )}
+        </div>
+      )}
+
+      {/* Results */}
+      {loading && items.length === 0 ? <LoadingSkeleton /> :
+        items.length === 0 ? <EmptyState icon={Search} title="No jobs found" description="Try broader terms, clear filters, or a different location." /> :
+        <div className="space-y-3">
+          {items.map((j) => (
+            <GlassCard key={`${j.source}::${j.external_id}`} className="p-5 hover:border-purple-500/40 transition">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-1 flex-wrap">
+                    <button onClick={() => openJob(j)} className="font-semibold hover:text-purple-300 text-left">{j.title}</button>
+                    {j.badges?.map(b => (
+                      <Badge key={b.code} className={b.code === 'hiring_fast' ? 'bg-orange-500/15 text-orange-300 border-orange-500/30 text-[10px]' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[10px]'}>{b.code === 'hiring_fast' ? <Zap className="w-3 h-3 mr-1" /> : null}{b.label}</Badge>
+                    ))}
+                  </div>
+                  <div className="text-xs text-muted-foreground flex items-center gap-3 flex-wrap">
+                    <span>{j.company}</span>
+                    {j.location && <span className="inline-flex items-center gap-1"><MapPin className="w-3 h-3" />{j.location}</span>}
+                    {j.posted_age_days !== null && <span>• {j.posted_age_days}d ago</span>}
+                    {j.salary_min && <span>• {j.salary_min}–{j.salary_max || '?'}</span>}
+                    <span>• via {j.source}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className={`px-2.5 py-1 rounded-full text-xs font-semibold ${j.match >= 70 ? 'bg-emerald-500/15 text-emerald-300' : j.match >= 55 ? 'bg-purple-500/15 text-purple-300' : 'bg-amber-500/15 text-amber-300'}`}>{j.match}% match</div>
+                  <button onClick={() => toggleFavorite(j)} aria-label={j.is_favorite ? 'Remove favorite' : 'Add favorite'} className="w-9 h-9 rounded-xl bg-secondary/60 hover:bg-yellow-500/20 grid place-items-center">{j.is_favorite ? <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" /> : <StarOff className="w-4 h-4" />}</button>
+                  <Button size="sm" onClick={() => setOppJob(j)} className="h-9 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 gap-1.5"><TrendingUp className="w-3.5 h-3.5" />AI Analyse</Button>
                 </div>
               </div>
             </GlassCard>
           ))}
+          {/* Infinite-scroll sentinel + Load More fallback */}
+          {pagination?.has_next && (
+            <div ref={sentinelRef} className="text-center py-6">
+              <Button onClick={() => search({ resetPage: false })} disabled={loading} variant="outline" className="rounded-2xl gap-2">{loading ? <><Loader2 className="w-4 h-4 animate-spin" />Loading…</> : 'Load more'}</Button>
+            </div>
+          )}
         </div>
       }
-      <OpportunityIntelligenceDialog open={!!oppJob} onOpenChange={(o) => !o && setOppJob(null)} job={oppJob} />
+
+      <OpportunityIntelligenceDialog open={!!oppJob} onOpenChange={() => setOppJob(null)} job={oppJob} />
     </div>
   )
 }

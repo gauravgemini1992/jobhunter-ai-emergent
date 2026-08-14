@@ -245,16 +245,31 @@ async function handler(request, { params }) {
       const u = new URL(request.url)
       const q = u.searchParams.get('q') || ''
       const location = u.searchParams.get('location') || ''
+      const country = u.searchParams.get('country') || 'in'
+      const page = Number(u.searchParams.get('page') || 1)
+      const pageSize = Number(u.searchParams.get('page_size') || u.searchParams.get('pageSize') || 20)
+      const sort = u.searchParams.get('sort') || 'best_match'
       const forceRefresh = u.searchParams.get('refresh') === '1'
-      const t = diag.start('jobs.search', { userId, q, location, forceRefresh })
+      // Filters (only real-provider-backed dimensions)
+      const filters = {}
+      for (const k of ['company', 'location', 'remote', 'hybrid', 'job_type', 'posted_within_days', 'min_salary']) {
+        const v = u.searchParams.get(k); if (v) filters[k] = v
+      }
+      const t = diag.start('jobs.search', { userId, q, location, page, pageSize, sort, filters, forceRefresh })
       try {
-        const result = await jobsService.search({ userId, query: q, location, forceRefresh, limit: 30 })
-        t.ok({ items: result.items?.length || 0, providers: (result.providers || []).map(p => `${p.name}:${p.status || p.count}`), meta: result._meta })
-        return cors(NextResponse.json({ items: result.items, deep_links: result.deep_links, providers: result.providers, _meta: result._meta }))
+        const result = await jobsService.search({ userId, query: q, location, country, page, pageSize, sort, filters, forceRefresh })
+        t.ok({ items: result.items?.length || 0, pagination: result.pagination, providers: (result.providers || []).map(p => `${p.name}:${p.status || p.count}`), meta: result._meta })
+        return cors(NextResponse.json(result))
       } catch (e) {
         t.fail(e)
         return cors(NextResponse.json({ error: e.message, code: e.code || 'JOBS_SEARCH_FAILED' }, { status: 500 }))
       }
+    }
+    if (route === '/jobs/similar' && method === 'GET') {
+      const u = new URL(request.url)
+      const externalId = u.searchParams.get('external_id')
+      if (!externalId) return cors(NextResponse.json({ error: 'external_id required' }, { status: 400 }))
+      return cors(NextResponse.json(await jobsService.similar({ userId, externalId })))
     }
     if (route === '/jobs/deep-links' && method === 'GET') {
       const { generateDeepLinks } = await import('@/services/jobs/deeplinks')
@@ -268,6 +283,17 @@ async function handler(request, { params }) {
     if (route === '/jobs/saved' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.savedList(userId) }))
     if (route === '/jobs/save' && method === 'POST') return cors(NextResponse.json(await jobsService.save(userId, await request.json())))
     if (route === '/jobs/unsave' && method === 'POST') { const { external_id } = await request.json(); return cors(NextResponse.json(await jobsService.unsave(userId, external_id))) }
+    // Favorites (new)
+    if (route === '/jobs/favorites' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.favoritesList(userId) }))
+    if (route === '/jobs/favorites/toggle' && method === 'POST') return cors(NextResponse.json(await jobsService.favoriteToggle(userId, await request.json())))
+    // Saved searches
+    if (route === '/jobs/saved-searches' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.savedSearchesList(userId) }))
+    if (route === '/jobs/saved-searches' && method === 'POST') return cors(NextResponse.json(await jobsService.saveSearch(userId, await request.json())))
+    const ssm = route.match(/^\/jobs\/saved-searches\/([^/]+)$/)
+    if (ssm && method === 'DELETE') { await jobsService.deleteSavedSearch(userId, ssm[1]); return cors(NextResponse.json({ ok: true })) }
+    // Recently viewed
+    if (route === '/jobs/recently-viewed' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.recentlyViewed(userId) }))
+    if (route === '/jobs/recently-viewed' && method === 'POST') return cors(NextResponse.json(await jobsService.recordView(userId, await request.json())))
 
     // ---- Applications ----
     if (route === '/applications' && method === 'GET') return cors(NextResponse.json({ items: await applicationsService.list(userId) }))
