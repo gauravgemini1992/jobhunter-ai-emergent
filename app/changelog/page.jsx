@@ -1,70 +1,112 @@
-import { Breadcrumbs } from '@/packages/seo/Breadcrumbs'
-import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
-import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
-import { Package, Sparkles } from 'lucide-react'
+import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
+import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
+import Link from 'next/link'
+import { Rocket, Wrench, Sparkles, ArrowRight } from 'lucide-react'
 
-export const metadata = { title: 'Changelog — Not Cooked Jobs', description: 'Every release, feature and fix that shipped to Not Cooked Jobs.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/changelog` } }
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+
+export const metadata = {
+  title: 'Changelog · Recent releases · Not Cooked Jobs',
+  description: 'Recent releases, recently fixed bugs, and what\'s coming soon for the AI Career Operating System.',
+  alternates: { canonical: '/changelog', types: { 'application/rss+xml': `${BASE}/feed.xml` } },
+  openGraph: { title: 'Changelog · Not Cooked Jobs', description: 'Recent releases and coming-soon features.', url: `${BASE}/changelog`, siteName: 'Not Cooked Jobs', type: 'website' },
+  keywords: ['changelog', 'release notes', 'recent bug fixes', 'coming soon', 'notcookedjobs updates'],
+}
 
 const RELEASES = [
-  { version: '3.0.1-rc1.1', date: '2026-06-15', tag: 'Release Candidate', changes: [
-    { type: 'fixed',   title: 'Timezone-aware greeting', body: 'Dashboard hero now says Good morning / afternoon / evening based on your browser\u2019s local time instead of the server\u2019s UTC clock.' },
-    { type: 'changed', title: 'Simplified greeting periods', body: 'Three periods only: morning (05:00\u201312:00), afternoon (12:00\u201317:00), evening (all other hours). Proper capitalization enforced.' },
-  ]},
-  { version: '3.0.0-seo', date: '2026-06-15', tag: 'Public Beta', changes: [
-    { type: 'added', title: 'Programmatic SEO framework', body: '5 dynamic categories (resume examples, interview questions, career roadmap, salary, company) with lazy AI generation and permanent caching.' },
-    { type: 'added', title: 'sitemap.xml + robots.txt',   body: 'Dynamic sitemap enumerates 900+ URLs. Search engines can now index everything.' },
-    { type: 'added', title: 'JSON-LD structured data',    body: 'Organization, Website, Article, FAQ, Breadcrumb and Occupation schemas on every SEO page.' },
-    { type: 'added', title: 'Public product roadmap',     body: 'Live roadmap at /product-roadmap powered by admin CMS.' },
-    { type: 'added', title: 'Trust pages',                body: 'Contact, Help, Privacy, Terms, Refund policy.' },
-  ]},
-  { version: '2.4.0-analytics', date: '2026-06-11', tag: 'Phase 1', changes: [
-    { type: 'added', title: 'Notification system',    body: 'Real event-driven notifications for resume, ATS, interview and roadmap events.' },
-    { type: 'added', title: 'Visitor analytics',      body: 'Server-side beacon + admin dashboard with pageviews, uniques, devices, browsers, referrers.' },
-    { type: 'added', title: 'Analytics providers',    body: 'GA4, Microsoft Clarity, Sentry and Google Search Console wired via env vars.' },
-    { type: 'added', title: '6 new job providers',    body: 'Remotive, The Muse, USAJobs, Jobicy, Reed, Jooble — via provider registry pattern.' },
-    { type: 'added', title: 'Deep-link job search',   body: 'Continue on LinkedIn, Naukri, Indeed, Monster, Foundit, Glassdoor.' },
-  ]},
-  { version: '2.3.0-brand', date: '2026-06-08', tag: 'Rebrand', changes: [
-    { type: 'changed', title: 'Brand hierarchy', body: 'Not Cooked Jobs (Company) · JobHunter AI (Engine) · Career OS (Product).' },
-    { type: 'added',   title: 'Admin Ops Center', body: '11 admin pages: Overview, Errors, AI Usage, Feedback, Performance, Users, Payments, Providers, System, Logs, Settings.' },
-  ]},
-  { version: '2.2.0-career-os', date: '2026-06-01', tag: 'Career OS', changes: [
-    { type: 'added', title: 'Semantic ATS Intelligence', body: 'Embedding-powered role equivalency + skill diff.' },
-    { type: 'added', title: 'Interview Intelligence',    body: 'AI-generated behavioral + technical interview sessions with STAR evaluation.' },
-    { type: 'added', title: 'Career Roadmap Engine',     body: 'Personalized progression roadmap based on your resume and target role.' },
-    { type: 'added', title: 'AI Mission Control',        body: 'Daily career brief with matching jobs, skill gaps and interview tips.' },
-  ]},
+  { version: 'v4.1.0', date: '2026-08-14', title: 'Final Marketing Excellence Sprint', highlights: [
+    'Global search across every marketing surface (/search)',
+    'Referral experience with rewards and Founding Cohort leaderboard (/refer)',
+    'Article reading experience: sticky TOC, progress bar, copy-link, print',
+    'Launch Dashboard v2 with Overall Launch Readiness score',
+    'Trust & social-proof placeholder components',
+  ] },
+  { version: 'v4.0.0', date: '2026-08-14', title: 'Marketing Content & Growth Engine', highlights: [
+    'MDX-approach content registry powering /blog, /guides, /knowledge, /ai-resources',
+    'Career Tools Hub (8 deterministic calculators)',
+    '11 Use Case pages, 6 Success Blueprints, 5 factual Comparison pages',
+    'Not Cooked Jobs Academy — 10 program landings',
+    'Dynamic OG image renderer + RSS feed',
+    'Analytics adapter shells for 8 providers (off by default)',
+  ] },
+  { version: 'v3.4.0', date: '2026-08-14', title: 'Brand + SEO Foundation', highlights: [
+    '11 new brand pages: /mission, /vision, /how-it-works, /product-story, /brand, /press, /case-studies, /newsletter, /community, /partners, /ambassadors',
+    'Sitemap expanded to 1,412 URLs',
+    'JSON-LD (Organization, BreadcrumbList, FAQPage) everywhere',
+  ] },
+  { version: 'v3.1.9', date: '2026-08-14', title: 'Final Product Release Candidate', highlights: [
+    'Backend architecture frozen',
+    'All 42 backend tests green',
+    'Cinematic 10-scene interactive homepage',
+    'Beta Demo Mode + Boot Sequence onboarding',
+    'Career Health System unified scoring UI',
+    'Executive AI Daily Briefing + Spotlight Search + Beta Ops Dashboard',
+  ] },
 ]
 
-const TAG_COLORS = { added: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30', changed: 'text-purple-300 bg-purple-500/10 border-purple-500/30', fixed: 'text-sky-300 bg-sky-500/10 border-sky-500/30', removed: 'text-red-300 bg-red-500/10 border-red-500/30' }
+const RECENT_FIXES = [
+  '/roadmap route collision with dashboard private view resolved',
+  'Server/Client boundary bug in `not-found.jsx` fixed (`use client` moved to line 1)',
+  'Dynamic OG image endpoint gradient fix (Satori-compatible background)',
+  'InteractiveCalculator RSC boundary fix: config now passes formulaKey (string) instead of formula (function)',
+]
 
-export default function Page() {
+const COMING_SOON = [
+  { title: 'Voice mock interviews',   status: 'Q1 post-Beta' },
+  { title: 'Video interview rehearsal', status: 'Q2 post-Beta' },
+  { title: 'Long-term career coaching agent', status: 'Q2–Q3 post-Beta' },
+  { title: 'Recruiter marketplace (opt-in)', status: 'Q3 post-Beta' },
+  { title: 'Team plans + Enterprise (SSO)',  status: 'Q3–Q4 post-Beta' },
+  { title: 'Public API + integrations',       status: 'Q4 post-Beta' },
+]
+
+export default function ChangelogPage() {
   return (
-    <div className="min-h-screen grid-bg">
-      <MarketingHeader />
-      <main className="max-w-3xl mx-auto px-6 md:px-10 py-10">
-        <Breadcrumbs items={[{ label: 'Changelog', href: '/changelog' }]} />
-        <div className="flex items-center gap-3 mb-3"><Package className="w-6 h-6 text-purple-400" /><h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Changelog</h1></div>
-        <p className="text-muted-foreground">Every release since day one. In reverse chronological order.</p>
-        <div className="mt-10 space-y-10">
-          {RELEASES.map(r => (
-            <section key={r.version}>
-              <div className="flex items-center gap-3 mb-4 pb-3 border-b border-border/30">
-                <div className="text-2xl font-semibold tracking-tight">v{r.version}</div>
-                {r.tag && <span className="text-xs px-2.5 py-1 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30 inline-flex items-center gap-1.5"><Sparkles className="w-3 h-3" />{r.tag}</span>}
-                <div className="text-xs text-muted-foreground ml-auto">{r.date}</div>
-              </div>
-              <div className="space-y-3">{r.changes.map((c, i) => (
-                <div key={i} className="flex items-start gap-3">
-                  <span className={`text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md border shrink-0 mt-0.5 ${TAG_COLORS[c.type] || TAG_COLORS.added}`}>{c.type}</span>
-                  <div><div className="font-medium text-sm">{c.title}</div><div className="text-sm text-muted-foreground">{c.body}</div></div>
+    <>
+      <OrganizationJsonLd />
+      <BreadcrumbJsonLd items={[{ label: 'Home', href: '/' }, { label: 'Changelog', href: '/changelog' }]} />
+      <MarketingPageShell eyebrow="Changelog" title="What shipped." emphasis="What\u2019s next." tone="gold"
+        subtitle="Every material release is recorded here. Recently fixed bugs surface at the bottom. What\u2019s coming next lives on the public roadmap.">
+        <div className="not-prose space-y-6 mt-4">
+          {RELEASES.map((r) => (
+            <div key={r.version} className="glass rounded-3xl p-6">
+              <div className="flex items-center gap-3 flex-wrap">
+                <div className="grid h-9 w-9 place-items-center rounded-2xl border border-primary/25 bg-primary/10"><Rocket className="h-4 w-4 text-primary" /></div>
+                <div>
+                  <div className="font-display text-xl leading-tight">{r.title}</div>
+                  <div className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground">{r.version} · {r.date}</div>
                 </div>
-              ))}</div>
-            </section>
+              </div>
+              <ul className="mt-4 space-y-1.5 text-[13.5px] text-foreground/85 list-disc pl-5">
+                {r.highlights.map((h) => (<li key={h}>{h}</li>))}
+              </ul>
+            </div>
           ))}
         </div>
-      </main>
-      <MarketingFooter />
-    </div>
+
+        <h2>Recently fixed</h2>
+        <div className="not-prose glass rounded-3xl p-6 mt-2">
+          <div className="flex items-center gap-2"><Wrench className="h-4 w-4 text-primary" /><span className="text-[10px] uppercase tracking-[0.32em] text-primary/80">Last 7 days</span></div>
+          <ul className="mt-3 space-y-1.5 text-[13px] text-foreground/85 list-disc pl-5">
+            {RECENT_FIXES.map((f) => (<li key={f}>{f}</li>))}
+          </ul>
+        </div>
+
+        <h2>Coming soon</h2>
+        <div className="not-prose grid gap-3 md:grid-cols-2 mt-2">
+          {COMING_SOON.map((c) => (
+            <div key={c.title} className="glass rounded-2xl p-5">
+              <div className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-primary" /><span className="text-[10px] uppercase tracking-[0.28em] text-primary/80">{c.status}</span></div>
+              <div className="mt-2 font-display text-lg leading-tight">{c.title}</div>
+            </div>
+          ))}
+        </div>
+
+        <h2>Follow along</h2>
+        <p><Link href="/product-roadmap">Public roadmap</Link> · <Link href="/updates">Updates</Link> · <Link href="/newsletter">The Career Signal</Link> · <Link href={`${BASE}/feed.xml`}>RSS</Link>.</p>
+
+        <div className="not-prose mt-6"><Link href="/product-roadmap" className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.22em] rounded-full border border-primary/40 bg-primary/10 text-primary px-4 py-2">See the roadmap <ArrowRight className="h-3 w-3" /></Link></div>
+      </MarketingPageShell>
+    </>
   )
 }

@@ -208,7 +208,7 @@ export function enumerateSeoUrls(baseUrl = '') {
     '/demo', '/waitlist', '/careers', '/company',
     '/trust', '/trust/ai-transparency', '/trust/how-ai-works', '/trust/responsible-ai', '/trust/security', '/trust/data-retention',
     '/blog', '/guides', '/knowledge', '/ai-resources', '/tools', '/for', '/blueprints', '/vs', '/academy',
-    '/search', '/refer',
+    '/search', '/refer', '/accessibility',
     '/design-system'])
     push(p, p === '/' ? 1.0 : 0.6)
 
