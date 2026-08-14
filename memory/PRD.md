@@ -1,42 +1,55 @@
 # NotCookedJobs — Product Requirements
-_Last updated: Demo Mode delivery (marketing-primary route)_
+_Last updated: Career Health + Spotlight + Trust Center foundation_
 
 ## Status Timeline
-- Homepage v3.2.4 — 10 cinematic scenes · APPROVED (Design Bible LOCKED)
-- Wave 1 — DONE (all dashboard workspaces + auth wrapped in Room primitives)
-- Wave 2 — DONE (Founding Member Beta positioning + Production Hardening: 404/500/loading)
-- **Demo Mode** — DONE (this sprint)
-- Next: Career Health System · AI Daily Brief · Wave 3 (Trust) · AI Memory · Spotlight Search · Guided Tour · Public Roadmap · Wave 4 · Wave 5
+- Homepage v3.2.4 · APPROVED (Design Bible LOCKED)
+- Wave 1 · DONE
+- Wave 2 · DONE (Founding Member Beta + Production Hardening)
+- Demo Mode · DONE
+- **Career Health System · DONE**
+- **Spotlight Search · DONE**
+- **Trust Center foundation · DONE**
+- Next: AI Daily Brief executive upgrade · AI Memory · Guided Tour · Wave 3 completion · Wave 4/5
 
-## Demo Mode (delivered)
-Route: `/demo` — **fully public, zero authentication, zero database writes, zero real API calls.**
-- `app/demo/page.jsx` — server metadata + JSON-LD breadcrumbs
-- `app/demo/DemoClient.jsx` — cinematic single-page interactive tour with 7 tabs
+## This session — DELIVERED
 
-Tabs (each has distinct atmosphere, chapter, narrator):
-1. **Command Center** — Career Health 84% orb + 4 readiness rings + brief cards
-2. **Resume** — AI recommendations rail + ivory document with highlighted lines
-3. **ATS** — 92 score dial + 4 sub-metric bars with explanations
-4. **Career Path** — 5-year milestone timeline + next-90-day sprint
-5. **Interview** — AI coach avatar + live waveform + transcript + 4 rubric rings
-6. **Applications** — 5-column pipeline with realistic sample cards
-7. **Offers** — Ramp $280k offer with AI market comparison + upcoming rounds
+### 1. Career Health System (central heartbeat)
+- `packages/ui/os/CareerHealth.jsx`
+  - `<CareerHealthProvider>` — session-cached fetch from `/api/hero-brief`
+  - `<CareerHealthOrb>` — hero-scale animated ring + breakdown across Resume/Interview/Recruiter/Offer
+  - `<CareerHealthChip>` — compact pill for Topbar/Sidebar/RoomHeader
+  - `<CareerHealthStrip>` — inline strip variant
+- Mounted in **Shell** as provider · **Topbar** as chip · **Sidebar** as centered chip
+- Existing backend consumed (`momentum.career_health`, `readiness.*`); zero new APIs
 
-Sample user: Alex Chen · Senior Product Manager · SF.
-Every scene has a "Ready to build your own?" CTA that funnels to `/sign-up` with Founding Member framing.
+### 2. Spotlight Search (Cmd/Ctrl + K)
+- `packages/ui/copilot/Spotlight.jsx`
+  - Global command palette with fuzzy scoring across 20 routes
+  - Grouped by My Career · Discover · Insights · Account · Marketing · Trust
+  - Keyboard-first: `↑↓` navigate · `↵` open · `esc` close
+  - `<SpotlightTrigger>` mounted in Topbar with keyboard hint pill
+- Mounted globally in Shell → available on every dashboard route
+
+### 3. Trust Center foundation
+- `/trust` — cinematic hub with 6 tiles (AI Transparency, Responsible AI, Security, Privacy, How AI Works, FAQ) + footer links to Terms/Privacy/Refund/Cookies/Data Retention/Status/Changelog/Contact
+- `/trust/ai-transparency` — plain-English AI capability + non-capability breakdown
+- `/trust/responsible-ai` — Fairness, Transparency, Human agency, Safety, Data minimalism, Accountability
+- `/trust/security` — encryption, auth, access controls, incident response, vulnerability reporting
+- `/trust/how-ai-works` — every engine mapped
+- `/trust/data-retention` — what we keep, how long, how to delete
+- Shared `TrustPageShell` component with cinematic header + typography styling (no plugin dependency)
 
 ## Guardrails held
-- Zero backend changes · No new APIs · No DB writes from /demo
-- Design tokens untouched · Cinematic language consistent with homepage & workspaces
-- Provider-agnostic error logging (`/api/log/client-error`) untouched
+- Zero backend changes
+- No new engines · No duplicate logic
+- Design tokens untouched
+- Provider-agnostic — Trust content is written to be model-vendor neutral
 
-## Queued (in user-approved order)
-1. Career Health System (unified 0–100 composite score, consistent across every room)
-2. AI Daily Brief (replaces generic dashboard greeting with personalised briefing)
-3. Wave 3 — Trust, Account, Security + 15 legal/marketing pages + feedback/NPS/bug-report
-4. AI Memory (companion references resume/interview/application history)
-5. Spotlight Search (Cmd/Ctrl+K command palette · natural language routing)
-6. Guided Product Tour (first-login AI companion walkthrough of every workspace)
-7. Public Roadmap (Completed / In Progress / Coming Soon)
-8. Wave 4 — Provider-agnostic adapters (email · analytics · error-log · notifications · voice)
-9. Wave 5 — SEO · Blog · Waitlist · Product Hunt kit · Lighthouse 95+
+## Queued (user-approved order)
+1. Executive AI Daily Brief (upgrade current dashboard hero to feel like Mission Control)
+2. Wave 3 completion — Legal boilerplate pages (Terms/Privacy/Refund/Cookies), Account flows (verify/reset/delete/export), Feedback widget/NPS/Bug report
+3. AI Memory (companion references history)
+4. Guided Product Tour (first-login walkthrough)
+5. Public Roadmap page
+6. Wave 4 — Provider-agnostic adapters (email/analytics/error-log/notifications/voice) — stubs
+7. Wave 5 — SEO/Blog/Waitlist/Product Hunt/Lighthouse 95+

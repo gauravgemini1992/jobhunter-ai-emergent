@@ -10,6 +10,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { UserButton, useUser, SignOutButton } from '@clerk/nextjs'
 import { GoldMandalaLogo } from '@/components/ds'
 import { BetaChip } from '@/packages/ui/os/BetaChip'
+import { CareerHealthChip } from '@/packages/ui/os/CareerHealth'
 
 export function Sidebar() {
   const pathname = usePathname()
@@ -66,6 +67,7 @@ export function Sidebar() {
       {/* User footer */}
       <div className="mx-5 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
       <div className="px-4 pb-5 pt-4">
+        <div className="mb-3 flex justify-center"><CareerHealthChip hideOnEmpty /></div>
         <div className="flex items-center gap-3 mb-3">
           <UserButton appearance={{ elements: { avatarBox: 'w-9 h-9 rounded-full ring-1 ring-primary/30' } }} afterSignOutUrl="/" />
           <div className="min-w-0 flex-1">
