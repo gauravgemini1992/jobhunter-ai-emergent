@@ -97,7 +97,17 @@ export default function AtsWorkspacePage() {
     } catch (e) { toast.error(e.message) } finally { setRunning(false) }
   }
 
-  const downloadPdf  = () => report && window.open(`/api/ats/${report.id}/pdf`, '_blank')
+  const downloadPdf  = async () => {
+    if (!report) return
+    try {
+      const r = await fetch(`/api/ats/${report.id}/pdf`)
+      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      const blob = await r.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a'); a.href = url; a.download = `ATS_Report_${report.id}.pdf`
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
+    } catch (e) { toast.error('PDF export failed. Please try again.') }
+  }
   const downloadDocx = async () => {
     if (!resume) return
     const r = await fetch('/api/resume/export/docx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resume_text: resume.resume_text }) })

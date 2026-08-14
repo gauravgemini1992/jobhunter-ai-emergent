@@ -57,20 +57,6 @@ export class OpportunityIntelligenceService {
     const sem = await semanticPromise
     t.log('semantic_done', { semantic_ats_score: sem?.semantic_ats_score, role_fit: sem?.role_fit?.role_fit_score })
 
-    const p = this.ai.provider()
-    t.log('llm_request', { provider: p.name, model: p.defaultModel, prompt_chars_user: user.length })
-    let ai
-    try {
-      ai = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.35, userId, operation: 'opportunity_intelligence' })
-    } catch (e) {
-      t.fail(e, { stage: 'llm_generateJSON', provider: p.name, model: p.defaultModel })
-      throw e
-    }
-    t.log('llm_response', {
-      has_overall_match: !!ai?.overall_match,
-      overall_value: ai?.overall_match?.value,
-      keys: Object.keys(ai || {}).slice(0, 10),
-    })
     const system = `You are JobHunter AI's Opportunity Intelligence Engine. Given a specific job posting AND a specific candidate's Career Graph, produce a rigorous, EXPLAINABLE recommendation. Never generic. Every probability must include reasoning based on real signals. Output STRICT JSON.`
     const user = `CANDIDATE:
 Current title: ${analysis.detected_title || cp.current_role || 'unspecified'}
@@ -138,6 +124,21 @@ Return JSON:
   },
   "why_this_recommendation": "2-3 sentence explanation of the overall recommendation, linking the probabilities to the action"
 }`
+
+    const p = this.ai.provider()
+    t.log('llm_request', { provider: p.name, model: p.defaultModel, prompt_chars_user: user.length })
+    let ai
+    try {
+      ai = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.35, userId, operation: 'opportunity_intelligence' })
+    } catch (e) {
+      t.fail(e, { stage: 'llm_generateJSON', provider: p.name, model: p.defaultModel })
+      throw e
+    }
+    t.log('llm_response', {
+      has_overall_match: !!ai?.overall_match,
+      overall_value: ai?.overall_match?.value,
+      keys: Object.keys(ai || {}).slice(0, 10),
+    })
     const ai_finalized = ai
     t.ok({ provider: p.name, model: p.defaultModel, overall_match: ai?.overall_match?.value })
     return {

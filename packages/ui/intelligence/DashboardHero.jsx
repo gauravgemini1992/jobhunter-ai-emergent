@@ -25,8 +25,9 @@ function narratorGreeting(brief, firstName) {
   const g = timeGreeting()
   const name = firstName ? `, ${firstName}` : ''
   if (!brief?.greeting) return `${g}${name}. Let’s move the needle today.`
+  // Strip any leading greeting AND an optional following ", <Name>" so we don't duplicate the user's name.
   return String(brief.greeting).replace(
-    /^(good\s+(morning|afternoon|evening|night)|hi|hello|hey)([\s,—-]*)/i,
+    /^(good\s+(morning|afternoon|evening|night)|hi|hello|hey)(?:[\s,—-]+[A-Za-z][A-Za-z\-']*)?([\s,—-]*)/i,
     `${g}${name}$3`
   )
 }
@@ -194,13 +195,12 @@ export function DashboardHero({ firstName }) {
           <div className="absolute -top-20 -right-20 w-64 h-64 rounded-full opacity-70"
                style={{ background: 'radial-gradient(closest-side, rgba(245,201,123,0.25), transparent 70%)' }} />
           <div className="relative">
-            <div className="flex items-start justify-between">
+            <div className="flex items-start justify-between gap-4">
               <div>
                 <div className="text-[10px] uppercase tracking-[0.28em] text-primary/80">Career Health</div>
                 <div className="mt-2 font-display text-6xl leading-none text-gold-gradient tabular-nums">{m.career_health || 0}<span className="text-3xl text-primary/60">%</span></div>
                 <div className="mt-2 text-[12px] text-muted-foreground">Composite · resume + interview + recruiter + offer + career readiness</div>
               </div>
-              <ScoreRing value={m.career_health || 0} size={100} thickness={9} color="#F5C97B" />
             </div>
             <div className="mt-5 grid grid-cols-2 gap-2 md:grid-cols-3">
               <div className="inline-flex items-center gap-1.5 rounded-full glass border-primary/25 px-3 py-1.5 text-[11px]">

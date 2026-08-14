@@ -88,7 +88,16 @@ export default function CompaniesPage() {
 
           <GlassCard className="p-6">
             <h3 className="font-semibold mb-3">Typical Open Roles</h3>
-            <div className="flex flex-wrap gap-2">{(data.typical_open_roles || []).map((r, i) => <Badge key={i} className="bg-white/5 border-white/10">{r}</Badge>)}</div>
+            {(data.typical_open_roles || []).length === 0 ? (
+              <p className="text-sm text-muted-foreground">Not enough signal yet — analyse another company or refresh in a few days.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">{(data.typical_open_roles || []).map((r, i) => (
+                <a key={i} href={`/jobs?q=${encodeURIComponent(r)}${data.company ? `+at+${encodeURIComponent(data.company)}` : ''}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs hover:border-primary/40 hover:bg-primary/10 hover:text-primary transition">
+                  {r}
+                </a>
+              ))}</div>
+            )}
           </GlassCard>
         </div>
       )}

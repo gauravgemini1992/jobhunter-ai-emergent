@@ -48,7 +48,7 @@ export default function RootLayout({ children }) {
   // <head> — which breaks Google Search Console verification (must be in <head>)
   // and hurts SEO across every crawler.
   return (
-    <html lang="en" className={`${inter.variable} ${instrument.variable} dark`} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${instrument.variable}`} suppressHydrationWarning>
       <head>
         {/*
           Escape hatch: physically hardcode the Google Search Console verification
@@ -88,7 +88,7 @@ export default function RootLayout({ children }) {
           <OrganizationJsonLd />
           <WebsiteJsonLd />
           <Providers>{children}</Providers>
-          <Toaster theme="dark" position="top-right" richColors />
+          <Toaster position="top-right" richColors />
           <AnalyticsProviders />
           <CookieConsent />
           <WelcomeWizard />
