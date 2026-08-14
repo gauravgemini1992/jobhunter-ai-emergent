@@ -1,5 +1,5 @@
-// v3.4.0 — Cinematic 404 page.
 'use client'
+// v3.4.0 — Cinematic 404 page.
 import Link from 'next/link'
 import { GoldMandalaLogo, GradientButton } from '@/components/ds'
 import { Home, Compass } from 'lucide-react'

@@ -8698,3 +8698,29 @@ agent_communication:
       v3.1.9 Platform Completion & Integration Sprint is PRODUCTION-READY. MongoDB index additions for v3.1.6/7/8 collections (interview_sessions, application_timeline, application_reminders, application_documents, offers) have been successfully implemented with NO regressions detected across the full v3.1.1a → v3.1.8 API surface. All 42 verification tests passed (100% success rate).
       
       Backend is stable and ready for deployment.
+
+---
+## RC BUG FIX — 2026-08-14 (Post user review)
+
+**User report:** During Final RC review, user spotted one remaining error on preview.
+
+**Root cause found in supervisor logs (nextjs.out.log):**
+Runtime warnings on `/pricing` and `/does-not-exist` (404):
+- `Only plain objects can be passed to Client Components from Server Components`
+- `Functions cannot be passed directly to Client Components` — icons: House, Compass, ArrowRight, Crown
+
+**Diagnosis:**
+1. `/app/app/not-found.jsx` had `'use client'` on line 2 with a `// v3.4.0 …` comment on line 1. Under Next.js 15 + React 19 RC, the directive was not being reliably picked up which caused lucide-react icons passed via `icon={Home}` / `icon={Compass}` to `GradientButton` to trigger the RSC serialization boundary.
+2. Stale `.next` build cache retained an inconsistent compile state for `/app/app/pricing/BetaPricing.jsx`, replaying the same "functions cannot be passed" warning for `ArrowRight` and `Crown`.
+
+**Fix applied:**
+1. Moved `'use client'` to line 1 of `/app/app/not-found.jsx` (comment now on line 2).
+2. Cleared `.next/` cache and restarted the `nextjs` supervisor service.
+
+**Verification (post-fix):**
+- 15 routes returned expected status codes (200 for pages, 404 for `/does-not-exist`): /, /pricing, /waitlist, /demo, /trust, /trust/ai-transparency, /about, /faq, /status, /updates, /founder-story, /testimonials, /sign-in, /design-system, /does-not-exist.
+- Server logs after restart: NO more "Only plain objects…" or "Functions cannot be passed…" errors on any route.
+- Next.js DevTools badge on `/pricing` reports `data-error="false"` (clean, no runtime errors flagged).
+- No build/compile errors in nextjs.out.log.
+
+**Status:** ✅ RC BLOCKER RESOLVED. Backend remained untouched (BUG FIX ONLY MODE respected).
