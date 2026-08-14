@@ -198,15 +198,9 @@ export default function AtsWorkspacePage() {
           {/* -------- Left rail: primary scores -------- */}
           <div className="space-y-4">
             <GlassCard className="p-4 space-y-3">
-              <div className="flex items-center justify-center py-2">
-                <div className="relative">
-                  <ProgressRing value={overall} size={140} strokeWidth={14} />
-                  <div className="absolute inset-0 flex flex-col items-center justify-center">
-                    <div className={`text-3xl font-bold ${scoreTone(overall)}`}>{overall}</div>
-                    <div className="text-[10px] text-muted-foreground uppercase tracking-wider">ATS Score</div>
-                    {gainAccrued > 0 && <div className="text-[10px] text-emerald-400 mt-0.5">+{gainAccrued} projected</div>}
-                  </div>
-                </div>
+              <div className="flex flex-col items-center py-2">
+                <ProgressRing value={overall} size={140} label="ATS Score" sublabel={overall >= 82 ? 'Excellent' : overall >= 65 ? 'Good' : overall >= 45 ? 'Fair' : 'Needs work'} />
+                {gainAccrued > 0 && <div className="text-[11px] text-emerald-400 mt-2">+{gainAccrued} projected</div>}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <ScoreRing label="Recruiter" value={scores.recruiter_readiness || 0} size={80} />

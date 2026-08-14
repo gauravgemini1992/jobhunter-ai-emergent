@@ -48,9 +48,12 @@ export function AtsReportPdf({ report, resume, user }) {
 
         <View style={styles.section}>
           <Text style={styles.h2}>Score Breakdown</Text>
-          {Object.entries(s).map(([k, v]) => (
-            <View key={k} style={styles.row}><Text style={{ width: 180, fontSize: 9.5, textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}</Text><Text style={{ fontSize: 9.5, fontWeight: 700 }}>{v}/100</Text></View>
-          ))}
+          {Object.entries(s).map(([k, v]) => {
+            const num = typeof v === 'number' ? v : (v && typeof v === 'object' && typeof v.score === 'number' ? v.score : Number(v) || 0)
+            return (
+              <View key={k} style={styles.row}><Text style={{ width: 180, fontSize: 9.5, textTransform: 'capitalize' }}>{String(k).replace(/_/g, ' ')}</Text><Text style={{ fontSize: 9.5, fontWeight: 700 }}>{num}/100</Text></View>
+            )
+          })}
         </View>
 
         <View style={styles.section}>
@@ -75,15 +78,23 @@ export function AtsReportPdf({ report, resume, user }) {
 
         <View style={styles.section}>
           <Text style={styles.h2}>Immediate Improvements</Text>
-          {(report.immediate_improvements || []).map((imp, i) => (
-            <View key={i} style={styles.card}>
-              <Text style={{ fontWeight: 700, fontSize: 10, marginBottom: 3 }}>{imp.title} — <Text style={{ color: '#dc2626' }}>{imp.priority}</Text></Text>
-              <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Why: {imp.why_matters}</Text>
-              <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Impact: {imp.impact}</Text>
-              <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Fix: {imp.how_to_improve}</Text>
-              {imp.example_rewrite && <Text style={{ fontSize: 9, fontStyle: 'italic', backgroundColor: '#f0fdf4', padding: 4, marginTop: 3 }}>Example: {imp.example_rewrite}</Text>}
-            </View>
-          ))}
+          {(report.immediate_improvements || []).map((imp, i) => {
+            const title = typeof imp?.title === 'string' ? imp.title : (imp?.action || 'Improvement')
+            const priority = typeof imp?.priority === 'string' ? imp.priority : ''
+            const why = typeof imp?.why_matters === 'string' ? imp.why_matters : ''
+            const impact = typeof imp?.impact === 'string' ? imp.impact : ''
+            const fix = typeof imp?.how_to_improve === 'string' ? imp.how_to_improve : ''
+            const ex = typeof imp?.example_rewrite === 'string' ? imp.example_rewrite : ''
+            return (
+              <View key={i} style={styles.card}>
+                <Text style={{ fontWeight: 700, fontSize: 10, marginBottom: 3 }}>{title}{priority ? ` — ` : ''}{priority && <Text style={{ color: '#dc2626' }}>{priority}</Text>}</Text>
+                {why && <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Why: {why}</Text>}
+                {impact && <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Impact: {impact}</Text>}
+                {fix && <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Fix: {fix}</Text>}
+                {ex && <Text style={{ fontSize: 9, fontStyle: 'italic', backgroundColor: '#f0fdf4', padding: 4, marginTop: 3 }}>Example: {ex}</Text>}
+              </View>
+            )
+          })}
         </View>
 
         <View style={styles.section}>

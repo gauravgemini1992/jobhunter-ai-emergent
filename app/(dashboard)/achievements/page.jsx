@@ -13,11 +13,11 @@ export default function AchievementsPage() {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    (async () => { try { const r = await fetch('/api/achievements', { cache: 'no-store' }); if (r.ok) setData(await r.json()) } finally { setLoading(false) } })()
+    (async () => { try { const r = await fetch('/api/achievements', { cache: 'no-store' }); if (r.ok) setData(await r.json()) } catch (_) { /* graceful empty state */ } finally { setLoading(false) } })()
   }, [])
 
   if (loading) return <div className="flex items-center gap-2 text-muted-foreground py-16 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Loading milestones…</div>
-  if (!data) return null
+  if (!data) return <div className="max-w-3xl mx-auto py-16 text-center"><Trophy className="w-8 h-8 text-primary/70 mx-auto" /><h2 className="mt-4 font-display text-2xl">Milestones haven't loaded yet</h2><p className="mt-2 text-sm text-muted-foreground">Come back after your first resume upload — every meaningful action unlocks one.</p></div>
   const pct = Math.round((data.unlocked_count / data.total) * 100)
 
   return (

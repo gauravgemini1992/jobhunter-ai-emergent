@@ -24,9 +24,10 @@ export default function RoadmapPage() {
     (async () => {
       try {
         const r = await fetch('/api/roadmap/latest')
+        if (!r.ok) { setLoading(false); return }
         const d = await r.json()
         if (!d.empty) setRoadmap(d)
-      } finally { setLoading(false) }
+      } catch (_) { /* fall through to empty state */ } finally { setLoading(false) }
     })()
   }, [])
 

@@ -1,3 +1,4 @@
+'use client'
 import { Milestone } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { CareerSuccessTimeline } from '@/packages/ui/timeline/CareerSuccessTimeline'
