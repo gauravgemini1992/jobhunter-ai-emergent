@@ -32,15 +32,21 @@ export function AnalysisResults({ resume, onReset }) {
       <CareerIntelligenceCard />
 
       <div className="grid lg:grid-cols-4 gap-4">
-        <GlassCard strong className="lg:col-span-2 p-6 flex flex-col md:flex-row items-center gap-6">
+        <GlassCard strong className="lg:col-span-2 p-5 md:p-6 flex flex-col md:flex-row items-center gap-5 md:gap-6">
           <ProgressRing value={a.ats_score ?? 0} label="ATS Score" sublabel="out of 100" size={170} />
-          <div className="flex-1">
+          <div className="flex-1 min-w-0">
             <div className="text-[10px] uppercase tracking-wider text-purple-400 mb-2 flex items-center gap-1.5"><Sparkles className="w-3 h-3" /> AI Daily Brief</div>
             <p className="text-sm leading-relaxed">{a.daily_brief}</p>
           </div>
         </GlassCard>
-        <GlassCard className="p-6 flex flex-col items-center justify-center"><ProgressRing value={a.job_match_score ?? 0} label="Job Match" size={130} stroke={9} /></GlassCard>
-        <GlassCard className="p-6 flex flex-col items-center justify-center"><ProgressRing value={a.resume_health_score ?? 0} label="Health" size={130} stroke={9} /></GlassCard>
+        <GlassCard className="p-5 md:p-6 flex flex-col items-center justify-center gap-3 text-center">
+          <ProgressRing value={a.job_match_score ?? 0} label="Job Match" size={120} stroke={9} />
+          <div className="text-[11px] text-muted-foreground leading-snug max-w-[180px]">{(a.job_match_score ?? 0) >= 75 ? 'Strong fit for this role' : (a.job_match_score ?? 0) >= 55 ? 'Moderate fit — a few keywords away' : 'Needs tailoring for this role'}</div>
+        </GlassCard>
+        <GlassCard className="p-5 md:p-6 flex flex-col items-center justify-center gap-3 text-center">
+          <ProgressRing value={a.resume_health_score ?? 0} label="Health" size={120} stroke={9} />
+          <div className="text-[11px] text-muted-foreground leading-snug max-w-[180px]">{(a.resume_health_score ?? 0) >= 75 ? 'Clean, complete, recruiter-ready' : (a.resume_health_score ?? 0) >= 55 ? 'Solid — a few gaps worth closing' : 'Missing sections and signals'}</div>
+        </GlassCard>
       </div>
 
       <div className="grid md:grid-cols-2 lg:grid-cols-5 gap-4">

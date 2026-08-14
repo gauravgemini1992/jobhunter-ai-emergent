@@ -240,7 +240,7 @@ export function BootSequence() {
           </button>
 
           {/* Content */}
-          <div className="relative z-10 w-full max-w-5xl px-6 grid gap-10 lg:grid-cols-[1.15fr_1fr] lg:items-center">
+          <div className="relative z-10 w-full max-w-5xl px-4 sm:px-6 grid gap-10 lg:grid-cols-[1.15fr_1fr] lg:items-center">
             <div>
               <AnimatePresence mode="wait">
                 <motion.div key={i} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.5 }}>
@@ -248,7 +248,7 @@ export function BootSequence() {
                     <step.icon className="h-3.5 w-3.5" />
                     <span>{step.chapter}</span>
                   </div>
-                  <h1 className="mt-6 font-display text-4xl leading-[1.02] md:text-6xl">
+                  <h1 className="mt-6 font-display leading-[1.05] text-[clamp(1.75rem,7vw,3.75rem)] md:text-6xl md:leading-[1.02] break-words">
                     <span className={tone === 'purple' ? 'text-purple-gradient' : tone === 'cyan' ? 'text-cyan-300' : 'text-gold-gradient'}>{step.title}</span>{' '}
                     <span className="italic text-foreground/95">{step.emph}</span>
                   </h1>

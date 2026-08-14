@@ -9249,3 +9249,54 @@ v4.0.0 is PRODUCTION READY. The critical PDF bug has been successfully fixed wit
 - Studio session lifecycle: PASS (idempotent per-resume)
 - Studio step runners 1..16 tested where relevant: PASS
 - Studio unified PDF bundle (career.pdf, cover.pdf, resume.pdf): PASS (all real PDF bytes)
+
+---
+## v4.0.1 — Human QA & Mobile Polish Sprint (2026-08-14)
+
+### PAGES / COMPONENTS TOUCHED
+- `/app/app/page.jsx`
+  - Home top nav: min-w-0 + whitespace-nowrap logo, shrink-0 CTA, "Enter" fallback label on <sm.
+  - "Where do you want to be in 2030?" headline uses `clamp()` responsive scale.
+  - Choice cards: `grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 md:grid-cols-4`, `min-h-[260px]` on mobile, converted absolute-positioned card footer to `mt-auto` (no overlap, no clipping).
+  - `ReasoningStream`: replaced fake developer terminal commands (`parse.profile()`, `risk.simulate()`, `match.horizon()`, etc.) with premium AI reasoning lines ("Analysing your strengths and gaps…", "Roadmap ready · confidence 92%"). Now reads like an AI assistant, not source code.
+- `/app/packages/ui/onboarding/BootSequence.jsx`
+  - Boot-sequence heading now `clamp(1.75rem, 7vw, 3.75rem)` with `leading-[1.05]` and `break-words`. "Welcome to your Career Operating System" no longer clips on 320-390px devices.
+  - Container padding `px-4 sm:px-6` for edge-safety.
+- `/app/app/pricing/BetaPricing.jsx`
+  - Reduced whitespace: `pt-28→pt-16 md:pt-24`, `pb-24→pb-12 md:pb-16`, `mb-12→mb-8`, tighter card padding.
+  - Responsive h1 using `clamp()`.
+  - Header: `whitespace-nowrap` logo, `shrink-0` CTA, "Join Beta" label on mobile.
+  - Grid changes to `sm:grid-cols-2 lg:grid-cols-4` for smoother tablet layout.
+- `/app/packages/ui/resume/AnalysisResults.jsx`
+  - Job Match / Health cards now include a supporting one-liner beneath the ring — eliminates the dead vertical space; content feels centred and complete.
+- `/app/packages/ui/layout/Shell.jsx`, `/app/packages/ui/os/Room.jsx`, `/app/packages/ui/layout/Topbar.jsx`
+  - All dashboard chrome padding switched from `px-6 lg:px-10` to `px-4 sm:px-6 lg:px-10` so nothing hugs the edge on small phones.
+- `/app/packages/ui/studio/CareerIntelligenceStudio.jsx`
+  - Scene rail: `space-y-2 → grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1` so all 16 scenes stay accessible on mobile.
+  - Scene header: stacks vertically on mobile with full-width inputs and Run button.
+  - Root title uses responsive scale.
+- `/app/tailwind.config.js`
+  - Added `xs: '400px'` breakpoint for finer control on the 360-414px range.
+
+### PART 4 CONCRETE ISSUES — STATUS
+1. Boot sequence heading — FIXED (responsive clamp + break-words).
+2. Career selection cards overlap — FIXED (grid + min-h + mt-auto footer).
+3. Resume Intelligence preview whitespace — FIXED (added supporting content next to rings).
+4. Fake developer terminal commands — FIXED (premium AI reasoning copy).
+5. Pricing whitespace — FIXED (tightened vertical rhythm).
+6. Nav wrapping on small devices — FIXED (nowrap logo, shrink-0 CTA, sm-only mini label).
+
+### PART 6 — OTP EMAIL (documented, not code-changeable)
+The verification / OTP email is delivered by **Clerk** and its template lives in the Clerk Dashboard (Users & Authentication → Emails). Fields like IP address / location / timestamp are Clerk template placeholders, not app code. To satisfy the privacy-first requirement:
+1. Log into Clerk Dashboard for this instance.
+2. Emails → Verification code → Edit template.
+3. Remove `{{ip_address}}` and `{{location}}` blocks. Keep `{{code}}`, browser and approximate device.
+4. Detailed login history should live inside the app's `/settings/security` page (already planned in the roadmap).
+No code deploy is required for that change. If you'd rather template it in code, we would migrate away from Clerk-hosted OTP to a custom transactional flow — out of scope for v4.0.1.
+
+### VERIFICATION
+- Home, /pricing, /sign-in all return HTTP 200 with no compile errors.
+- Mobile screenshots (390×844): nav no longer wraps, choice cards stack cleanly, pricing balanced.
+- Tablet screenshots (768×1024): pricing benefits render as 2 columns, no clipping.
+- Desktop screenshots (1280×800): choice cards 4-across, pricing hero tightened, no dead space.
+- All backend endpoints unchanged (frozen per sprint mandate).

@@ -35,7 +35,7 @@ export function Room({ tone = 'dashboard', className = '', children }) {
         <div className="absolute inset-0 opacity-[0.035]"
              style={{ backgroundImage: `radial-gradient(circle, ${t.accent} 1px, transparent 1px)`, backgroundSize: '48px 48px' }} />
       </div>
-      <div className="relative z-10 px-6 py-8 lg:px-10 max-w-[1500px] w-full mx-auto">
+      <div className="relative z-10 px-4 sm:px-6 py-6 md:py-8 lg:px-10 max-w-[1500px] w-full mx-auto">
         {children}
       </div>
     </div>

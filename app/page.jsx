@@ -194,10 +194,10 @@ export default function HomePage() {
         transition={{ delay: 0.2, duration: 0.6 }}
         className="fixed inset-x-0 top-0 z-50 border-b border-white/5 bg-[#050308]/40 backdrop-blur-xl"
       >
-        <div className="container mx-auto flex items-center justify-between px-6 py-3">
-          <div className="flex items-center gap-3">
+        <div className="container mx-auto flex items-center justify-between gap-3 px-4 sm:px-6 py-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <GoldMandalaLogo size={30} animated={false} />
-            <div className="text-sm font-medium">Not <span className="font-display italic">Cooked</span> Jobs</div>
+            <div className="text-sm font-medium whitespace-nowrap">Not <span className="font-display italic">Cooked</span> Jobs</div>
           </div>
           <div className="hidden md:flex items-center gap-8 text-[12px] uppercase tracking-[0.22em] text-foreground/60">
             <a href="#s3" className="hover:text-foreground transition">Choose</a>
@@ -206,8 +206,11 @@ export default function HomePage() {
             <a href="#s7" className="hover:text-foreground transition">Interview</a>
             <a href="#s9" className="hover:text-foreground transition">Career OS</a>
           </div>
-          <Link href="/sign-up">
-            <GradientButton variant="gold" size="sm" icon={ArrowRight}>Enter the OS</GradientButton>
+          <Link href="/sign-up" className="shrink-0">
+            <GradientButton variant="gold" size="sm" icon={ArrowRight}>
+              <span className="hidden sm:inline">Enter the OS</span>
+              <span className="sm:hidden">Enter</span>
+            </GradientButton>
           </Link>
         </div>
       </motion.header>
@@ -307,12 +310,12 @@ export default function HomePage() {
           <div className="absolute inset-x-0 top-[38%] h-px bg-gradient-to-r from-transparent via-primary/20 to-transparent" />
         </>}
       >
-        <div className="mx-auto w-full max-w-5xl px-6 text-center">
+        <div className="mx-auto w-full max-w-5xl px-4 sm:px-6 text-center">
           <Chapter n="02" title="The Question" />
           <motion.h2
             initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-80px' }}
             transition={{ duration: 0.9 }}
-            className="mt-10 font-display text-5xl leading-[0.96] text-foreground/95 md:text-8xl"
+            className="mt-10 font-display leading-[1.02] text-foreground/95 text-[clamp(2.25rem,9vw,6rem)] md:text-8xl md:leading-[0.96]"
           >
             Where do you want to be
             <br />
@@ -320,7 +323,7 @@ export default function HomePage() {
           </motion.h2>
 
           {/* Tarot-style choice cards — each floats independently */}
-          <div className="mt-28 grid grid-cols-2 gap-6 md:grid-cols-4">
+          <div className="mt-16 md:mt-28 grid grid-cols-1 xs:grid-cols-2 gap-4 sm:grid-cols-2 md:grid-cols-4 md:gap-6">
             {GOALS.map((g, i) => {
               const dim = goalId && goalId !== g.id
               const active = goalId === g.id
@@ -334,7 +337,7 @@ export default function HomePage() {
                   transition={{ delay: i * 0.11, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
                   whileHover={{ y: -14, rotate: 0, scale: 1.03 }}
                   whileTap={{ scale: 0.98 }}
-                  className={`group relative aspect-[3/4] rounded-3xl border p-5 text-left backdrop-blur-md transition-colors
+                  className={`group relative min-h-[260px] md:aspect-[3/4] md:min-h-0 flex flex-col rounded-3xl border p-5 text-left backdrop-blur-md transition-colors
                     ${active ? 'border-primary/60 bg-primary/[0.09] shadow-[0_0_60px_rgba(245,201,123,0.35)]'
                               : 'border-white/10 bg-white/[0.025] hover:border-primary/40'}`}
                 >
@@ -344,9 +347,9 @@ export default function HomePage() {
                     </div>
                     <div className="font-display text-[11px] italic text-muted-foreground">0{i + 1}</div>
                   </div>
-                  <div className="mt-12 font-display text-xl leading-tight text-foreground/95">{g.title}</div>
+                  <div className="mt-8 md:mt-12 font-display text-lg md:text-xl leading-tight text-foreground/95 break-words">{g.title}</div>
                   <div className="mt-1 text-[11px] text-muted-foreground">{g.tag}</div>
-                  <div className="absolute inset-x-5 bottom-4 border-t border-white/5 pt-3 text-[10px] uppercase tracking-[0.18em] text-muted-foreground/70">
+                  <div className="mt-auto pt-6 border-t border-white/5 text-[10px] uppercase tracking-[0.18em] text-muted-foreground/70">
                     {g.hint}
                   </div>
                   {/* corner glyph */}
@@ -929,22 +932,22 @@ export default function HomePage() {
 ========================================================================== */
 
 function ReasoningStream({ ready, goal }) {
-  const label = goal ? goal.title : 'your path'
+  const label = goal ? goal.title : 'your next chapter'
   const lines = useMemo(() => ([
-    `> parse.profile(strengths, gaps)`,
-    `> match.horizon("${label}", years=5)`,
-    `> synthesize.milestones(6)`,
-    `> risk.simulate(alternates=3)`,
-    ready ? `✓ roadmap.compiled  confidence=0.92` : `… compiling`,
+    `✓ Analysing your strengths and gaps`,
+    `✓ Mapping the shortest path to ${label}`,
+    `✓ Simulating three alternate five-year futures`,
+    `✓ Synthesising your milestones`,
+    ready ? `✓ Roadmap ready · confidence 92%` : `… composing`,
   ]), [ready, label])
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       {lines.map((l, i) => (
         <motion.div key={l}
           initial={{ opacity: 0, x: -6 }}
           animate={{ opacity: 1, x: 0 }}
           transition={{ delay: 0.15 + i * 0.35 }}
-          className={i === lines.length - 1 && ready ? 'text-primary' : ''}
+          className={`text-[13px] md:text-sm ${i === lines.length - 1 && ready ? 'text-primary font-medium' : 'text-muted-foreground'}`}
         >{l}</motion.div>
       ))}
     </div>

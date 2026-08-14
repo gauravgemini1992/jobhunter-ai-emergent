@@ -20,7 +20,7 @@ export function Shell({ children }) {
           <Sidebar />
           <div className="flex-1 min-w-0 flex flex-col">
             <Topbar />
-            <main id="os-main" className="flex-1 px-6 lg:px-10 py-8 max-w-[1500px] w-full mx-auto">{children}</main>
+            <main id="os-main" className="flex-1 px-4 sm:px-6 lg:px-10 py-6 md:py-8 max-w-[1500px] w-full mx-auto">{children}</main>
           </div>
         </div>
         <Spotlight />

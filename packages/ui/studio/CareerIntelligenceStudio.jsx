@@ -407,13 +407,13 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
     <div className="mt-8">
       <div className="mb-4">
         <div className="text-[10px] uppercase tracking-[0.28em] text-primary/80">Flagship · v4.0.0</div>
-        <h2 className="text-2xl md:text-3xl font-serif text-foreground mt-1">AI Career Intelligence Studio</h2>
+        <h2 className="text-xl sm:text-2xl md:text-3xl font-serif text-foreground mt-1">AI Career Intelligence Studio</h2>
         <p className="text-sm text-muted-foreground mt-1 max-w-2xl">Your ATS score is the beginning. From here, a senior recruiter, hiring manager, career coach, resume writer and interview coach work together — all through one guided workflow.</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-5">
         {/* Scene rail */}
-        <div className="space-y-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-2">
           {STEP_META.map((m) => (
             <StepPill key={m.key} meta={m} state={session.steps?.[m.key]} isCurrent={current === m.key} onClick={() => jumpTo(m.key)} />
           ))}
@@ -423,8 +423,8 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
         <div className="space-y-4">
           <AnimatePresence mode="wait">
             <motion.div key={current} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35 }}>
-              <GlassCard className="p-5 flex items-start gap-4 mb-3">
-                <div className="w-11 h-11 rounded-lg grid place-items-center bg-gradient-to-br from-primary/25 to-secondary/25 text-primary">
+              <GlassCard className="p-5 flex flex-col md:flex-row md:items-start gap-4 mb-3">
+                <div className="w-11 h-11 rounded-lg grid place-items-center bg-gradient-to-br from-primary/25 to-secondary/25 text-primary shrink-0">
                   <step.icon className="w-5 h-5" />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -432,14 +432,12 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
                   <div className="text-lg font-semibold text-foreground">{step.title}</div>
                   <div className="text-[12px] text-muted-foreground mt-1">{step.hint}</div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-col sm:flex-row gap-2 w-full md:w-auto">
                   {current === 'cover' ? (
-                    <div className="flex gap-2">
-                      <Input placeholder="Company" value={company} onChange={(e) => setCompany(e.target.value)} className="w-40" />
-                    </div>
+                    <Input placeholder="Company" value={company} onChange={(e) => setCompany(e.target.value)} className="w-full sm:w-40" />
                   ) : null}
                   {(current === 'jd' || current === 'cover') ? (
-                    <Textarea rows={2} placeholder="Paste JD (optional)" value={jd} onChange={(e) => setJd(e.target.value)} className="w-72" />
+                    <Textarea rows={2} placeholder="Paste JD (optional)" value={jd} onChange={(e) => setJd(e.target.value)} className="w-full sm:w-72" />
                   ) : null}
                   <Button
                     disabled={running}
@@ -448,7 +446,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
                       const payload = current === 'jd' ? { jobDescription: jd } : current === 'cover' ? { jobDescription: jd, company, tones: ['professional', 'executive', 'startup', 'corporate', 'technical', 'hiring_manager'] } : current === 'skills' ? {} : {}
                       runStep(payload)
                     }}
-                    className="rounded-full gap-1.5 bg-gradient-to-r from-primary to-secondary text-black"
+                    className="rounded-full gap-1.5 bg-gradient-to-r from-primary to-secondary text-black w-full sm:w-auto"
                   >
                     {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />} Run scene
                   </Button>

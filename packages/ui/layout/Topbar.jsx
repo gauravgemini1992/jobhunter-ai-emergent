@@ -11,7 +11,7 @@ import { CareerHealthChip } from '@/packages/ui/os/CareerHealth'
 
 export function Topbar({ actionButton }) {
   return (
-    <div className="sticky top-0 z-30 flex items-center gap-3 px-6 lg:px-10 py-3.5 border-b border-white/[0.06] bg-[#060916]/60 backdrop-blur-2xl">
+    <div className="sticky top-0 z-30 flex items-center gap-2 sm:gap-3 px-4 sm:px-6 lg:px-10 py-3.5 border-b border-white/[0.06] bg-[#060916]/60 backdrop-blur-2xl">
       <SpotlightTrigger />
       <div className="flex-1" />
       <div className="flex items-center gap-2">
