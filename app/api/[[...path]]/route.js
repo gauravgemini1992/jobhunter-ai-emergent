@@ -631,11 +631,129 @@ async function handler(request, { params }) {
     if (route === '/jobs/recently-viewed' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.recentlyViewed(userId) }))
     if (route === '/jobs/recently-viewed' && method === 'POST') return cors(NextResponse.json(await jobsService.recordView(userId, await request.json())))
 
-    // ---- Applications ----
+    // ---- Applications (v3.1.7 Application Intelligence Platform) ----
     if (route === '/applications' && method === 'GET') return cors(NextResponse.json({ items: await applicationsService.list(userId) }))
     if (route === '/applications' && method === 'POST') return cors(NextResponse.json(await applicationsService.create(userId, await request.json())))
-    const appm = route.match(/^\/applications\/([^/]+)$/)
-    if (appm) { const [, id] = appm; if (method === 'PATCH' || method === 'PUT') return cors(NextResponse.json(await applicationsService.update(id, userId, await request.json()))); if (method === 'DELETE') return cors(NextResponse.json({ ok: await applicationsService.remove(id, userId) })) }
+    if (route === '/applications/config' && method === 'GET') {
+      const { appConfig } = await import('@/services/applications/config')
+      return cors(NextResponse.json(await appConfig.snapshot()))
+    }
+    if (route === '/applications/analytics' && method === 'GET') {
+      const { applicationAnalyticsService } = await import('@/services/applications/analytics.service')
+      return cors(NextResponse.json(await applicationAnalyticsService.summary(userId)))
+    }
+    if (route === '/applications/analytics/timeline' && method === 'GET') {
+      const u = new URL(request.url)
+      const days = Math.min(180, Math.max(1, Number(u.searchParams.get('days') || 30)))
+      const { applicationAnalyticsService } = await import('@/services/applications/analytics.service')
+      return cors(NextResponse.json(await applicationAnalyticsService.timelineDigest(userId, { days })))
+    }
+    if (route === '/applications/by-stage' && method === 'GET') {
+      return cors(NextResponse.json(await applicationsService.byStage(userId)))
+    }
+    if (route === '/applications/reminders/due' && method === 'GET') {
+      const u = new URL(request.url)
+      const { remindersService } = await import('@/services/applications/reminders.service')
+      return cors(NextResponse.json({ items: await remindersService.due({ userId, before: u.searchParams.get('before'), limit: Math.min(100, Math.max(1, Number(u.searchParams.get('limit') || 50))) }) }))
+    }
+    {
+      const m = route.match(/^\/applications\/([^/]+)\/(stage|link|unlink|notes|reminders|documents|timeline|intelligence|interviews|events|snapshot)(?:\/([^/]+))?$/)
+      if (m) {
+        const [, id, sub, subId] = m
+        const bodyOrEmpty = async () => { try { return await request.json() } catch { return {} } }
+        if (sub === 'stage' && (method === 'PATCH' || method === 'POST')) {
+          const b = await bodyOrEmpty()
+          try { return cors(NextResponse.json(await applicationsService.changeStage({ id, userId, stage: b.stage, note: b.note, force: !!b.force }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'STAGE_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        if (sub === 'link' && method === 'POST') {
+          const b = await bodyOrEmpty()
+          try { return cors(NextResponse.json(await applicationsService.link({ id, userId, links: b.links || b }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'LINK_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        if (sub === 'unlink' && method === 'POST') {
+          const b = await bodyOrEmpty()
+          try { return cors(NextResponse.json(await applicationsService.unlink({ id, userId, keys: b.keys || [] }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'UNLINK_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        if (sub === 'notes' && method === 'POST') {
+          const b = await bodyOrEmpty()
+          try { return cors(NextResponse.json(await applicationsService.addNote({ id, userId, note: b.note }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'NOTE_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        if (sub === 'timeline' && method === 'GET') {
+          const { timelineService } = await import('@/services/applications/timeline.service')
+          return cors(NextResponse.json({ items: await timelineService.list({ applicationId: id, userId, limit: 200 }) }))
+        }
+        if (sub === 'events' && method === 'POST') {
+          const { timelineService } = await import('@/services/applications/timeline.service')
+          const b = await bodyOrEmpty()
+          return cors(NextResponse.json(await timelineService.record({ applicationId: id, userId, type: b.type || 'custom', actor: b.actor || 'user', source: b.source || 'api', detail: b.detail || null, meta: b.meta || null, correlation_id: b.correlation_id || null })))
+        }
+        if (sub === 'intelligence' && method === 'GET') {
+          const { applicationIntelligenceService } = await import('@/services/applications/intelligence.service')
+          const app = await applicationsService.get(id, userId)
+          if (!app) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+          return cors(NextResponse.json(await applicationIntelligenceService.summary({ userId, application: app })))
+        }
+        if (sub === 'snapshot' && method === 'POST') {
+          const { applicationIntelligenceService } = await import('@/services/applications/intelligence.service')
+          const app = await applicationsService.get(id, userId)
+          if (!app) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+          const snap = await applicationIntelligenceService.buildSnapshot({ userId, application: app })
+          await (await import('@/repositories')).repos.application.update(id, userId, { snapshot: snap })
+          return cors(NextResponse.json({ ok: true, snapshot: snap }))
+        }
+        if (sub === 'interviews' && method === 'GET') {
+          const { getDb } = await import('@/repositories/mongo/mongo.client')
+          const db = await getDb()
+          const items = await db.collection('interview_sessions').find({ userId, applicationId: id }).sort({ updated_at: -1 }).limit(50).project({ _id: 0 }).toArray()
+          return cors(NextResponse.json({ items }))
+        }
+        if (sub === 'reminders') {
+          const { remindersService } = await import('@/services/applications/reminders.service')
+          if (method === 'GET') return cors(NextResponse.json({ items: await remindersService.list({ applicationId: id, userId, limit: 100 }) }))
+          if (method === 'POST') {
+            const b = await bodyOrEmpty()
+            try { return cors(NextResponse.json(await remindersService.create({ applicationId: id, userId, type: b.type, due_at: b.due_at, message: b.message, meta: b.meta }))) }
+            catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REM_FAILED' }, { status: e.code ? 400 : 500 })) }
+          }
+          if (subId && (method === 'PATCH' || method === 'PUT')) {
+            const b = await bodyOrEmpty()
+            try { const r = await remindersService.update({ id: subId, userId, patch: b }); return cors(r ? NextResponse.json(r) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+            catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REM_UPDATE_FAILED' }, { status: e.code ? 400 : 500 })) }
+          }
+          if (subId && method === 'DELETE') return cors(NextResponse.json({ ok: await remindersService.remove({ id: subId, userId }) }))
+        }
+        if (sub === 'documents') {
+          const { documentsService } = await import('@/services/applications/documents.service')
+          if (method === 'GET') return cors(NextResponse.json({ items: await documentsService.list({ applicationId: id, userId, limit: 100 }) }))
+          if (method === 'POST') {
+            const b = await bodyOrEmpty()
+            try {
+              const doc = await documentsService.attach({ applicationId: id, userId, kind: b.kind, ref: b.ref, label: b.label, meta: b.meta })
+              const { timelineService } = await import('@/services/applications/timeline.service')
+              await timelineService.record({ applicationId: id, userId, type: 'document_added', actor: 'user', source: 'api', detail: `${b.kind}: ${b.label || b.ref}` })
+              return cors(NextResponse.json(doc))
+            } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'DOC_FAILED' }, { status: e.code ? 400 : 500 })) }
+          }
+          if (subId && method === 'DELETE') {
+            const ok = await documentsService.remove({ id: subId, userId })
+            const { timelineService } = await import('@/services/applications/timeline.service')
+            if (ok) await timelineService.record({ applicationId: id, userId, type: 'document_removed', actor: 'user', source: 'api', detail: `document_id=${subId}` })
+            return cors(NextResponse.json({ ok }))
+          }
+        }
+      }
+    }
+    // GET /applications/:id \u2014 full detail view (kept after sub-routes).
+    const appDetail = route.match(/^\/applications\/([^/]+)$/)
+    if (appDetail) {
+      const [, id] = appDetail
+      if (method === 'GET') { const d = await applicationsService.detail({ id, userId }); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+      if (method === 'PATCH' || method === 'PUT') return cors(NextResponse.json(await applicationsService.update(id, userId, await request.json())))
+      if (method === 'DELETE') return cors(NextResponse.json({ ok: await applicationsService.remove(id, userId) }))
+    }
 
     // ---- Intelligence: Career Intelligence Layer (unified) ----
     if (route === '/intelligence/career-score' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await careerIntelligenceService.computeScore({ userId, targetRole: b.targetRole, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
