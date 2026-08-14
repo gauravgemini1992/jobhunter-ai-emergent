@@ -1,8 +1,10 @@
 'use client'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { Search, LogOut } from 'lucide-react'
+import Link from 'next/link'
+import { Search, LogOut, Crown } from 'lucide-react'
 import { Input } from '@/components/ui/input'
+import { Button } from '@/components/ui/button'
 import { ThemeToggle } from '../ThemeToggle'
 import { UserButton, SignOutButton } from '@clerk/nextjs'
 import { NotificationBell } from './NotificationBell'
@@ -12,7 +14,6 @@ export function Topbar({ actionButton }) {
   const [q, setQ] = useState('')
 
   // Minimum viable behavior (v3.0.2): Enter routes to /jobs?q=<text>.
-  // No autocomplete, no command palette, no AI — that arrives post-beta.
   const submitSearch = (e) => {
     if (e.key !== 'Enter') return
     const trimmed = q.trim()
@@ -34,6 +35,19 @@ export function Topbar({ actionButton }) {
         />
       </div>
       <div className="flex items-center gap-2">
+        {/* Upgrade CTA — sits next to the notification bell so it's visible on every dashboard page. */}
+        <Link href="/pricing" className="hidden sm:inline-flex" aria-label="Upgrade to Pro">
+          <Button size="sm" className="h-11 rounded-2xl gap-2 gradient-purple text-white hover:opacity-90 shadow-sm px-4">
+            <Crown className="w-4 h-4 text-yellow-300" />
+            <span className="text-xs font-semibold">Upgrade</span>
+          </Button>
+        </Link>
+        {/* Mobile: icon-only version so the topbar doesn't crowd. */}
+        <Link href="/pricing" className="sm:hidden" aria-label="Upgrade to Pro">
+          <Button size="icon" className="w-11 h-11 rounded-2xl gradient-purple text-white hover:opacity-90 shadow-sm">
+            <Crown className="w-4 h-4 text-yellow-300" />
+          </Button>
+        </Link>
         <ThemeToggle />
         <NotificationBell />
         {actionButton}
