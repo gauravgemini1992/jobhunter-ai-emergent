@@ -31,7 +31,11 @@ export const metadata = {
     description: 'Career Operating System powered by JobHunter AI.',
   },
   verification: {
-    google: process.env.NEXT_PUBLIC_GSC_VERIFICATION || undefined,
+    // Google Search Console site verification. Token is public-by-design (Google
+    // displays it on the verification page for anyone with the URL). Kept as the
+    // hardcoded default so production works right after deploy; can still be
+    // overridden via NEXT_PUBLIC_GSC_VERIFICATION for rotation without a code change.
+    google: process.env.NEXT_PUBLIC_GSC_VERIFICATION || 'tQUDeH6irKnWU5BgqNfZO0BW-u1BBebExAPjfqn9LG4',
   },
   metadataBase: process.env.NEXT_PUBLIC_BASE_URL ? new URL(process.env.NEXT_PUBLIC_BASE_URL) : undefined,
 }
