@@ -1,493 +1,1219 @@
 'use client'
-// v3.2.2 — AI-Narrated Interactive OS.
-// Same design system. Same backend. New interaction model.
-// The homepage is now a live demo. An AI narrator strip guides the user,
-// and every interaction mutates shared journey state that all downstream
-// scenes react to. Almost zero "static features grid" \u2014 the OS reacts.
-import { useState, useEffect, useRef, useCallback } from 'react'
+// v3.2.4 — Cinematic AI Career OS · Creative Direction Lock
+// Every scene has its OWN atmosphere, lighting, composition, rhythm.
+// The AI narrator threads the film together. Design system unchanged.
+import { useState, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
-import { motion, AnimatePresence, useMotionValue, animate } from 'framer-motion'
+import { motion, AnimatePresence, useMotionValue, animate, useScroll, useTransform } from 'framer-motion'
+import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion } from '@/components/ds'
 import {
-  AuroraBg, GlassCard, GoldMandalaLogo, GradientButton, GlowRing,
-  StatCounter, ScorePill, SectionHeader, MotionSection, ChoiceCard,
-  JourneyTimeline, AICompanion,
-} from '@/components/ds'
-import { CareerOrbit, ParticleField } from '@/components/ds/three'
-import {
-  Sparkles, Brain, Target, Rocket, Compass, LineChart, Briefcase, Play, Pause,
-  FileText, Users, Trophy, Sun, ArrowRight, Star, Zap, TrendingUp, MapPin, Send,
-  CheckCircle2, MessageCircle, Wand2, GitCompare, Mic,
+  Sparkles, Brain, Target, Rocket, LineChart, Send, ArrowRight, Mic, Star,
+  FileText, MapPin, Trophy, Compass, GraduationCap, TrendingUp, CheckCircle2,
+  Building2, MessageSquare, Zap, Volume2, Wand2, Radio, ChevronRight, Bell,
 } from 'lucide-react'
 
-const GOALS = [
-  { id: 'ai',   icon: Brain,     title: 'AI Engineer',       skills: ['Python', 'PyTorch', 'LLMs', 'MLOps'] },
-  { id: 'pm',   icon: Target,    title: 'Product Leader',    skills: ['Strategy', 'Discovery', 'A/B Testing', 'Roadmap'] },
-  { id: 'fnd',  icon: Rocket,    title: 'Founder',           skills: ['Fundraising', 'Sales', 'Product', 'Ops'] },
-  { id: 'data', icon: LineChart, title: 'Data Scientist',    skills: ['SQL', 'Stats', 'Modelling', 'Storytelling'] },
-]
-
-const OPPORTUNITIES = [
-  { c: 'Stripe',    r: 'Staff PM · Fintech',       loc: 'Bengaluru · Hybrid', match: 94, sal: '₹ 65–85 LPA', tag: 'Hiring fast' },
-  { c: 'Anthropic', r: 'ML Engineer · Alignment',  loc: 'Remote · SF',        match: 88, sal: '$220–280k',   tag: 'Sponsors visa' },
-  { c: 'Ramp',     r: 'Head of Data',             loc: 'New York · Onsite',  match: 82, sal: '$260–320k',   tag: 'New listing' },
-]
-
-const APP_STAGES = ['Applied', 'Recruiter', 'Screening', 'Tech Interview', 'Offer']
-const RESUME_FIXES = [
-  'Quantified 3 leadership bullets with $ impact',
-  'Added missing keywords: PyTorch, MLOps, LLM inference',
-  'Rewrote summary to lead with 8y strategy experience',
-  'Tightened Experience section from 640 → 420 words',
-]
-
-// AI narrator "typing" hook. Streams text char-by-char.
-function useTypedText(text, speed = 28) {
+/* ---------------------------------- Hooks --------------------------------- */
+function useTyped(text, speed = 26, startDelay = 0) {
   const [out, setOut] = useState('')
   useEffect(() => {
     if (!text) { setOut(''); return }
     setOut('')
-    let i = 0
-    const t = setInterval(() => { i++; setOut(text.slice(0, i)); if (i >= text.length) clearInterval(t) }, speed)
-    return () => clearInterval(t)
-  }, [text, speed])
+    const start = setTimeout(() => {
+      let i = 0
+      const t = setInterval(() => {
+        i += 1
+        setOut(text.slice(0, i))
+        if (i >= text.length) clearInterval(t)
+      }, speed)
+      return () => clearInterval(t)
+    }, startDelay)
+    return () => clearTimeout(start)
+  }, [text, speed, startDelay])
   return out
 }
 
-// Animated number that tweens from -> to whenever `to` changes.
-function LiveNumber({ value, duration = 1.2, className = '', suffix = '' }) {
+function LiveNumber({ value, suffix = '', duration = 1.2 }) {
   const mv = useMotionValue(0)
-  const [display, setDisplay] = useState(0)
+  const [d, setD] = useState(0)
   useEffect(() => {
-    const controls = animate(mv, value, { duration, ease: [0.22, 1, 0.36, 1], onUpdate: v => setDisplay(Math.round(v)) })
-    return controls.stop
-  }, [value, duration, mv])
-  return <span className={`tabular-nums ${className}`}>{display}{suffix}</span>
+    const c = animate(mv, value, { duration, onUpdate: (v) => setD(Math.round(v)) })
+    return () => c.stop()
+  }, [value, mv, duration])
+  return <span className="tabular-nums">{d}{suffix}</span>
 }
 
+/* ------------------------------- UI Fragments ----------------------------- */
+function Scene({ id, className = '', bg, children }) {
+  return (
+    <section id={id} className={`relative w-full overflow-hidden ${className}`}>
+      {bg}
+      <div className="relative z-10 w-full">{children}</div>
+    </section>
+  )
+}
+
+// AI narrator caption — subtle film subtitle that types in.
+function Narrator({ text, tone = 'gold', when = true, delay = 0.4 }) {
+  const typed = useTyped(when ? text : '', 24, delay * 1000)
+  const dot = tone === 'purple' ? 'bg-secondary' : tone === 'cyan' ? 'bg-cyan-400' : 'bg-primary'
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: '-40px' }}
+      transition={{ duration: 0.6, delay }}
+      className="inline-flex items-center gap-2.5 rounded-full glass border-primary/25 px-3.5 py-1.5 max-w-[90vw]"
+    >
+      <span className="relative flex h-1.5 w-1.5 flex-shrink-0">
+        <span className={`absolute inline-flex h-full w-full rounded-full ${dot} opacity-70 animate-ping`} />
+        <span className={`relative inline-flex h-1.5 w-1.5 rounded-full ${dot}`} />
+      </span>
+      <span className="font-sans-brand text-[12.5px] leading-none tracking-[0.01em] text-foreground/85">
+        {typed}<span className="opacity-40">{typed && when && typed.length < text.length ? '▎' : ''}</span>
+      </span>
+    </motion.div>
+  )
+}
+
+// Chapter marker — tiny nav-cue at the top of each scene.
+function Chapter({ n, title, tone = 'gold' }) {
+  const line = tone === 'purple' ? 'bg-secondary/50' : tone === 'cyan' ? 'bg-cyan-300/50' : 'bg-primary/50'
+  const txt  = tone === 'purple' ? 'text-secondary/80' : tone === 'cyan' ? 'text-cyan-200/80' : 'text-primary/80'
+  return (
+    <div className={`inline-flex items-center gap-3 text-[10px] uppercase tracking-[0.34em] ${txt}`}>
+      <span className="tabular-nums font-medium">{n}</span>
+      <span className={`h-px w-9 ${line}`} />
+      <span>{title}</span>
+    </div>
+  )
+}
+
+/* --------------------------------- Data ----------------------------------- */
+const GOALS = [
+  { id: 'ai',   icon: Brain,     title: 'AI Engineer',    tag: 'Build the future',      hint: 'PyTorch · LLMs · Systems' },
+  { id: 'pm',   icon: Target,    title: 'Product Leader', tag: 'Ship what matters',     hint: 'Strategy · Discovery · Ops' },
+  { id: 'fnd',  icon: Rocket,    title: 'Founder',        tag: 'Own the outcome',       hint: 'Fundraise · GTM · Vision' },
+  { id: 'data', icon: LineChart, title: 'Data Scientist', tag: 'Turn data into insight',hint: 'Statistics · ML · Story' },
+]
+
+const COMPANIES = ['Stripe','Anthropic','Ramp','Vercel','OpenAI','Airbnb','Notion','Figma','Linear','Perplexity','Scale','Databricks']
+
+/* =================================== APP ================================= */
 export default function HomePage() {
-  // ---- Journey state ----
-  const [logoDone, setLogoDone] = useState(false)
-  const [goalId, setGoalId] = useState(null)
-  const [roadmapStep, setRoadmapStep] = useState(-1)
-  const [pickedOpportunities, setPickedOpportunities] = useState([])
-  const [atsScore, setAtsScore] = useState(45)
-  const [appliedFixes, setAppliedFixes] = useState([])
-  const [interviewScore, setInterviewScore] = useState(0)
-  const [interviewMsgs, setInterviewMsgs] = useState([])
-  const [appStage, setAppStage] = useState(-1)
-  const [offerBest, setOfferBest] = useState(0)
-  const [autoPlay, setAutoPlay] = useState(false)
-  const [narrator, setNarrator] = useState("Hi \u2014 I'm your Career Copilot. Let's build your OS together. Pick a destination below.")
-  const typed = useTypedText(narrator, 22)
+  const [logoStage, setLogoStage] = useState(0)   // 0..3
+  const [goalId, setGoalId]       = useState(null)
+  const [thinking, setThinking]   = useState(false)
+  const [roadmapReady, setRoadmapReady] = useState(false)
+  const [atsScore, setAtsScore]   = useState(46)
+  const [interviewOn, setInterviewOn] = useState(false)
 
-  useEffect(() => { const t = setTimeout(() => setLogoDone(true), 1500); return () => clearTimeout(t) }, [])
-
-  const goal = GOALS.find(g => g.id === goalId)
-
-  // ---- Reactions ----
-  const pickGoal = useCallback((id) => {
-    const g = GOALS.find(x => x.id === id); if (!g) return
-    setGoalId(id); setRoadmapStep(-1); setPickedOpportunities([]); setAtsScore(45); setAppliedFixes([])
-    setInterviewScore(0); setInterviewMsgs([]); setAppStage(-1); setOfferBest(0)
-    setNarrator(`Analysing your target: ${g.title}. Building a 5-year roadmap grounded in ATS + Career Gap intelligence…`)
-    // Progressively build roadmap milestones.
-    const total = 5
-    let s = 0
-    const tick = () => { s++; setRoadmapStep(s); if (s < total) setTimeout(tick, 420); else setNarrator(`Roadmap ready. Here are 3 AI-matched opportunities on that trajectory \u2014 tap any to save to your journey.`) }
-    setTimeout(tick, 500)
+  // Scene 1 choreography
+  useEffect(() => {
+    const t1 = setTimeout(() => setLogoStage(1), 900)
+    const t2 = setTimeout(() => setLogoStage(2), 1800)
+    const t3 = setTimeout(() => setLogoStage(3), 3400)
+    return () => [t1, t2, t3].forEach(clearTimeout)
   }, [])
 
-  const pickOpp = (idx) => {
-    setPickedOpportunities(prev => prev.includes(idx) ? prev.filter(x => x !== idx) : [...prev, idx])
-    setNarrator(`Saved. Now let's make sure your resume beats ${OPPORTUNITIES[idx].c}'s ATS. Watch the score climb as I apply fixes.`)
+  const pickGoal = (id) => {
+    setGoalId(id); setRoadmapReady(false); setThinking(true)
+    setTimeout(() => { setThinking(false); setRoadmapReady(true) }, 2600)
   }
-
-  const applyFix = (idx) => {
-    if (appliedFixes.includes(idx)) return
-    setAppliedFixes(prev => [...prev, idx])
-    setAtsScore(prev => Math.min(97, prev + 12 + Math.floor(Math.random() * 4)))
-    setNarrator(`Applied: "${RESUME_FIXES[idx].slice(0, 46)}${RESUME_FIXES[idx].length > 46 ? '…' : ''}". Recomputing ATS…`)
-  }
-
-  const startMock = () => {
-    setInterviewMsgs([]); setInterviewScore(0)
-    setNarrator("Starting a mock behavioural interview. I'll evaluate STAR, communication, business impact and 6 more rubrics deterministically \u2014 no fabricated numbers.")
-    const script = [
-      { r: 'ai', t: 'Tell me about a time you had to influence a stakeholder without authority.' },
-      { r: 'me', t: 'When I joined the platform team, we had 60% churn. I led a 5-engineer squad, redesigned the onboarding flow, ran A/B tests, and reduced churn by 40% in Q3.' },
-      { r: 'ai', t: 'Strong STAR structure. Business impact quantified. Consider adding the stakeholder alignment step you skipped.' },
-    ]
-    let i = 0
-    const tick = () => {
-      setInterviewMsgs(prev => [...prev, script[i]])
-      setInterviewScore(prev => Math.min(85, prev + (i === 1 ? 40 : 25)))
-      i++
-      if (i < script.length) setTimeout(tick, 1200)
-      else setNarrator("Rubric complete. Overall 82 · Communication 88 · Business Impact 92. Great result.")
-    }
-    setTimeout(tick, 450)
-  }
-
-  const flowApplication = () => {
-    setAppStage(-1); setNarrator("Watching an application flow through every stage in your OS \u2014 timeline, reminders, documents all sync automatically.")
-    let s = 0
-    const tick = () => { setAppStage(s); s++; if (s < APP_STAGES.length) setTimeout(tick, 700); else setNarrator("Offer stage reached. Let's evaluate it.") }
-    setTimeout(tick, 300)
-  }
-
-  const compareOffers = () => {
-    setNarrator("Two competing offers. I score them across 8 dimensions deterministically. Watch the recommendation update in real-time.")
-    setOfferBest(0)
-    setTimeout(() => setOfferBest(1), 1400)
-    setTimeout(() => setNarrator("Ramp wins on financial fit + growth potential. Stripe wins on career fit + brand. Grounded suggestion: negotiate Stripe base +18% before deciding."), 2200)
-  }
-
-  // ---- Auto-play the whole demo ----
-  useEffect(() => {
-    if (!autoPlay) return
-    const seq = [
-      () => pickGoal('ai'),
-      () => pickOpp(0),
-      () => { applyFix(0); setTimeout(() => applyFix(1), 800); setTimeout(() => applyFix(2), 1600); setTimeout(() => applyFix(3), 2400) },
-      () => startMock(),
-      () => flowApplication(),
-      () => compareOffers(),
-    ]
-    let i = 0
-    const run = () => { if (!autoPlay) return; seq[i](); i++; if (i < seq.length) setTimeout(run, 5500) }
-    run()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoPlay])
+  const goal = GOALS.find((g) => g.id === goalId)
 
   return (
-    <AuroraBg className="min-h-screen">
-      {/* Logo reveal */}
+    <div className="w-full">
+
+      {/* =========================================================
+           SCENE 01 · LOGO REVEAL  (deep space, gold, silence)
+      ========================================================== */}
       <AnimatePresence>
-        {!logoDone && (
-          <motion.div className="fixed inset-0 z-[70] flex items-center justify-center bg-[#050813]"
-            initial={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.8 }}>
-            <GoldMandalaLogo size={220} subtitle="The Career Operating System" />
+        {logoStage < 3 && (
+          <motion.section
+            key="s1"
+            className="fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-[#020306]"
+            initial={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {/* drifting gold particles */}
+            <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" aria-hidden>
+              {Array.from({ length: 64 }).map((_, i) => {
+                const x = (Math.sin(i * 13.3) * 0.5 + 0.5) * 1000
+                const y = (Math.cos(i * 9.7) * 0.5 + 0.5) * 1000
+                const r = 0.4 + (i % 5) * 0.35
+                return (
+                  <circle key={i} cx={x} cy={y} r={r} fill="#F5C97B" opacity={0.55}>
+                    <animate attributeName="opacity" values="0.05;0.75;0.05" dur={`${5 + (i % 6)}s`} repeatCount="indefinite" />
+                    <animate attributeName="cx" values={`${x};${x + (i % 2 ? 12 : -12)};${x}`} dur={`${18 + (i % 7)}s`} repeatCount="indefinite" />
+                  </circle>
+                )
+              })}
+            </svg>
+            {/* vignette */}
+            <div className="pointer-events-none absolute inset-0" style={{ background: 'radial-gradient(closest-side, transparent 40%, rgba(0,0,0,0.85) 100%)' }} />
+            {/* halo */}
+            <AnimatePresence>
+              {logoStage >= 1 && (
+                <motion.div
+                  initial={{ scale: 0.35, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ opacity: 0 }}
+                  transition={{ duration: 1.5, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute h-[560px] w-[560px] rounded-full"
+                  style={{ background: 'radial-gradient(closest-side, rgba(245,201,123,0.32), transparent 70%)' }}
+                />
+              )}
+            </AnimatePresence>
+            {/* mandala + tagline */}
+            <AnimatePresence>
+              {logoStage >= 2 && (
+                <motion.div
+                  initial={{ scale: 0.72, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} exit={{ opacity: 0 }}
+                  transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="relative flex flex-col items-center gap-6"
+                >
+                  <GoldMandalaLogo size={180} subtitle="" />
+                  <motion.div
+                    initial={{ opacity: 0, letterSpacing: '0.5em' }}
+                    animate={{ opacity: 1, letterSpacing: '0.32em' }}
+                    transition={{ delay: 0.5, duration: 1.2 }}
+                    className="text-[10px] uppercase tracking-[0.32em] text-primary/80"
+                  >
+                    The Career Operating System
+                  </motion.div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </motion.section>
+        )}
+      </AnimatePresence>
+
+      {/* Persistent nav (appears once logo clears) */}
+      <motion.header
+        initial={{ opacity: 0, y: -12 }}
+        animate={{ opacity: logoStage === 3 ? 1 : 0, y: logoStage === 3 ? 0 : -12 }}
+        transition={{ delay: 0.2, duration: 0.6 }}
+        className="fixed inset-x-0 top-0 z-50 border-b border-white/5 bg-[#050308]/40 backdrop-blur-xl"
+      >
+        <div className="container mx-auto flex items-center justify-between px-6 py-3">
+          <div className="flex items-center gap-3">
+            <GoldMandalaLogo size={30} animated={false} />
+            <div className="text-sm font-medium">Not <span className="font-display italic">Cooked</span> Jobs</div>
+          </div>
+          <div className="hidden md:flex items-center gap-8 text-[12px] uppercase tracking-[0.22em] text-foreground/60">
+            <a href="#s3" className="hover:text-foreground transition">Choose</a>
+            <a href="#s5" className="hover:text-foreground transition">Opportunities</a>
+            <a href="#s6" className="hover:text-foreground transition">Resume</a>
+            <a href="#s7" className="hover:text-foreground transition">Interview</a>
+            <a href="#s9" className="hover:text-foreground transition">Career OS</a>
+          </div>
+          <Link href="/sign-up">
+            <GradientButton variant="gold" size="sm" icon={ArrowRight}>Enter the OS</GradientButton>
+          </Link>
+        </div>
+      </motion.header>
+
+      {/* =========================================================
+           SCENE 02 · AI WELCOME  (warm sunrise, breathing orb)
+      ========================================================== */}
+      <Scene
+        id="s2"
+        className="flex min-h-[100svh] items-center py-32"
+        bg={<>
+          <div className="absolute inset-0 bg-gradient-to-b from-[#1B1120] via-[#150E1F] to-[#08060E]" />
+          {/* warm horizon */}
+          <div className="absolute inset-x-0 bottom-0 h-[70%] opacity-70"
+               style={{ background: 'radial-gradient(60% 100% at 50% 100%, #F5C97B 0%, rgba(245,201,123,0.15) 35%, transparent 70%)' }} />
+          {/* soft aurora above */}
+          <div className="absolute -top-40 left-1/2 h-[900px] w-[900px] -translate-x-1/2 rounded-full opacity-40"
+               style={{ background: 'radial-gradient(closest-side, #A88BFA 0%, transparent 70%)', filter: 'blur(80px)' }} />
+          {/* tiny stars */}
+          <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1600 900" aria-hidden>
+            {Array.from({ length: 30 }).map((_, i) => {
+              const x = (Math.sin(i * 5.7) * 0.5 + 0.5) * 1600
+              const y = (Math.cos(i * 3.3) * 0.5 + 0.5) * 500
+              return (
+                <circle key={i} cx={x} cy={y} r={0.6 + (i % 3) * 0.3} fill="#FFE4A8" opacity={0.35}>
+                  <animate attributeName="opacity" values="0.05;0.6;0.05" dur={`${4 + (i % 5)}s`} repeatCount="indefinite" />
+                </circle>
+              )
+            })}
+          </svg>
+        </>}
+      >
+        <div className="container mx-auto grid items-center gap-16 px-6 lg:grid-cols-[1.05fr_1fr]">
+          <motion.div
+            initial={{ opacity: 0, y: 24 }}
+            animate={{ opacity: logoStage === 3 ? 1 : 0, y: logoStage === 3 ? 0 : 24 }}
+            transition={{ delay: 0.6, duration: 0.9 }}
+          >
+            <Chapter n="01" title="Awakening" />
+            <h1 className="mt-8 font-display text-6xl leading-[0.98] md:text-8xl">
+              <span className="text-gold-gradient">Hello.</span><br />
+              <span className="italic text-foreground/90">Let’s build your future</span><br />
+              <span className="italic text-purple-gradient">together.</span>
+            </h1>
+            <div className="mt-10">
+              <Narrator text="I’m your Career Copilot. I’ve been waiting for you." delay={1.6} />
+            </div>
+          </motion.div>
+
+          {/* Living AI orb — breathing + orbit rings + micro-satellites */}
+          <motion.div
+            initial={{ opacity: 0, scale: 0.85 }}
+            animate={{ opacity: logoStage === 3 ? 1 : 0, scale: logoStage === 3 ? 1 : 0.85 }}
+            transition={{ delay: 0.4, duration: 1.2 }}
+            className="relative mx-auto aspect-square w-full max-w-[500px]"
+          >
+            <motion.div
+              animate={{ scale: [1, 1.055, 1], opacity: [0.85, 1, 0.85] }}
+              transition={{ duration: 4.6, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute inset-[20%] rounded-full"
+              style={{
+                background: 'radial-gradient(circle at 38% 34%, #FFE4A8 0%, #F5C97B 26%, #C283F5 55%, #4C1E80 100%)',
+                boxShadow: '0 0 90px rgba(245,201,123,0.65), 0 0 260px rgba(168,139,250,0.45)',
+              }}
+            />
+            {[0, 1, 2].map((r) => (
+              <motion.div
+                key={r}
+                animate={{ rotate: r % 2 ? -360 : 360 }}
+                transition={{ duration: 26 + r * 12, repeat: Infinity, ease: 'linear' }}
+                className="absolute inset-0"
+                style={{ padding: `${r * 6}%` }}
+              >
+                <div className="h-full w-full rounded-full border border-primary/15" />
+                {/* micro-satellite */}
+                <div
+                  className="absolute h-2 w-2 rounded-full bg-primary shadow-[0_0_14px_rgba(245,201,123,0.9)]"
+                  style={{ top: `${r * 6}%`, left: '50%', transform: 'translate(-50%,-50%)' }}
+                />
+              </motion.div>
+            ))}
+          </motion.div>
+        </div>
+      </Scene>
+
+      {/* =========================================================
+           SCENE 03 · CHOOSE YOUR FUTURE  (cold void + tarot cards)
+      ========================================================== */}
+      <Scene
+        id="s3"
+        className="flex min-h-[100svh] items-center py-32"
+        bg={<>
+          <div className="absolute inset-0 bg-[#04060E]" />
+          <div className="absolute inset-0 opacity-[0.06]"
+               style={{ backgroundImage: 'radial-gradient(circle, #F5C97B 1px, transparent 1px)', backgroundSize: '96px 96px' }} />
+          {/* faint horizon line */}
+          <div className="absolute inset-x-0 top-[38%] h-px bg-gradient-to-r from-transparent via-primary/20 to-transparent" />
+        </>}
+      >
+        <div className="mx-auto w-full max-w-5xl px-6 text-center">
+          <Chapter n="02" title="The Question" />
+          <motion.h2
+            initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-80px' }}
+            transition={{ duration: 0.9 }}
+            className="mt-10 font-display text-5xl leading-[0.96] text-foreground/95 md:text-8xl"
+          >
+            Where do you want to be
+            <br />
+            <span className="italic text-gold-gradient">in 2030?</span>
+          </motion.h2>
+
+          {/* Tarot-style choice cards — each floats independently */}
+          <div className="mt-28 grid grid-cols-2 gap-6 md:grid-cols-4">
+            {GOALS.map((g, i) => {
+              const dim = goalId && goalId !== g.id
+              const active = goalId === g.id
+              return (
+                <motion.button
+                  key={g.id}
+                  onClick={() => pickGoal(g.id)}
+                  initial={{ opacity: 0, y: 30, rotate: (i - 1.5) * 2.5 }}
+                  whileInView={{ opacity: dim ? 0.28 : 1, y: 0, rotate: (i - 1.5) * 1.2 }}
+                  viewport={{ once: false, margin: '-40px' }}
+                  transition={{ delay: i * 0.11, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+                  whileHover={{ y: -14, rotate: 0, scale: 1.03 }}
+                  whileTap={{ scale: 0.98 }}
+                  className={`group relative aspect-[3/4] rounded-3xl border p-5 text-left backdrop-blur-md transition-colors
+                    ${active ? 'border-primary/60 bg-primary/[0.09] shadow-[0_0_60px_rgba(245,201,123,0.35)]'
+                              : 'border-white/10 bg-white/[0.025] hover:border-primary/40'}`}
+                >
+                  <div className="flex items-start justify-between">
+                    <div className={`grid h-10 w-10 place-items-center rounded-2xl border ${active ? 'border-primary/60 bg-primary/20' : 'border-primary/25 bg-primary/10'}`}>
+                      <g.icon className="h-5 w-5 text-primary" />
+                    </div>
+                    <div className="font-display text-[11px] italic text-muted-foreground">0{i + 1}</div>
+                  </div>
+                  <div className="mt-12 font-display text-xl leading-tight text-foreground/95">{g.title}</div>
+                  <div className="mt-1 text-[11px] text-muted-foreground">{g.tag}</div>
+                  <div className="absolute inset-x-5 bottom-4 border-t border-white/5 pt-3 text-[10px] uppercase tracking-[0.18em] text-muted-foreground/70">
+                    {g.hint}
+                  </div>
+                  {/* corner glyph */}
+                  <span className="pointer-events-none absolute right-3 bottom-3 h-4 w-4 rounded-full border border-primary/25" />
+                </motion.button>
+              )
+            })}
+          </div>
+
+          <div className="mt-14 flex flex-col items-center gap-3">
+            <Narrator
+              text={goal ? `Good choice. Composing your path to ${goal.title}…` : 'Pick one. The world will react.'}
+              delay={0.1}
+            />
+            {!goalId && (
+              <div className="mt-1 text-[10px] uppercase tracking-[0.28em] text-muted-foreground/60">Click any card</div>
+            )}
+          </div>
+        </div>
+      </Scene>
+
+      {/* =========================================================
+           SCENE 04 · THE AI THINKS  (electric indigo, neural web)
+      ========================================================== */}
+      <AnimatePresence>
+        {(thinking || roadmapReady) && goal && (
+          <motion.div key="s4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.5 }}>
+            <Scene
+              id="s4"
+              className="flex min-h-[100svh] items-center py-24"
+              bg={<>
+                <div className="absolute inset-0 bg-gradient-to-b from-[#0A0838] via-[#0C1240] to-[#050813]" />
+                <div className="absolute inset-0 opacity-40"
+                     style={{ backgroundImage: 'linear-gradient(rgba(168,139,250,0.09) 1px, transparent 1px), linear-gradient(90deg, rgba(168,139,250,0.09) 1px, transparent 1px)', backgroundSize: '48px 48px' }} />
+                {/* electric arcs */}
+                <svg className="absolute inset-0 h-full w-full opacity-40" viewBox="0 0 1600 900" aria-hidden>
+                  {[0,1,2].map(i => (
+                    <motion.path
+                      key={i}
+                      d={`M0 ${200 + i*220} Q 400 ${100 + i*220}, 800 ${260 + i*220} T 1600 ${180 + i*220}`}
+                      stroke="#A88BFA" strokeWidth="1.2" fill="none" opacity={0.4}
+                      initial={{ pathLength: 0 }}
+                      animate={{ pathLength: 1 }}
+                      transition={{ duration: 3 + i, repeat: Infinity, repeatType: 'reverse' }}
+                    />
+                  ))}
+                </svg>
+              </>}
+            >
+              <div className="container mx-auto grid gap-10 px-6 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16">
+                {/* Left — AI reasoning terminal */}
+                <div>
+                  <Chapter n="03" title={thinking ? 'AI Composing' : 'Roadmap Composed'} tone="purple" />
+                  <h3 className="mt-8 font-display text-4xl leading-[1.02] text-purple-gradient md:text-6xl">
+                    {thinking ? 'Reading your trajectory…' : `Your path to ${goal.title}.`}
+                  </h3>
+                  <div className="mt-8 glass rounded-2xl p-5 font-mono text-[12px] leading-relaxed text-foreground/70">
+                    <div className="flex items-center gap-2 border-b border-white/5 pb-2 mb-3">
+                      <div className="flex gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-red-400/70" />
+                        <span className="h-2 w-2 rounded-full bg-yellow-400/70" />
+                        <span className="h-2 w-2 rounded-full bg-green-400/70" />
+                      </div>
+                      <span className="ml-2 text-[10px] uppercase tracking-[0.22em] text-secondary/70">ai.thinking</span>
+                    </div>
+                    <ReasoningStream ready={roadmapReady} goal={goal} />
+                  </div>
+                  <div className="mt-6 flex items-center gap-4">
+                    <div className="flex-1">
+                      <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-1.5">Confidence</div>
+                      <div className="relative h-1.5 w-full rounded-full bg-white/5 overflow-hidden">
+                        <motion.div
+                          initial={{ width: '0%' }} animate={{ width: roadmapReady ? '92%' : '28%' }}
+                          transition={{ duration: roadmapReady ? 1.6 : 2.2, ease: 'easeOut' }}
+                          className="absolute inset-y-0 left-0 rounded-full"
+                          style={{ background: 'linear-gradient(90deg, #A88BFA, #F5C97B)' }}
+                        />
+                      </div>
+                    </div>
+                    <div className="font-display text-2xl text-primary tabular-nums">
+                      <LiveNumber value={roadmapReady ? 92 : 28} suffix="%" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right — Neural graph */}
+                <NeuralRoadmap ready={roadmapReady} goal={goal} />
+              </div>
+            </Scene>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Sticky top bar */}
-      <motion.header initial={{ opacity: 0, y: -14 }} animate={{ opacity: logoDone ? 1 : 0, y: logoDone ? 0 : -14 }}
-        transition={{ delay: 0.15, duration: 0.5 }}
-        className="fixed top-0 inset-x-0 z-40 backdrop-blur-xl border-b border-white/5 bg-background/40">
-        <div className="container mx-auto px-6 py-3 flex items-center justify-between">
-          <div className="flex items-center gap-3"><GoldMandalaLogo size={32} animated={false} />
-            <div className="text-sm font-medium tracking-tight">Not <span className="italic font-display">Cooked</span> Jobs</div></div>
-          <div className="flex items-center gap-2">
-            <GradientButton size="sm" variant="ghost" icon={autoPlay ? Pause : Play} onClick={() => setAutoPlay(a => !a)}>
-              {autoPlay ? 'Pause demo' : 'Run guided demo'}
-            </GradientButton>
-            <Link href="/sign-up"><GradientButton variant="gold" size="sm" icon={ArrowRight}>Enter the OS</GradientButton></Link>
-          </div>
-        </div>
-        {/* AI Narrator strip */}
-        <div className="container mx-auto px-6 pb-3">
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex items-center gap-3 rounded-full glass border-primary/25 px-4 py-2">
-            <div className="relative flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-primary/60 to-secondary/60 flex-shrink-0">
-              <Sparkles className="h-3 w-3 text-[#1A1200]" />
-              <span className="absolute inset-0 rounded-full border border-primary/40 animate-ping" />
-            </div>
-            <div className="text-[13px] text-foreground/90 leading-snug">{typed}<span className="ml-0.5 inline-block h-3 w-[1.5px] bg-primary align-middle animate-pulse" /></div>
-          </motion.div>
-        </div>
-      </motion.header>
-
-      {/* ============ INTERACTIVE HERO (single-viewport control panel) ============ */}
-      <section className="relative min-h-[100svh] pt-40 pb-16 overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none opacity-60"><ParticleField className="h-full w-full" density={70} /></div>
-        <div className="container mx-auto px-6 relative">
-          {/* Two-column live OS panel */}
-          <div className="grid lg:grid-cols-[1.15fr_1fr] gap-8 items-start">
-            {/* LEFT: The interactive story column */}
-            <div className="space-y-6">
-              <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/8 px-3 py-1 text-[11px] uppercase tracking-[0.22em] text-primary/90">
-                <Sun className="h-3 w-3" /> Live demo · No sign-up needed
+      {/* =========================================================
+           SCENE 05 · THE FUTURE OPENS  (amber horizon, marquee)
+      ========================================================== */}
+      {roadmapReady && (
+        <Scene
+          id="s5"
+          className="flex min-h-[100svh] items-center py-32"
+          bg={<>
+            <div className="absolute inset-0 bg-gradient-to-b from-[#1B0B08] via-[#2A160A] to-[#0A0714]" />
+            {/* golden-hour horizon */}
+            <div className="absolute inset-x-0 bottom-0 h-[65%] opacity-80"
+                 style={{ background: 'radial-gradient(60% 100% at 50% 100%, #E88540 0%, rgba(232,133,64,0.35) 30%, transparent 70%)' }} />
+            <div className="absolute inset-x-0 top-[45%] h-px bg-gradient-to-r from-transparent via-primary/30 to-transparent" />
+          </>}
+        >
+          <div className="container mx-auto px-6">
+            <div className="grid gap-4 md:grid-cols-[auto_1fr] md:items-end">
+              <div>
+                <Chapter n="04" title="The Future Opens" />
+                <h3 className="mt-6 max-w-3xl font-display text-4xl leading-[1.02] text-gold-gradient md:text-6xl">
+                  Opportunities <span className="italic">arrive</span> at your horizon.
+                </h3>
               </div>
-              <h1 className="font-display leading-[0.95] text-5xl md:text-6xl">
-                <span className="text-gold-gradient">Build the career</span><br />
-                <span className="italic text-purple-gradient">only you can build.</span>
-              </h1>
-
-              {/* Step 1 — Goal */}
-              <GlassCard glow={goalId ? 'gold' : 'soft'} className="!p-5">
-                <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80 mb-3">Step 1 · Pick a destination</div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                  {GOALS.map(g => <ChoiceCard key={g.id} icon={g.icon} title={g.title} selected={goalId === g.id} onClick={() => pickGoal(g.id)} />)}
-                </div>
-              </GlassCard>
-
-              {/* Step 2 — Roadmap that builds progressively */}
-              <AnimatePresence>
-                {goal && (
-                  <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.6 }}>
-                    <GlassCard glow="gold" className="!p-5">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80">Step 2 · Roadmap · {goal.title}</div>
-                        <ScorePill label={roadmapStep >= 5 ? 'Ready' : 'Composing…'} variant={roadmapStep >= 5 ? 'gold' : 'purple'} icon={Sparkles} />
-                      </div>
-                      <JourneyTimeline activeIndex={roadmapStep} items={[
-                        { year: 'Now', title: 'Assess',  sub: 'ATS + Gap' },
-                        { year: 'Y1',  title: 'Learn',   sub: goal.skills[0] + ' + ' + goal.skills[1] },
-                        { year: 'Y2',  title: 'Build',   sub: '3 flagship projects' },
-                        { year: 'Y3',  title: 'Apply',   sub: 'Interview + land' },
-                        { year: 'Y5',  title: goal.title.split(' ')[0], sub: 'Lead + scale' },
-                      ]} />
-                      <div className="mt-4 flex flex-wrap gap-1.5">
-                        {goal.skills.map(s => <ScorePill key={s} label={s} variant="gold" icon={Sparkles} />)}
-                      </div>
-                    </GlassCard>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Step 3 — Opportunities that animate in after roadmap */}
-              <AnimatePresence>
-                {roadmapStep >= 5 && (
-                  <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-                    <GlassCard className="!p-5">
-                      <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80 mb-3">Step 3 · AI-matched opportunities · tap to save</div>
-                      <div className="space-y-2.5">
-                        {OPPORTUNITIES.map((j, i) => {
-                          const saved = pickedOpportunities.includes(i)
-                          return (
-                            <motion.button key={i} onClick={() => pickOpp(i)}
-                              initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: i * 0.12, duration: 0.45 }}
-                              className={`w-full text-left glass rounded-2xl p-3.5 flex items-center gap-3 transition-all ${saved ? 'border-primary/60 glow-gold' : 'hover:border-primary/30'}`}>
-                              <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-primary/25 to-secondary/25 flex items-center justify-center border border-primary/25 text-primary text-xs font-medium">{j.c[0]}</div>
-                              <div className="flex-1 min-w-0">
-                                <div className="text-sm font-medium truncate">{j.r} · <span className="text-muted-foreground">{j.c}</span></div>
-                                <div className="text-[11px] text-muted-foreground truncate">{j.loc} · {j.sal}</div>
-                              </div>
-                              <ScorePill value={j.match + '%'} label="match" variant={j.match >= 90 ? 'gold' : 'purple'} size="sm" />
-                              {saved && <CheckCircle2 className="h-4 w-4 text-primary" />}
-                            </motion.button>
-                          )
-                        })}
-                      </div>
-                    </GlassCard>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Step 4 — Resume + ATS live boost */}
-              <AnimatePresence>
-                {pickedOpportunities.length > 0 && (
-                  <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-                    <GlassCard glow="purple" className="!p-5">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80">Step 4 · One-click ATS boosts</div>
-                        <ScorePill value={<LiveNumber value={atsScore} />} label="ATS" variant={atsScore >= 80 ? 'gold' : atsScore >= 60 ? 'purple' : 'danger'} icon={Trophy} />
-                      </div>
-                      <div className="grid gap-2">
-                        {RESUME_FIXES.map((f, i) => {
-                          const applied = appliedFixes.includes(i)
-                          return (
-                            <motion.button key={i} onClick={() => applyFix(i)} disabled={applied}
-                              className={`w-full text-left rounded-xl p-3 flex items-center gap-3 transition-all border ${applied ? 'bg-emerald-500/8 border-emerald-500/25' : 'bg-white/4 border-white/8 hover:border-primary/40'}`}>
-                              {applied ? <CheckCircle2 className="h-4 w-4 text-emerald-400 flex-shrink-0" /> : <Wand2 className="h-4 w-4 text-primary flex-shrink-0" />}
-                              <span className={`text-sm ${applied ? 'text-emerald-200 line-through opacity-70' : 'text-foreground/85'}`}>{f}</span>
-                              {!applied && <span className="ml-auto text-[10px] uppercase tracking-[0.2em] text-primary/70">Apply</span>}
-                            </motion.button>
-                          )
-                        })}
-                      </div>
-                    </GlassCard>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Step 5 — Interview chat */}
-              <AnimatePresence>
-                {appliedFixes.length >= 2 && (
-                  <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-                    <GlassCard glow="gold" className="!p-5">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80">Step 5 · Live mock interview</div>
-                        <div className="flex gap-2">
-                          <ScorePill value={<LiveNumber value={interviewScore} />} label="Readiness" variant={interviewScore >= 70 ? 'gold' : 'purple'} icon={Brain} />
-                          <GradientButton variant="ghost" size="sm" icon={Mic} onClick={startMock}>Start mock</GradientButton>
-                        </div>
-                      </div>
-                      <div className="space-y-2 min-h-[80px]">
-                        {interviewMsgs.map((m, i) => (
-                          <motion.div key={i} initial={{ opacity: 0, x: m.r === 'me' ? 20 : -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.35 }}
-                            className={`flex ${m.r === 'me' ? 'justify-end' : 'justify-start'}`}>
-                            <div className={`max-w-[86%] rounded-2xl px-3 py-2 text-xs ${m.r === 'me' ? 'bg-gradient-to-br from-primary/25 to-secondary/25 border border-primary/25' : 'glass'}`}>
-                              {m.t}
-                            </div>
-                          </motion.div>
-                        ))}
-                        {interviewMsgs.length === 0 && <div className="text-xs text-muted-foreground italic">Press Start mock to see the coach react in real-time.</div>}
-                      </div>
-                    </GlassCard>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Step 6 — Application flow */}
-              <AnimatePresence>
-                {interviewScore >= 50 && (
-                  <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-                    <GlassCard className="!p-5">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80">Step 6 · Application flowing through your OS</div>
-                        <GradientButton variant="ghost" size="sm" icon={Play} onClick={flowApplication}>Run flow</GradientButton>
-                      </div>
-                      <div className="relative">
-                        <div className="grid grid-cols-5 gap-2">
-                          {APP_STAGES.map((s, i) => (
-                            <div key={s} className={`relative rounded-lg p-2 text-center text-[10px] uppercase tracking-[0.15em] border transition-all ${appStage >= i ? 'border-primary/50 bg-primary/12 text-primary' : 'border-white/8 bg-white/4 text-muted-foreground'}`}>
-                              {s}
-                              {appStage === i && (<motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} className="absolute -top-1 left-1/2 -translate-x-1/2 h-2 w-2 rounded-full bg-primary shadow-[0_0_12px_currentColor]" />)}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </GlassCard>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              {/* Step 7 — Offer compare */}
-              <AnimatePresence>
-                {appStage >= APP_STAGES.length - 1 && (
-                  <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-                    <GlassCard glow="gold" className="!p-5">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80">Step 7 · Compare offers</div>
-                        <GradientButton variant="ghost" size="sm" icon={GitCompare} onClick={compareOffers}>Compare</GradientButton>
-                      </div>
-                      <div className="grid grid-cols-2 gap-3">
-                        {[{ c: 'Stripe', tc: '₹78 LPA', dim: [82, 88, 75] }, { c: 'Ramp', tc: '$290k', dim: [90, 78, 88] }].map((o, i) => (
-                          <motion.div key={o.c} animate={{ scale: offerBest === i ? 1.03 : 1, borderColor: offerBest === i ? 'rgba(245,201,123,0.6)' : 'rgba(255,255,255,0.08)' }}
-                            className="rounded-2xl border p-4 bg-white/4">
-                            <div className="flex items-center justify-between">
-                              <div className="font-medium">{o.c}</div>
-                              {offerBest === i && <ScorePill label="Recommended" variant="gold" icon={Star} size="sm" />}
-                            </div>
-                            <div className="mt-1 text-lg font-display text-gold-gradient">{o.tc}</div>
-                            <div className="mt-3 flex flex-col gap-1.5">
-                              {['Financial', 'Career fit', 'Growth'].map((k, j) => (
-                                <div key={k} className="flex items-center gap-2">
-                                  <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground w-20">{k}</div>
-                                  <div className="flex-1 h-1.5 rounded-full bg-white/8 overflow-hidden"><motion.div initial={{ width: 0 }} animate={{ width: `${o.dim[j]}%` }} transition={{ delay: j * 0.15, duration: 0.7 }}
-                                    className="h-full bg-gradient-to-r from-primary to-secondary" /></div>
-                                  <div className="text-[10px] tabular-nums text-foreground/70 w-6 text-right">{o.dim[j]}</div>
-                                </div>
-                              ))}
-                            </div>
-                          </motion.div>
-                        ))}
-                      </div>
-                    </GlassCard>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              <div className="md:pl-8 md:text-right">
+                <Narrator text={`${goal ? '127' : '92'} roles matched to you across the top 1% of teams.`} />
+              </div>
             </div>
 
-            {/* RIGHT: The persistent OS visualisation (sticky, reacts to journey) */}
-            <div className="lg:sticky lg:top-40 space-y-4">
-              <div className="relative aspect-square max-w-[520px] mx-auto w-full">
-                <CareerOrbit className="absolute inset-0" coreLabel={goal ? goal.title.split(' ')[0] : 'You'} />
-                <div className="pointer-events-none absolute inset-[-6%] rounded-full bg-[radial-gradient(closest-side,rgba(245,201,123,0.22),transparent_65%)]" />
-              </div>
-              <GlassCard className="!p-4">
-                <div className="text-[10px] uppercase tracking-[0.22em] text-primary/80 mb-3">Live OS · Everything revolves around you</div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[
-                    { l: 'ATS',        v: atsScore,       max: 100 },
-                    { l: 'Readiness',  v: interviewScore, max: 100 },
-                    { l: 'Journey',    v: (roadmapStep >= 0 ? Math.min(100, roadmapStep * 20) : 0), max: 100 },
-                  ].map(k => (
-                    <div key={k.l} className="rounded-xl p-3 bg-white/4 border border-white/8 text-center">
-                      <div className="font-display text-2xl text-gold-gradient"><LiveNumber value={k.v} /></div>
-                      <div className="text-[9px] uppercase tracking-[0.2em] text-muted-foreground mt-1">{k.l}</div>
+            {/* Company marquee */}
+            <div className="relative mt-14 overflow-hidden rounded-full glass py-3.5">
+              <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-24 bg-gradient-to-r from-[#1B0B08] to-transparent" />
+              <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-24 bg-gradient-to-l from-[#1B0B08] to-transparent" />
+              <motion.div
+                animate={{ x: ['0%', '-50%'] }}
+                transition={{ duration: 40, repeat: Infinity, ease: 'linear' }}
+                className="flex whitespace-nowrap gap-14 text-[13px] uppercase tracking-[0.28em] text-foreground/60"
+              >
+                {[...COMPANIES, ...COMPANIES].map((c, i) => (
+                  <span key={i} className="inline-flex items-center gap-2.5">
+                    <Building2 className="h-3.5 w-3.5 text-primary/70" />{c}
+                  </span>
+                ))}
+              </motion.div>
+            </div>
+
+            {/* Cinematic opportunity cards */}
+            <div className="mt-14 grid gap-6 md:grid-cols-3">
+              {[
+                { c: 'Stripe',    r: 'Staff PM · Fintech',      m: 94, s: '₹65–85 LPA', dir: -1, offset: -12 },
+                { c: 'Anthropic', r: 'ML Engineer · Alignment', m: 88, s: '$220–280k',  dir:  1, offset: 0 },
+                { c: 'Ramp',      r: 'Head of Data',            m: 82, s: '$260–320k',  dir: -1, offset: 18 },
+              ].map((j, i) => (
+                <motion.div
+                  key={i}
+                  initial={{ opacity: 0, x: j.dir * 120, rotate: j.dir * 6 }}
+                  whileInView={{ opacity: 1, x: 0, rotate: 0 }}
+                  viewport={{ once: true, margin: '-60px' }}
+                  transition={{ delay: i * 0.18, duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ y: j.offset }}
+                  className="glass rounded-3xl p-6 transition hover:border-primary/40"
+                >
+                  <div className="mb-4 flex items-center justify-between">
+                    <div className="grid h-11 w-11 place-items-center rounded-2xl border border-primary/25 bg-gradient-to-br from-primary/25 to-secondary/25 font-medium text-primary">
+                      {j.c[0]}
                     </div>
+                    <ScorePill value={j.m + '%'} label="match" variant={j.m >= 90 ? 'gold' : 'purple'} />
+                  </div>
+                  <div className="font-display text-xl leading-tight">{j.r}</div>
+                  <div className="mt-1 text-sm text-muted-foreground">{j.c}</div>
+                  <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-2 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                    <div>Growth • <span className="text-primary/85">High</span></div>
+                    <div>Culture • <span className="text-primary/85">4.6★</span></div>
+                    <div>Salary • <span className="text-primary/85">{j.s}</span></div>
+                    <div>Impact • <span className="text-primary/85">Global</span></div>
+                  </div>
+                  <div className="mt-5 flex items-center justify-between border-t border-white/5 pt-4 text-[11px]">
+                    <span className="text-muted-foreground">Applied by <span className="text-primary/80">12</span> similar profiles</span>
+                    <ChevronRight className="h-4 w-4 text-primary/70" />
+                  </div>
+                </motion.div>
+              ))}
+            </div>
+          </div>
+        </Scene>
+      )}
+
+      {/* =========================================================
+           SCENE 06 · RESUME INTELLIGENCE  (editorial paper, dial)
+      ========================================================== */}
+      <Scene
+        id="s6"
+        className="flex min-h-[100svh] items-center py-32"
+        bg={<>
+          <div className="absolute inset-0 bg-[#0A0912]" />
+          {/* overhead spotlight */}
+          <div className="absolute inset-x-0 top-0 h-[70%] opacity-60"
+               style={{ background: 'radial-gradient(50% 90% at 50% 0%, rgba(245,201,123,0.22) 0%, transparent 70%)' }} />
+          {/* subtle paper grain */}
+          <div className="absolute inset-0 opacity-[0.04] mix-blend-overlay"
+               style={{ backgroundImage: 'radial-gradient(rgba(245,201,123,0.4) 1px, transparent 1px)', backgroundSize: '3px 3px' }} />
+        </>}
+      >
+        <div className="container mx-auto px-6">
+          <div className="flex flex-col items-center gap-4 text-center">
+            <Chapter n="05" title="Resume Intelligence" />
+            <h3 className="max-w-3xl font-display text-4xl leading-[1.02] text-gold-gradient md:text-6xl">
+              Your resume, <span className="italic">in the light.</span>
+            </h3>
+            <Narrator text="I see six lines a recruiter would miss. Let me highlight them." delay={0.6} />
+          </div>
+
+          <div className="mt-16 grid gap-8 lg:grid-cols-[0.85fr_1fr_0.85fr] lg:items-center">
+            {/* LEFT — AI fix suggestions */}
+            <div className="space-y-3">
+              {[
+                { fix: 'Quantify “led team” → “led team of 8”', ok: true },
+                { fix: 'Move “A/B testing” to top-line skills', ok: true },
+                { fix: 'Rewrite bullet 3 with STAR structure', ok: false },
+                { fix: 'Add impact metric to “launched dashboard”', ok: false },
+                { fix: 'Trim summary to 32 words', ok: false },
+              ].map((f, i) => (
+                <motion.div
+                  key={i}
+                  initial={{ opacity: 0, x: -16 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }}
+                  transition={{ delay: 0.2 + i * 0.1 }}
+                  className="glass flex items-start gap-3 rounded-2xl p-3.5"
+                >
+                  <div className={`mt-0.5 grid h-5 w-5 place-items-center rounded-full border ${f.ok ? 'border-primary/60 bg-primary/20' : 'border-white/15 bg-white/[0.04]'}`}>
+                    {f.ok
+                      ? <CheckCircle2 className="h-3 w-3 text-primary" />
+                      : <Zap className="h-3 w-3 text-muted-foreground" />}
+                  </div>
+                  <div className="text-[12.5px] leading-relaxed text-foreground/85">{f.fix}</div>
+                </motion.div>
+              ))}
+            </div>
+
+            {/* CENTER — Resume document */}
+            <motion.div
+              initial={{ opacity: 0, y: 30, rotate: -1.5 }}
+              whileInView={{ opacity: 1, y: 0, rotate: 0 }}
+              viewport={{ once: true }}
+              transition={{ duration: 1, ease: [0.22, 1, 0.36, 1] }}
+              className="relative mx-auto aspect-[3/4] w-full max-w-md overflow-hidden rounded-2xl"
+              style={{
+                background: 'linear-gradient(135deg, #F5EEDD 0%, #E8D9B8 100%)',
+                boxShadow: '0 40px 100px rgba(0,0,0,0.55), 0 0 0 1px rgba(245,201,123,0.35)',
+              }}
+            >
+              <div className="space-y-3 p-8 font-sans-brand text-sm text-[#2A1650]">
+                <div className="flex items-start justify-between border-b border-[#2A1650]/20 pb-3">
+                  <div>
+                    <div className="font-display text-2xl leading-none">Alex Chen</div>
+                    <div className="mt-1 text-xs opacity-70">Senior Product Manager · SF</div>
+                  </div>
+                  <div className="text-[9px] uppercase tracking-widest opacity-60">CV · 2026</div>
+                </div>
+                <div className="pt-1 text-[10px] uppercase tracking-wider opacity-60">Experience</div>
+                {[
+                  { l: '8y product experience across fintech and dev-tools', h: false },
+                  { l: 'Led team of 8 · reduced churn 40% in Q3', h: true },
+                  { l: 'Shipped 3 flagship features owning P&L end-to-end', h: false },
+                  { l: 'Ran 20+ A/B tests · lifted activation 22%', h: true },
+                ].map((r, i) => (
+                  <motion.div
+                    key={i}
+                    whileInView={r.h ? { backgroundColor: ['transparent', 'rgba(245,201,123,0.55)', 'rgba(245,201,123,0.28)'] } : {}}
+                    viewport={{ once: true }}
+                    transition={{ delay: 0.9 + i * 0.4, duration: 1.2 }}
+                    className="rounded px-1.5 py-0.5 leading-relaxed"
+                  >
+                    {r.l}
+                  </motion.div>
+                ))}
+                <div className="pt-2 text-[10px] uppercase tracking-wider opacity-60">Skills</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {['Strategy','Discovery','A/B Testing','SQL','Roadmap','Analytics'].map((s) => (
+                    <span key={s} className="rounded-full bg-[#2A1650]/10 px-2 py-0.5 text-[10px]">{s}</span>
                   ))}
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <div className="rounded-xl p-2.5 bg-white/4 border border-white/8">
-                    <div className="text-[9px] uppercase tracking-[0.2em] text-muted-foreground">Opportunities saved</div>
-                    <div className="mt-0.5 font-display text-2xl text-foreground/90">{pickedOpportunities.length}</div>
-                  </div>
-                  <div className="rounded-xl p-2.5 bg-white/4 border border-white/8">
-                    <div className="text-[9px] uppercase tracking-[0.2em] text-muted-foreground">Fixes applied</div>
-                    <div className="mt-0.5 font-display text-2xl text-foreground/90">{appliedFixes.length}<span className="text-sm text-muted-foreground">/{RESUME_FIXES.length}</span></div>
-                  </div>
-                </div>
-              </GlassCard>
-              <div className="flex gap-2">
-                <Link href="/sign-up" className="flex-1"><GradientButton variant="gold" size="lg" icon={Send} className="w-full">Enter the OS</GradientButton></Link>
-                <GradientButton variant="ghost" size="lg" icon={autoPlay ? Pause : Play} onClick={() => setAutoPlay(a => !a)}>{autoPlay ? 'Pause' : 'Auto'}</GradientButton>
               </div>
+              {/* scanline sweep */}
+              <motion.div
+                initial={{ y: '-30%' }} whileInView={{ y: '130%' }} viewport={{ once: true }}
+                transition={{ duration: 2.6, delay: 0.4, ease: 'easeInOut' }}
+                className="pointer-events-none absolute inset-x-0 h-24"
+                style={{ background: 'linear-gradient(180deg, transparent, rgba(245,201,123,0.42), transparent)' }}
+              />
+              {/* annotation callout */}
+              <motion.div
+                initial={{ opacity: 0, x: 20 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }}
+                transition={{ delay: 2.4, duration: 0.6 }}
+                className="absolute right-4 top-[42%] flex items-center gap-2 rounded-full bg-[#2A1650] px-3 py-1.5 text-[10px] uppercase tracking-widest text-primary shadow-lg"
+              >
+                <Wand2 className="h-3 w-3" /> quantified
+              </motion.div>
+            </motion.div>
+
+            {/* RIGHT — ATS score dial */}
+            <div className="flex flex-col items-center gap-4">
+              <AtsDial value={atsScore} />
+              <div className="text-center">
+                <div className="font-display text-lg leading-tight text-foreground">ATS Optimisation Score</div>
+                <div className="mt-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">Deterministic · explainable</div>
+              </div>
+              <GradientButton variant="gold" size="sm" icon={Sparkles} onClick={() => setAtsScore((s) => Math.min(97, s + 15))}>
+                Apply next fix
+              </GradientButton>
             </div>
           </div>
         </div>
-      </section>
+      </Scene>
 
-      {/* ============ Trailing sections (compact, no repetition of the demo) ============ */}
-      <MotionSection className="py-24">
-        <div className="container mx-auto px-6">
-          <SectionHeader kicker="Trusted by builders" title={<>Careers, <span className="italic">un-cooked</span>.</>} />
-          <div className="mt-10 grid md:grid-cols-3 gap-4">
-            {[
-              { n: 'Aditi Rao',    r: 'Senior PM · Fintech',    q: 'Two rewrites after the ATS boost, I had three interviews.' },
-              { n: 'Marcus Chen',  r: 'Staff Engineer',         q: 'The mock rubric caught habits my managers never bothered to name.' },
-              { n: 'Priya Sharma', r: 'Head of Data',           q: 'Negotiation prep alone paid for a year of the subscription.' },
-            ].map(t => (
-              <GlassCard key={t.n} className="!p-5 flex flex-col gap-3">
-                <div className="flex gap-1">{Array.from({ length: 5 }).map((_, k) => <Star key={k} className="h-3.5 w-3.5 text-primary fill-primary" />)}</div>
-                <div className="font-display italic text-base leading-snug">"{t.q}"</div>
-                <div className="mt-auto"><div className="text-sm font-medium">{t.n}</div><div className="text-xs text-muted-foreground">{t.r}</div></div>
-              </GlassCard>
-            ))}
+      {/* =========================================================
+           SCENE 07 · INTERVIEW STUDIO  (dark studio, coach, waveform)
+      ========================================================== */}
+      <Scene
+        id="s7"
+        className="flex min-h-[100svh] items-center py-32"
+        bg={<>
+          <div className="absolute inset-0 bg-[#03040A]" />
+          {/* volumetric top-cone spotlight */}
+          <div className="absolute left-1/2 top-0 h-full w-[110vw] -translate-x-1/2 opacity-60"
+               style={{ background: 'radial-gradient(closest-side, rgba(168,139,250,0.30) 0%, rgba(168,139,250,0.05) 40%, transparent 65%)' }} />
+          {/* stage floor light */}
+          <div className="absolute inset-x-0 bottom-0 h-[38%] opacity-70"
+               style={{ background: 'radial-gradient(60% 100% at 50% 100%, rgba(168,139,250,0.35) 0%, transparent 65%)', filter: 'blur(20px)' }} />
+          {/* camera frame corners */}
+          {['top-8 left-8','top-8 right-8','bottom-8 left-8','bottom-8 right-8'].map((pos, i) => (
+            <div key={i} className={`absolute ${pos} h-6 w-6`}>
+              <div className={`absolute h-px w-full ${pos.includes('bottom') ? 'bottom-0' : 'top-0'} bg-secondary/40`} />
+              <div className={`absolute w-px h-full ${pos.includes('right') ? 'right-0' : 'left-0'} bg-secondary/40`} />
+            </div>
+          ))}
+        </>}
+      >
+        <div className="container mx-auto max-w-6xl px-6">
+          <div className="flex flex-col items-center text-center">
+            <Chapter n="06" title="Interview Studio" tone="purple" />
+            <h3 className="mt-8 max-w-3xl font-display text-4xl leading-[1.02] md:text-6xl">
+              <span className="text-purple-gradient">Rehearse</span> until the <span className="italic">panel</span> feels easy.
+            </h3>
+          </div>
+
+          {/* Studio layout */}
+          <div className="mt-14 grid gap-8 lg:grid-cols-[0.8fr_1.2fr_0.8fr] lg:items-center">
+            {/* LEFT — live transcript */}
+            <div className="space-y-2.5">
+              {[
+                { who: 'Coach', t: 'Walk me through a product you shipped end-to-end.' },
+                { who: 'You',   t: 'At Ramp, I owned the onboarding funnel…' },
+                { who: 'Coach', t: 'Great. What was the metric you moved?' },
+              ].map((m, i) => (
+                <motion.div
+                  key={i}
+                  initial={{ opacity: 0, x: -12 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }}
+                  transition={{ delay: 0.3 + i * 0.4 }}
+                  className={`rounded-2xl px-3.5 py-2.5 text-[12.5px] leading-relaxed ${m.who === 'Coach' ? 'glass border-secondary/25' : 'bg-secondary/10 border border-secondary/30 ml-6'}`}
+                >
+                  <div className={`mb-1 text-[9px] uppercase tracking-[0.24em] ${m.who === 'Coach' ? 'text-secondary/80' : 'text-primary/80'}`}>{m.who}</div>
+                  <div className="text-foreground/90">{m.t}</div>
+                </motion.div>
+              ))}
+            </div>
+
+            {/* CENTER — Coach avatar + waveform */}
+            <div className="flex flex-col items-center gap-8">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.9 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }}
+                transition={{ duration: 0.9 }}
+                className="relative aspect-square w-40"
+              >
+                <div className="absolute inset-0 rounded-full"
+                     style={{ background: 'radial-gradient(circle at 40% 35%, #E9DDFF 0%, #A88BFA 40%, #4C1E80 100%)',
+                              boxShadow: '0 0 60px rgba(168,139,250,0.6), inset 0 0 40px rgba(255,255,255,0.15)' }} />
+                <motion.div
+                  animate={{ scale: interviewOn ? [1, 1.15, 1] : 1 }}
+                  transition={{ duration: 1.4, repeat: interviewOn ? Infinity : 0 }}
+                  className="absolute -inset-3 rounded-full border border-secondary/30"
+                />
+                <motion.div
+                  animate={{ scale: interviewOn ? [1, 1.35, 1] : 1, opacity: interviewOn ? [0.6, 0, 0.6] : 0.35 }}
+                  transition={{ duration: 2, repeat: interviewOn ? Infinity : 0 }}
+                  className="absolute -inset-8 rounded-full border border-secondary/25"
+                />
+                <div className="absolute inset-0 grid place-items-center font-display text-3xl italic text-white/95">AI</div>
+              </motion.div>
+              {/* Waveform */}
+              <div className="flex h-24 w-full max-w-md items-center justify-center gap-1.5">
+                {Array.from({ length: 44 }).map((_, i) => (
+                  <motion.div
+                    key={i}
+                    className="w-1.5 rounded-full bg-gradient-to-t from-secondary to-primary"
+                    animate={{ height: interviewOn ? [6, 22 + (i % 9) * 6, 6] : 5 }}
+                    transition={{ duration: 0.7 + (i % 5) * 0.15, repeat: Infinity, delay: (i % 14) * 0.04 }}
+                  />
+                ))}
+              </div>
+              <GradientButton variant="purple" size="lg" icon={Mic} onClick={() => setInterviewOn((v) => !v)}>
+                {interviewOn ? 'Coach listening…' : 'Start voice mock'}
+              </GradientButton>
+            </div>
+
+            {/* RIGHT — rubric mini-rings */}
+            <div className="grid grid-cols-2 gap-3">
+              {[
+                { l: 'STAR', v: 87, c: '#F5C97B' },
+                { l: 'Comms', v: 92, c: '#A88BFA' },
+                { l: 'Impact', v: 79, c: '#F5C97B' },
+                { l: 'Depth', v: 84, c: '#A88BFA' },
+              ].map((r, i) => (
+                <motion.div
+                  key={r.l}
+                  initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}
+                  transition={{ delay: 0.4 + i * 0.1 }}
+                  className="glass rounded-2xl p-3"
+                >
+                  <MiniRing value={r.v} color={r.c} />
+                  <div className="mt-1.5 text-center text-[10px] uppercase tracking-[0.2em] text-muted-foreground">{r.l}</div>
+                </motion.div>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-14 flex justify-center">
+            <Narrator text="Nine rubrics. Scored deterministically. So every rep counts." tone="purple" />
           </div>
         </div>
-      </MotionSection>
+      </Scene>
 
-      <MotionSection className="py-24" id="pricing">
+      {/* =========================================================
+           SCENE 08 · APPLICATION COMMAND CENTER  (cyan mission-control)
+      ========================================================== */}
+      <Scene
+        id="s8"
+        className="flex min-h-[100svh] items-center py-32"
+        bg={<>
+          <div className="absolute inset-0 bg-[#02040A]" />
+          <div className="absolute inset-0 opacity-40"
+               style={{ backgroundImage: 'linear-gradient(rgba(76,201,240,0.10) 1px, transparent 1px), linear-gradient(90deg, rgba(76,201,240,0.10) 1px, transparent 1px)', backgroundSize: '28px 28px', maskImage: 'radial-gradient(ellipse at center, black 40%, transparent 90%)' }} />
+          {/* cyan flare */}
+          <div className="absolute right-[-20%] top-[10%] h-[600px] w-[600px] rounded-full opacity-30"
+               style={{ background: 'radial-gradient(closest-side, #4CC9F0 0%, transparent 70%)', filter: 'blur(80px)' }} />
+        </>}
+      >
         <div className="container mx-auto px-6">
-          <SectionHeader kicker="Pricing" title="Simple. Grounded. Fair." />
-          <div className="mt-10 grid md:grid-cols-3 gap-4">
-            {[
-              { n: 'Explorer',  p: 'Free', s: 'forever',   f: ['3 resume scans', 'Career Copilot', 'Basic ATS'], v: 'outline', h: false },
-              { n: 'Pro',       p: '$19',  s: 'per month', f: ['Unlimited ATS + rewrite', 'Full mock lifecycle', 'Career roadmap'],  v: 'gold', h: true },
-              { n: 'Executive', p: '$49',  s: 'per month', f: ['Offer negotiation', 'Multi-offer compare', 'Priority Copilot'],       v: 'purple', h: false },
-            ].map(p => (
-              <GlassCard key={p.n} glow={p.h ? 'gold' : 'soft'} className={`!p-6 flex flex-col gap-3 ${p.h ? 'border-primary/40' : ''}`}>
-                <div className="flex items-center justify-between"><div className="font-display text-xl">{p.n}</div>{p.h && <ScorePill label="Popular" variant="gold" icon={Star} />}</div>
-                <div className="flex items-baseline gap-1.5"><span className={`font-display text-4xl ${p.h ? 'text-gold-gradient' : ''}`}>{p.p}</span><span className="text-xs text-muted-foreground">{p.s}</span></div>
-                <ul className="space-y-1.5 text-sm text-foreground/85 pt-1">{p.f.map(f => <li key={f} className="flex gap-2 items-start"><Sparkles className="h-3.5 w-3.5 mt-0.5 text-primary/80" />{f}</li>)}</ul>
-                <div className="mt-auto pt-3"><GradientButton variant={p.v} className="w-full" icon={ArrowRight}>{p.h ? 'Go Pro' : 'Start'}</GradientButton></div>
-              </GlassCard>
-            ))}
+          <div className="grid gap-4 md:grid-cols-[auto_1fr] md:items-end">
+            <div>
+              <Chapter n="07" title="Command Center" tone="cyan" />
+              <h3 className="mt-6 max-w-3xl font-display text-4xl leading-[1.02] md:text-6xl">
+                <span className="text-foreground/95">Every application</span><br />
+                <span className="italic text-gold-gradient">flows through your OS.</span>
+              </h3>
+            </div>
+            <div className="md:text-right">
+              <Narrator text="36 active applications · next follow-up in 2 hours · 3 offers pending." tone="cyan" />
+            </div>
+          </div>
+
+          {/* Live pipeline with moving card */}
+          <PipelineBoard />
+
+          {/* Activity feed */}
+          <div className="mt-10 rounded-2xl glass p-5">
+            <div className="mb-3 flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] text-cyan-200/80">
+              <Radio className="h-3 w-3" /> Live · System Activity
+            </div>
+            <div className="space-y-2 font-mono text-[12px] text-foreground/70">
+              <ActivityLine when="08:12" text="Auto-tailored resume for Stripe · Staff PM → exported" />
+              <ActivityLine when="08:14" text="Recruiter reply detected · Ramp · moved to Screening" tone="cyan" />
+              <ActivityLine when="08:29" text="Interview scheduled · Anthropic · Thu 4:00 PM PT" tone="purple" />
+              <ActivityLine when="08:41" text="Offer draft received · Ramp · Head of Data" tone="gold" />
+            </div>
           </div>
         </div>
-      </MotionSection>
+      </Scene>
 
-      {/* Final CTA */}
-      <section className="relative py-24 overflow-hidden">
-        <div className="absolute inset-0 pointer-events-none"><ParticleField className="h-full w-full opacity-40" /></div>
-        <div className="container mx-auto px-6 relative text-center max-w-3xl">
-          <GoldMandalaLogo size={72} subtitle="The Career Operating System" />
-          <h2 className="mt-6 font-display text-4xl md:text-6xl leading-[1.02]"><span className="text-gold-gradient">Every honest worker</span><br /><span className="italic text-purple-gradient">deserves an unfair advantage.</span></h2>
-          <div className="mt-6 flex flex-wrap gap-3 justify-center"><Link href="/sign-up"><GradientButton variant="gold" size="lg" icon={Send}>Enter the OS</GradientButton></Link></div>
+      {/* =========================================================
+           SCENE 09 · CAREER OS CLIMAX  (cosmic universe, you at core)
+      ========================================================== */}
+      <Scene
+        id="s9"
+        className="flex min-h-[100svh] items-center justify-center py-32"
+        bg={<>
+          <div className="absolute inset-0 bg-[#050813]" />
+          <div className="absolute inset-0"
+               style={{ background: 'radial-gradient(circle at center, rgba(168,139,250,0.22) 0%, transparent 55%), radial-gradient(circle at 20% 30%, rgba(245,201,123,0.18) 0%, transparent 45%), radial-gradient(circle at 82% 70%, rgba(76,201,240,0.12) 0%, transparent 45%)' }} />
+          <svg className="absolute inset-0 h-full w-full opacity-50" viewBox="0 0 1000 800" aria-hidden>
+            {Array.from({ length: 90 }).map((_, i) => {
+              const x = (Math.sin(i * 11.3) * 0.5 + 0.5) * 1000
+              const y = (Math.cos(i * 7.7) * 0.5 + 0.5) * 800
+              const c = i % 3 === 0 ? '#F5C97B' : i % 3 === 1 ? '#A88BFA' : '#4CC9F0'
+              return (
+                <circle key={i} cx={x} cy={y} r={0.5 + (i % 4) * 0.35} fill={c} opacity={0.55}>
+                  <animate attributeName="opacity" values="0.1;0.9;0.1" dur={`${3 + (i % 6)}s`} repeatCount="indefinite" />
+                </circle>
+              )
+            })}
+          </svg>
+        </>}
+      >
+        <div className="container mx-auto px-6 text-center">
+          <div className="flex justify-center"><Chapter n="08" title="The Climax" /></div>
+          <h3 className="mt-8 mx-auto max-w-4xl font-display text-4xl leading-[0.98] md:text-7xl">
+            <span className="text-gold-gradient">Every capability</span>,<br />
+            <span className="italic text-purple-gradient">orbiting you.</span>
+          </h3>
+
+          <CareerOrbit />
+
+          <div className="mt-10 flex justify-center">
+            <Narrator text="One system. One narrative. Everything alive with your data." />
+          </div>
         </div>
-      </section>
+      </Scene>
 
-      <footer className="border-t border-white/5 py-8">
-        <div className="container mx-auto px-6 flex flex-col md:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-3"><GoldMandalaLogo size={26} animated={false} /><div className="text-xs text-muted-foreground">Not Cooked Jobs · Career OS · v3.2.2</div></div>
-          <div className="text-xs italic font-display text-muted-foreground">The future isn't predetermined. Build it.</div>
+      {/* =========================================================
+           SCENE 10 · THE PROMISE  (pure black minimal, poetic)
+      ========================================================== */}
+      <Scene
+        id="s10"
+        className="flex min-h-[100svh] items-center justify-center py-40"
+        bg={<>
+          <div className="absolute inset-0 bg-[#030206]" />
+          {/* single soft gold breath */}
+          <div className="absolute inset-0 opacity-45"
+               style={{ background: 'radial-gradient(35% 60% at 50% 55%, rgba(245,201,123,0.16) 0%, transparent 65%)' }} />
+          <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1600 900" aria-hidden>
+            {Array.from({ length: 18 }).map((_, i) => {
+              const x = (Math.sin(i * 2.1) * 0.5 + 0.5) * 1600
+              const y = (Math.cos(i * 1.7) * 0.5 + 0.5) * 900
+              return (
+                <circle key={i} cx={x} cy={y} r={0.6} fill="#F5C97B" opacity={0.5}>
+                  <animate attributeName="opacity" values="0.1;0.7;0.1" dur={`${8 + (i % 5)}s`} repeatCount="indefinite" />
+                </circle>
+              )
+            })}
+          </svg>
+        </>}
+      >
+        <div className="container mx-auto max-w-3xl px-6 text-center">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.9 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }}
+            transition={{ duration: 1.4, ease: [0.22, 1, 0.36, 1] }}
+            className="flex justify-center"
+          >
+            <GoldMandalaLogo size={72} animated={false} />
+          </motion.div>
+          <motion.h2
+            initial={{ opacity: 0, y: 30 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}
+            transition={{ delay: 0.3, duration: 1.4 }}
+            className="mt-14 font-display text-5xl leading-[1.04] md:text-7xl"
+          >
+            <span className="text-gold-gradient">The future isn’t</span><br />
+            <span className="italic text-purple-gradient">predetermined.</span><br />
+            <span className="text-foreground/95">Build it.</span>
+          </motion.h2>
+          <motion.div
+            initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}
+            transition={{ delay: 1, duration: 0.9 }}
+            className="mt-14"
+          >
+            <Link href="/sign-up">
+              <GradientButton variant="gold" size="lg" icon={Send}>Enter the OS</GradientButton>
+            </Link>
+          </motion.div>
+          <motion.div
+            initial={{ opacity: 0 }} whileInView={{ opacity: 1 }} viewport={{ once: true }}
+            transition={{ delay: 1.6, duration: 1 }}
+            className="mt-24 flex items-center justify-center gap-3 text-[10px] uppercase tracking-[0.32em] text-muted-foreground"
+          >
+            <span className="h-px w-8 bg-muted-foreground/30" />
+            <span>Not Cooked Jobs · The Career Operating System</span>
+            <span className="h-px w-8 bg-muted-foreground/30" />
+          </motion.div>
         </div>
-      </footer>
+      </Scene>
 
-      <div className="fixed bottom-6 right-6 z-30 hidden md:block"><AICompanion greeting="Career Copilot" /></div>
-    </AuroraBg>
+      {/* Persistent floating copilot */}
+      <div className="fixed bottom-6 right-6 z-30 hidden md:block">
+        <AICompanion greeting="Career Copilot" />
+      </div>
+    </div>
+  )
+}
+
+/* =========================================================================
+   Scene-scoped sub-components
+========================================================================== */
+
+function ReasoningStream({ ready, goal }) {
+  const label = goal ? goal.title : 'your path'
+  const lines = useMemo(() => ([
+    `> parse.profile(strengths, gaps)`,
+    `> match.horizon("${label}", years=5)`,
+    `> synthesize.milestones(6)`,
+    `> risk.simulate(alternates=3)`,
+    ready ? `✓ roadmap.compiled  confidence=0.92` : `… compiling`,
+  ]), [ready, label])
+  return (
+    <div className="space-y-1">
+      {lines.map((l, i) => (
+        <motion.div key={l}
+          initial={{ opacity: 0, x: -6 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ delay: 0.15 + i * 0.35 }}
+          className={i === lines.length - 1 && ready ? 'text-primary' : ''}
+        >{l}</motion.div>
+      ))}
+    </div>
+  )
+}
+
+function NeuralRoadmap({ ready, goal }) {
+  // Branching neural graph. Nodes activate as ready toggles.
+  const nodes = [
+    { x: 60,  y: 130, l: 'Now',   sub: 'Assess' },
+    { x: 220, y:  70, l: 'Y1',    sub: 'Learn' },
+    { x: 220, y: 190, l: 'Y1.5',  sub: 'Portfolio' },
+    { x: 380, y: 130, l: 'Y2',    sub: 'Build' },
+    { x: 540, y:  70, l: 'Y3',    sub: 'Ship' },
+    { x: 540, y: 190, l: 'Y3.5',  sub: 'Network' },
+    { x: 700, y: 130, l: 'Y5',    sub: goal ? goal.title.split(' ')[0] : 'Peak' },
+  ]
+  const edges = [
+    [0,1],[0,2],[1,3],[2,3],[3,4],[3,5],[4,6],[5,6],
+  ]
+  return (
+    <div className="relative w-full">
+      <div className="relative h-[320px] w-full rounded-3xl glass p-6">
+        <svg viewBox="0 0 760 260" className="absolute inset-4 h-[calc(100%-2rem)] w-[calc(100%-2rem)]">
+          <defs>
+            <linearGradient id="edge-g" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0%" stopColor="#A88BFA" />
+              <stop offset="100%" stopColor="#F5C97B" />
+            </linearGradient>
+            <filter id="glow"><feGaussianBlur stdDeviation="3.2" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+          </defs>
+          {edges.map(([a,b], i) => (
+            <motion.line key={i}
+              x1={nodes[a].x} y1={nodes[a].y} x2={nodes[b].x} y2={nodes[b].y}
+              stroke="url(#edge-g)" strokeWidth="1.6" strokeLinecap="round"
+              initial={{ pathLength: 0, opacity: 0 }}
+              animate={{ pathLength: ready ? 1 : 0.15, opacity: ready ? 0.75 : 0.2 }}
+              transition={{ delay: 0.15 + i * 0.15, duration: 0.6 }}
+            />
+          ))}
+          {nodes.map((n, i) => (
+            <motion.g key={i}
+              initial={{ scale: 0, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ delay: 0.1 + i * 0.12, type: 'spring', stiffness: 200, damping: 14 }}
+              style={{ transformOrigin: `${n.x}px ${n.y}px` }}
+            >
+              <circle cx={n.x} cy={n.y} r={ready ? 11 : 7} fill="#F5C97B" filter="url(#glow)" opacity={ready ? 1 : 0.4} />
+              <circle cx={n.x} cy={n.y} r={16} fill="none" stroke="#F5C97B" strokeOpacity={0.25} />
+              <text x={n.x} y={n.y + 34} fill="#F5C97B" fontSize="9" textAnchor="middle" opacity={0.85} style={{ letterSpacing: '0.16em', textTransform: 'uppercase' }}>{n.l}</text>
+              <text x={n.x} y={n.y + 46} fill="rgba(255,255,255,0.55)" fontSize="9" textAnchor="middle">{n.sub}</text>
+            </motion.g>
+          ))}
+        </svg>
+        {/* AI thinking pulse in corner */}
+        <div className="absolute right-4 top-4 flex items-center gap-2 text-[9px] uppercase tracking-[0.22em] text-secondary/80">
+          <span className="relative flex h-1.5 w-1.5">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-secondary opacity-70" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-secondary" />
+          </span>
+          {ready ? 'model.stable' : 'model.thinking'}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AtsDial({ value }) {
+  const clamped = Math.max(0, Math.min(100, value))
+  const c = 2 * Math.PI * 62 // circumference
+  const dash = (clamped / 100) * c
+  return (
+    <div className="relative h-48 w-48">
+      <svg viewBox="0 0 160 160" className="h-full w-full -rotate-90">
+        <defs>
+          <linearGradient id="ats-g" x1="0" x2="1" y1="0" y2="1">
+            <stop offset="0%" stopColor="#FFE4A8" />
+            <stop offset="55%" stopColor="#F5C97B" />
+            <stop offset="100%" stopColor="#A88BFA" />
+          </linearGradient>
+        </defs>
+        <circle cx="80" cy="80" r="62" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="10" />
+        <motion.circle
+          cx="80" cy="80" r="62" fill="none"
+          stroke="url(#ats-g)" strokeWidth="10" strokeLinecap="round"
+          strokeDasharray={c}
+          initial={{ strokeDashoffset: c }}
+          animate={{ strokeDashoffset: c - dash }}
+          transition={{ duration: 1.4, ease: 'easeOut' }}
+          style={{ filter: 'drop-shadow(0 0 12px rgba(245,201,123,0.5))' }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <div className="font-display text-5xl text-gold-gradient"><LiveNumber value={clamped} /></div>
+        <div className="mt-1 text-[9px] uppercase tracking-[0.28em] text-muted-foreground">score / 100</div>
+      </div>
+    </div>
+  )
+}
+
+function MiniRing({ value, color }) {
+  const c = 2 * Math.PI * 22
+  const dash = (value / 100) * c
+  return (
+    <div className="relative mx-auto h-16 w-16">
+      <svg viewBox="0 0 60 60" className="h-full w-full -rotate-90">
+        <circle cx="30" cy="30" r="22" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="5" />
+        <motion.circle
+          cx="30" cy="30" r="22" fill="none"
+          stroke={color} strokeWidth="5" strokeLinecap="round" strokeDasharray={c}
+          initial={{ strokeDashoffset: c }} whileInView={{ strokeDashoffset: c - dash }} viewport={{ once: true }}
+          transition={{ duration: 1.2, ease: 'easeOut' }}
+        />
+      </svg>
+      <div className="absolute inset-0 grid place-items-center text-sm font-medium tabular-nums text-foreground/90">{value}</div>
+    </div>
+  )
+}
+
+function PipelineBoard() {
+  // Cards physically migrate between columns on a 6s cycle.
+  const cols = ['Applied', 'Recruiter', 'Screening', 'Interview', 'Offer']
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setTick((x) => (x + 1) % 5), 4200)
+    return () => clearInterval(t)
+  }, [])
+
+  const cards = [
+    { c: 'Stripe',    r: 'Staff PM',    base: 0 },
+    { c: 'Anthropic', r: 'ML Engineer', base: 1 },
+    { c: 'Ramp',      r: 'Head of Data',base: 3 },
+    { c: 'Vercel',    r: 'DevRel',      base: 2 },
+    { c: 'Linear',    r: 'PM',          base: 0 },
+    { c: 'Notion',    r: 'Sr. PMM',     base: 4 },
+  ]
+
+  const counts = cols.map((_, i) => cards.filter((c) => (c.base + Math.floor(tick / 2)) % 5 === i).length)
+
+  return (
+    <div className="mt-12 grid grid-cols-2 gap-3 md:grid-cols-5">
+      {cols.map((col, i) => (
+        <div key={col} className="relative overflow-hidden rounded-2xl glass p-4 min-h-[220px]">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="text-[10px] uppercase tracking-[0.22em] text-cyan-200/85">{col}</div>
+            <div className="font-display text-2xl text-foreground/95 tabular-nums"><LiveNumber value={counts[i] * 3 + (i === 0 ? 6 : i)} /></div>
+          </div>
+          <div className="space-y-2">
+            <AnimatePresence>
+              {cards.filter((c) => (c.base + Math.floor(tick / 2)) % 5 === i).map((c) => (
+                <motion.div
+                  key={c.c + col}
+                  initial={{ opacity: 0, y: -12, scale: 0.92 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 12, scale: 0.92 }}
+                  transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+                  className="rounded-xl border border-white/8 bg-white/[0.03] px-3 py-2 text-[11.5px]"
+                >
+                  <div className="font-medium text-foreground/95">{c.c}</div>
+                  <div className="text-muted-foreground">{c.r}</div>
+                </motion.div>
+              ))}
+            </AnimatePresence>
+          </div>
+          {i < cols.length - 1 && (
+            <div className="pointer-events-none absolute -right-2 top-1/2 hidden -translate-y-1/2 md:block">
+              <ArrowRight className="h-4 w-4 text-cyan-300/70" />
+            </div>
+          )}
+          {/* mini activity indicator */}
+          <div className="absolute bottom-3 left-4 right-4 flex items-center gap-1.5 text-[9px] uppercase tracking-[0.22em] text-cyan-200/60">
+            <span className="relative flex h-1.5 w-1.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-70" />
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-cyan-300" />
+            </span>
+            {['+2 today', 'reply now', '3 cases', 'panel Thu', 'draft in'][i]}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function ActivityLine({ when, text, tone = 'gold' }) {
+  const color = tone === 'cyan' ? 'text-cyan-300' : tone === 'purple' ? 'text-secondary' : 'text-primary'
+  return (
+    <div className="flex items-center gap-3">
+      <span className={`${color} tabular-nums`}>{when}</span>
+      <span className="text-muted-foreground/50">→</span>
+      <span>{text}</span>
+    </div>
+  )
+}
+
+function CareerOrbit() {
+  const satellites = [
+    { l: 'Resume',       icon: FileText },
+    { l: 'ATS',          icon: Trophy },
+    { l: 'Career',       icon: Compass },
+    { l: 'Roadmap',      icon: MapPin },
+    { l: 'Interview',    icon: Brain },
+    { l: 'Applications', icon: Send },
+    { l: 'Offers',       icon: Star },
+    { l: 'Learning',     icon: GraduationCap },
+    { l: 'Salary',       icon: TrendingUp },
+    { l: 'Copilot',      icon: Sparkles },
+  ].map((s, i, arr) => ({ ...s, angle: -90 + (360 / arr.length) * i }))
+  return (
+    <div className="relative mx-auto mt-16 aspect-square w-full max-w-[680px]">
+      {/* orbital rings */}
+      {[94, 78, 62].map((sz, r) => (
+        <div key={r} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-primary/15"
+             style={{ width: `${sz}%`, height: `${sz}%`,
+                      animation: `spin${r} ${28 + r * 8}s linear infinite ${r % 2 ? 'reverse' : 'normal'}` }} />
+      ))}
+      {/* expanding pulse */}
+      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+        {[0, 1].map((k) => (
+          <motion.div key={k}
+            initial={{ scale: 0.4, opacity: 0.7 }}
+            animate={{ scale: 2.6, opacity: 0 }}
+            transition={{ duration: 4, delay: k * 2, repeat: Infinity, ease: 'easeOut' }}
+            className="h-32 w-32 rounded-full border border-primary/25"
+          />
+        ))}
+      </div>
+      {/* You core */}
+      <motion.div
+        initial={{ scale: 0.85, opacity: 0 }} whileInView={{ scale: 1, opacity: 1 }} viewport={{ once: true }}
+        transition={{ duration: 1.2 }}
+        className="absolute left-1/2 top-1/2 aspect-square w-[26%] -translate-x-1/2 -translate-y-1/2 grid place-items-center rounded-full"
+        style={{ background: 'radial-gradient(circle at 30% 30%, #FFE4A8 0%, #F5C97B 30%, #7A4CB0 70%, #2A1650 100%)',
+                 boxShadow: '0 0 100px rgba(245,201,123,0.65), 0 0 260px rgba(168,139,250,0.45)' }}
+      >
+        <div className="font-display italic text-3xl text-white/95 drop-shadow-lg md:text-5xl">You</div>
+      </motion.div>
+      {/* satellites */}
+      {satellites.map((s, i) => {
+        const rad = (s.angle * Math.PI) / 180
+        const r = 42
+        const x = 50 + Math.cos(rad) * r
+        const y = 50 + Math.sin(rad) * r
+        return (
+          <motion.div
+            key={s.l}
+            initial={{ opacity: 0, scale: 0.5 }}
+            whileInView={{ opacity: 1, scale: 1 }}
+            viewport={{ once: true }}
+            transition={{ delay: 0.35 + i * 0.08, type: 'spring', stiffness: 180, damping: 14 }}
+            style={{ left: `${x}%`, top: `${y}%` }}
+            className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1.5"
+          >
+            <motion.div
+              whileHover={{ scale: 1.15, y: -3 }}
+              className="grid h-12 w-12 place-items-center rounded-full glass border-primary/30 shadow-[0_0_24px_rgba(245,201,123,0.28)]"
+            >
+              <s.icon className="h-4 w-4 text-primary" />
+            </motion.div>
+            <div className="whitespace-nowrap text-[10px] uppercase tracking-[0.18em] text-foreground/85">{s.l}</div>
+          </motion.div>
+        )
+      })}
+      <style jsx>{`
+        @keyframes spin0 { from { transform: translate(-50%,-50%) rotate(0deg);} to { transform: translate(-50%,-50%) rotate(360deg);} }
+        @keyframes spin1 { from { transform: translate(-50%,-50%) rotate(0deg);} to { transform: translate(-50%,-50%) rotate(360deg);} }
+        @keyframes spin2 { from { transform: translate(-50%,-50%) rotate(0deg);} to { transform: translate(-50%,-50%) rotate(360deg);} }
+      `}</style>
+    </div>
   )
 }
