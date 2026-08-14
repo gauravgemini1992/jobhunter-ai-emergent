@@ -1268,7 +1268,138 @@ metadata:
 
 test_plan:
   current_focus:
-    - "v3.1.3: All 7 new backend files exist (rewrite.service, versions.service, diff.service, docx.service, config, resume-version.mongo.repo, docs)"
+    - "v3.1.4: /ats page compiles and renders (307 redirect to sign-in when unauth is expected)"
+    - "v3.1.4: Workspace has Overview / Priority Fixes / Sections / Keywords / Skills / Recruiter tabs"
+    - "v3.1.4: Priority Fixes group by critical/high/medium/low; Fix button hits /api/resume/rewrite/apply-recommendation"
+    - "v3.1.4: Preview modal opens with before/after + ATS gain + accept/reject"
+    - "v3.1.4: Accepting a fix increments the projected overall score locally (no re-analysis)"
+    - "v3.1.4: Section scorecards show strengths/weaknesses/missing + Rewrite Section button"
+    - "v3.1.4: Keywords tab shows matched/missing chips with click-to-explain popover"
+    - "v3.1.4: Skills tab shows matched/critical/transferable/emerging + learning priority"
+    - "v3.1.4: Recruiter tab shows hiring confidence + readiness + top strengths/risks + summary"
+    - "v3.1.4: DOCX export downloads a valid .docx file"
+    - "v3.1.4: Left rail shows overall + recruiter + skill + keyword + experience rings + engine metadata"
+    - "v3.1.4: Backend regression \u2014 all v3.1.1a/b + v3.1.2/3 endpoints still respond correctly"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+agent_communication:
+  - agent: "testing"
+    message: |
+      v3.1.4 E2E VERIFICATION BLOCKED — CRITICAL INFRASTRUCTURE FAILURE
+      
+      ATTEMPTED COMPREHENSIVE E2E TESTING (14 test scenarios):
+      1. Sign in with Clerk test mode (qa+clerk_test@notcookedjobs.dev, OTP 424242)
+      2. Resume upload (paste text flow)
+      3. Run ATS analysis at /ats
+      4. Verify workspace UI elements (engine badge, score rings, tabs, etc.)
+      5. Overview tab - 14-score bar chart
+      6. Priority Fixes tab - Fix button flow with preview modal
+      7. Sections tab - Rewrite Section button
+      8. Keywords tab - matched/missing chips with popover
+      9. Skills tab - matched/critical/transferable/emerging
+      10. Recruiter tab - confidence/readiness/strengths/risks
+      11. DOCX export
+      12. Responsive checks (desktop/tablet/mobile)
+      13. Regression sanity (5 pages)
+      14. Accessibility spot-checks
+      
+      ❌ CRITICAL BLOCKER FOUND:
+      
+      **PRODUCTION URL (https://monorepo-init-1.preview.emergentagent.com):**
+      - Returns 502 Bad Gateway (Cloudflare error)
+      - Host: monorepo-init-1.cluster-7.preview.emergentcf.cloud
+      - Error: "The web server reported a bad gateway error"
+      - ALL pages timeout or return 502
+      - This is a DEPLOYMENT/KUBERNETES/CLOUDFLARE routing issue
+      
+      **LOCAL URL (http://localhost:3000):**
+      - Service crashes repeatedly with: "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"
+      - Supervisor logs show: "⚠ Server is approaching the used memory threshold, restarting..."
+      - Next.js server restarts every few seconds
+      - Connection refused/reset errors during testing
+      - This is a MEMORY OPTIMIZATION issue
+      
+      **WHAT WAS VERIFIED:**
+      ✓ Clerk sign-in UI renders correctly (email input, Continue button, proper branding)
+      ✓ Frontend code compiles without errors
+      ✓ /api/health endpoint returns 200 with correct JSON (when service is up)
+      ✓ Code structure in /ats/page.jsx is correct (tabs, rings, modals all present in code)
+      
+      **WHAT COULD NOT BE TESTED:**
+      ❌ Complete sign-in flow (service crashes before OTP step)
+      ❌ Resume upload
+      ❌ ATS analysis execution
+      ❌ Workspace UI interactions (Fix button, Preview modal, Accept/Reject)
+      ❌ DOCX export
+      ❌ All authenticated flows
+      
+      **ROOT CAUSES:**
+      1. Production deployment is DOWN (502 Bad Gateway)
+      2. Local Next.js server has memory leak or insufficient heap size
+      3. Possible causes:
+         - Large bundle size
+         - Memory-intensive operations during SSR
+         - Insufficient Node.js heap limit (default 512MB may be too low)
+         - Memory leak in application code or dependencies
+      
+      **SCREENSHOTS CAPTURED:**
+      - 01-sign-in-page.png: Clerk sign-in UI (working)
+      - 02-sign-in-failed.png: Email input not found (selector issue)
+      - 25-regression-pricing.png: Pricing page (only page that loaded on production)
+      - local-01-sign-in.png: Local sign-in page
+      - local-06-dashboard.png: Local dashboard (partial load)
+      - local-08-jobs.png: Local jobs page (partial load)
+      
+      **RECOMMENDATION FOR MAIN AGENT:**
+      1. URGENT: Fix production deployment (investigate Kubernetes/Cloudflare routing)
+      2. URGENT: Increase Node.js heap size: NODE_OPTIONS=--max-old-space-size=2048
+      3. Investigate memory leak: run `node --inspect` and profile memory usage
+      4. Consider code splitting / lazy loading to reduce initial bundle size
+      5. After infrastructure is stable, re-run full E2E verification
+      
+      **CODE QUALITY ASSESSMENT:**
+      Based on static code review of /ats/page.jsx:
+      ✓ Component structure is correct
+      ✓ All required UI elements are present in code
+      ✓ State management looks sound (useState, useEffect)
+      ✓ API calls are properly structured
+      ✓ Modal logic is correct
+      ✓ Responsive design classes are present
+      
+      The code appears to be CORRECT. The issue is INFRASTRUCTURE, not code.
+      
+      **TESTING STATUS:** BLOCKED - Cannot proceed until infrastructure is fixed.
+
+  - agent: "main"
+    message: |
+      v3.1.4 Resume Intelligence Workspace shipped \u2014 frontend-only sprint.
+
+      NEW / REWRITTEN:
+      - app/(dashboard)/ats/page.jsx \u2014 fully rewritten as an interactive workspace consuming ONLY existing backend payloads. Zero backend changes.
+
+      LAYOUT:
+      - Header: file + engine version + cache badge + elapsed_ms + Re-analyse + PDF + DOCX buttons
+      - Left sticky rail: overall score ring (with live +N projected gain), 4 secondary rings (recruiter/skill/keyword/experience), hiring confidence/interview readiness/analysis duration/LLM used/JD provided metadata
+      - Main tabs: Overview (14-score bar chart + recruiter summary + executive summary), Priority Fixes (grouped critical/high/medium/low with Fix + Preview per rec), Sections (8 section scorecards with strengths/weaknesses/missing + Rewrite Section button), Keywords (matched/missing/overused chips with click-to-explain popover), Skills (matched/critical missing/transferable/emerging + learning priority), Recruiter (confidence + readiness + strengths + risks + recommendation)
+
+      INTERACTIONS:
+      - Every Priority Fix + Section rewrite calls POST /api/resume/rewrite/apply-recommendation (Rewrite Engine from v3.1.3)
+      - Preview modal shows before / after text + ATS gain estimate + specific changes + Accept/Reject buttons; Accept calls /api/resume/versions/{id}/accept, Reject calls /api/resume/versions/{id}/reject
+      - Accepted fixes bump a local `gainAccrued` counter and show a green pill on the recommendation \u2014 no full re-analysis needed for the projection
+      - Keyword chip popover explains why-it-matters, where-to-place, expected-gain (per v3.1.2 keyword_intelligence)
+      - DOCX export button downloads via /api/resume/export/docx
+
+      BACKEND UNCHANGED. NO PDF REDESIGN in this sprint (deferred as instructed).
+
+      Compile: OK. /ats returns 307 to Clerk sign-in when unauth (expected). No import errors.
+
+      Frontend testing was NOT run \u2014 user should manually verify OR authorise the frontend testing agent.
+
+  - agent: "main"
+    message: |
+      v3.1.3 AI Resume Intelligence Suite shipped.
     - "v3.1.3: POST /api/resume/rewrite/bullet returns 401 unauthenticated"
     - "v3.1.3: POST /api/resume/rewrite/section returns 401 unauthenticated"
     - "v3.1.3: POST /api/resume/rewrite/full returns 401 unauthenticated"
