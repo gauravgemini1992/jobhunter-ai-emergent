@@ -394,6 +394,51 @@ async function handler(request, { params }) {
       await consume(userId, 'pdf_export', { format: 'docx_cover' })
       return new Response(buf, { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': 'attachment; filename="cover_letter.docx"' } })
     }
+
+    // ---- v3.1.5 Career Intelligence Platform ----
+    if (route === '/career/linkedin/analyze' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'linkedin_analysis'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { linkedinService } = await import('@/services/career/linkedin.service'); const r = await linkedinService.analyze({ userId, ...b }); await consume(userId, 'linkedin_analysis', {}); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'LINKEDIN_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/gap' && method === 'POST') {
+      const gate = await featureGate(userId, 'skill_gap_analysis'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { careerGapService } = await import('@/services/career/career.service'); const r = await careerGapService.analyze({ userId, ...b }); await consume(userId, 'skill_gap_analysis', {}); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'GAP_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/roadmap' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'career_coach'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { roadmapService } = await import('@/services/career/career.service'); const r = await roadmapService.generate({ userId, ...b }); await consume(userId, 'career_coach', { kind: 'roadmap' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'ROADMAP_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/salary' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { salaryService } = await import('@/services/career/career.service'); return cors(NextResponse.json(await salaryService.estimate({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'SALARY_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/certifications' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'career_coach'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { certificationsService } = await import('@/services/career/career.service'); const r = await certificationsService.recommend({ userId, ...b }); await consume(userId, 'career_coach', { kind: 'certifications' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'CERTS_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/learning' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'career_coach'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { learningService } = await import('@/services/career/career.service'); const r = await learningService.plan({ userId, ...b }); await consume(userId, 'career_coach', { kind: 'learning' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'LEARNING_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/dashboard' && method === 'GET') {
+      const { careerDashboardService } = await import('@/services/career/dashboard.service')
+      return cors(NextResponse.json(await careerDashboardService.summary(userId)))
+    }
     // Sub-reports \u2014 all reuse the SAME cached analysis (no recomputation).
     const subReport = route.match(/^\/ats\/([^/]+)\/(keyword|skill|recruiter|formatting|detailed)$/)
     if (subReport && method === 'GET') {
@@ -865,6 +910,16 @@ async function handler(request, { params }) {
         const r = await resetWeights({ by: userId })
         await auditLog({ userId, action: 'ats.weights.reset', resource: 'ats_engine_weights', ip: clientIp(request), userAgent: request.headers.get('user-agent') })
         return cors(NextResponse.json({ ok: true, weights: r }))
+      }
+      // v3.1.5 \u2014 Salary market dataset (admin editable, never fabricated)
+      if (route === '/admin/career/salary-dataset' && method === 'GET') {
+        const data = await systemConfigService.get('salary_market_dataset', [])
+        return cors(NextResponse.json({ items: Array.isArray(data) ? data : [] }))
+      }
+      if (route === '/admin/career/salary-dataset' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        try { const { salaryService } = await import('@/services/career/career.service'); const r = await salaryService.setDataset(b?.dataset || [], { by: userId }); await auditLog({ userId, action: 'salary_dataset.set', resource: 'salary_market_dataset', details: { count: r.count }, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(r)) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'INVALID_DATASET' }, { status: 400 })) }
       }
       // ---- Admin: Beta Waitlist ----
       if (route === '/admin/beta/waitlist' && method === 'GET') {

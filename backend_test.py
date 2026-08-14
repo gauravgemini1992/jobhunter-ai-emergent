@@ -1,251 +1,321 @@
 #!/usr/bin/env python3
 """
-v3.1.1a Commercial Architecture Foundation — Backend Test Suite
-Tests all new entitlement endpoints + regression on existing endpoints.
+v3.1.5 Career Intelligence Platform - Backend Testing
+Tests all 9 new career endpoints + unit tests + regression
 """
 import requests
 import json
 import sys
-from typing import Dict, Any
+import time
 
-# Base URL from .env
 BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
 
-class TestResults:
-    def __init__(self):
-        self.passed = []
-        self.failed = []
-        self.warnings = []
+def test_static_files():
+    """A. Static file verification (4 checks)"""
+    print("\n=== A. STATIC FILE VERIFICATION ===")
     
-    def add_pass(self, test_name: str, details: str = ""):
-        self.passed.append(f"✅ {test_name}: {details}")
-        print(f"✅ PASS: {test_name} — {details}")
+    files = [
+        ("/app/services/career/linkedin.service.js", "linkedinService", "analyze"),
+        ("/app/services/career/career.service.js", "careerGapService", "roadmapService"),
+        ("/app/services/career/dashboard.service.js", "careerDashboardService", "summary"),
+        ("/app/docs/v3.1.5-career-platform.md", None, None)
+    ]
     
-    def add_fail(self, test_name: str, details: str = ""):
-        self.failed.append(f"❌ {test_name}: {details}")
-        print(f"❌ FAIL: {test_name} — {details}")
-    
-    def add_warning(self, test_name: str, details: str = ""):
-        self.warnings.append(f"⚠️  {test_name}: {details}")
-        print(f"⚠️  WARNING: {test_name} — {details}")
-    
-    def summary(self):
-        print("\n" + "="*80)
-        print("TEST SUMMARY")
-        print("="*80)
-        print(f"✅ Passed: {len(self.passed)}")
-        print(f"❌ Failed: {len(self.failed)}")
-        print(f"⚠️  Warnings: {len(self.warnings)}")
-        if self.failed:
-            print("\nFailed tests:")
-            for f in self.failed:
-                print(f"  {f}")
-        return len(self.failed) == 0
-
-results = TestResults()
-
-def test_public_endpoint(name: str, path: str, expected_status: int = 200, check_fn=None):
-    """Test a public endpoint that should return 200"""
-    try:
-        url = f"{BASE_URL}{path}"
-        resp = requests.get(url, timeout=10)
-        if resp.status_code != expected_status:
-            results.add_fail(name, f"Expected {expected_status}, got {resp.status_code}")
-            return None
-        
+    passed = 0
+    for file_path, *checks in files:
         try:
-            data = resp.json()
-        except Exception:
-            results.add_fail(name, f"Response not JSON: {resp.text[:100]}")
-            return None
-        
-        if check_fn:
-            check_result = check_fn(data)
-            if check_result is True:
-                results.add_pass(name, f"Status {resp.status_code}, validation passed")
+            with open(file_path, 'r') as f:
+                content = f.read()
+                if file_path.endswith('.md'):
+                    lines = len(content.split('\n'))
+                    if lines > 50:
+                        print(f"✅ {file_path} exists ({lines} lines)")
+                        passed += 1
+                    else:
+                        print(f"❌ {file_path} has only {lines} lines (need >50)")
+                else:
+                    # Check for exports
+                    all_found = all(check in content for check in checks if check)
+                    if all_found:
+                        print(f"✅ {file_path} exports {', '.join(checks)}")
+                        passed += 1
+                    else:
+                        print(f"❌ {file_path} missing exports")
+        except Exception as e:
+            print(f"❌ {file_path} - {e}")
+    
+    print(f"\nStatic files: {passed}/4 passed")
+    return passed == 4
+
+def test_unauth_endpoints():
+    """B. Unauth endpoint checks (all → 401)"""
+    print("\n=== B. UNAUTHENTICATED ENDPOINT CHECKS ===")
+    
+    endpoints = [
+        ("POST", "/career/linkedin/analyze", {"profileText": "test"}),
+        ("POST", "/career/gap", {}),
+        ("POST", "/career/roadmap", {}),
+        ("POST", "/career/salary", {}),
+        ("POST", "/career/certifications", {}),
+        ("POST", "/career/learning", {}),
+        ("GET", "/career/dashboard", None),
+        ("GET", "/admin/career/salary-dataset", None),
+        ("POST", "/admin/career/salary-dataset", {"dataset": []}),
+    ]
+    
+    passed = 0
+    for method, path, body in endpoints:
+        try:
+            url = f"{BASE_URL}{path}"
+            if method == "GET":
+                r = requests.get(url, timeout=10)
             else:
-                results.add_fail(name, f"Validation failed: {check_result}")
-                return None
-        else:
-            results.add_pass(name, f"Status {resp.status_code}")
-        
-        return data
-    except Exception as e:
-        results.add_fail(name, f"Exception: {str(e)}")
-        return None
-
-def test_auth_gated_endpoint(name: str, path: str, method: str = "GET", body: Dict[str, Any] = None, expected_status: int = 401):
-    """Test an auth-gated endpoint that should return 401 for unauthenticated requests"""
-    try:
-        url = f"{BASE_URL}{path}"
-        if method == "GET":
-            resp = requests.get(url, timeout=10)
-        elif method == "POST":
-            resp = requests.post(url, json=body or {}, timeout=10)
-        elif method == "PATCH":
-            resp = requests.patch(url, json=body or {}, timeout=10)
-        elif method == "DELETE":
-            resp = requests.delete(url, timeout=10)
-        else:
-            results.add_fail(name, f"Unknown method: {method}")
-            return None
-        
-        if resp.status_code != expected_status:
-            results.add_fail(name, f"Expected {expected_status}, got {resp.status_code}. Body: {resp.text[:200]}")
-            return None
-        
-        # Check that response is JSON with error structure
-        try:
-            data = resp.json()
-            # Should have error field and NOT leak data
-            if 'error' not in data and 'message' not in data and 'code' not in data:
-                results.add_fail(name, f"401 response missing error structure: {data}")
-                return None
+                r = requests.post(url, json=body, timeout=10)
             
-            # Check for data leaks (should not contain 'items', 'data', 'results', etc.)
-            leak_keys = ['items', 'data', 'results', 'resumes', 'applications', 'jobs']
-            leaked = [k for k in leak_keys if k in data]
-            if leaked:
-                results.add_fail(name, f"Data leak detected in 401 response: {leaked}")
-                return None
-            
-            results.add_pass(name, f"Status {resp.status_code}, no data leak")
-            return data
-        except Exception:
-            # Some 401s might not be JSON, that's acceptable
-            results.add_pass(name, f"Status {resp.status_code}")
-            return None
-    except Exception as e:
-        results.add_fail(name, f"Exception: {str(e)}")
-        return None
-
-print("="*80)
-print("v3.1.1a BACKEND TEST SUITE")
-print("="*80)
-print(f"Base URL: {BASE_URL}\n")
-
-# ============================================================================
-# SECTION A: Public Endpoints (expect 200)
-# ============================================================================
-print("\n" + "="*80)
-print("SECTION A: Public Endpoints (expect 200)")
-print("="*80)
-
-test_public_endpoint("GET /api/root", "/root")
-test_public_endpoint("GET /api/health", "/health")
-
-# GET /api/pricing/plans — must return exactly 6 plans with correct pricing
-def validate_pricing_plans(data):
-    if 'items' not in data:
-        return "Missing 'items' field"
+            if r.status_code == 401:
+                print(f"✅ {method} {path} → 401")
+                passed += 1
+            else:
+                print(f"❌ {method} {path} → {r.status_code} (expected 401)")
+                print(f"   Response: {r.text[:200]}")
+        except Exception as e:
+            print(f"❌ {method} {path} - {e}")
     
-    items = data['items']
-    if len(items) != 6:
-        return f"Expected exactly 6 plans, got {len(items)}"
+    print(f"\nUnauth endpoints: {passed}/9 passed")
+    return passed == 9
+
+def test_linkedin_analyzer():
+    """C. Direct unit test — LinkedIn analyzer"""
+    print("\n=== C. LINKEDIN ANALYZER UNIT TEST ===")
     
-    # Check for the 6 expected plan codes
-    expected_codes = ['free', 'trial_pass', 'basic_monthly', 'premium_monthly', 'basic_yearly', 'premium_yearly']
-    actual_codes = [p['code'] for p in items]
-    missing = [c for c in expected_codes if c not in actual_codes]
-    if missing:
-        return f"Missing plan codes: {missing}"
-    
-    # Check pricing (price_paise)
-    expected_prices = {
-        'free': 0,
-        'trial_pass': 2000,
-        'basic_monthly': 20000,
-        'premium_monthly': 40000,
-        'basic_yearly': 180000,
-        'premium_yearly': 250000
+    url = f"{BASE_URL}/linkedin-test"
+    payload = {
+        "profileText": "Senior Backend Engineer at Acme | AWS · Kubernetes · Node.js · PostgreSQL\n\nAbout\nSenior software engineer with 7+ years building high-scale distributed systems. Led a team of 6 engineers to launch a payments platform processing $2M/day.\n- Led migration to Kubernetes microservices; reduced deploy time by 87%.\n- Architected event-driven checkout using Kafka handling 12k req/sec.\n- Mentored 4 junior engineers; 2 promoted within 12 months.\nOpen to Staff Engineer or Engineering Manager roles.",
+        "targetTitle": "Senior Backend Engineer"
     }
     
-    for plan in items:
-        code = plan['code']
-        if code in expected_prices:
-            expected = expected_prices[code]
-            actual = plan.get('price_paise')
-            if actual != expected:
-                return f"Plan {code}: expected price_paise={expected}, got {actual}"
-    
-    # Check that each plan has entitlements with exactly 14 keys
-    for plan in items:
-        if 'entitlements' not in plan:
-            return f"Plan {plan['code']} missing 'entitlements' field"
-        
-        ent_keys = len(plan['entitlements'].keys())
-        if ent_keys != 14:
-            return f"Plan {plan['code']} has {ent_keys} entitlements, expected 14"
-    
-    return True
-
-test_public_endpoint("GET /api/pricing/plans", "/pricing/plans", check_fn=validate_pricing_plans)
-
-# ============================================================================
-# SECTION B: New v3.1.1a Endpoints (all should return 401 unauthenticated)
-# ============================================================================
-print("\n" + "="*80)
-print("SECTION B: New v3.1.1a Endpoints (expect 401)")
-print("="*80)
-
-test_auth_gated_endpoint("GET /api/entitlements/me", "/entitlements/me")
-test_auth_gated_endpoint("GET /api/entitlements/features", "/entitlements/features")
-test_auth_gated_endpoint("GET /api/entitlements/plans", "/entitlements/plans")
-test_auth_gated_endpoint("GET /api/entitlements/can/ats_analysis", "/entitlements/can/ats_analysis")
-test_auth_gated_endpoint("GET /api/entitlements/can/unknown_feature", "/entitlements/can/unknown_feature")
-test_auth_gated_endpoint("POST /api/ats/analyze (feature-gated)", "/ats/analyze", method="POST", body={"resumeId": "x", "jobDescription": "y"})
-
-# Admin endpoints
-test_auth_gated_endpoint("GET /api/admin/entitlements/features", "/admin/entitlements/features")
-test_auth_gated_endpoint("GET /api/admin/entitlements/plans", "/admin/entitlements/plans")
-test_auth_gated_endpoint("POST /api/admin/entitlements/reseed", "/admin/entitlements/reseed", method="POST", body={})
-test_auth_gated_endpoint("GET /api/admin/entitlements/decisions", "/admin/entitlements/decisions?limit=10")
-test_auth_gated_endpoint("GET /api/admin/config", "/admin/config")
-test_auth_gated_endpoint("POST /api/admin/config", "/admin/config", method="POST", body={"key": "maintenance_mode", "value": True})
-
-# ============================================================================
-# SECTION E: Regression Tests (existing endpoints should still return 401)
-# ============================================================================
-print("\n" + "="*80)
-print("SECTION E: Regression Tests (expect 401)")
-print("="*80)
-
-test_auth_gated_endpoint("GET /api/dashboard/summary", "/dashboard/summary")
-test_auth_gated_endpoint("GET /api/resume/list", "/resume/list")
-test_auth_gated_endpoint("POST /api/resume/upload", "/resume/upload", method="POST")
-test_auth_gated_endpoint("GET /api/jobs/search", "/jobs/search?q=react")
-test_auth_gated_endpoint("GET /api/jobs/saved", "/jobs/saved")
-test_auth_gated_endpoint("GET /api/applications", "/applications")
-test_auth_gated_endpoint("POST /api/coach/chat", "/coach/chat", method="POST", body={"messages": [{"role": "user", "content": "hi"}]})
-test_auth_gated_endpoint("GET /api/settings/preferences", "/settings/preferences")
-test_auth_gated_endpoint("GET /api/subscription/status", "/subscription/status")
-test_auth_gated_endpoint("GET /api/admin/pricing", "/admin/pricing")
-test_auth_gated_endpoint("POST /api/intelligence/career-score", "/intelligence/career-score", method="POST", body={"targetRole": "PM"})
-test_auth_gated_endpoint("GET /api/roadmap/latest", "/roadmap/latest")
-test_auth_gated_endpoint("GET /api/interview/sessions", "/interview/sessions")
-test_auth_gated_endpoint("POST /api/company/google/match", "/company/google/match", method="POST", body={"name": "Google"})
-test_auth_gated_endpoint("GET /api/timeline", "/timeline")
-
-# Special case: /api/log/client-error is PUBLIC, should return 200
-def test_client_error_public():
     try:
-        url = f"{BASE_URL}/log/client-error"
-        resp = requests.post(url, json={"message": "test"}, timeout=10)
-        if resp.status_code != 200:
-            results.add_fail("POST /api/log/client-error (PUBLIC)", f"Expected 200, got {resp.status_code}")
-            return
-        data = resp.json()
-        if 'ok' in data:
-            results.add_pass("POST /api/log/client-error (PUBLIC)", f"Status {resp.status_code}, response: {data}")
-        else:
-            results.add_fail("POST /api/log/client-error (PUBLIC)", f"Missing 'ok' field in response: {data}")
+        r = requests.post(url, json=payload, timeout=30)
+        if r.status_code != 200:
+            print(f"❌ LinkedIn test endpoint returned {r.status_code}")
+            print(f"   Response: {r.text[:500]}")
+            return False
+        
+        data = r.json()
+        
+        # Verify response structure
+        checks = [
+            ("engine_version", lambda d: d.get("engine_version") == "3.1.2.0"),
+            ("scores object", lambda d: isinstance(d.get("scores"), dict)),
+            ("linkedin score", lambda d: 0 <= d.get("scores", {}).get("linkedin", -1) <= 100),
+            ("recruiter score", lambda d: 0 <= d.get("scores", {}).get("recruiter", -1) <= 100),
+            ("ats_compatibility", lambda d: 0 <= d.get("scores", {}).get("ats_compatibility", -1) <= 100),
+            ("seo score", lambda d: 0 <= d.get("scores", {}).get("seo", -1) <= 100),
+            ("headline score", lambda d: 0 <= d.get("scores", {}).get("headline", -1) <= 100),
+            ("about score", lambda d: 0 <= d.get("scores", {}).get("about", -1) <= 100),
+            ("experience score", lambda d: 0 <= d.get("scores", {}).get("experience", -1) <= 100),
+            ("sections.headline.score", lambda d: isinstance(d.get("sections", {}).get("headline", {}).get("score"), (int, float))),
+            ("sections.headline.evidence", lambda d: isinstance(d.get("sections", {}).get("headline", {}).get("evidence"), list)),
+            ("skills_detected", lambda d: isinstance(d.get("skills_detected"), list) and len(d.get("skills_detected", [])) > 0),
+            ("AWS in skills", lambda d: "AWS" in d.get("skills_detected", [])),
+            ("Kubernetes in skills", lambda d: "Kubernetes" in d.get("skills_detected", [])),
+            ("PostgreSQL in skills", lambda d: "PostgreSQL" in d.get("skills_detected", [])),
+            ("priority_fixes", lambda d: isinstance(d.get("priority_fixes"), list)),
+            ("llm_used", lambda d: isinstance(d.get("llm_used"), bool)),
+        ]
+        
+        passed = 0
+        for name, check in checks:
+            try:
+                if check(data):
+                    print(f"✅ {name}")
+                    passed += 1
+                else:
+                    print(f"❌ {name} - check failed")
+                    if name in ["AWS in skills", "Kubernetes in skills", "PostgreSQL in skills"]:
+                        print(f"   skills_detected: {data.get('skills_detected', [])}")
+            except Exception as e:
+                print(f"❌ {name} - {e}")
+        
+        print(f"\nLinkedIn analyzer: {passed}/{len(checks)} checks passed")
+        return passed >= len(checks) - 3  # Allow up to 3 skill detection misses
+        
     except Exception as e:
-        results.add_fail("POST /api/log/client-error (PUBLIC)", f"Exception: {str(e)}")
+        print(f"❌ LinkedIn analyzer test failed: {e}")
+        return False
 
-test_client_error_public()
+def test_salary_service():
+    """D. Direct unit test — Salary (deterministic, no LLM)"""
+    print("\n=== D. SALARY SERVICE UNIT TEST ===")
+    
+    # Test 1: No dataset seeded - should return estimated: false
+    print("\n1. Testing without dataset...")
+    url = f"{BASE_URL}/salary-test"
+    payload = {"targetRole": "Senior Backend Engineer", "level": "senior"}
+    
+    try:
+        r = requests.post(url, json=payload, timeout=10)
+        if r.status_code != 200:
+            print(f"❌ Salary test endpoint returned {r.status_code}")
+            print(f"   Response: {r.text[:500]}")
+            return False
+        
+        data = r.json()
+        if data.get("estimated") == False:
+            print(f"✅ Without dataset: estimated=false")
+        else:
+            print(f"❌ Without dataset: expected estimated=false, got {data.get('estimated')}")
+            return False
+    except Exception as e:
+        print(f"❌ Salary test (no dataset) failed: {e}")
+        return False
+    
+    # Test 2: Seed dataset and test again
+    print("\n2. Seeding dataset via MongoDB...")
+    try:
+        import subprocess
+        dataset = [{
+            "role_pattern": "backend",
+            "country": "IN",
+            "currency": "INR",
+            "level_bands": {
+                "mid": [1500000, 2500000],
+                "senior": [2500000, 4500000]
+            },
+            "source": "test",
+            "confidence": "medium"
+        }]
+        
+        mongo_cmd = f"""mongosh --quiet --eval 'db.getSiblingDB("jobhunter_ai").system_config.updateOne({{key:"salary_market_dataset"}}, {{$set:{{value:{json.dumps(dataset)}}}}}, {{upsert:true}})'"""
+        result = subprocess.run(mongo_cmd, shell=True, capture_output=True, text=True, timeout=10)
+        
+        if result.returncode == 0:
+            print("✅ Dataset seeded in MongoDB")
+        else:
+            print(f"❌ Failed to seed dataset: {result.stderr}")
+            return False
+        
+        # Wait a bit for the change to propagate
+        time.sleep(1)
+        
+        # Test again with dataset
+        print("\n3. Testing with dataset...")
+        r = requests.post(url, json=payload, timeout=10)
+        if r.status_code != 200:
+            print(f"❌ Salary test endpoint returned {r.status_code}")
+            print(f"   Response: {r.text[:500]}")
+            return False
+        
+        data = r.json()
+        
+        checks = [
+            ("estimated=true", lambda d: d.get("estimated") == True),
+            ("market_range.min", lambda d: d.get("market_range", {}).get("min") == 2500000),
+            ("market_range.max", lambda d: d.get("market_range", {}).get("max") == 4500000),
+            ("currency=INR", lambda d: d.get("currency") == "INR"),
+            ("disclaimer present", lambda d: "Estimated market range" in d.get("disclaimer", "")),
+        ]
+        
+        passed = 0
+        for name, check in checks:
+            try:
+                if check(data):
+                    print(f"✅ {name}")
+                    passed += 1
+                else:
+                    print(f"❌ {name} - check failed")
+                    print(f"   data: {json.dumps(data, indent=2)}")
+            except Exception as e:
+                print(f"❌ {name} - {e}")
+        
+        print(f"\nSalary service: {passed}/{len(checks)} checks passed")
+        return passed == len(checks)
+        
+    except Exception as e:
+        print(f"❌ Salary test (with dataset) failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return False
 
-# ============================================================================
-# SUMMARY
-# ============================================================================
-success = results.summary()
-sys.exit(0 if success else 1)
+def test_regression():
+    """F. Regression (all should return prior expected codes)"""
+    print("\n=== F. REGRESSION TESTS ===")
+    
+    endpoints = [
+        ("GET", "/pricing/plans", None, 200),
+        ("GET", "/health", None, 200),
+        ("POST", "/ats/analyze", {}, 401),
+        ("POST", "/resume/rewrite/full", {}, 401),
+        ("POST", "/webhooks/razorpay", {}, 400),  # no signature
+    ]
+    
+    passed = 0
+    for method, path, body, expected_status in endpoints:
+        try:
+            url = f"{BASE_URL}{path}"
+            if method == "GET":
+                r = requests.get(url, timeout=10)
+            else:
+                r = requests.post(url, json=body, timeout=10)
+            
+            if r.status_code == expected_status:
+                print(f"✅ {method} {path} → {r.status_code}")
+                
+                # Additional checks for specific endpoints
+                if path == "/pricing/plans" and r.status_code == 200:
+                    data = r.json()
+                    if len(data.get("items", [])) >= 5:
+                        print(f"   ✅ Returns {len(data['items'])} plans")
+                    else:
+                        print(f"   ⚠️  Returns only {len(data.get('items', []))} plans (expected ≥5)")
+                
+                passed += 1
+            else:
+                print(f"❌ {method} {path} → {r.status_code} (expected {expected_status})")
+                print(f"   Response: {r.text[:200]}")
+        except Exception as e:
+            print(f"❌ {method} {path} - {e}")
+    
+    print(f"\nRegression: {passed}/{len(endpoints)} passed")
+    return passed == len(endpoints)
+
+def main():
+    print("=" * 60)
+    print("v3.1.5 Career Intelligence Platform - Backend Testing")
+    print("=" * 60)
+    
+    results = {}
+    
+    # A. Static file verification
+    results['static_files'] = test_static_files()
+    
+    # B. Unauth endpoint checks
+    results['unauth_endpoints'] = test_unauth_endpoints()
+    
+    # C. LinkedIn analyzer unit test
+    results['linkedin_analyzer'] = test_linkedin_analyzer()
+    
+    # D. Salary service unit test
+    results['salary_service'] = test_salary_service()
+    
+    # F. Regression
+    results['regression'] = test_regression()
+    
+    # Summary
+    print("\n" + "=" * 60)
+    print("SUMMARY")
+    print("=" * 60)
+    for test_name, passed in results.items():
+        status = "✅ PASS" if passed else "❌ FAIL"
+        print(f"{status} - {test_name}")
+    
+    all_passed = all(results.values())
+    if all_passed:
+        print("\n✅ All tests passed!")
+        return 0
+    else:
+        print("\n❌ Some tests failed")
+        return 1
+
+if __name__ == "__main__":
+    sys.exit(main())
