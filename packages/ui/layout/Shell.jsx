@@ -1,10 +1,9 @@
 'use client'
-// v3.9.1 — Cinematic Career OS Shell with unified Career Health + Spotlight + Feedback + BootSequence + A11y.
+// v3.9.2 — Cinematic Career OS Shell. Feedback moved to right-side Messenger (in dashboard layout).
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { CareerHealthProvider } from '@/packages/ui/os/CareerHealth'
 import { Spotlight } from '@/packages/ui/copilot/Spotlight'
-import { FeedbackWidget } from '@/packages/ui/feedback/FeedbackWidget'
 import { BootSequence } from '@/packages/ui/onboarding/BootSequence'
 import { SkipToContent } from '@/packages/ui/a11y/SkipToContent'
 
@@ -25,7 +24,6 @@ export function Shell({ children }) {
           </div>
         </div>
         <Spotlight />
-        <FeedbackWidget />
         <BootSequence />
       </div>
     </CareerHealthProvider>

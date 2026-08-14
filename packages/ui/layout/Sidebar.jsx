@@ -10,7 +10,6 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { UserButton, useUser, SignOutButton } from '@clerk/nextjs'
 import { GoldMandalaLogo } from '@/components/ds'
 import { BetaChip } from '@/packages/ui/os/BetaChip'
-import { CareerHealthChip } from '@/packages/ui/os/CareerHealth'
 
 export function Sidebar() {
   const pathname = usePathname()
@@ -64,15 +63,15 @@ export function Sidebar() {
         </nav>
       </ScrollArea>
 
-      {/* User footer */}
+      {/* User footer — profile (Career Health now lives in the Topbar) */}
       <div className="mx-5 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
       <div className="px-4 pb-5 pt-4">
-        <div className="mb-3 flex justify-center"><CareerHealthChip hideOnEmpty /></div>
-        <div className="flex items-center gap-3 mb-3">
-          <UserButton appearance={{ elements: { avatarBox: 'w-9 h-9 rounded-full ring-1 ring-primary/30' } }} afterSignOutUrl="/" />
+        <div className="flex items-center gap-3 mb-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] p-3">
+          <UserButton appearance={{ elements: { avatarBox: 'w-10 h-10 rounded-full ring-1 ring-primary/30' } }} afterSignOutUrl="/" />
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-medium truncate text-foreground/95">{titleCaseName(user?.fullName) || 'Signed in'}</div>
             <div className="text-[10px] text-muted-foreground truncate">{user?.primaryEmailAddress?.emailAddress || ''}</div>
+            <div className="mt-1 text-[9px] uppercase tracking-[0.24em] text-primary/70">Founding Member</div>
           </div>
         </div>
         <SignOutButton redirectUrl="/">
