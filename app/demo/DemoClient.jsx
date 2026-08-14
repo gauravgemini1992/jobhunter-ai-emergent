@@ -413,19 +413,44 @@ export function DemoClient() {
           </AnimatePresence>
         </section>
 
-        {/* Bottom CTA */}
+        {/* Bottom CTA — Demo-to-Signup conversion */}
         <section className="container mx-auto px-6 pb-24">
-          <div className="glass rounded-3xl p-10 max-w-3xl mx-auto text-center">
-            <h3 className="font-display text-3xl md:text-4xl leading-tight">
-              <span className="text-gold-gradient">Ready to build</span>{' '}
-              <span className="italic text-purple-gradient">your own?</span>
-            </h3>
-            <p className="mt-4 text-[13px] leading-relaxed text-muted-foreground">
-              Founding Members get unlimited beta access, permanent recognition, and direct influence on the roadmap. Free during Beta.
-            </p>
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <Link href="/sign-up"><GradientButton variant="gold" icon={Crown}>Claim Founding Access</GradientButton></Link>
-              <Link href="/pricing" className="inline-flex items-center gap-2 text-[12px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">See what’s included <ArrowRight className="h-3 w-3" /></Link>
+          <div className="relative glass rounded-3xl p-10 max-w-4xl mx-auto text-center overflow-hidden">
+            <div className="absolute -top-20 -right-20 h-64 w-64 rounded-full opacity-60" style={{ background: 'radial-gradient(closest-side, rgba(245,201,123,0.28), transparent 70%)' }} />
+            <div className="absolute -bottom-20 -left-16 h-56 w-56 rounded-full opacity-40" style={{ background: 'radial-gradient(closest-side, rgba(168,139,250,0.24), transparent 70%)' }} />
+            <div className="relative">
+              <div className="inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5 text-[10px] font-medium uppercase tracking-[0.32em] text-primary">
+                <Crown className="h-3 w-3" /> Founding Member Beta · Free
+              </div>
+              <h3 className="mt-6 font-display text-4xl md:text-5xl leading-tight">
+                <span className="text-gold-gradient">What you just saw</span>{' '}
+                <span className="italic text-purple-gradient">is yours.</span>
+              </h3>
+              <p className="mt-4 mx-auto max-w-xl text-[14px] leading-relaxed text-muted-foreground">
+                That was demo data. Sign up in 30 seconds and the same OS composes itself around <em>your</em> resume, <em>your</em> goals, and <em>your</em> applications. Free during Beta. Founding Members shape the roadmap.
+              </p>
+              <div className="mt-8 grid gap-3 md:grid-cols-3 max-w-2xl mx-auto text-left">
+                {[
+                  { icon: Sparkles, l: '30-second signup', h: 'Email or Google — no card required.' },
+                  { icon: Crown,    l: 'Permanent recognition', h: 'Founding Member badge on your profile forever.' },
+                  { icon: ArrowRight, l: 'Instant onboarding', h: 'Cinematic Boot Sequence walks you through every capability.' },
+                ].map((f, i) => (
+                  <div key={i} className="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-4">
+                    <div className="grid h-8 w-8 place-items-center rounded-xl border border-primary/25 bg-primary/10"><f.icon className="h-3.5 w-3.5 text-primary" /></div>
+                    <div className="mt-3 text-[12px] uppercase tracking-[0.22em] text-primary/80">{f.l}</div>
+                    <div className="mt-1 text-[12px] text-muted-foreground leading-relaxed">{f.h}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
+                <Link href="/sign-up"><GradientButton variant="gold" size="lg" icon={Crown}>Claim Founding Access</GradientButton></Link>
+                <Link href="/pricing" className="inline-flex items-center gap-2 text-[12px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">
+                  What's included <ArrowRight className="h-3 w-3" />
+                </Link>
+              </div>
+              <div className="mt-6 text-[10px] uppercase tracking-[0.28em] text-muted-foreground/70">
+                No credit card · No spam · Delete your account anytime
+              </div>
             </div>
           </div>
         </section>

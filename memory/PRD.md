@@ -1,58 +1,49 @@
 # NotCookedJobs — Product Requirements
-_Last updated: Wave 3 unified bundle_
+_Last updated: Boot Sequence + Wave 4 architecture + Demo Conversion_
 
 ## Status Timeline
 - Homepage v3.2.4 · Design Bible LOCKED
-- Wave 1 · DONE (workspace coverage)
-- Wave 2 · DONE (Founding Member Beta + Production Hardening)
-- Demo Mode · DONE
-- Career Health System · Spotlight Search · Trust Center foundation · DONE
-- **Wave 3 unified bundle · DONE**
-- Next: AI Memory · Guided Product Tour · Beta Ops Dashboard · Wave 4 provider adapters · Wave 5 SEO/marketing
+- Wave 1 · DONE  ·  Wave 2 · DONE  ·  Wave 3 · DONE
+- Demo Mode · DONE  ·  Career Health · Spotlight · Trust Center · DONE
+- **Career OS Boot Sequence · Wave 4 architecture · Demo Conversion · DONE (this sprint)**
+- Next: Beta Operations Dashboard · AI Copilot proactivity · AI Memory · Wave 5 SEO+marketing
 
-## Wave 3 delivered
+## This sprint delivered
 
-### Cinematic marketing chrome (single point of change → all public pages inherit)
-- `packages/seo/MarketingLayout.jsx` — glass Topbar with gold mandala + Founding CTA + 5-column footer with Trust/Product/Learn/Company links
-- `packages/seo/MarketingPageShell.jsx` — shared cinematic article wrapper with atmospheric backdrop and typography styling (no plugin dependency)
+### Career OS Boot Sequence — Cinematic first-login onboarding
+`packages/ui/onboarding/BootSequence.jsx`
+- Auto-mounts on first `/dashboard` visit via `localStorage: ncj_boot_completed_v1`
+- 9-step cinematic sequence: Welcome → Career Health → Resume Intelligence → ATS → Career Roadmap → Interview Studio → Applications → Offers → Career OS Complete
+- Each step: chapter marker, atmospheric backdrop matching step tone (gold/purple/cyan), AI narrator caption, module-specific animated visual, ↑↓ progress rail
+- Skippable via top-right control, `back/continue` navigation, final CTA "Enter the OS"
+- Zero backend calls · Pure client experience · Never re-shows once completed
+- Mounted globally in Shell
 
-### New trust/legal/marketing pages (10)
-- `/about` — Careers deserve an operating system
-- `/careers` — Founding Engineer + Product Designer roles
-- `/cookies` — Cookie Policy
-- `/support` — 4-channel support hub
-- `/faq` — 10 honestly-answered questions, accordion UX
-- `/status` — 9-service status page with pulsing operational indicators
-- `/updates` — Monthly build log timeline
-- `/releases` — 301 to `/changelog`
-- `/media-kit` — Boilerplate, fast facts, downloadable assets, press contact
-- Existing `/trust`, `/trust/ai-transparency`, `/trust/responsible-ai`, `/trust/security`, `/trust/how-ai-works`, `/trust/data-retention` continue
+### Wave 4 Provider Architecture (adapter stubs only, no credentials)
+`packages/adapters/index.js`
+- **Email**: resend · sendgrid · ses · postmark · mailgun
+- **Analytics**: none · ga4 · plausible · posthog · mixpanel · clarity
+- **Error Logging**: console · sentry · betterstack · opentelemetry
+- **Notifications**: in-app · email · push channels
+- **Video**: mux · daily · livekit · twilio · agora
+- **Voice**: (previously shipped in `packages/voice/adapters.js`)
+- Every adapter follows uniform interface · `NotConfiguredError` thrown until credentials provided via env
+- Analytics adapter has safe no-op `track/identify/page` so pages can already emit events
 
-### Executive AI Daily Brief (Dashboard)
-- New `<ExecutiveBrief>` panel above the Career Health hero on `/dashboard`
-- Proactively presents: greeting · Career Health · Today's mission · Opportunities · Follow-ups due · Interview reminders · Streak & momentum
-- Consumes existing `/api/hero-brief` — zero new backend
-
-### Unified Feedback Platform
-- `packages/ui/feedback/FeedbackWidget.jsx` — floating bottom-left action + slide-in drawer
-- 4 modes: Bug · Feature idea · General · NPS 0–10
-- Posts to `/api/feedback` (falls back gracefully if endpoint absent — Wave 4 will wire adapter)
-- Mounted globally in Shell → available in every room
-
-### Voice AI adapter architecture (stubs only)
-- `packages/voice/adapters.js` — VOICE_PROVIDERS registry + `createVoiceAdapter()` factory
-- Providers ready: openai · elevenlabs · google · azure · deepgram · assemblyai
-- Capabilities matrix declared per provider (tts/stt/streaming/voices)
-- `NotConfiguredError` thrown until credentials arrive (Wave 4)
+### Demo-to-Signup Conversion (marketing lift)
+- Rewrote demo end-CTA: *"What you just saw is yours."*
+- Added Founding Member Beta chip + 3 value cards (30-second signup · Permanent recognition · Instant onboarding via Boot Sequence)
+- Trust line: "No credit card · No spam · Delete your account anytime"
+- Persistent Founding Access CTA + secondary pricing link
 
 ## Guardrails held
-- Zero backend changes · No new engines · No credentials requested
-- Design language identical across every new surface
-- Cookies + Data Retention + Privacy explicitly cross-linked
+- Zero backend changes · Backend frozen
+- No new intelligence engines · No credentials requested
+- Cinematic design language identical across every surface
+- All Wave 4 adapters ready for Wave 5 to wire real drivers
 
 ## Queued
-- AI Memory (companion references history)
-- Guided Product Tour (first-login walkthrough)
-- Beta Operations Dashboard (admin metrics)
-- Wave 4 provider-agnostic adapters (email/analytics/error-log/notifications) — architecture only
-- Wave 5 — SEO/Blog/Waitlist/Product Hunt kit/Lighthouse 95+
+- **Beta Operations Dashboard** (`/admin/beta`) — admin Mission Control with metrics (users, sessions, ATS/interview/apps/offers volumes, feedback, NPS, waitlist, conversion funnel)
+- **Proactive AI Copilot** — inject nudges based on existing signals (stale resume, ATS→interview ready, apps needing follow-up, career milestone hit)
+- **AI Memory** — deferred per user
+- **Wave 5** — SEO / Blog / Waitlist / Product Hunt / Lighthouse 95+
