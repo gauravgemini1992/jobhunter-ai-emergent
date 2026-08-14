@@ -74,7 +74,7 @@ export function MarketingFooter() {
 
         {[
           { title: 'Product',  links: [['Live Demo','/demo'],['How It Works','/how-it-works'],['Founding Member','/pricing'],['Product Story','/product-story'],['Roadmap','/product-roadmap'],['Design System','/design-system'],['Sign up','/sign-up']] },
-          { title: 'Learn',    links: [['Blog','/blog'],['Guides','/guides'],['Knowledge Hub','/knowledge'],['AI Resources','/ai-resources'],['Career Tools','/tools'],['Use Cases','/for'],['Blueprints','/blueprints'],['Comparisons','/vs'],['Newsletter','/newsletter']] },
+          { title: 'Learn',    links: [['Search','/search'],['Blog','/blog'],['Guides','/guides'],['Knowledge Hub','/knowledge'],['AI Resources','/ai-resources'],['Career Tools','/tools'],['Use Cases','/for'],['Blueprints','/blueprints'],['Comparisons','/vs'],['Newsletter','/newsletter'],['Refer a friend','/refer']] },
           { title: 'Trust',    links: [['Trust Center','/trust'],['AI Transparency','/trust/ai-transparency'],['Responsible AI','/trust/responsible-ai'],['Security','/trust/security'],['Privacy','/privacy'],['Terms','/terms'],['Cookies','/cookies']] },
           { title: 'Company',  links: [['About','/about'],['Mission','/mission'],['Vision','/vision'],['Founder Story','/founder-story'],['Testimonials','/testimonials'],['Case Studies','/case-studies'],['Community','/community'],['Ambassadors','/ambassadors'],['Partners','/partners'],['Press','/press'],['Brand','/brand'],['Media Kit','/media-kit'],['Academy','/academy'],['Careers','/careers'],['Contact','/contact'],['Support','/support'],['FAQ','/faq'],['Status','/status']] },
         ].map((c) => (

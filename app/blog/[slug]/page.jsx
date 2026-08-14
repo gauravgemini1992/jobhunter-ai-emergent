@@ -4,6 +4,7 @@ import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd, ArticleJsonLd, FAQJsonLd } from '@/packages/seo/JsonLd'
 import { getBySlug, listAll, listRelated, CATEGORIES } from '@/content/articles'
 import { Clock, Share2 } from 'lucide-react'
+import { ReadingProgressBar, ArticleToolbar, StickyTOC } from '@/packages/reading/ReadingExperience'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
 
@@ -39,6 +40,8 @@ export default async function BlogArticlePage({ params }) {
 
   return (
     <>
+      <ReadingProgressBar />
+      <StickyTOC sections={(a.sections || []).map(s => s.h2)} />
       <OrganizationJsonLd />
       <BreadcrumbJsonLd items={[{ label: 'Home', href: '/' }, { label: 'Blog', href: '/blog' }, { label: a.title, href: `/blog/${a.slug}` }]} />
       <ArticleJsonLd headline={a.title} description={a.description} datePublished={a.publishedAt} dateModified={a.updatedAt}
@@ -55,11 +58,16 @@ export default async function BlogArticlePage({ params }) {
         </div>
 
         {(a.sections || []).map((s, i) => (
-          <section key={i}>
+          <section key={i} id={`s-${i}`} className="scroll-mt-24">
             <h2>{s.h2}</h2>
             {(s.body || []).map((p, j) => (<p key={j}>{p}</p>))}
           </section>
         ))}
+
+        <section>
+          <h2>Tools for this essay</h2>
+          <ArticleToolbar url={url} title={a.title} />
+        </section>
 
         {a.faqs?.length > 0 && (
           <section>
