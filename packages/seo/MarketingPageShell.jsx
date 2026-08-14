@@ -1,3 +1,4 @@
+'use client'
 // v3.7.0 — Shared cinematic shell for marketing/trust pages.
 import Link from 'next/link'
 import { GoldMandalaLogo } from '@/components/ds'

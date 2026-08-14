@@ -1,3 +1,4 @@
+'use client'
 // v3.7.0 — Cinematic marketing chrome shared across all public pages.
 import Link from 'next/link'
 import { SignedIn, SignedOut } from '@clerk/nextjs'
