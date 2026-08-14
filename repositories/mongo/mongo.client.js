@@ -35,6 +35,14 @@ async function ensureIndexes(db) {
     ['system_config',      [{ key: 1 }]],
     ['resume_versions',    [{ userId: 1, resumeId: 1, created_at: -1 }, { id: 1 }, { userId: 1, status: 1 }]],
     ['ats_report_cache',   [{ 'report.engine_version': 1 }]],
+    // v3.1.6 \u2014 Interview Intelligence Platform
+    ['interview_sessions',   [{ userId: 1, updated_at: -1 }, { userId: 1, category: 1 }, { userId: 1, target_role: 1 }, { userId: 1, applicationId: 1 }, { id: 1 }]],
+    // v3.1.7 \u2014 Application Intelligence Platform
+    ['application_timeline',  [{ applicationId: 1, at: -1 }, { userId: 1, at: -1 }, { userId: 1, type: 1 }]],
+    ['application_reminders', [{ userId: 1, due_at: 1 }, { userId: 1, state: 1 }, { applicationId: 1, due_at: 1 }, { id: 1 }]],
+    ['application_documents', [{ applicationId: 1, createdAt: -1 }, { userId: 1, createdAt: -1 }, { id: 1 }]],
+    // v3.1.8 \u2014 Offer Intelligence Platform
+    ['offers',                [{ userId: 1, createdAt: -1 }, { userId: 1, status: 1 }, { applicationId: 1, createdAt: -1 }, { id: 1 }]],
   ]
   await Promise.allSettled(plans.map(async ([col, idxs]) => {
     for (const key of idxs) {

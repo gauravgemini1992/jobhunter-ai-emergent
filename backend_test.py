@@ -1,294 +1,211 @@
 #!/usr/bin/env python3
 """
-v3.1.8 Offer Intelligence & Negotiation Platform — Backend Verification
-Tests all 14 new endpoints for auth enforcement, static file verification,
-regression checks, public endpoints, and in-process invariant checks.
+v3.1.9 Platform Completion & Integration Sprint - Backend Regression Test
+Tests 30 endpoints + integration cross-check to verify NO regressions after MongoDB index additions.
 """
+
 import requests
 import json
 import sys
-from typing import Dict, Any, List, Tuple
 
 BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
-FAKE_UUID = "550e8400-e29b-41d4-a716-446655440000"
 
-class Colors:
-    GREEN = '\033[92m'
-    RED = '\033[91m'
-    YELLOW = '\033[93m'
-    BLUE = '\033[94m'
-    END = '\033[0m'
+# Test results tracking
+results = {
+    "passed": [],
+    "failed": [],
+    "total": 0
+}
 
-def log_test(name: str, passed: bool, details: str = ""):
-    status = f"{Colors.GREEN}✅ PASS{Colors.END}" if passed else f"{Colors.RED}❌ FAIL{Colors.END}"
-    print(f"{status} | {name}")
-    if details:
-        print(f"       {details}")
-
-def test_endpoint_auth(method: str, path: str, body: Dict[Any, Any] = None, name: str = "") -> Tuple[bool, str]:
-    """Test that an endpoint returns 401 for unauthenticated requests with no data leak."""
+def test_endpoint(method, path, expected_status, body=None, description=""):
+    """Test a single endpoint and verify expected status code."""
+    results["total"] += 1
     url = f"{BASE_URL}{path}"
+    
     try:
         if method == "GET":
-            resp = requests.get(url, timeout=10)
+            response = requests.get(url, timeout=10)
         elif method == "POST":
-            resp = requests.post(url, json=body if body else {}, timeout=10)
+            response = requests.post(url, json=body, timeout=10)
         elif method == "PATCH":
-            resp = requests.patch(url, json=body if body else {}, timeout=10)
-        elif method == "DELETE":
-            resp = requests.delete(url, timeout=10)
+            response = requests.patch(url, json=body, timeout=10)
         else:
-            return False, f"Unknown method {method}"
+            raise ValueError(f"Unsupported method: {method}")
         
-        if resp.status_code != 401:
-            return False, f"Expected 401, got {resp.status_code}"
+        status = response.status_code
         
-        # Check for data leak
-        try:
-            data = resp.json()
-            # Should only have error field, no offer/analysis/user data
-            if any(key in data for key in ['offer', 'offers', 'items', 'analysis', 'readiness', 'compensation', 'negotiation', 'decision', 'user', 'userId', 'company', 'role']):
-                return False, f"Data leak detected: {list(data.keys())}"
-        except Exception:
-            pass  # Non-JSON response is acceptable
-        
-        return True, f"401 returned, no data leak"
+        # Check if status matches expected
+        if status == expected_status:
+            results["passed"].append(f"✅ {method} {path} → {status} (expected {expected_status})")
+            print(f"✅ PASS: {method} {path} → {status}")
+            
+            # Additional checks for 401 responses (no data leak)
+            if status == 401:
+                try:
+                    data = response.json()
+                    # Check for data leaks - should NOT contain sensitive fields
+                    leak_indicators = ["items", "data", "user", "resume", "report", "session", "application", "offer"]
+                    leaked = [key for key in leak_indicators if key in data]
+                    if leaked:
+                        results["failed"].append(f"❌ {method} {path} → 401 but LEAKED data: {leaked}")
+                        print(f"❌ FAIL: {method} {path} → 401 but LEAKED data: {leaked}")
+                        return False
+                except Exception:
+                    pass  # Non-JSON response is fine
+            
+            # Additional checks for 200 responses (valid JSON)
+            if status == 200:
+                try:
+                    data = response.json()
+                    if not data:
+                        results["failed"].append(f"❌ {method} {path} → 200 but empty response")
+                        print(f"❌ FAIL: {method} {path} → 200 but empty response")
+                        return False
+                except Exception:
+                    results["failed"].append(f"❌ {method} {path} → 200 but invalid JSON")
+                    print(f"❌ FAIL: {method} {path} → 200 but invalid JSON")
+                    return False
+            
+            return True
+        else:
+            results["failed"].append(f"❌ {method} {path} → {status} (expected {expected_status})")
+            print(f"❌ FAIL: {method} {path} → {status} (expected {expected_status})")
+            
+            # Print response body for debugging
+            try:
+                print(f"   Response: {response.text[:200]}")
+            except Exception:
+                pass
+            
+            return False
+            
     except Exception as e:
-        return False, f"Request failed: {str(e)}"
-
-def test_public_endpoint(path: str, expected_status: int = 200) -> Tuple[bool, str]:
-    """Test that a public endpoint returns the expected status."""
-    url = f"{BASE_URL}{path}"
-    try:
-        resp = requests.get(url, timeout=10)
-        if resp.status_code != expected_status:
-            return False, f"Expected {expected_status}, got {resp.status_code}"
-        return True, f"{expected_status} returned"
-    except Exception as e:
-        return False, f"Request failed: {str(e)}"
+        results["failed"].append(f"❌ {method} {path} → ERROR: {str(e)}")
+        print(f"❌ ERROR: {method} {path} → {str(e)}")
+        return False
 
 def main():
-    print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
-    print(f"{Colors.BLUE}v3.1.8 Offer Intelligence & Negotiation Platform — Backend Verification{Colors.END}")
-    print(f"{Colors.BLUE}{'='*80}{Colors.END}\n")
+    print("=" * 80)
+    print("v3.1.9 BACKEND REGRESSION TEST - Platform Completion & Integration Sprint")
+    print("=" * 80)
+    print()
     
-    total_tests = 0
-    passed_tests = 0
+    # (A) PUBLIC ENDPOINTS - should return 200
+    print("(A) PUBLIC ENDPOINTS - Testing 3 endpoints that should return 200...")
+    print("-" * 80)
     
-    # ========================================================================
-    # (A) NEW v3.1.8 ROUTES — Auth Enforcement
-    # ========================================================================
-    print(f"\n{Colors.YELLOW}(A) NEW v3.1.8 ROUTES — Auth Enforcement{Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}\n")
+    test_endpoint("GET", "/health", 200, description="Public health check")
+    test_endpoint("GET", "/root", 200, description="Public root endpoint")
+    test_endpoint("GET", "/pricing/plans", 200, description="Public pricing plans")
     
-    v318_tests = [
-        ("GET", "/offers/config", None, "GET /api/offers/config"),
-        ("GET", "/offers", None, "GET /api/offers (no params)"),
-        ("GET", "/offers?applicationId=fake-app&status=received", None, "GET /api/offers (with query params)"),
-        ("POST", "/offers", {}, "POST /api/offers (empty body)"),
-        ("POST", "/offers", {"company": "Stripe", "role": "Staff PM", "currency": "INR", "compensation": {"base_annual": 4500000}}, "POST /api/offers (with body)"),
-        ("POST", "/offers/compare", {}, "POST /api/offers/compare (empty body)"),
-        ("POST", "/offers/compare", {"offerIds": ["a", "b"], "targetCompensationAnnual": 5000000}, "POST /api/offers/compare (with body)"),
-        ("GET", f"/offers/by-application/{FAKE_UUID}", None, f"GET /api/offers/by-application/:id"),
-        ("GET", f"/offers/{FAKE_UUID}", None, f"GET /api/offers/:id"),
-        ("PATCH", f"/offers/{FAKE_UUID}", {}, f"PATCH /api/offers/:id (empty body)"),
-        ("PATCH", f"/offers/{FAKE_UUID}", {"status": "reviewing"}, f"PATCH /api/offers/:id (with body)"),
-        ("DELETE", f"/offers/{FAKE_UUID}", None, f"DELETE /api/offers/:id"),
-        ("POST", f"/offers/{FAKE_UUID}/compensation", {}, f"POST /api/offers/:id/compensation"),
-        ("POST", f"/offers/{FAKE_UUID}/readiness", {}, f"POST /api/offers/:id/readiness (empty body)"),
-        ("POST", f"/offers/{FAKE_UUID}/readiness", {"targetCompensationAnnual": 5000000}, f"POST /api/offers/:id/readiness (with body)"),
-        ("POST", f"/offers/{FAKE_UUID}/negotiation", {}, f"POST /api/offers/:id/negotiation (empty body)"),
-        ("POST", f"/offers/{FAKE_UUID}/negotiation", {"competingOfferIds": []}, f"POST /api/offers/:id/negotiation (with body)"),
-        ("POST", f"/offers/{FAKE_UUID}/decision", {}, f"POST /api/offers/:id/decision (empty body)"),
-        ("POST", f"/offers/{FAKE_UUID}/decision", {"currentSalaryAnnual": 4000000}, f"POST /api/offers/:id/decision (with body)"),
-        ("POST", f"/offers/{FAKE_UUID}/link", {}, f"POST /api/offers/:id/link (empty body)"),
-        ("POST", f"/offers/{FAKE_UUID}/link", {"links": {"resumeId": "r1"}}, f"POST /api/offers/:id/link (with body)"),
-        ("POST", f"/offers/{FAKE_UUID}/notes", {}, f"POST /api/offers/:id/notes (empty body)"),
-        ("POST", f"/offers/{FAKE_UUID}/notes", {"note": "Talked to recruiter"}, f"POST /api/offers/:id/notes (with body)"),
-    ]
+    print()
     
-    for method, path, body, name in v318_tests:
-        total_tests += 1
-        passed, details = test_endpoint_auth(method, path, body, name)
-        if passed:
-            passed_tests += 1
-        log_test(name, passed, details)
+    # (B) v3.1.1a/b COMMERCIAL + PAYMENTS - should return 401 unauth
+    print("(B) v3.1.1a/b COMMERCIAL + PAYMENTS - Testing 3 endpoints (401 unauth)...")
+    print("-" * 80)
     
-    # ========================================================================
-    # (B) STATIC FILE VERIFICATION
-    # ========================================================================
-    print(f"\n{Colors.YELLOW}(B) STATIC FILE VERIFICATION{Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}\n")
+    test_endpoint("GET", "/entitlements/me", 401, description="Get user entitlements")
+    test_endpoint("POST", "/subscription/checkout", 401, body={"planCode": "intro_7d"}, description="Initiate checkout")
+    test_endpoint("GET", "/subscription/status", 401, description="Get subscription status")
     
-    import subprocess
+    print()
     
-    static_checks = [
-        ("STATIC-v318-001", "config.js exports", [
-            ("grep -q 'export const OFFER_STATUSES' /app/services/offers/config.js", "OFFER_STATUSES exported"),
-            ("grep -q 'export const EMPLOYMENT_TYPES' /app/services/offers/config.js", "EMPLOYMENT_TYPES exported"),
-            ("grep -q 'export const WORK_MODELS' /app/services/offers/config.js", "WORK_MODELS exported"),
-            ("grep -q 'export const COMP_COMPONENTS' /app/services/offers/config.js", "COMP_COMPONENTS exported"),
-            ("grep -q 'export const COMPARISON_DIMENSIONS' /app/services/offers/config.js", "COMPARISON_DIMENSIONS exported"),
-            ("grep -q 'export const READINESS_DIMENSIONS' /app/services/offers/config.js", "READINESS_DIMENSIONS exported"),
-            ("grep -q 'export const NEGOTIATION_TEMPLATES' /app/services/offers/config.js", "NEGOTIATION_TEMPLATES exported"),
-            ("grep -q 'export const DEFAULT_COMPARISON_WEIGHTS' /app/services/offers/config.js", "DEFAULT_COMPARISON_WEIGHTS exported"),
-            ("grep -q 'export const DEFAULT_READINESS_WEIGHTS' /app/services/offers/config.js", "DEFAULT_READINESS_WEIGHTS exported"),
-            ("grep -q 'export const DEFAULT_FINANCIAL_THRESHOLDS' /app/services/offers/config.js", "DEFAULT_FINANCIAL_THRESHOLDS exported"),
-            ("grep -q 'export const DEFAULT_FX_RATES' /app/services/offers/config.js", "DEFAULT_FX_RATES exported"),
-            ("grep -q 'export const offerConfig' /app/services/offers/config.js", "offerConfig accessor exported"),
-            ("grep -q 'export const clamp' /app/services/offers/config.js", "clamp helper exported"),
-        ]),
-        ("STATIC-v318-002", "compensation.service.js deterministic", [
-            ("grep -q 'export const compensationService' /app/services/offers/compensation.service.js", "compensationService exported"),
-            ("grep -q 'async analyze' /app/services/offers/compensation.service.js", "analyze method exists"),
-            ("grep -q 'async financialFit' /app/services/offers/compensation.service.js", "financialFit method exists"),
-            ("! grep -q \"from '@/services/ai\" /app/services/offers/compensation.service.js", "NO AI imports (deterministic)"),
-        ]),
-        ("STATIC-v318-003", "readiness.service.js deterministic", [
-            ("grep -q 'export const offerReadinessService' /app/services/offers/readiness.service.js", "offerReadinessService exported"),
-            ("grep -q 'async score' /app/services/offers/readiness.service.js", "score method exists"),
-            ("grep -q 'careerGapService' /app/services/offers/readiness.service.js", "reuses careerGapService"),
-            ("grep -q 'interviewIntelService' /app/services/offers/readiness.service.js", "reuses interviewIntelService"),
-            ("! grep -q \"from '@/services/ai\" /app/services/offers/readiness.service.js", "NO AI imports (deterministic)"),
-        ]),
-        ("STATIC-v318-004", "comparison.service.js deterministic", [
-            ("grep -q 'export const offerComparisonService' /app/services/offers/comparison.service.js", "offerComparisonService exported"),
-            ("grep -q 'async compare' /app/services/offers/comparison.service.js", "compare method exists"),
-            ("! grep -q \"from '@/services/ai\" /app/services/offers/comparison.service.js", "NO AI imports (deterministic)"),
-        ]),
-        ("STATIC-v318-005", "negotiation.service.js LLM narrative", [
-            ("grep -q 'export const negotiationService' /app/services/offers/negotiation.service.js", "negotiationService exported"),
-            ("grep -q 'async guidance' /app/services/offers/negotiation.service.js", "guidance method exists"),
-            ("grep -q \"from '@/services/ai\" /app/services/offers/negotiation.service.js", "AI imports present (LLM narrative)"),
-            ("grep -iq 'never fabricate' /app/services/offers/negotiation.service.js", "Contains 'never fabricate' in prompt"),
-        ]),
-        ("STATIC-v318-006", "decision.service.js deterministic tier", [
-            ("grep -q 'export const decisionSupportService' /app/services/offers/decision.service.js", "decisionSupportService exported"),
-            ("grep -q 'async decision' /app/services/offers/decision.service.js", "decision method exists"),
-            ("grep -q 'recommendationTier' /app/services/offers/decision.service.js", "recommendation_tier computed deterministically"),
-        ]),
-        ("STATIC-v318-007", "offers.service.js orchestration", [
-            ("grep -q 'export const offersService' /app/services/offers/offers.service.js", "offersService exported"),
-            ("grep -q 'async list' /app/services/offers/offers.service.js", "list method exists"),
-            ("grep -q 'async get' /app/services/offers/offers.service.js", "get method exists"),
-            ("grep -q 'async create' /app/services/offers/offers.service.js", "create method exists"),
-            ("grep -q 'async update' /app/services/offers/offers.service.js", "update method exists"),
-            ("grep -q 'async remove' /app/services/offers/offers.service.js", "remove method exists"),
-            ("grep -q 'async link' /app/services/offers/offers.service.js", "link method exists"),
-            ("grep -q 'async addNote' /app/services/offers/offers.service.js", "addNote method exists"),
-            ("grep -q 'async byApplication' /app/services/offers/offers.service.js", "byApplication method exists"),
-            ("grep -q 'async compensationAnalysis' /app/services/offers/offers.service.js", "compensationAnalysis method exists"),
-            ("grep -q 'async readiness' /app/services/offers/offers.service.js", "readiness method exists"),
-            ("grep -q 'async negotiation' /app/services/offers/offers.service.js", "negotiation method exists"),
-            ("grep -q 'async decision' /app/services/offers/offers.service.js", "decision method exists"),
-            ("grep -q 'async compare' /app/services/offers/offers.service.js", "compare method exists"),
-            ("grep -q 'timelineService.record' /app/services/offers/offers.service.js", "calls timelineService.record"),
-            ("grep -q 'offer_received' /app/services/offers/offers.service.js", "emits offer_received event"),
-        ]),
-        ("STATIC-v318-008", "offer.mongo.repo.js repository", [
-            ("grep -q 'export class OfferMongoRepository' /app/repositories/mongo/offer.mongo.repo.js", "OfferMongoRepository exported"),
-            ("grep -q 'extends BaseMongoRepository' /app/repositories/mongo/offer.mongo.repo.js", "extends BaseMongoRepository"),
-            ("grep -q 'async findByApplication' /app/repositories/mongo/offer.mongo.repo.js", "findByApplication method exists"),
-        ]),
-        ("STATIC-v318-009", "repositories/index.js registration", [
-            ("grep -q \"import { OfferMongoRepository }\" /app/repositories/index.js", "OfferMongoRepository imported"),
-            ("grep -q 'offer: new OfferMongoRepository()' /app/repositories/index.js", "offer repo registered"),
-        ]),
-        ("STATIC-v318-010", "route.js endpoint registration", [
-            ("grep -q \"'/offers/config'\" /app/app/api/\\[\\[...path\\]\\]/route.js", "/offers/config registered"),
-            ("grep -q \"'/offers/compare'\" /app/app/api/\\[\\[...path\\]\\]/route.js", "/offers/compare registered"),
-            ("grep -q 'by-application' /app/app/api/\\[\\[...path\\]\\]/route.js", "/offers/by-application/:id registered"),
-            ("grep -q 'compensation' /app/app/api/\\[\\[...path\\]\\]/route.js", "compensation sub-route registered"),
-            ("grep -q 'readiness' /app/app/api/\\[\\[...path\\]\\]/route.js", "readiness sub-route registered"),
-            ("grep -q 'negotiation' /app/app/api/\\[\\[...path\\]\\]/route.js", "negotiation sub-route registered"),
-            ("grep -q 'decision' /app/app/api/\\[\\[...path\\]\\]/route.js", "decision sub-route registered"),
-            ("grep -q 'link' /app/app/api/\\[\\[...path\\]\\]/route.js", "link sub-route registered"),
-            ("grep -q 'notes' /app/app/api/\\[\\[...path\\]\\]/route.js", "notes sub-route registered"),
-        ]),
-    ]
+    # (C) v3.1.2 ATS ENGINE - should return 401 unauth
+    print("(C) v3.1.2 ATS ENGINE - Testing 2 endpoints (401 unauth)...")
+    print("-" * 80)
     
-    for check_id, check_name, commands in static_checks:
-        total_tests += 1
-        all_passed = True
-        failed_details = []
-        
-        for cmd, desc in commands:
-            result = subprocess.run(cmd, shell=True, capture_output=True)
-            if result.returncode != 0:
-                all_passed = False
-                failed_details.append(f"{desc} FAILED")
-        
-        if all_passed:
-            passed_tests += 1
-            log_test(f"{check_id}: {check_name}", True, "All checks passed")
-        else:
-            log_test(f"{check_id}: {check_name}", False, "; ".join(failed_details))
+    test_endpoint("POST", "/ats/analyze", 401, body={"resumeId": "x", "jobDescription": "y"}, description="ATS analysis")
+    test_endpoint("GET", "/ats/list", 401, description="List ATS reports")
     
-    # ========================================================================
-    # (C) REGRESSION CHECKS
-    # ========================================================================
-    print(f"\n{Colors.YELLOW}(C) REGRESSION CHECKS{Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}\n")
+    print()
     
-    regression_tests = [
-        ("GET", "/applications", None, "GET /api/applications"),
-        ("PATCH", f"/applications/{FAKE_UUID}/stage", {"stage": "screening"}, "PATCH /api/applications/:id/stage"),
-        ("GET", f"/applications/{FAKE_UUID}/timeline", None, "GET /api/applications/:id/timeline"),
-        ("POST", "/interview/mock/start", {"type": "behavioral"}, "POST /api/interview/mock/start"),
-        ("POST", "/interview/readiness", {"resumeId": "x"}, "POST /api/interview/readiness"),
-        ("POST", "/ats/analyze", {"resumeId": "x", "jobDescription": "y"}, "POST /api/ats/analyze"),
-        ("POST", "/career/gap", {"resumeId": "x", "targetRole": "PM"}, "POST /api/career/gap"),
-        ("POST", f"/resume/rewrite/section", {"resumeId": "x", "section": "experience"}, "POST /api/resume/rewrite/section"),
-        ("GET", "/dashboard/summary", None, "GET /api/dashboard/summary"),
-    ]
+    # (D) v3.1.3 RESUME REWRITE - should return 401 unauth
+    print("(D) v3.1.3 RESUME REWRITE - Testing 2 endpoints (401 unauth)...")
+    print("-" * 80)
     
-    for method, path, body, name in regression_tests:
-        total_tests += 1
-        passed, details = test_endpoint_auth(method, path, body, name)
-        if passed:
-            passed_tests += 1
-        log_test(name, passed, details)
+    test_endpoint("POST", "/resume/rewrite/section", 401, body={"resumeId": "x"}, description="Rewrite resume section")
+    test_endpoint("POST", "/resume/rewrite/apply-recommendation", 401, body={"resumeId": "x"}, description="Apply rewrite recommendation")
     
-    # ========================================================================
-    # (D) PUBLIC ENDPOINTS
-    # ========================================================================
-    print(f"\n{Colors.YELLOW}(D) PUBLIC ENDPOINTS{Colors.END}")
-    print(f"{Colors.YELLOW}{'='*80}{Colors.END}\n")
+    print()
     
-    public_tests = [
-        ("/health", "GET /api/health"),
-        ("/root", "GET /api/root"),
-        ("/pricing/plans", "GET /api/pricing/plans"),
-    ]
+    # (E) v3.1.5 CAREER INTELLIGENCE - should return 401 unauth
+    print("(E) v3.1.5 CAREER INTELLIGENCE - Testing 3 endpoints (401 unauth)...")
+    print("-" * 80)
     
-    for path, name in public_tests:
-        total_tests += 1
-        passed, details = test_public_endpoint(path)
-        if passed:
-            passed_tests += 1
-        log_test(name, passed, details)
+    test_endpoint("POST", "/career/gap", 401, body={"resumeId": "x", "targetRole": "PM"}, description="Career gap analysis")
+    test_endpoint("GET", "/career/dashboard", 401, description="Career dashboard")
+    test_endpoint("POST", "/career/linkedin/analyze", 401, body={"resumeId": "x"}, description="LinkedIn profile analysis")
     
-    # ========================================================================
-    # SUMMARY
-    # ========================================================================
-    print(f"\n{Colors.BLUE}{'='*80}{Colors.END}")
-    print(f"{Colors.BLUE}SUMMARY{Colors.END}")
-    print(f"{Colors.BLUE}{'='*80}{Colors.END}\n")
+    print()
     
-    success_rate = (passed_tests / total_tests * 100) if total_tests > 0 else 0
-    color = Colors.GREEN if success_rate == 100 else Colors.YELLOW if success_rate >= 80 else Colors.RED
+    # (F) v3.1.6 INTERVIEW INTELLIGENCE - should return 401 unauth
+    print("(F) v3.1.6 INTERVIEW INTELLIGENCE - Testing 5 endpoints (401 unauth)...")
+    print("-" * 80)
     
-    print(f"Total Tests: {total_tests}")
-    print(f"Passed: {color}{passed_tests}{Colors.END}")
-    print(f"Failed: {Colors.RED}{total_tests - passed_tests}{Colors.END}")
-    print(f"Success Rate: {color}{success_rate:.1f}%{Colors.END}\n")
+    test_endpoint("POST", "/interview/prepare", 401, body={"resumeId": "x"}, description="Interview preparation")
+    test_endpoint("POST", "/interview/mock/start", 401, body={"resumeId": "x", "category": "technical"}, description="Start mock interview")
+    test_endpoint("GET", "/interview/config", 401, description="Interview config")
+    test_endpoint("POST", "/interview/readiness", 401, body={"resumeId": "x"}, description="Interview readiness")
+    test_endpoint("GET", "/interview/question-bank/catalog", 401, description="Question bank catalog")
     
-    if success_rate == 100:
-        print(f"{Colors.GREEN}✅ ALL TESTS PASSED - Backend is production-ready!{Colors.END}\n")
-        return 0
+    print()
+    
+    # (G) v3.1.7 APPLICATION INTELLIGENCE - should return 401 unauth
+    print("(G) v3.1.7 APPLICATION INTELLIGENCE - Testing 6 endpoints (401 unauth)...")
+    print("-" * 80)
+    
+    test_endpoint("GET", "/applications", 401, description="List applications")
+    test_endpoint("GET", "/applications/config", 401, description="Applications config")
+    test_endpoint("GET", "/applications/analytics", 401, description="Applications analytics")
+    test_endpoint("GET", "/applications/reminders/due", 401, description="Due reminders")
+    test_endpoint("PATCH", "/applications/fake-uuid/stage", 401, body={"stage": "applied"}, description="Update application stage")
+    test_endpoint("GET", "/applications/fake-uuid/intelligence", 401, description="Application intelligence")
+    
+    print()
+    
+    # (H) v3.1.8 OFFER INTELLIGENCE - should return 401 unauth
+    print("(H) v3.1.8 OFFER INTELLIGENCE - Testing 6 endpoints (401 unauth)...")
+    print("-" * 80)
+    
+    test_endpoint("GET", "/offers", 401, description="List offers")
+    test_endpoint("GET", "/offers/config", 401, description="Offers config")
+    test_endpoint("POST", "/offers/compare", 401, body={"offerIds": ["a", "b"]}, description="Compare offers")
+    test_endpoint("POST", "/offers/fake-uuid/readiness", 401, body={}, description="Offer readiness")
+    test_endpoint("POST", "/offers/fake-uuid/negotiation", 401, body={}, description="Offer negotiation")
+    test_endpoint("POST", "/offers/fake-uuid/decision", 401, body={}, description="Offer decision")
+    
+    print()
+    
+    # (I) INTEGRATION CROSS-CHECK - should return 401 (NOT 404)
+    print("(I) INTEGRATION CROSS-CHECK - Testing 7 routes (should return 401, NOT 404)...")
+    print("-" * 80)
+    
+    test_endpoint("POST", "/interview/mock/save-answer", 401, body={}, description="Save mock interview answer")
+    test_endpoint("POST", "/interview/mock/finish", 401, body={}, description="Finish mock interview")
+    test_endpoint("POST", "/interview/mock/skip", 401, body={}, description="Skip mock interview question")
+    test_endpoint("GET", "/applications/fake/timeline", 401, description="Application timeline")
+    test_endpoint("GET", "/applications/fake/reminders", 401, description="Application reminders")
+    test_endpoint("POST", "/offers/fake/link", 401, body={}, description="Link offer to application")
+    test_endpoint("POST", "/offers/fake/notes", 401, body={}, description="Add offer notes")
+    
+    print()
+    print("=" * 80)
+    print("TEST SUMMARY")
+    print("=" * 80)
+    print(f"Total tests: {results['total']}")
+    print(f"Passed: {len(results['passed'])}")
+    print(f"Failed: {len(results['failed'])}")
+    print()
+    
+    if results['failed']:
+        print("FAILED TESTS:")
+        for failure in results['failed']:
+            print(f"  {failure}")
+        print()
+        sys.exit(1)
     else:
-        print(f"{Colors.RED}❌ SOME TESTS FAILED - Review failures above{Colors.END}\n")
-        return 1
+        print("✅ ALL TESTS PASSED - NO REGRESSIONS DETECTED")
+        sys.exit(0)
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
