@@ -1,438 +1,251 @@
 #!/usr/bin/env python3
 """
-RC1 Sprint Backend Verification
-Tests cookie consent, welcome wizard, and beta waitlist endpoints
+v3.1.1a Commercial Architecture Foundation — Backend Test Suite
+Tests all new entitlement endpoints + regression on existing endpoints.
 """
 import requests
 import json
-import time
 import sys
-from pymongo import MongoClient
+from typing import Dict, Any
 
+# Base URL from .env
 BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
-MONGO_URL = "mongodb://localhost:27017"
-DB_NAME = "jobhunter_ai"
 
-# Test results tracking
-results = {
-    "passed": 0,
-    "failed": 0,
-    "tests": []
-}
+class TestResults:
+    def __init__(self):
+        self.passed = []
+        self.failed = []
+        self.warnings = []
+    
+    def add_pass(self, test_name: str, details: str = ""):
+        self.passed.append(f"✅ {test_name}: {details}")
+        print(f"✅ PASS: {test_name} — {details}")
+    
+    def add_fail(self, test_name: str, details: str = ""):
+        self.failed.append(f"❌ {test_name}: {details}")
+        print(f"❌ FAIL: {test_name} — {details}")
+    
+    def add_warning(self, test_name: str, details: str = ""):
+        self.warnings.append(f"⚠️  {test_name}: {details}")
+        print(f"⚠️  WARNING: {test_name} — {details}")
+    
+    def summary(self):
+        print("\n" + "="*80)
+        print("TEST SUMMARY")
+        print("="*80)
+        print(f"✅ Passed: {len(self.passed)}")
+        print(f"❌ Failed: {len(self.failed)}")
+        print(f"⚠️  Warnings: {len(self.warnings)}")
+        if self.failed:
+            print("\nFailed tests:")
+            for f in self.failed:
+                print(f"  {f}")
+        return len(self.failed) == 0
 
-def log_test(name, passed, details=""):
-    """Log test result"""
-    status = "✅ PASS" if passed else "❌ FAIL"
-    print(f"{status}: {name}")
-    if details:
-        print(f"  Details: {details}")
-    
-    results["tests"].append({
-        "name": name,
-        "passed": passed,
-        "details": details
-    })
-    
-    if passed:
-        results["passed"] += 1
-    else:
-        results["failed"] += 1
+results = TestResults()
 
-def test_public_endpoints():
-    """Test public endpoints"""
-    print("\n=== PUBLIC ENDPOINTS ===")
-    
-    # Test 1: GET /api/root
+def test_public_endpoint(name: str, path: str, expected_status: int = 200, check_fn=None):
+    """Test a public endpoint that should return 200"""
     try:
-        r = requests.get(f"{BASE_URL}/root", timeout=10)
-        passed = r.status_code == 200
-        log_test("GET /api/root → 200", passed, f"Status: {r.status_code}, Response: {r.json()}")
-    except Exception as e:
-        log_test("GET /api/root → 200", False, str(e))
-    
-    # Test 2: GET /api/health
-    try:
-        r = requests.get(f"{BASE_URL}/health", timeout=10)
-        passed = r.status_code == 200
-        log_test("GET /api/health → 200", passed, f"Status: {r.status_code}")
-    except Exception as e:
-        log_test("GET /api/health → 200", False, str(e))
-    
-    # Test 3: GET /beta (page)
-    try:
-        r = requests.get("https://monorepo-init-1.preview.emergentagent.com/beta", timeout=10)
-        passed = r.status_code == 200
-        log_test("GET /beta (page) → 200", passed, f"Status: {r.status_code}")
-    except Exception as e:
-        log_test("GET /beta (page) → 200", False, str(e))
-
-def test_beta_waitlist_public():
-    """Test beta waitlist public endpoints"""
-    print("\n=== BETA WAITLIST PUBLIC ENDPOINTS ===")
-    
-    # Test 4: POST /api/beta/waitlist with valid data
-    try:
-        payload = {
-            "name": "Alice Johnson",
-            "email": "alice@test.com",
-            "role": "Product Manager",
-            "experience": "5-8 yrs",
-            "country": "India",
-            "job_seeking": True
-        }
-        r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
-        data = r.json()
-        passed = r.status_code == 200 and data.get("ok") == True and "id" in data
-        log_test("POST /api/beta/waitlist (valid) → 200 {ok:true, id:...}", passed, 
-                f"Status: {r.status_code}, Response: {json.dumps(data)}")
+        url = f"{BASE_URL}{path}"
+        resp = requests.get(url, timeout=10)
+        if resp.status_code != expected_status:
+            results.add_fail(name, f"Expected {expected_status}, got {resp.status_code}")
+            return None
         
-        # Store the ID for later tests
-        if passed:
-            global test_waitlist_id
-            test_waitlist_id = data.get("id")
-    except Exception as e:
-        log_test("POST /api/beta/waitlist (valid) → 200 {ok:true, id:...}", False, str(e))
-    
-    # Test 5: POST /api/beta/waitlist with SAME email (idempotency)
-    try:
-        payload = {
-            "name": "Alice Johnson",
-            "email": "alice@test.com",
-            "role": "Product Manager",
-            "experience": "5-8 yrs",
-            "country": "India",
-            "job_seeking": True
-        }
-        r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
-        data = r.json()
-        passed = r.status_code == 200 and data.get("ok") == True and data.get("already") == True
-        log_test("POST /api/beta/waitlist (duplicate email) → 200 {ok:true, already:true}", passed,
-                f"Status: {r.status_code}, Response: {json.dumps(data)}")
-    except Exception as e:
-        log_test("POST /api/beta/waitlist (duplicate email) → 200 {ok:true, already:true}", False, str(e))
-    
-    # Test 6: POST /api/beta/waitlist with invalid email
-    try:
-        payload = {"email": "invalid-email"}
-        r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
-        data = r.json()
-        passed = r.status_code == 200 and data.get("ok") == False and data.get("reason") == "invalid_email"
-        log_test("POST /api/beta/waitlist (invalid email) → 200 {ok:false, reason:'invalid_email'}", passed,
-                f"Status: {r.status_code}, Response: {json.dumps(data)}")
-    except Exception as e:
-        log_test("POST /api/beta/waitlist (invalid email) → 200 {ok:false, reason:'invalid_email'}", False, str(e))
-    
-    # Test 7: POST /api/beta/waitlist with no email
-    try:
-        payload = {}
-        r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
-        data = r.json()
-        passed = r.status_code == 200 and data.get("ok") == False and data.get("reason") == "invalid_email"
-        log_test("POST /api/beta/waitlist (no email) → 200 {ok:false, reason:'invalid_email'}", passed,
-                f"Status: {r.status_code}, Response: {json.dumps(data)}")
-    except Exception as e:
-        log_test("POST /api/beta/waitlist (no email) → 200 {ok:false, reason:'invalid_email'}", False, str(e))
-    
-    # Test 8: Rate limiting - POST /api/beta/waitlist 6+ times rapidly
-    try:
-        print("  Testing rate limiting (5 requests/min)...")
-        rate_limited = False
-        for i in range(7):
-            payload = {"email": f"ratelimit{i}@test.com", "name": f"Test {i}"}
-            r = requests.post(f"{BASE_URL}/beta/waitlist", json=payload, timeout=10)
-            if r.status_code == 429:
-                rate_limited = True
-                data = r.json()
-                has_retry_after = "Retry-After" in r.headers
-                log_test("POST /api/beta/waitlist (rate limit) → 429 {ok:false, reason:'rate_limited'} + Retry-After", 
-                        rate_limited and has_retry_after,
-                        f"Status: {r.status_code}, Response: {json.dumps(data)}, Retry-After: {r.headers.get('Retry-After')}")
-                break
-            time.sleep(0.1)
+        try:
+            data = resp.json()
+        except Exception:
+            results.add_fail(name, f"Response not JSON: {resp.text[:100]}")
+            return None
         
-        if not rate_limited:
-            log_test("POST /api/beta/waitlist (rate limit) → 429", False, 
-                    "Rate limiting not triggered after 7 requests")
-    except Exception as e:
-        log_test("POST /api/beta/waitlist (rate limit) → 429", False, str(e))
-
-def test_admin_endpoints():
-    """Test admin endpoints (must return 401 without auth, NOT 500)"""
-    print("\n=== ADMIN ENDPOINTS (AUTH REQUIRED) ===")
-    
-    # Test 9: GET /api/admin/beta/waitlist
-    try:
-        r = requests.get(f"{BASE_URL}/admin/beta/waitlist", timeout=10)
-        passed = r.status_code == 401
-        log_test("GET /api/admin/beta/waitlist → 401", passed, 
-                f"Status: {r.status_code}, Response: {r.json()}")
-    except Exception as e:
-        log_test("GET /api/admin/beta/waitlist → 401", False, str(e))
-    
-    # Test 10: GET /api/admin/beta/waitlist?status=pending
-    try:
-        r = requests.get(f"{BASE_URL}/admin/beta/waitlist?status=pending", timeout=10)
-        passed = r.status_code == 401
-        log_test("GET /api/admin/beta/waitlist?status=pending → 401", passed,
-                f"Status: {r.status_code}")
-    except Exception as e:
-        log_test("GET /api/admin/beta/waitlist?status=pending → 401", False, str(e))
-    
-    # Test 11: GET /api/admin/beta/waitlist/summary
-    try:
-        r = requests.get(f"{BASE_URL}/admin/beta/waitlist/summary", timeout=10)
-        passed = r.status_code == 401
-        log_test("GET /api/admin/beta/waitlist/summary → 401", passed,
-                f"Status: {r.status_code}")
-    except Exception as e:
-        log_test("GET /api/admin/beta/waitlist/summary → 401", False, str(e))
-    
-    # Test 12: PATCH /api/admin/beta/waitlist/:id with status
-    try:
-        test_id = "550e8400-e29b-41d4-a716-446655440000"
-        payload = {"status": "approved"}
-        r = requests.patch(f"{BASE_URL}/admin/beta/waitlist/{test_id}", json=payload, timeout=10)
-        passed = r.status_code == 401
-        log_test("PATCH /api/admin/beta/waitlist/:id (status) → 401", passed,
-                f"Status: {r.status_code}")
-    except Exception as e:
-        log_test("PATCH /api/admin/beta/waitlist/:id (status) → 401", False, str(e))
-    
-    # Test 13: PATCH /api/admin/beta/waitlist/:id with status and notes
-    try:
-        test_id = "550e8400-e29b-41d4-a716-446655440000"
-        payload = {"status": "invited", "notes": "batch 1"}
-        r = requests.patch(f"{BASE_URL}/admin/beta/waitlist/{test_id}", json=payload, timeout=10)
-        passed = r.status_code == 401
-        log_test("PATCH /api/admin/beta/waitlist/:id (status+notes) → 401", passed,
-                f"Status: {r.status_code}")
-    except Exception as e:
-        log_test("PATCH /api/admin/beta/waitlist/:id (status+notes) → 401", False, str(e))
-
-def test_regression_admin_endpoints():
-    """Test regression - all admin endpoints must return 401"""
-    print("\n=== REGRESSION TESTS (ADMIN ENDPOINTS) ===")
-    
-    admin_endpoints = [
-        ("GET", "/admin/security-audit"),
-        ("GET", "/admin/beta-readiness"),
-        ("GET", "/admin/performance"),
-        ("GET", "/admin/audit-log"),
-        ("GET", "/admin/launch-audit"),
-        ("GET", "/admin/business"),
-        ("GET", "/admin/ai-feedback"),
-        ("GET", "/admin/seo"),
-    ]
-    
-    for method, endpoint in admin_endpoints:
-        try:
-            r = requests.request(method, f"{BASE_URL}{endpoint}", timeout=10)
-            passed = r.status_code == 401
-            log_test(f"{method} /api{endpoint} → 401", passed,
-                    f"Status: {r.status_code}")
-        except Exception as e:
-            log_test(f"{method} /api{endpoint} → 401", False, str(e))
-
-def test_regression_protected_endpoints():
-    """Test regression - protected endpoints must return 401"""
-    print("\n=== REGRESSION TESTS (PROTECTED ENDPOINTS) ===")
-    
-    protected_endpoints = [
-        ("GET", "/notifications"),
-        ("GET", "/momentum"),
-        ("GET", "/hero-brief"),
-    ]
-    
-    for method, endpoint in protected_endpoints:
-        try:
-            r = requests.request(method, f"{BASE_URL}{endpoint}", timeout=10)
-            passed = r.status_code == 401
-            log_test(f"{method} /api{endpoint} → 401", passed,
-                    f"Status: {r.status_code}")
-        except Exception as e:
-            log_test(f"{method} /api{endpoint} → 401", False, str(e))
-
-def test_static_files():
-    """Test static/data checks"""
-    print("\n=== STATIC/DATA CHECKS ===")
-    
-    # Test sitemap.xml contains '/beta'
-    try:
-        r = requests.get("https://monorepo-init-1.preview.emergentagent.com/sitemap.xml", timeout=10)
-        passed = r.status_code == 200 and "/beta" in r.text
-        log_test("/sitemap.xml contains '/beta' path", passed,
-                f"Status: {r.status_code}, Contains /beta: {'/beta' in r.text}")
-    except Exception as e:
-        log_test("/sitemap.xml contains '/beta' path", False, str(e))
-    
-    # Test robots.txt returns 200
-    try:
-        r = requests.get("https://monorepo-init-1.preview.emergentagent.com/robots.txt", timeout=10)
-        passed = r.status_code == 200
-        log_test("/robots.txt → 200", passed, f"Status: {r.status_code}")
-    except Exception as e:
-        log_test("/robots.txt → 200", False, str(e))
-
-def test_file_existence():
-    """Test file existence"""
-    print("\n=== FILE EXISTENCE CHECKS ===")
-    
-    import os
-    
-    files_to_check = [
-        ("/app/packages/ui/consent/CookieConsent.jsx", "starts with 'use client'"),
-        ("/app/packages/ui/onboarding/WelcomeWizard.jsx", "starts with 'use client'"),
-        ("/app/services/beta/beta-waitlist.service.js", "exports betaWaitlistService"),
-        ("/app/app/beta/page.jsx", None),
-        ("/app/app/beta/BetaWaitlistForm.jsx", "starts with 'use client'"),
-        ("/app/app/(dashboard)/admin/waitlist/page.jsx", None),
-        ("/app/docs/ENV_VARIABLES.md", None),
-        ("/app/docs/DEPLOYMENT.md", None),
-        ("/app/docs/API_DOCUMENTATION.md", None),
-        ("/app/docs/ARCHITECTURE.md", None),
-        ("/app/docs/RC1_CODE_FREEZE.md", None),
-    ]
-    
-    for file_path, check in files_to_check:
-        try:
-            exists = os.path.exists(file_path)
-            if exists and check:
-                with open(file_path, 'r') as f:
-                    content = f.read(500)
-                    if check == "starts with 'use client'":
-                        passed = content.strip().startswith("'use client'") or content.strip().startswith('"use client"')
-                    elif check == "exports betaWaitlistService":
-                        passed = "betaWaitlistService" in content
-                    else:
-                        passed = True
+        if check_fn:
+            check_result = check_fn(data)
+            if check_result is True:
+                results.add_pass(name, f"Status {resp.status_code}, validation passed")
             else:
-                passed = exists
-            
-            log_test(f"File exists: {file_path}" + (f" ({check})" if check else ""), passed,
-                    f"Exists: {exists}")
-        except Exception as e:
-            log_test(f"File exists: {file_path}", False, str(e))
-
-def test_layout_imports():
-    """Test layout.js imports CookieConsent and WelcomeWizard"""
-    print("\n=== LAYOUT IMPORTS ===")
-    
-    try:
-        with open("/app/app/layout.js", 'r') as f:
-            content = f.read()
-            has_cookie_consent = "CookieConsent" in content and "from '@/packages/ui/consent/CookieConsent'" in content
-            has_welcome_wizard = "WelcomeWizard" in content and "from '@/packages/ui/onboarding/WelcomeWizard'" in content
-            renders_cookie_consent = "<CookieConsent" in content
-            renders_welcome_wizard = "<WelcomeWizard" in content
-            
-            passed = has_cookie_consent and has_welcome_wizard and renders_cookie_consent and renders_welcome_wizard
-            log_test("app/layout.js imports and renders CookieConsent and WelcomeWizard", passed,
-                    f"Imports CookieConsent: {has_cookie_consent}, Imports WelcomeWizard: {has_welcome_wizard}, Renders CookieConsent: {renders_cookie_consent}, Renders WelcomeWizard: {renders_welcome_wizard}")
-    except Exception as e:
-        log_test("app/layout.js imports and renders CookieConsent and WelcomeWizard", False, str(e))
-
-def test_analytics_consent_gating():
-    """Test AnalyticsProviders gates GA4/Clarity behind consent"""
-    print("\n=== ANALYTICS CONSENT GATING ===")
-    
-    try:
-        with open("/app/packages/ui/analytics/AnalyticsProviders.jsx", 'r') as f:
-            content = f.read()
-            imports_get_consent = "getConsent" in content and "from '@/packages/ui/consent/CookieConsent'" in content
-            has_allow_analytics = "allowAnalytics" in content
-            gates_ga4 = "allowAnalytics && gaId" in content
-            gates_clarity = "allowAnalytics && clarityId" in content
-            
-            passed = imports_get_consent and has_allow_analytics and gates_ga4 and gates_clarity
-            log_test("AnalyticsProviders.jsx gates GA4/Clarity behind consent", passed,
-                    f"Imports getConsent: {imports_get_consent}, Has allowAnalytics: {has_allow_analytics}, Gates GA4: {gates_ga4}, Gates Clarity: {gates_clarity}")
-    except Exception as e:
-        log_test("AnalyticsProviders.jsx gates GA4/Clarity behind consent", False, str(e))
-
-def test_mongodb_persistence():
-    """Test MongoDB persistence for beta_waitlist"""
-    print("\n=== MONGODB VERIFICATION ===")
-    
-    try:
-        client = MongoClient(MONGO_URL)
-        db = client[DB_NAME]
-        
-        # Check if document exists for alice@test.com
-        doc = db.beta_waitlist.find_one({"email": "alice@test.com"})
-        
-        if doc:
-            has_required_fields = all(field in doc for field in ["id", "name", "email", "status", "createdAt"])
-            status_is_pending = doc.get("status") == "pending"
-            
-            passed = has_required_fields and status_is_pending
-            log_test("MongoDB: beta_waitlist document exists with required fields", passed,
-                    f"Document found: {doc is not None}, Has required fields: {has_required_fields}, Status is pending: {status_is_pending}")
+                results.add_fail(name, f"Validation failed: {check_result}")
+                return None
         else:
-            log_test("MongoDB: beta_waitlist document exists with required fields", False,
-                    "Document not found for alice@test.com")
+            results.add_pass(name, f"Status {resp.status_code}")
         
-        client.close()
+        return data
     except Exception as e:
-        log_test("MongoDB: beta_waitlist document exists with required fields", False, str(e))
+        results.add_fail(name, f"Exception: {str(e)}")
+        return None
 
-def test_zero_500_responses():
-    """Verify zero 500 responses"""
-    print("\n=== CRITICAL: ZERO 500 RESPONSES ===")
-    
-    # Check all test results for any 500 responses
-    has_500 = False
-    for test in results["tests"]:
-        if "Status: 500" in test.get("details", ""):
-            has_500 = True
-            print(f"  ⚠️  Found 500 response in: {test['name']}")
-    
-    log_test("Zero 500 responses anywhere", not has_500,
-            "All endpoints returned appropriate status codes (no 500 errors)")
+def test_auth_gated_endpoint(name: str, path: str, method: str = "GET", body: Dict[str, Any] = None, expected_status: int = 401):
+    """Test an auth-gated endpoint that should return 401 for unauthenticated requests"""
+    try:
+        url = f"{BASE_URL}{path}"
+        if method == "GET":
+            resp = requests.get(url, timeout=10)
+        elif method == "POST":
+            resp = requests.post(url, json=body or {}, timeout=10)
+        elif method == "PATCH":
+            resp = requests.patch(url, json=body or {}, timeout=10)
+        elif method == "DELETE":
+            resp = requests.delete(url, timeout=10)
+        else:
+            results.add_fail(name, f"Unknown method: {method}")
+            return None
+        
+        if resp.status_code != expected_status:
+            results.add_fail(name, f"Expected {expected_status}, got {resp.status_code}. Body: {resp.text[:200]}")
+            return None
+        
+        # Check that response is JSON with error structure
+        try:
+            data = resp.json()
+            # Should have error field and NOT leak data
+            if 'error' not in data and 'message' not in data and 'code' not in data:
+                results.add_fail(name, f"401 response missing error structure: {data}")
+                return None
+            
+            # Check for data leaks (should not contain 'items', 'data', 'results', etc.)
+            leak_keys = ['items', 'data', 'results', 'resumes', 'applications', 'jobs']
+            leaked = [k for k in leak_keys if k in data]
+            if leaked:
+                results.add_fail(name, f"Data leak detected in 401 response: {leaked}")
+                return None
+            
+            results.add_pass(name, f"Status {resp.status_code}, no data leak")
+            return data
+        except Exception:
+            # Some 401s might not be JSON, that's acceptable
+            results.add_pass(name, f"Status {resp.status_code}")
+            return None
+    except Exception as e:
+        results.add_fail(name, f"Exception: {str(e)}")
+        return None
 
-def print_summary():
-    """Print test summary"""
-    print("\n" + "="*60)
-    print("TEST SUMMARY")
-    print("="*60)
-    print(f"Total tests: {results['passed'] + results['failed']}")
-    print(f"✅ Passed: {results['passed']}")
-    print(f"❌ Failed: {results['failed']}")
-    print(f"Success rate: {results['passed'] / (results['passed'] + results['failed']) * 100:.1f}%")
-    print("="*60)
-    
-    if results['failed'] > 0:
-        print("\nFailed tests:")
-        for test in results["tests"]:
-            if not test["passed"]:
-                print(f"  ❌ {test['name']}")
-                if test["details"]:
-                    print(f"     {test['details']}")
+print("="*80)
+print("v3.1.1a BACKEND TEST SUITE")
+print("="*80)
+print(f"Base URL: {BASE_URL}\n")
 
-def main():
-    """Main test runner"""
-    print("="*60)
-    print("RC1 SPRINT BACKEND VERIFICATION")
-    print("Cookie Consent, Welcome Wizard, Beta Waitlist")
-    print("="*60)
-    
-    # Run all tests
-    test_public_endpoints()
-    test_beta_waitlist_public()
-    test_admin_endpoints()
-    test_regression_admin_endpoints()
-    test_regression_protected_endpoints()
-    test_static_files()
-    test_file_existence()
-    test_layout_imports()
-    test_analytics_consent_gating()
-    test_mongodb_persistence()
-    test_zero_500_responses()
-    
-    # Print summary
-    print_summary()
-    
-    # Exit with appropriate code
-    sys.exit(0 if results['failed'] == 0 else 1)
+# ============================================================================
+# SECTION A: Public Endpoints (expect 200)
+# ============================================================================
+print("\n" + "="*80)
+print("SECTION A: Public Endpoints (expect 200)")
+print("="*80)
 
-if __name__ == "__main__":
-    main()
+test_public_endpoint("GET /api/root", "/root")
+test_public_endpoint("GET /api/health", "/health")
+
+# GET /api/pricing/plans — must return exactly 6 plans with correct pricing
+def validate_pricing_plans(data):
+    if 'items' not in data:
+        return "Missing 'items' field"
+    
+    items = data['items']
+    if len(items) != 6:
+        return f"Expected exactly 6 plans, got {len(items)}"
+    
+    # Check for the 6 expected plan codes
+    expected_codes = ['free', 'trial_pass', 'basic_monthly', 'premium_monthly', 'basic_yearly', 'premium_yearly']
+    actual_codes = [p['code'] for p in items]
+    missing = [c for c in expected_codes if c not in actual_codes]
+    if missing:
+        return f"Missing plan codes: {missing}"
+    
+    # Check pricing (price_paise)
+    expected_prices = {
+        'free': 0,
+        'trial_pass': 2000,
+        'basic_monthly': 20000,
+        'premium_monthly': 40000,
+        'basic_yearly': 180000,
+        'premium_yearly': 250000
+    }
+    
+    for plan in items:
+        code = plan['code']
+        if code in expected_prices:
+            expected = expected_prices[code]
+            actual = plan.get('price_paise')
+            if actual != expected:
+                return f"Plan {code}: expected price_paise={expected}, got {actual}"
+    
+    # Check that each plan has entitlements with exactly 14 keys
+    for plan in items:
+        if 'entitlements' not in plan:
+            return f"Plan {plan['code']} missing 'entitlements' field"
+        
+        ent_keys = len(plan['entitlements'].keys())
+        if ent_keys != 14:
+            return f"Plan {plan['code']} has {ent_keys} entitlements, expected 14"
+    
+    return True
+
+test_public_endpoint("GET /api/pricing/plans", "/pricing/plans", check_fn=validate_pricing_plans)
+
+# ============================================================================
+# SECTION B: New v3.1.1a Endpoints (all should return 401 unauthenticated)
+# ============================================================================
+print("\n" + "="*80)
+print("SECTION B: New v3.1.1a Endpoints (expect 401)")
+print("="*80)
+
+test_auth_gated_endpoint("GET /api/entitlements/me", "/entitlements/me")
+test_auth_gated_endpoint("GET /api/entitlements/features", "/entitlements/features")
+test_auth_gated_endpoint("GET /api/entitlements/plans", "/entitlements/plans")
+test_auth_gated_endpoint("GET /api/entitlements/can/ats_analysis", "/entitlements/can/ats_analysis")
+test_auth_gated_endpoint("GET /api/entitlements/can/unknown_feature", "/entitlements/can/unknown_feature")
+test_auth_gated_endpoint("POST /api/ats/analyze (feature-gated)", "/ats/analyze", method="POST", body={"resumeId": "x", "jobDescription": "y"})
+
+# Admin endpoints
+test_auth_gated_endpoint("GET /api/admin/entitlements/features", "/admin/entitlements/features")
+test_auth_gated_endpoint("GET /api/admin/entitlements/plans", "/admin/entitlements/plans")
+test_auth_gated_endpoint("POST /api/admin/entitlements/reseed", "/admin/entitlements/reseed", method="POST", body={})
+test_auth_gated_endpoint("GET /api/admin/entitlements/decisions", "/admin/entitlements/decisions?limit=10")
+test_auth_gated_endpoint("GET /api/admin/config", "/admin/config")
+test_auth_gated_endpoint("POST /api/admin/config", "/admin/config", method="POST", body={"key": "maintenance_mode", "value": True})
+
+# ============================================================================
+# SECTION E: Regression Tests (existing endpoints should still return 401)
+# ============================================================================
+print("\n" + "="*80)
+print("SECTION E: Regression Tests (expect 401)")
+print("="*80)
+
+test_auth_gated_endpoint("GET /api/dashboard/summary", "/dashboard/summary")
+test_auth_gated_endpoint("GET /api/resume/list", "/resume/list")
+test_auth_gated_endpoint("POST /api/resume/upload", "/resume/upload", method="POST")
+test_auth_gated_endpoint("GET /api/jobs/search", "/jobs/search?q=react")
+test_auth_gated_endpoint("GET /api/jobs/saved", "/jobs/saved")
+test_auth_gated_endpoint("GET /api/applications", "/applications")
+test_auth_gated_endpoint("POST /api/coach/chat", "/coach/chat", method="POST", body={"messages": [{"role": "user", "content": "hi"}]})
+test_auth_gated_endpoint("GET /api/settings/preferences", "/settings/preferences")
+test_auth_gated_endpoint("GET /api/subscription/status", "/subscription/status")
+test_auth_gated_endpoint("GET /api/admin/pricing", "/admin/pricing")
+test_auth_gated_endpoint("POST /api/intelligence/career-score", "/intelligence/career-score", method="POST", body={"targetRole": "PM"})
+test_auth_gated_endpoint("GET /api/roadmap/latest", "/roadmap/latest")
+test_auth_gated_endpoint("GET /api/interview/sessions", "/interview/sessions")
+test_auth_gated_endpoint("POST /api/company/google/match", "/company/google/match", method="POST", body={"name": "Google"})
+test_auth_gated_endpoint("GET /api/timeline", "/timeline")
+
+# Special case: /api/log/client-error is PUBLIC, should return 200
+def test_client_error_public():
+    try:
+        url = f"{BASE_URL}/log/client-error"
+        resp = requests.post(url, json={"message": "test"}, timeout=10)
+        if resp.status_code != 200:
+            results.add_fail("POST /api/log/client-error (PUBLIC)", f"Expected 200, got {resp.status_code}")
+            return
+        data = resp.json()
+        if 'ok' in data:
+            results.add_pass("POST /api/log/client-error (PUBLIC)", f"Status {resp.status_code}, response: {data}")
+        else:
+            results.add_fail("POST /api/log/client-error (PUBLIC)", f"Missing 'ok' field in response: {data}")
+    except Exception as e:
+        results.add_fail("POST /api/log/client-error (PUBLIC)", f"Exception: {str(e)}")
+
+test_client_error_public()
+
+# ============================================================================
+# SUMMARY
+# ============================================================================
+success = results.summary()
+sys.exit(0 if success else 1)

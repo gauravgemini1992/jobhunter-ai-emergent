@@ -9,9 +9,11 @@ export class PricingPlanMongoRepository {
   async findByCode(code) { return this._clean(await (await this.col()).findOne({ code })) }
   async upsert(plan) {
     const now = new Date().toISOString()
-    const doc = { ...plan, updatedAt: now }
     if (!plan.code) throw new Error('code required')
-    await (await this.col()).updateOne({ code: plan.code }, { $set: doc, $setOnInsert: { createdAt: now } }, { upsert: true })
+    // Never let a caller include createdAt in $set \u2014 conflicts with $setOnInsert.
+    const { createdAt, _id, ...rest } = plan
+    const doc = { ...rest, updatedAt: now }
+    await (await this.col()).updateOne({ code: plan.code }, { $set: doc, $setOnInsert: { createdAt: createdAt || now } }, { upsert: true })
     return this.findByCode(plan.code)
   }
   async remove(code) { await (await this.col()).deleteOne({ code }); return true }

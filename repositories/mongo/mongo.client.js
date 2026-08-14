@@ -19,6 +19,20 @@ async function ensureIndexes(db) {
     ['applications',     [{ userId: 1, createdAt: -1 }, { userId: 1, status: 1 }]],
     ['resumes',          [{ userId: 1, createdAt: -1 }]],
     ['ats_reports',      [{ userId: 1, createdAt: -1 }]],
+    // v3.1.1a \u2014 Commercial Architecture Foundation
+    ['subscriptions',      [{ userId: 1, status: 1 }, { userId: 1, createdAt: -1 }, { plan_code: 1 }]],
+    ['pricing_plans',      [{ code: 1 }, { active: 1 }, { display_order: 1 }]],
+    ['feature_registry',   [{ code: 1 }, { displayOrder: 1 }]],
+    ['feature_usage',      [{ userId: 1, feature: 1, bucket: 1 }, { userId: 1, feature: 1 }]],
+    ['usage_history',      [{ userId: 1, feature: 1, created_at: -1 }, { created_at: -1 }]],
+    ['payments',           [{ userId: 1, createdAt: -1 }, { provider_payment_id: 1 }, { status: 1 }]],
+    ['payment_events',     [{ event: 1, created_at: -1 }, { provider: 1 }]],
+    ['subscription_logs',  [{ userId: 1, created_at: -1 }, { subscription_id: 1 }]],
+    ['coupons',            [{ code: 1 }, { active: 1 }]],
+    ['referrals',          [{ referrer_user_id: 1 }, { referred_user_id: 1 }, { code: 1 }]],
+    ['referral_rewards',   [{ userId: 1, created_at: -1 }]],
+    ['audit_logs',         [{ userId: 1, created_at: -1 }, { event: 1, created_at: -1 }]],
+    ['system_config',      [{ key: 1 }]],
   ]
   await Promise.allSettled(plans.map(async ([col, idxs]) => {
     for (const key of idxs) { try { await db.collection(col).createIndex(key) } catch {} }
@@ -35,6 +49,16 @@ export async function getDb() {
   if (!cache.indexed) {
     cache.indexed = true
     ensureIndexes(cache.db).catch(() => { cache.indexed = false })
+    // v3.1.1a bootstrap \u2014 seed plans + feature registry idempotently.
+    // Fire-and-forget so first request isn't blocked on seeding.
+    ;(async () => {
+      try {
+        const mod = await import('../../services/entitlements/bootstrap.js')
+        await mod.bootstrapEntitlements()
+      } catch (e) {
+        console.error('[mongo.client] bootstrapEntitlements failed:', e?.message)
+      }
+    })()
   }
   return cache.db
 }

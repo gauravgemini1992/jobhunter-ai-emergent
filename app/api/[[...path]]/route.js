@@ -28,6 +28,12 @@ import { aiFeedbackService } from '@/services/feedback/ai-feedback.service'
 import { companyMatchService } from '@/services/company/company-match.service'
 import { rateLimit as securityRateLimit, clientIp, rateLimitHeaders, auditLog } from '@/services/security/rate-limit'
 import { adminService } from '@/services/admin/admin.service'
+import { entitlementEngine } from '@/services/entitlements/entitlement.engine'
+import { featureGate, consume } from '@/services/gating/feature-gate'
+import { listFeatures } from '@/services/entitlements/feature.registry'
+import { getActivePlans } from '@/services/entitlements/plan.registry'
+import { systemConfigService } from '@/services/config/system.config.service'
+import { bootstrapEntitlements } from '@/services/entitlements/bootstrap'
 import { diag } from '@/services/observability/rc22-log'
 import { getDb } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
@@ -224,7 +230,20 @@ async function handler(request, { params }) {
     }
 
     // ---- ATS Intelligence ----
-    if (route === '/ats/analyze' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); return cors(NextResponse.json(await atsService.analyze({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) }
+    if (route === '/ats/analyze' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      // v3.1.1a \u2014 centralised entitlement gate. All premium endpoints follow this pattern.
+      const gate = await featureGate(userId, 'ats_analysis')
+      if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json()
+      try {
+        const result = await atsService.analyze({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription })
+        await consume(userId, 'ats_analysis', { resource_id: result?.id, resumeId: b.resumeId })
+        return cors(NextResponse.json({ ...result, _entitlement: { plan: gate.plan, remaining: (gate.remaining ?? null) !== null ? Math.max(0, gate.remaining - 1) : gate.remaining, limit: gate.limit, unlimited: gate.unlimited || false } }))
+      } catch (e) {
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'ATS_ANALYZE_FAILED' }, { status: 500 }))
+      }
+    }
     if (route === '/ats/semantic/role-match' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); return cors(NextResponse.json(await atsService.semanticRoleMatch({ candidateTitle: b.candidateTitle, targetTitle: b.targetTitle }))) }
     if (route === '/ats/semantic/skill-diff' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await atsService.semanticSkillDiff({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
     if (route === '/ats/list' && method === 'GET') return cors(NextResponse.json({ items: await atsService.list(userId) }))
@@ -565,6 +584,37 @@ async function handler(request, { params }) {
         const items = await db.collection('admin_audit_log').find({}).sort({ createdAt: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 200), 500)).project({ _id: 0 }).toArray()
         return cors(NextResponse.json({ items }))
       }
+
+      // ---- Admin: Entitlements + System Config (v3.1.1a) ----
+      if (route === '/admin/entitlements/features' && method === 'GET') {
+        return cors(NextResponse.json({ items: await listFeatures({ includeHidden: true }) }))
+      }
+      if (route === '/admin/entitlements/plans' && method === 'GET') {
+        return cors(NextResponse.json({ items: await repos.pricing.listAll() }))
+      }
+      if (route === '/admin/entitlements/reseed' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        const result = await bootstrapEntitlements({ force: !!b.force })
+        await auditLog({ userId, action: 'entitlements.reseed', resource: 'system', details: { force: !!b.force }, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(result))
+      }
+      if (route === '/admin/entitlements/decisions' && method === 'GET') {
+        const db = await getDb()
+        const u = new URL(request.url)
+        const limit = Math.min(Number(u.searchParams.get('limit') || 100), 500)
+        const items = await db.collection('audit_logs').find({ event: 'entitlement.decision' }).sort({ created_at: -1 }).limit(limit).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/config' && method === 'GET') {
+        return cors(NextResponse.json({ items: await systemConfigService.list() }))
+      }
+      if (route === '/admin/config' && method === 'POST') {
+        const b = await request.json()
+        if (!b?.key) return cors(NextResponse.json({ error: 'key required' }, { status: 400 }))
+        const r = await systemConfigService.set(b.key, b.value, { by: userId, note: b.note })
+        await auditLog({ userId, action: 'config.set', resource: b.key, details: { value: b.value }, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(r))
+      }
       // ---- Admin: Beta Waitlist ----
       if (route === '/admin/beta/waitlist' && method === 'GET') {
         const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
@@ -621,6 +671,26 @@ async function handler(request, { params }) {
       const email = user?.emailAddresses?.[0]?.emailAddress
       const dbAdmin = await isAdminUser({ userId, email })
       return cors(NextResponse.json({ is_admin: dbAdmin || isAdmin({ userId, email }) }))
+    }
+
+    // ---- Entitlements (v3.1.1a) ----
+    // Everything the frontend needs to render the current user's plan, quotas
+    // and remaining usage. Uses the central Entitlement Engine \u2014 no plan checks
+    // anywhere else in the app should ever bypass this.
+    if (route === '/entitlements/me' && method === 'GET') {
+      return cors(NextResponse.json(await entitlementEngine.snapshot(userId)))
+    }
+    if (route === '/entitlements/features' && method === 'GET') {
+      return cors(NextResponse.json({ items: await listFeatures() }))
+    }
+    if (route === '/entitlements/plans' && method === 'GET') {
+      return cors(NextResponse.json({ items: await getActivePlans() }))
+    }
+    // Per-feature dry-run \u2014 useful for the frontend to preflight before starting a long AI task.
+    const efm = route.match(/^\/entitlements\/can\/([^/]+)$/)
+    if (efm && method === 'GET') {
+      const feature = efm[1]
+      return cors(NextResponse.json(await entitlementEngine.canUseFeature(userId, feature)))
     }
 
     return cors(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))

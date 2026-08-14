@@ -16,6 +16,11 @@ import { SeoPageMongoRepository, RoadmapMongoRepositoryPublic } from './mongo/se
 import { SavedSearchMongoRepository } from './mongo/saved-search.mongo.repo.js'
 import { FavoriteJobMongoRepository } from './mongo/favorite-job.mongo.repo.js'
 import { JobViewHistoryMongoRepository } from './mongo/job-view-history.mongo.repo.js'
+import {
+  FeatureRegistryRepo, FeatureUsageRepo, UsageHistoryRepo,
+  PaymentRepo, PaymentEventRepo, SubscriptionLogRepo,
+  CouponRepo, ReferralRepo, ReferralRewardRepo, AuditLogRepo,
+} from './mongo/subscription-suite.repos.js'
 
 export const repos = {
   resume: new ResumeMongoRepository(),
@@ -38,4 +43,15 @@ export const repos = {
   savedSearch: new SavedSearchMongoRepository(),
   favoriteJob: new FavoriteJobMongoRepository(),
   jobViewHistory: new JobViewHistoryMongoRepository(),
+  // v3.1.1a \u2014 Commercial Architecture Foundation
+  featureRegistry:   new FeatureRegistryRepo(),
+  featureUsage:      new FeatureUsageRepo(),
+  usageHistory:      new UsageHistoryRepo(),
+  payment:           new PaymentRepo(),
+  paymentEvent:      new PaymentEventRepo(),
+  subscriptionLog:   new SubscriptionLogRepo(),
+  coupon:            new CouponRepo(),
+  referral:          new ReferralRepo(),
+  referralReward:    new ReferralRewardRepo(),
+  auditLog:          new AuditLogRepo(),
 }
