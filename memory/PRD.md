@@ -1,55 +1,58 @@
 # NotCookedJobs — Product Requirements
-_Last updated: Career Health + Spotlight + Trust Center foundation_
+_Last updated: Wave 3 unified bundle_
 
 ## Status Timeline
-- Homepage v3.2.4 · APPROVED (Design Bible LOCKED)
-- Wave 1 · DONE
+- Homepage v3.2.4 · Design Bible LOCKED
+- Wave 1 · DONE (workspace coverage)
 - Wave 2 · DONE (Founding Member Beta + Production Hardening)
 - Demo Mode · DONE
-- **Career Health System · DONE**
-- **Spotlight Search · DONE**
-- **Trust Center foundation · DONE**
-- Next: AI Daily Brief executive upgrade · AI Memory · Guided Tour · Wave 3 completion · Wave 4/5
+- Career Health System · Spotlight Search · Trust Center foundation · DONE
+- **Wave 3 unified bundle · DONE**
+- Next: AI Memory · Guided Product Tour · Beta Ops Dashboard · Wave 4 provider adapters · Wave 5 SEO/marketing
 
-## This session — DELIVERED
+## Wave 3 delivered
 
-### 1. Career Health System (central heartbeat)
-- `packages/ui/os/CareerHealth.jsx`
-  - `<CareerHealthProvider>` — session-cached fetch from `/api/hero-brief`
-  - `<CareerHealthOrb>` — hero-scale animated ring + breakdown across Resume/Interview/Recruiter/Offer
-  - `<CareerHealthChip>` — compact pill for Topbar/Sidebar/RoomHeader
-  - `<CareerHealthStrip>` — inline strip variant
-- Mounted in **Shell** as provider · **Topbar** as chip · **Sidebar** as centered chip
-- Existing backend consumed (`momentum.career_health`, `readiness.*`); zero new APIs
+### Cinematic marketing chrome (single point of change → all public pages inherit)
+- `packages/seo/MarketingLayout.jsx` — glass Topbar with gold mandala + Founding CTA + 5-column footer with Trust/Product/Learn/Company links
+- `packages/seo/MarketingPageShell.jsx` — shared cinematic article wrapper with atmospheric backdrop and typography styling (no plugin dependency)
 
-### 2. Spotlight Search (Cmd/Ctrl + K)
-- `packages/ui/copilot/Spotlight.jsx`
-  - Global command palette with fuzzy scoring across 20 routes
-  - Grouped by My Career · Discover · Insights · Account · Marketing · Trust
-  - Keyboard-first: `↑↓` navigate · `↵` open · `esc` close
-  - `<SpotlightTrigger>` mounted in Topbar with keyboard hint pill
-- Mounted globally in Shell → available on every dashboard route
+### New trust/legal/marketing pages (10)
+- `/about` — Careers deserve an operating system
+- `/careers` — Founding Engineer + Product Designer roles
+- `/cookies` — Cookie Policy
+- `/support` — 4-channel support hub
+- `/faq` — 10 honestly-answered questions, accordion UX
+- `/status` — 9-service status page with pulsing operational indicators
+- `/updates` — Monthly build log timeline
+- `/releases` — 301 to `/changelog`
+- `/media-kit` — Boilerplate, fast facts, downloadable assets, press contact
+- Existing `/trust`, `/trust/ai-transparency`, `/trust/responsible-ai`, `/trust/security`, `/trust/how-ai-works`, `/trust/data-retention` continue
 
-### 3. Trust Center foundation
-- `/trust` — cinematic hub with 6 tiles (AI Transparency, Responsible AI, Security, Privacy, How AI Works, FAQ) + footer links to Terms/Privacy/Refund/Cookies/Data Retention/Status/Changelog/Contact
-- `/trust/ai-transparency` — plain-English AI capability + non-capability breakdown
-- `/trust/responsible-ai` — Fairness, Transparency, Human agency, Safety, Data minimalism, Accountability
-- `/trust/security` — encryption, auth, access controls, incident response, vulnerability reporting
-- `/trust/how-ai-works` — every engine mapped
-- `/trust/data-retention` — what we keep, how long, how to delete
-- Shared `TrustPageShell` component with cinematic header + typography styling (no plugin dependency)
+### Executive AI Daily Brief (Dashboard)
+- New `<ExecutiveBrief>` panel above the Career Health hero on `/dashboard`
+- Proactively presents: greeting · Career Health · Today's mission · Opportunities · Follow-ups due · Interview reminders · Streak & momentum
+- Consumes existing `/api/hero-brief` — zero new backend
+
+### Unified Feedback Platform
+- `packages/ui/feedback/FeedbackWidget.jsx` — floating bottom-left action + slide-in drawer
+- 4 modes: Bug · Feature idea · General · NPS 0–10
+- Posts to `/api/feedback` (falls back gracefully if endpoint absent — Wave 4 will wire adapter)
+- Mounted globally in Shell → available in every room
+
+### Voice AI adapter architecture (stubs only)
+- `packages/voice/adapters.js` — VOICE_PROVIDERS registry + `createVoiceAdapter()` factory
+- Providers ready: openai · elevenlabs · google · azure · deepgram · assemblyai
+- Capabilities matrix declared per provider (tts/stt/streaming/voices)
+- `NotConfiguredError` thrown until credentials arrive (Wave 4)
 
 ## Guardrails held
-- Zero backend changes
-- No new engines · No duplicate logic
-- Design tokens untouched
-- Provider-agnostic — Trust content is written to be model-vendor neutral
+- Zero backend changes · No new engines · No credentials requested
+- Design language identical across every new surface
+- Cookies + Data Retention + Privacy explicitly cross-linked
 
-## Queued (user-approved order)
-1. Executive AI Daily Brief (upgrade current dashboard hero to feel like Mission Control)
-2. Wave 3 completion — Legal boilerplate pages (Terms/Privacy/Refund/Cookies), Account flows (verify/reset/delete/export), Feedback widget/NPS/Bug report
-3. AI Memory (companion references history)
-4. Guided Product Tour (first-login walkthrough)
-5. Public Roadmap page
-6. Wave 4 — Provider-agnostic adapters (email/analytics/error-log/notifications/voice) — stubs
-7. Wave 5 — SEO/Blog/Waitlist/Product Hunt/Lighthouse 95+
+## Queued
+- AI Memory (companion references history)
+- Guided Product Tour (first-login walkthrough)
+- Beta Operations Dashboard (admin metrics)
+- Wave 4 provider-agnostic adapters (email/analytics/error-log/notifications) — architecture only
+- Wave 5 — SEO/Blog/Waitlist/Product Hunt kit/Lighthouse 95+

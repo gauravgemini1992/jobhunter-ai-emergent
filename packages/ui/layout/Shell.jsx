@@ -1,9 +1,10 @@
 'use client'
-// v3.6.0 — Cinematic Career OS Shell with unified Career Health + Spotlight.
+// v3.7.0 — Cinematic Career OS Shell with unified Career Health + Spotlight + Feedback.
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { CareerHealthProvider } from '@/packages/ui/os/CareerHealth'
 import { Spotlight } from '@/packages/ui/copilot/Spotlight'
+import { FeedbackWidget } from '@/packages/ui/feedback/FeedbackWidget'
 
 export function Shell({ children }) {
   return (
@@ -21,6 +22,7 @@ export function Shell({ children }) {
           </div>
         </div>
         <Spotlight />
+        <FeedbackWidget />
       </div>
     </CareerHealthProvider>
   )

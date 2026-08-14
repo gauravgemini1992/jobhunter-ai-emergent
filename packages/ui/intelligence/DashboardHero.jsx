@@ -42,6 +42,73 @@ function ReadinessCell({ label, value, color }) {
   )
 }
 
+function ExecutiveBrief({ brief, momentum, readiness }) {
+  const health = momentum?.career_health ?? 0
+  const trend = momentum?.momentum_trend || 'steady'
+  const streak = momentum?.streak_days || 0
+  const weekly = momentum?.weekly_progress || { applications: 0, goal: 5, goal_pct: 0 }
+  const nextAction = (brief?.recommended_next_action && (brief.recommended_next_action.text || brief.recommended_next_action)) || (brief?.ats_tip?.text || brief?.ats_tip) || 'Log one application before noon — momentum beats mood.'
+  const opportunities = (brief?.top_jobs || []).slice(0, 3)
+  const followups = brief?.follow_ups_due || brief?.follow_ups || []
+  const interviews = brief?.upcoming_interviews || brief?.interview_reminders || []
+  const items = [
+    { l: 'Today\u2019s mission',      v: typeof nextAction === 'string' ? nextAction : String(nextAction), icon: Target,        tone: 'primary' },
+    { l: 'Opportunities',           v: opportunities.length ? `${opportunities.length} new match${opportunities.length > 1 ? 'es' : ''}` : 'Explore new roles', icon: Briefcase, tone: 'primary', href: '/jobs' },
+    { l: 'Follow-ups due',          v: followups.length ? `${followups.length} due` : 'All caught up', icon: Send, tone: 'cyan', href: '/applications' },
+    { l: 'Interview reminders',     v: interviews.length ? `${interviews.length} coming up` : 'No panels today', icon: MessageSquare, tone: 'purple', href: '/interview' },
+  ]
+
+  return (
+    <motion.section
+      initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.15 }}
+      className="glass rounded-3xl p-6 mb-8 relative overflow-hidden"
+    >
+      <div className="absolute -top-24 -right-24 h-56 w-56 rounded-full opacity-70" style={{ background: 'radial-gradient(closest-side, rgba(245,201,123,0.22), transparent 70%)' }} />
+      <div className="absolute -bottom-24 -left-16 h-56 w-56 rounded-full opacity-40" style={{ background: 'radial-gradient(closest-side, rgba(168,139,250,0.20), transparent 70%)' }} />
+      <div className="relative flex items-center justify-between gap-4 mb-4">
+        <div className="flex items-center gap-2">
+          <span className="relative flex h-1.5 w-1.5">
+            <span className="absolute inline-flex h-full w-full rounded-full bg-primary opacity-70 animate-ping" />
+            <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-primary" />
+          </span>
+          <span className="text-[10px] uppercase tracking-[0.32em] text-primary/85">The Daily Brief</span>
+        </div>
+        <div className="hidden md:flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+          <span className="inline-flex items-center gap-1"><Flame className="h-3 w-3 text-primary" /> {streak}-day streak</span>
+          <span>·</span>
+          <span className="inline-flex items-center gap-1"><TrendingUp className="h-3 w-3 text-secondary" /> {trend}</span>
+        </div>
+      </div>
+      <div className="relative grid gap-5 lg:grid-cols-[auto_1fr] items-center">
+        <div className="flex items-center gap-4">
+          <ScoreRing value={health} size={90} thickness={9} color="#F5C97B" />
+          <div>
+            <div className="text-[10px] uppercase tracking-[0.28em] text-primary/70">Career Health</div>
+            <div className="font-display text-2xl leading-tight">{health >= 80 ? 'You\u2019re in top form.' : health >= 60 ? 'Strong momentum.' : health >= 40 ? 'Building steadily.' : 'Let\u2019s focus.'}</div>
+            <div className="text-[12px] text-muted-foreground mt-1">Weekly goal · {weekly.applications}/{weekly.goal} applications · {weekly.goal_pct || 0}%</div>
+          </div>
+        </div>
+        <div className="grid gap-2 md:grid-cols-2">
+          {items.map((it, i) => {
+            const tint = it.tone === 'cyan' ? 'text-cyan-300' : it.tone === 'purple' ? 'text-secondary' : 'text-primary'
+            const Wrap = it.href ? Link : 'div'
+            const wrapProps = it.href ? { href: it.href } : {}
+            return (
+              <Wrap key={i} {...wrapProps} className={`rounded-2xl border border-white/[0.06] bg-white/[0.02] px-3.5 py-3 flex items-start gap-3 ${it.href ? 'hover:border-primary/40 transition' : ''}`}>
+                <div className={`grid h-8 w-8 place-items-center rounded-xl border border-white/[0.08] bg-white/[0.02] mt-0.5 flex-shrink-0`}><it.icon className={`h-3.5 w-3.5 ${tint}`} /></div>
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">{it.l}</div>
+                  <div className="mt-0.5 text-[13px] text-foreground/90 truncate">{it.v}</div>
+                </div>
+              </Wrap>
+            )
+          })}
+        </div>
+      </div>
+    </motion.section>
+  )
+}
+
 function BriefCard({ icon: Icon, title, why, tone = 'gold', children, href, cta }) {
   const accent = tone === 'purple' ? 'text-secondary' : tone === 'cyan' ? 'text-cyan-300' : tone === 'emerald' ? 'text-emerald-300' : 'text-primary'
   const ring   = tone === 'purple' ? 'border-secondary/25 bg-secondary/10' : tone === 'cyan' ? 'border-cyan-300/25 bg-cyan-400/10' : tone === 'emerald' ? 'border-emerald-300/25 bg-emerald-400/10' : 'border-primary/25 bg-primary/10'
@@ -110,6 +177,9 @@ export function DashboardHero({ firstName }) {
         narrator={`Career Health at ${m.career_health || 0}% · ${m.streak_days || 0}-day streak · ${m.weekly_progress?.applications || 0}/${m.weekly_progress?.goal || 5} weekly applications`}
         tone="gold"
       />
+
+      {/* Executive Daily Brief — the AI proactively presents today's mission */}
+      <ExecutiveBrief brief={b} momentum={m} readiness={r} />
 
       {/* Career Health orbital hero */}
       <div className="grid gap-6 lg:grid-cols-[1.15fr_1fr] mb-8">
