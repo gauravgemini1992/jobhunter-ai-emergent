@@ -439,6 +439,123 @@ async function handler(request, { params }) {
       const { careerDashboardService } = await import('@/services/career/dashboard.service')
       return cors(NextResponse.json(await careerDashboardService.summary(userId)))
     }
+
+    // ---- v3.1.6 Interview Intelligence Platform ----
+    if (route === '/interview/prepare' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'interview_preparation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); const r = await interviewIntelService.prepare({ userId, ...b }); await consume(userId, 'interview_preparation', { kind: 'prepare' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'PREPARE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/start' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'interview_preparation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); const r = await interviewIntelService.mockStart({ userId, ...b }); await consume(userId, 'interview_preparation', { kind: 'mock' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'MOCK_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/evaluate' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'interview_preparation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); const r = await interviewIntelService.evaluateAnswer({ userId, ...b }); await consume(userId, 'interview_preparation', { kind: 'evaluate' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'EVAL_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/readiness' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.readinessScore({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'READINESS_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/company-research' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'interview_preparation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); const r = await interviewIntelService.companyResearch({ userId, ...b }); await consume(userId, 'interview_preparation', { kind: 'company' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'COMPANY_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/application-progress' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.applicationProgress({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'APP_PROGRESS_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/dashboard' && method === 'GET') {
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.dashboard(userId)))
+    }
+    // v3.1.6 \u2014 Mock interview lifecycle.
+    if (route === '/interview/mock/next-question' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.nextQuestion({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'NEXT_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/save-answer' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.saveAnswer({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'SAVE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/skip' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.skipQuestion({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'SKIP_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/pause' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.pauseSession({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'PAUSE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/resume' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.resumeSession({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'RESUME_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/finish' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.finishSession({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'FINISH_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    {
+      const m = route.match(/^\/interview\/mock\/([^/]+)\/review$/)
+      if (m && method === 'GET') {
+        try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.reviewSession({ userId, session_id: m[1] }))) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REVIEW_FAILED' }, { status: e.code === 'SESSION_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+      }
+    }
+    // v3.1.6 \u2014 Improvement Plan, Question Bank, Analytics, Config.
+    if (route === '/interview/improvement-plan' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.improvementPlan({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'IMPROVEMENT_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/question-bank' && method === 'GET') {
+      const u = new URL(request.url)
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.questionBank({
+        category: u.searchParams.get('category'),
+        difficulty: u.searchParams.get('difficulty'),
+        related_skill: u.searchParams.get('related_skill'),
+        limit: Math.min(100, Math.max(1, Number(u.searchParams.get('limit') || 20))),
+      })))
+    }
+    if (route === '/interview/question-bank/catalog' && method === 'GET') {
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.questionBankCatalog()))
+    }
+    if (route === '/interview/session-history' && method === 'GET') {
+      const u = new URL(request.url)
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.sessionHistory(userId, { limit: Math.min(50, Math.max(1, Number(u.searchParams.get('limit') || 20))) })))
+    }
+    if (route === '/interview/analytics' && method === 'GET') {
+      const u = new URL(request.url)
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.analytics(userId, { window: Math.min(50, Math.max(1, Number(u.searchParams.get('window') || 10))) })))
+    }
+    if (route === '/interview/config' && method === 'GET') {
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.config()))
+    }
     // Sub-reports \u2014 all reuse the SAME cached analysis (no recomputation).
     const subReport = route.match(/^\/ats\/([^/]+)\/(keyword|skill|recruiter|formatting|detailed)$/)
     if (subReport && method === 'GET') {
