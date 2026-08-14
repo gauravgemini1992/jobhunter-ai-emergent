@@ -20,13 +20,13 @@ async function ensureIndexes(db) {
     ['resumes',          [{ userId: 1, createdAt: -1 }]],
     ['ats_reports',      [{ userId: 1, createdAt: -1 }]],
     // v3.1.1a \u2014 Commercial Architecture Foundation
-    ['subscriptions',      [{ userId: 1, status: 1 }, { userId: 1, createdAt: -1 }, { plan_code: 1 }]],
-    ['pricing_plans',      [{ code: 1 }, { active: 1 }, { display_order: 1 }]],
+    ['subscriptions',      [{ userId: 1, status: 1 }, { userId: 1, createdAt: -1 }, { plan_code: 1 }, { provider_subscription_id: 1 }, { provider_payment_id: 1 }]],
+    ['pricing_plans',      [{ code: 1 }, { active: 1 }, { display_order: 1 }, { razorpay_plan_id: 1 }]],
     ['feature_registry',   [{ code: 1 }, { displayOrder: 1 }]],
     ['feature_usage',      [{ userId: 1, feature: 1, bucket: 1 }, { userId: 1, feature: 1 }]],
     ['usage_history',      [{ userId: 1, feature: 1, created_at: -1 }, { created_at: -1 }]],
-    ['payments',           [{ userId: 1, createdAt: -1 }, { provider_payment_id: 1 }, { status: 1 }]],
-    ['payment_events',     [{ event: 1, created_at: -1 }, { provider: 1 }]],
+    ['payments',           [{ userId: 1, createdAt: -1 }, { provider_payment_id: 1 }, { provider_order_id: 1 }, { status: 1 }]],
+    ['payment_events',     [[{ eventId: 1 }, { unique: true, sparse: true, name: 'uniq_eventId' }], { event: 1, created_at: -1 }, { provider: 1 }]],
     ['subscription_logs',  [{ userId: 1, created_at: -1 }, { subscription_id: 1 }]],
     ['coupons',            [{ code: 1 }, { active: 1 }]],
     ['referrals',          [{ referrer_user_id: 1 }, { referred_user_id: 1 }, { code: 1 }]],
@@ -35,7 +35,12 @@ async function ensureIndexes(db) {
     ['system_config',      [{ key: 1 }]],
   ]
   await Promise.allSettled(plans.map(async ([col, idxs]) => {
-    for (const key of idxs) { try { await db.collection(col).createIndex(key) } catch {} }
+    for (const key of idxs) {
+      try {
+        if (Array.isArray(key)) await db.collection(col).createIndex(key[0], key[1] || {})
+        else await db.collection(col).createIndex(key)
+      } catch {}
+    }
   }))
 }
 

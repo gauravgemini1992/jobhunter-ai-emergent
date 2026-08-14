@@ -2,38 +2,44 @@
 // Any concrete provider (Razorpay, Stripe, Cashfree, PayPal) must implement the full contract.
 export class PaymentProvider {
   get name() { throw new Error('provider.name not implemented') }
-  // returns { id, amount, currency, checkout_url? }
+
+  // ---- ORDER (one-time) ----
   async createOrder({ userId, planCode, amountPaise, currency, metadata }) { throw new Error('createOrder not implemented') }
-  // returns { id, plan_id, status, current_end }
-  async createSubscription({ userId, planCode, metadata }) { throw new Error('createSubscription not implemented') }
-  async cancelSubscription({ providerSubscriptionId }) { throw new Error('cancelSubscription not implemented') }
+
+  // ---- SUBSCRIPTION (recurring) ----
+  async createSubscription({ userId, planCode, metadata, quantity, addons }) { throw new Error('createSubscription not implemented') }
+
+  // ---- LIFECYCLE ----
+  async cancelSubscription({ providerSubscriptionId, cancel_at_cycle_end }) { throw new Error('cancelSubscription not implemented') }
   async refund({ providerPaymentId, amountPaise, reason }) { throw new Error('refund not implemented') }
-  async verifyWebhook({ headers, rawBody }) { throw new Error('verifyWebhook not implemented') } // returns { valid, event, id }
+
+  // ---- VERIFY ----
   async verifyPayment({ orderId, paymentId, signature }) { throw new Error('verifyPayment not implemented') }
+  async verifyWebhook({ headers, rawBody }) { throw new Error('verifyWebhook not implemented') }
+
+  // ---- LOOKUPS ----
+  async getPayment(providerPaymentId) { throw new Error('getPayment not implemented') }
+  async getSubscription(providerSubscriptionId) { throw new Error('getSubscription not implemented') }
+  async syncSubscriptionStatus(providerSubscriptionId) { throw new Error('syncSubscriptionStatus not implemented') }
 }
 
-// Mock provider — used until Razorpay lands. Never throws, records intent, returns synthetic ids.
-// Feature-flagged: only active when PAYMENT_PROVIDER === 'mock' (default in dev).
+// Mock provider — keeps dev working when no PAYMENT_PROVIDER is set.
 export class MockPaymentProvider extends PaymentProvider {
   get name() { return 'mock' }
   async createOrder({ userId, planCode, amountPaise, currency = 'INR' }) {
-    return { id: `mock_order_${Date.now()}`, amount: amountPaise, currency, checkout_url: null, note: 'mock provider — Razorpay not yet wired' }
+    return { id: `mock_order_${Date.now()}`, amount: amountPaise, currency, status: 'created', kind: 'order', note: 'mock provider — no real payment' }
   }
   async createSubscription({ userId, planCode }) {
-    return { id: `mock_sub_${Date.now()}`, plan_id: planCode, status: 'pending_provider_integration', current_end: null }
+    return { id: `mock_sub_${Date.now()}`, status: 'created', plan_id: planCode, kind: 'subscription' }
   }
-  async cancelSubscription() { return { ok: true, mock: true } }
-  async refund() { return { ok: true, mock: true } }
-  async verifyWebhook() { return { valid: false, event: null, id: null, reason: 'mock provider — no webhooks' } }
-  async verifyPayment() { return { valid: false, reason: 'mock provider' } }
+  async cancelSubscription() { return { ok: true, mock: true, status: 'cancelled' } }
+  async refund() { return { ok: true, mock: true, status: 'processed' } }
+  async verifyPayment() { return { valid: false, reason: 'mock_provider' } }
+  async verifyWebhook() { return { valid: false, event: null, id: null, reason: 'mock_provider' } }
+  async getPayment() { return { id: null, mock: true } }
+  async getSubscription() { return { id: null, mock: true } }
+  async syncSubscriptionStatus() { return { ok: true, mock: true } }
 }
 
-// Registry — swap providers via PAYMENT_PROVIDER env var without touching business logic.
-let _current = null
-export function getPaymentProvider() {
-  if (_current) return _current
-  const name = (process.env.PAYMENT_PROVIDER || 'mock').toLowerCase()
-  // Future: dynamic import razorpay/stripe/cashfree/paypal here.
-  _current = new MockPaymentProvider()
-  return _current
-}
+// New code MUST import { getPaymentProvider } from '@/services/payments/provider.factory'.
+// This file exports only the abstract contract + mock \u2014 no circular imports.

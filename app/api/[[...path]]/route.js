@@ -31,9 +31,12 @@ import { adminService } from '@/services/admin/admin.service'
 import { entitlementEngine } from '@/services/entitlements/entitlement.engine'
 import { featureGate, consume } from '@/services/gating/feature-gate'
 import { listFeatures } from '@/services/entitlements/feature.registry'
-import { getActivePlans } from '@/services/entitlements/plan.registry'
+import { getActivePlans, getPlanByCode } from '@/services/entitlements/plan.registry'
 import { systemConfigService } from '@/services/config/system.config.service'
 import { bootstrapEntitlements } from '@/services/entitlements/bootstrap'
+import { getPaymentProvider, currentProviderName } from '@/services/payments/provider.factory'
+import { verifyEnv as verifyRazorpayEnv, razorpayMode, razorpayConfigured } from '@/services/payments/providers/razorpay/client'
+import { syncPlans as razorpaySyncPlans, detectDrift as razorpayDetectDrift } from '@/services/payments/providers/razorpay/sync-plans'
 import { diag } from '@/services/observability/rc22-log'
 import { getDb } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
@@ -154,6 +157,61 @@ async function handler(request, { params }) {
       const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
       const result = await betaWaitlistService.create(body, { ip, userAgent: request.headers.get('user-agent') || '' })
       return cors(NextResponse.json(result))
+    }
+
+    // ---- Razorpay Webhook (PUBLIC \u2014 signature-verified) ----
+    // Server-to-server callback from Razorpay. MUST read raw body BEFORE any JSON parse
+    // so HMAC verification succeeds. Rate-limited by source IP to blunt abuse.
+    if (route === '/webhooks/razorpay' && method === 'POST') {
+      const ip = clientIp(request)
+      const rl = securityRateLimit(`rzp-webhook:${ip}`, { limit: 300, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const rawBuf = Buffer.from(await request.arrayBuffer())
+      const provider = getPaymentProvider()
+      // If PAYMENT_PROVIDER != razorpay, still verify Razorpay signature for the
+      // webhook endpoint specifically (safer than switching payload types).
+      const rzpModule = await import('@/services/payments/providers/razorpay/razorpay.provider')
+      const rzp = provider?.name === 'razorpay' ? provider : new rzpModule.RazorpayPaymentProvider()
+      const verified = await rzp.verifyWebhook({ headers: request.headers, rawBody: rawBuf })
+      if (!verified.valid) {
+        // Fail fast, no body echo, do not leak reason.
+        return cors(NextResponse.json({ ok: false }, { status: 400 }))
+      }
+      const payload = verified.payload
+      const eventId = request.headers.get('x-razorpay-event-id') || payload.id
+      if (!eventId) return cors(NextResponse.json({ ok: false, reason: 'missing_event_id' }, { status: 400 }))
+      // Replay protection: reject events older than 5 minutes.
+      const createdSec = Number(payload.created_at || 0)
+      if (createdSec && Math.abs(Date.now() / 1000 - createdSec) > 300) {
+        // Still 200 so Razorpay stops retrying, but ignore.
+        return cors(NextResponse.json({ ok: true, stale: true }))
+      }
+      // Atomic idempotency guard using unique index on payment_events.eventId.
+      const db = await getDb()
+      try {
+        await db.collection('payment_events').insertOne({
+          eventId,
+          event: payload.event,
+          provider: 'razorpay',
+          received_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+          processed: false,
+        })
+      } catch (e) {
+        if (e?.code === 11000) return cors(NextResponse.json({ ok: true, duplicate: true }))
+        throw e
+      }
+      // Dispatch to event handler.
+      try {
+        const { razorpayEventHandler } = await import('@/services/payments/providers/razorpay/event-handler')
+        const r = await razorpayEventHandler.handle(payload.event, payload)
+        await db.collection('payment_events').updateOne({ eventId }, { $set: { processed: true, processed_at: new Date().toISOString(), result: r } })
+        return cors(NextResponse.json({ ok: true, event: payload.event }))
+      } catch (e) {
+        await db.collection('payment_events').updateOne({ eventId }, { $set: { processed: false, error: e?.message, error_at: new Date().toISOString() } })
+        // Return 500 so Razorpay retries.
+        return cors(NextResponse.json({ ok: false, error: 'processing_failed' }, { status: 500 }))
+      }
     }
 
     // ---- Auth gate ----
@@ -615,6 +673,62 @@ async function handler(request, { params }) {
         await auditLog({ userId, action: 'config.set', resource: b.key, details: { value: b.value }, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
         return cors(NextResponse.json(r))
       }
+
+      // ---- Admin: Razorpay (v3.1.1b) ----
+      if (route === '/admin/razorpay/env' && method === 'GET') {
+        return cors(NextResponse.json({ provider: currentProviderName(), ...verifyRazorpayEnv() }))
+      }
+      if (route === '/admin/razorpay/drift' && method === 'GET') {
+        if (!razorpayConfigured()) return cors(NextResponse.json({ error: 'RZP_NOT_CONFIGURED', configured: false }, { status: 503 }))
+        try {
+          const report = await razorpayDetectDrift()
+          return cors(NextResponse.json({ mode: razorpayMode(), items: report }))
+        } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 500 })) }
+      }
+      if (route === '/admin/razorpay/sync-plans' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        const dryRun = !!b?.dry_run
+        if (!razorpayConfigured() && !dryRun) return cors(NextResponse.json({ error: 'RZP_NOT_CONFIGURED', configured: false }, { status: 503 }))
+        try {
+          const result = await razorpaySyncPlans({ dryRun, actor: userId })
+          await auditLog({ userId, action: 'razorpay.sync_plans', resource: 'pricing_plans', details: { dry_run: dryRun, created: result.created.length, skipped: result.skipped.length, failed: result.failed.length, drifted: result.drifted.length }, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+          return cors(NextResponse.json(result))
+        } catch (e) {
+          return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+        }
+      }
+      // Manual reconciliation \u2014 pull latest subscription state from Razorpay.
+      if (route === '/admin/razorpay/sync-subscription' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        if (!b?.provider_subscription_id) return cors(NextResponse.json({ error: 'provider_subscription_id required' }, { status: 400 }))
+        if (!razorpayConfigured()) return cors(NextResponse.json({ error: 'RZP_NOT_CONFIGURED' }, { status: 503 }))
+        try {
+          const provider = getPaymentProvider()
+          const r = await provider.syncSubscriptionStatus(b.provider_subscription_id)
+          return cors(NextResponse.json({ ok: true, status: r.status, current_end: r.current_end }))
+        } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 500 })) }
+      }
+      // Read-only inspection endpoints for support.
+      if (route === '/admin/payments/events' && method === 'GET') {
+        const db = await getDb()
+        const u = new URL(request.url)
+        const items = await db.collection('payment_events').find({}).sort({ received_at: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 100), 500)).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/payments/list' && method === 'GET') {
+        const db = await getDb()
+        const u = new URL(request.url)
+        const items = await db.collection('payments').find({}).sort({ created_at: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 100), 500)).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/subscriptions/logs' && method === 'GET') {
+        const db = await getDb()
+        const u = new URL(request.url)
+        const q = {}
+        if (u.searchParams.get('subscription_id')) q.subscription_id = u.searchParams.get('subscription_id')
+        const items = await db.collection('subscription_logs').find(q).sort({ created_at: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 100), 500)).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
       // ---- Admin: Beta Waitlist ----
       if (route === '/admin/beta/waitlist' && method === 'GET') {
         const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
@@ -691,6 +805,79 @@ async function handler(request, { params }) {
     if (efm && method === 'GET') {
       const feature = efm[1]
       return cors(NextResponse.json(await entitlementEngine.canUseFeature(userId, feature)))
+    }
+
+    // ---- Payments / Checkout (v3.1.1b) ----
+    // Provider-agnostic. Business code ONLY touches getPaymentProvider().
+    // For one-time plans (trial_pass), returns an order. For recurring plans,
+    // returns a subscription. The frontend opens Razorpay Checkout with the
+    // right ID from the response.
+    if (route === '/payments/checkout' && method === 'POST') {
+      const rl = securityRateLimit(`checkout:${userId}`, { limit: 10, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const b = await request.json().catch(() => ({}))
+      const planCode = String(b.planCode || '').trim()
+      if (!planCode) return cors(NextResponse.json({ error: 'planCode required' }, { status: 400 }))
+      const plan = await getPlanByCode(planCode)
+      if (!plan || plan.active === false) return cors(NextResponse.json({ error: 'unknown_or_inactive_plan' }, { status: 400 }))
+      if (plan.code === 'free') return cors(NextResponse.json({ error: 'free_plan_no_checkout' }, { status: 400 }))
+      const provider = getPaymentProvider()
+      try {
+        if (plan.duration_days && plan.renewable !== false && !plan.trial) {
+          // Recurring plan \u2192 subscription flow
+          const sub = await provider.createSubscription({ userId, planCode, metadata: { source: 'checkout', ip: clientIp(request) } })
+          return cors(NextResponse.json({ kind: 'subscription', subscription_id: sub.id, status: sub.status, short_url: sub.short_url || null, key_id: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null, plan: { code: plan.code, name: plan.name, price_paise: plan.price_paise, currency: plan.currency || 'INR', duration_days: plan.duration_days } }))
+        } else {
+          // One-time (trial_pass) \u2192 order flow. Amount is looked up SERVER-SIDE.
+          const order = await provider.createOrder({ userId, planCode, amountPaise: plan.price_paise, currency: plan.currency || 'INR', metadata: { source: 'checkout', ip: clientIp(request) } })
+          return cors(NextResponse.json({ kind: 'order', order_id: order.id, amount: order.amount, currency: order.currency, receipt: order.receipt, key_id: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null, plan: { code: plan.code, name: plan.name, price_paise: plan.price_paise, currency: plan.currency || 'INR', duration_days: plan.duration_days } }))
+        }
+      } catch (e) {
+        const status = e.code === 'RZP_NOT_CONFIGURED' ? 503 : (e.code === 'RZP_PLAN_NOT_SYNCED' ? 409 : 500)
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'CHECKOUT_FAILED' }, { status }))
+      }
+    }
+
+    // Signature verification for Razorpay browser callback. Recording only \u2014
+    // does NOT grant entitlement (webhook is the source of truth).
+    if (route === '/payments/verify' && method === 'POST') {
+      const rl = securityRateLimit(`verify:${userId}`, { limit: 30, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const b = await request.json().catch(() => ({}))
+      const orderId = b.razorpay_order_id || b.razorpay_subscription_id
+      const paymentId = b.razorpay_payment_id
+      const signature = b.razorpay_signature
+      if (!orderId || !paymentId || !signature) return cors(NextResponse.json({ verified: false, reason: 'missing_fields' }, { status: 400 }))
+      const provider = getPaymentProvider()
+      const r = await provider.verifyPayment({ orderId, paymentId, signature })
+      // Persist a light-weight signature-verified marker so admins can trace client callbacks.
+      try {
+        await (await getDb()).collection('payments').updateOne(
+          { $or: [{ provider_order_id: orderId }, { provider_subscription_id: orderId }, { provider_payment_id: paymentId }] },
+          { $set: { userId, verify_signature_valid: !!r.valid, verify_signature_at: new Date().toISOString() } },
+          { upsert: false }
+        )
+      } catch {}
+      return cors(NextResponse.json({ verified: !!r.valid, note: 'entitlement activation happens via webhook' }))
+    }
+
+    // User self-service: cancel their own subscription (Razorpay).
+    if (route === '/payments/subscription/cancel' && method === 'POST') {
+      const rl = securityRateLimit(`sub-cancel:${userId}`, { limit: 5, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const b = await request.json().catch(() => ({}))
+      const providerSubscriptionId = b.provider_subscription_id
+      if (!providerSubscriptionId) return cors(NextResponse.json({ error: 'provider_subscription_id required' }, { status: 400 }))
+      // Verify the subscription belongs to this user.
+      const sub = await (await repos.subscription.col()).findOne({ provider_subscription_id: providerSubscriptionId })
+      if (!sub || sub.userId !== userId) return cors(NextResponse.json({ error: 'not_found' }, { status: 404 }))
+      const provider = getPaymentProvider()
+      try {
+        const r = await provider.cancelSubscription({ providerSubscriptionId, cancel_at_cycle_end: !!b.cancel_at_cycle_end })
+        return cors(NextResponse.json({ ok: true, status: r.status || 'cancelling' }))
+      } catch (e) {
+        return cors(NextResponse.json({ ok: false, error: e.message }, { status: 500 }))
+      }
     }
 
     return cors(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))
