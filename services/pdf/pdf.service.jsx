@@ -1,10 +1,47 @@
-// React PDF renderer for JobHunter AI reports.
+// Unified React PDF renderer for the AI Career Operating System.
+//
+// v4.0.0 hardening:
+//   * ONE export engine used across ATS report, Career Intelligence Report,
+//     Recruiter Summary and Cover Letter PDFs (no duplicates elsewhere).
+//   * Every dynamic value is coerced with `text()` so a stray object can never
+//     bubble up as a React child (previous prod crash: React error #31).
+//   * No nested <Text> inside <Text> — kept flat for @react-pdf/renderer.
+//   * Uses `renderToBuffer` which returns a Node Buffer, compatible with
+//     `new Response(buffer, ...)` and `NextResponse` in Next.js 15 Web APIs.
+//
 import React from 'react'
-import { Document, Page, Text, View, StyleSheet, Font, renderToBuffer } from '@react-pdf/renderer'
+import { Document, Page, Text, View, StyleSheet, renderToBuffer } from '@react-pdf/renderer'
 
+/* ---------- helpers ---------- */
+const text = (v, fallback = '') => {
+  if (v === null || v === undefined || v === false) return fallback
+  if (typeof v === 'string') return v
+  if (typeof v === 'number' || typeof v === 'boolean') return String(v)
+  if (Array.isArray(v)) return v.map((x) => text(x, '')).filter(Boolean).join(', ')
+  if (typeof v === 'object') {
+    // Prefer human-friendly keys before falling back to JSON.
+    if (typeof v.title === 'string') return v.title
+    if (typeof v.name === 'string') return v.name
+    if (typeof v.text === 'string') return v.text
+    if (typeof v.label === 'string') return v.label
+    if (typeof v.value === 'string') return v.value
+    try { return JSON.stringify(v) } catch { return fallback }
+  }
+  return fallback
+}
+
+const num = (v, fb = 0) => {
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  if (v && typeof v === 'object' && typeof v.score === 'number') return v.score
+  const n = Number(v); return Number.isFinite(n) ? n : fb
+}
+
+const asArray = (v) => (Array.isArray(v) ? v : [])
+
+/* ---------- styles ---------- */
 const styles = StyleSheet.create({
-  page: { padding: 36, fontFamily: 'Helvetica', fontSize: 10, color: '#0f0f14', backgroundColor: '#fff' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, paddingBottom: 12, borderBottom: '1px solid #eee' },
+  page: { padding: 36, fontFamily: 'Helvetica', fontSize: 10, color: '#0f0f14', backgroundColor: '#ffffff' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18, paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: '#eeeeee', borderBottomStyle: 'solid' },
   brand: { fontSize: 14, fontWeight: 700, color: '#7c3aed' },
   brandSub: { fontSize: 8, color: '#71717a', marginTop: 2 },
   title: { fontSize: 22, fontWeight: 700, marginBottom: 4 },
@@ -12,86 +49,125 @@ const styles = StyleSheet.create({
   section: { marginTop: 14 },
   h2: { fontSize: 13, fontWeight: 700, marginBottom: 6, color: '#7c3aed' },
   card: { padding: 10, backgroundColor: '#faf5ff', borderRadius: 8, marginBottom: 6 },
-  score: { fontSize: 44, fontWeight: 700, color: '#7c3aed' },
+  score: { fontSize: 42, fontWeight: 700, color: '#7c3aed' },
   scoreLabel: { fontSize: 9, color: '#71717a', textTransform: 'uppercase', letterSpacing: 1 },
   row: { flexDirection: 'row', gap: 12, marginBottom: 4 },
-  bullet: { fontSize: 9.5, marginBottom: 3 },
-  chip: { padding: '3 6', backgroundColor: '#f4f4f5', borderRadius: 4, fontSize: 8.5, marginRight: 4, marginBottom: 4 },
+  bullet: { fontSize: 9.5, marginBottom: 3, lineHeight: 1.4 },
+  chip: { paddingTop: 3, paddingBottom: 3, paddingLeft: 6, paddingRight: 6, backgroundColor: '#f4f4f5', borderRadius: 4, fontSize: 8.5, marginRight: 4, marginBottom: 4 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap' },
-  footer: { position: 'absolute', bottom: 20, left: 36, right: 36, fontSize: 8, color: '#a1a1aa', textAlign: 'center', borderTop: '1px solid #eee', paddingTop: 6 },
+  footer: { position: 'absolute', bottom: 20, left: 36, right: 36, fontSize: 8, color: '#a1a1aa', textAlign: 'center', borderTopWidth: 1, borderTopColor: '#eeeeee', borderTopStyle: 'solid', paddingTop: 6 },
+  meta: { fontSize: 8, color: '#71717a' },
+  strong: { fontWeight: 700 },
+  para: { fontSize: 10, lineHeight: 1.5, marginBottom: 6 },
+  kvRow: { flexDirection: 'row', marginBottom: 3 },
+  kvKey: { width: 180, fontSize: 9.5, textTransform: 'capitalize', color: '#404040' },
+  kvVal: { fontSize: 9.5, fontWeight: 700 },
 })
 
 function Chip({ children, color = '#f4f4f5' }) {
-  return <View style={[styles.chip, { backgroundColor: color }]}><Text>{children}</Text></View>
+  return (
+    <View style={[styles.chip, { backgroundColor: color }]}>
+      <Text>{text(children)}</Text>
+    </View>
+  )
 }
 
-export function AtsReportPdf({ report, resume, user }) {
-  const s = report.scores || {}
+function PageChrome({ title, subtitle, docKind, dateISO, children }) {
+  return (
+    <Page size="A4" style={styles.page}>
+      <View style={styles.header}>
+        <View>
+          <Text style={styles.brand}>Not Cooked Jobs</Text>
+          <Text style={styles.brandSub}>{text(docKind, 'AI Career Operating System')}</Text>
+        </View>
+        <Text style={styles.meta}>{new Date(dateISO || Date.now()).toLocaleDateString()}</Text>
+      </View>
+      <Text style={styles.title}>{text(title, 'Report')}</Text>
+      {subtitle ? <Text style={styles.subtitle}>{text(subtitle)}</Text> : null}
+      {children}
+      <Text style={styles.footer} fixed>Generated by Not Cooked Jobs · The Career Operating System · Confidential</Text>
+    </Page>
+  )
+}
+
+/* =========================================================================
+   ATS INTELLIGENCE REPORT
+========================================================================= */
+export function AtsReportPdf({ report = {}, resume = {} }) {
+  const scores = (report && typeof report.scores === 'object' && report.scores) || {}
   return (
     <Document>
-      <Page size="A4" style={styles.page}>
-        <View style={styles.header}>
-          <View><Text style={styles.brand}>JobHunter AI</Text><Text style={styles.brandSub}>AI Career Operating System · ATS Report</Text></View>
-          <Text style={{ fontSize: 8, color: '#71717a' }}>{new Date(report.createdAt || Date.now()).toLocaleDateString()}</Text>
-        </View>
-        <Text style={styles.title}>ATS Intelligence Report</Text>
-        <Text style={styles.subtitle}>{resume?.file_name || 'Resume'} · target: {resume?.job_title || 'General'}</Text>
+      <PageChrome
+        title="ATS Intelligence Report"
+        subtitle={`${text(resume?.file_name, 'Resume')} · target: ${text(resume?.job_title, 'General')}`}
+        docKind="AI Career Operating System · ATS Report"
+        dateISO={report?.createdAt}
+      >
         <View style={styles.row}>
           <View style={{ ...styles.card, flex: 1 }}>
-            <Text style={styles.score}>{report.overall_ats_score ?? 0}<Text style={{ fontSize: 16 }}>%</Text></Text>
+            <Text style={styles.score}>{num(report.overall_ats_score, 0)}%</Text>
             <Text style={styles.scoreLabel}>Overall ATS Score</Text>
           </View>
           <View style={{ flex: 2 }}>
-            <Text style={{ fontSize: 10, lineHeight: 1.4 }}>{report.executive_summary || 'No executive summary.'}</Text>
+            <Text style={styles.para}>{text(report.executive_summary, 'No executive summary available.')}</Text>
           </View>
         </View>
 
         <View style={styles.section}>
           <Text style={styles.h2}>Score Breakdown</Text>
-          {Object.entries(s).map(([k, v]) => {
-            const num = typeof v === 'number' ? v : (v && typeof v === 'object' && typeof v.score === 'number' ? v.score : Number(v) || 0)
-            return (
-              <View key={k} style={styles.row}><Text style={{ width: 180, fontSize: 9.5, textTransform: 'capitalize' }}>{String(k).replace(/_/g, ' ')}</Text><Text style={{ fontSize: 9.5, fontWeight: 700 }}>{num}/100</Text></View>
-            )
-          })}
+          {Object.entries(scores).map(([k, v]) => (
+            <View key={k} style={styles.kvRow}>
+              <Text style={styles.kvKey}>{text(k).replace(/_/g, ' ')}</Text>
+              <Text style={styles.kvVal}>{num(v)}/100</Text>
+            </View>
+          ))}
         </View>
 
         <View style={styles.section}>
           <Text style={styles.h2}>Strengths</Text>
-          {(report.strengths || []).map((t, i) => <Text key={i} style={styles.bullet}>•  {t}</Text>)}
+          {asArray(report.strengths).map((t, i) => (
+            <Text key={i} style={styles.bullet}>• {text(t)}</Text>
+          ))}
         </View>
 
         <View style={styles.section}>
           <Text style={styles.h2}>Weaknesses</Text>
-          {(report.weaknesses || []).map((t, i) => <Text key={i} style={styles.bullet}>•  {t}</Text>)}
+          {asArray(report.weaknesses).map((t, i) => (
+            <Text key={i} style={styles.bullet}>• {text(t)}</Text>
+          ))}
         </View>
 
         <View style={styles.section}>
           <Text style={styles.h2}>Matched Keywords</Text>
-          <View style={styles.chipRow}>{(report.matched_keywords || []).map((k, i) => <Chip key={i} color="#dcfce7">{k}</Chip>)}</View>
+          <View style={styles.chipRow}>
+            {asArray(report.matched_keywords).map((k, i) => <Chip key={i} color="#dcfce7">{text(k)}</Chip>)}
+          </View>
         </View>
 
         <View style={styles.section} break>
           <Text style={styles.h2}>Missing Keywords</Text>
-          <View style={styles.chipRow}>{(report.missing_keywords || []).map((k, i) => <Chip key={i} color="#fee2e2">{k}</Chip>)}</View>
+          <View style={styles.chipRow}>
+            {asArray(report.missing_keywords).map((k, i) => <Chip key={i} color="#fee2e2">{text(k)}</Chip>)}
+          </View>
         </View>
 
         <View style={styles.section}>
           <Text style={styles.h2}>Immediate Improvements</Text>
-          {(report.immediate_improvements || []).map((imp, i) => {
-            const title = typeof imp?.title === 'string' ? imp.title : (imp?.action || 'Improvement')
-            const priority = typeof imp?.priority === 'string' ? imp.priority : ''
-            const why = typeof imp?.why_matters === 'string' ? imp.why_matters : ''
-            const impact = typeof imp?.impact === 'string' ? imp.impact : ''
-            const fix = typeof imp?.how_to_improve === 'string' ? imp.how_to_improve : ''
-            const ex = typeof imp?.example_rewrite === 'string' ? imp.example_rewrite : ''
+          {asArray(report.immediate_improvements).map((imp, i) => {
+            const title = text(imp?.title || imp?.action, 'Improvement')
+            const priority = text(imp?.priority)
+            const why = text(imp?.why_matters)
+            const impact = text(imp?.impact)
+            const fix = text(imp?.how_to_improve)
+            const ex = text(imp?.example_rewrite)
+            const headline = priority ? `${title} — ${priority}` : title
             return (
               <View key={i} style={styles.card}>
-                <Text style={{ fontWeight: 700, fontSize: 10, marginBottom: 3 }}>{title}{priority ? ` — ` : ''}{priority && <Text style={{ color: '#dc2626' }}>{priority}</Text>}</Text>
-                {why && <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Why: {why}</Text>}
-                {impact && <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Impact: {impact}</Text>}
-                {fix && <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Fix: {fix}</Text>}
-                {ex && <Text style={{ fontSize: 9, fontStyle: 'italic', backgroundColor: '#f0fdf4', padding: 4, marginTop: 3 }}>Example: {ex}</Text>}
+                <Text style={{ fontWeight: 700, fontSize: 10, marginBottom: 3, color: priority ? '#7c2d12' : '#0f0f14' }}>{headline}</Text>
+                {why ? <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Why: {why}</Text> : null}
+                {impact ? <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Impact: {impact}</Text> : null}
+                {fix ? <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Fix: {fix}</Text> : null}
+                {ex ? <Text style={{ fontSize: 9, fontStyle: 'italic', backgroundColor: '#f0fdf4', padding: 4, marginTop: 3 }}>Example: {ex}</Text> : null}
               </View>
             )
           })}
@@ -99,18 +175,158 @@ export function AtsReportPdf({ report, resume, user }) {
 
         <View style={styles.section}>
           <Text style={styles.h2}>Recruiter Perspective</Text>
-          <Text style={{ fontSize: 10, lineHeight: 1.5 }}>{report.recruiter_perspective}</Text>
+          <Text style={styles.para}>{text(report.recruiter_perspective, 'No recruiter perspective available.')}</Text>
         </View>
-
-        <Text style={styles.footer} fixed>Generated by JobHunter AI · jobhunter-ai · Confidential — for candidate use</Text>
-      </Page>
+      </PageChrome>
     </Document>
   )
 }
 
+/* =========================================================================
+   CAREER INTELLIGENCE REPORT — Studio flagship export
+========================================================================= */
+export function CareerReportPdf({ profile = {}, careerHealth = {}, atsReport = {}, recruiter = {}, roadmap = {}, learning = {}, linkedin = {}, meta = {} }) {
+  const health = careerHealth?.scores || {}
+  return (
+    <Document>
+      <PageChrome
+        title="Career Intelligence Report"
+        subtitle={`${text(profile?.name, meta?.candidateName || 'Candidate')} · target: ${text(profile?.target_role, 'Next role')}`}
+        docKind="AI Career OS · Intelligence Studio Report"
+        dateISO={meta?.generatedAt}
+      >
+        <View style={styles.section}>
+          <Text style={styles.h2}>Career Health Snapshot</Text>
+          <View style={styles.row}>
+            <View style={{ ...styles.card, flex: 1 }}>
+              <Text style={styles.score}>{num(careerHealth.overall, num(atsReport.overall_ats_score, 0))}</Text>
+              <Text style={styles.scoreLabel}>Career Health</Text>
+            </View>
+            <View style={{ ...styles.card, flex: 1 }}>
+              <Text style={styles.score}>{num(atsReport.overall_ats_score, 0)}</Text>
+              <Text style={styles.scoreLabel}>ATS Score</Text>
+            </View>
+            <View style={{ ...styles.card, flex: 1 }}>
+              <Text style={styles.score}>{num(recruiter.score, 0)}</Text>
+              <Text style={styles.scoreLabel}>Recruiter</Text>
+            </View>
+          </View>
+          {Object.entries(health).map(([k, v]) => (
+            <View key={k} style={styles.kvRow}>
+              <Text style={styles.kvKey}>{text(k).replace(/_/g, ' ')}</Text>
+              <Text style={styles.kvVal}>{num(v)}/100</Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.h2}>Recruiter Perspective</Text>
+          <Text style={styles.para}>{text(recruiter.summary || atsReport.recruiter_perspective, 'Recruiter view will appear here.')}</Text>
+          {asArray(recruiter.strengths).length ? <Text style={{ ...styles.para, ...styles.strong }}>Strengths</Text> : null}
+          {asArray(recruiter.strengths).map((s, i) => <Text key={i} style={styles.bullet}>• {text(s)}</Text>)}
+          {asArray(recruiter.concerns).length ? <Text style={{ ...styles.para, ...styles.strong, marginTop: 6 }}>Concerns</Text> : null}
+          {asArray(recruiter.concerns).map((s, i) => <Text key={i} style={styles.bullet}>• {text(s)}</Text>)}
+        </View>
+
+        <View style={styles.section} break>
+          <Text style={styles.h2}>LinkedIn Optimization</Text>
+          <Text style={{ ...styles.para, ...styles.strong }}>Headline</Text>
+          <Text style={styles.para}>{text(linkedin.headline, '—')}</Text>
+          <Text style={{ ...styles.para, ...styles.strong }}>About</Text>
+          <Text style={styles.para}>{text(linkedin.about, '—')}</Text>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.h2}>Learning Plan</Text>
+          {asArray(learning.items).map((it, i) => (
+            <View key={i} style={styles.card}>
+              <Text style={{ ...styles.strong, fontSize: 10 }}>{text(it?.title || it?.skill)}</Text>
+              <Text style={{ fontSize: 9, color: '#404040', marginTop: 2 }}>{text(it?.rationale)}</Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.h2}>Career Roadmap</Text>
+          {asArray(roadmap.milestones).map((m, i) => (
+            <View key={i} style={styles.kvRow}>
+              <Text style={styles.kvKey}>{text(m?.horizon || m?.title, 'Milestone')}</Text>
+              <Text style={{ fontSize: 9.5, flex: 1 }}>{text(m?.description || m?.detail)}</Text>
+            </View>
+          ))}
+        </View>
+      </PageChrome>
+    </Document>
+  )
+}
+
+/* =========================================================================
+   COVER LETTER PDF
+========================================================================= */
+export function CoverLetterPdf({ letter = {}, meta = {} }) {
+  const body = text(letter.body || letter.content, '')
+  const paragraphs = body.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+  return (
+    <Document>
+      <PageChrome
+        title={text(letter.title, 'Cover Letter')}
+        subtitle={`${text(letter.tone, 'Professional')} · ${text(letter.company, 'Company')} · ${text(letter.role, 'Role')}`}
+        docKind="AI Career OS · Cover Letter"
+        dateISO={meta?.generatedAt}
+      >
+        <View style={styles.section}>
+          {paragraphs.length === 0 ? (
+            <Text style={styles.para}>{body || 'No cover letter content.'}</Text>
+          ) : paragraphs.map((p, i) => (
+            <Text key={i} style={styles.para}>{p}</Text>
+          ))}
+        </View>
+      </PageChrome>
+    </Document>
+  )
+}
+
+/* =========================================================================
+   RESUME PDF (from structured resume text)
+========================================================================= */
+export function ResumePdf({ resume = {}, meta = {} }) {
+  const body = text(resume.resume_text || resume.text, '')
+  const blocks = body.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean)
+  return (
+    <Document>
+      <PageChrome
+        title={text(resume.name || 'Resume')}
+        subtitle={text(resume.headline || resume.target_role, '')}
+        docKind="AI Career OS · Resume"
+        dateISO={meta?.generatedAt}
+      >
+        <View style={styles.section}>
+          {blocks.length === 0 ? (
+            <Text style={styles.para}>{body || 'Empty resume.'}</Text>
+          ) : blocks.map((p, i) => (
+            <Text key={i} style={{ ...styles.para, whiteSpace: 'pre-wrap' }}>{p}</Text>
+          ))}
+        </View>
+      </PageChrome>
+    </Document>
+  )
+}
+
+/* =========================================================================
+   RENDER HELPERS — always return a Buffer (Uint8Array-compatible)
+========================================================================= */
 export async function renderAtsReportPdf(props) {
-  // renderToBuffer returns a Node Buffer that's fully compatible with `new Response(...)`.
-  // (renderToStream returns a Node Readable, which Web Fetch's Response constructor does NOT accept —
-  //  that was the root cause of the previously broken Download PDF button.)
   return await renderToBuffer(<AtsReportPdf {...props} />)
+}
+
+export async function renderCareerReportPdf(props) {
+  return await renderToBuffer(<CareerReportPdf {...props} />)
+}
+
+export async function renderCoverLetterPdf(props) {
+  return await renderToBuffer(<CoverLetterPdf {...props} />)
+}
+
+export async function renderResumePdf(props) {
+  return await renderToBuffer(<ResumePdf {...props} />)
 }

@@ -19,6 +19,7 @@ import { Target, AlertTriangle, CheckCircle2, Download, Sparkles, Loader2, Light
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
+import { CareerIntelligenceStudio } from '@/packages/ui/studio/CareerIntelligenceStudio'
 
 // ---------------- helpers ----------------
 const scoreTone = (v) => v >= 80 ? 'text-emerald-400' : v >= 65 ? 'text-lime-400' : v >= 50 ? 'text-amber-400' : 'text-rose-400'
@@ -403,9 +404,12 @@ export default function AtsWorkspacePage() {
         </div>
       )}
 
+      {report && (
+        <CareerIntelligenceStudio resume={resume} atsReport={report} onGain={(g) => setGainAccrued((x) => x + g)} />
+      )}
+
       {/* --------- Preview / Apply modal --------- */}
-      <Dialog open={previewOpen} onOpenChange={(o) => { if (!o) { setPreviewOpen(false); setPreviewData(null) } }}>
-        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
+      <Dialog open={previewOpen} onOpenChange={(o) => { if (!o) { setPreviewOpen(false); setPreviewData(null) } }}>        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><Wand2 className="w-4 h-4" /> {previewData?.rec?.title || 'AI Rewrite Preview'}</DialogTitle>
           </DialogHeader>

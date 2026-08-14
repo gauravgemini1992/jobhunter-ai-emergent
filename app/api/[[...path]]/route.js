@@ -12,7 +12,7 @@ import { analyticsService } from '@/services/analytics/analytics.service'
 import { reportsService } from '@/services/reports/reports.service'
 import { pricingService, subscriptionService, isAdmin } from '@/services/billing/pricing.service'
 import { isAdminUser, adminUsersService } from '@/services/admin/admin-users.service'
-import { renderAtsReportPdf } from '@/services/pdf/pdf.service.jsx'
+import { renderAtsReportPdf, renderCareerReportPdf, renderCoverLetterPdf, renderResumePdf } from '@/services/pdf/pdf.service.jsx'
 import { successProbabilityService } from '@/services/intelligence/success-probability.service'
 import { coverLetterService } from '@/services/intelligence/cover-letter.service'
 import { resumeReviewService } from '@/services/intelligence/resume-review.service'
@@ -571,9 +571,125 @@ async function handler(request, { params }) {
       if (sub === 'pdf' && method === 'GET') {
         const report = await atsService.get(id, userId); if (!report) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
         const resume = await repos.resume.findById(report.resumeId, userId)
-        const stream = await renderAtsReportPdf({ report, resume })
-        return new Response(stream, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="ATS_Report_${id}.pdf"` } })
+        try {
+          const buffer = await renderAtsReportPdf({ report, resume })
+          const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+          return new Response(bytes, { status: 200, headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `attachment; filename="ATS_Report_${id}.pdf"`,
+            'Content-Length': String(bytes.length),
+            'Cache-Control': 'no-store',
+          }})
+        } catch (e) {
+          console.error('[ats/pdf] renderAtsReportPdf failed:', e?.stack || e)
+          return cors(NextResponse.json({ error: 'PDF generation failed', detail: String(e?.message || e) }, { status: 500 }))
+        }
       }
+    }
+
+    // ---- Career Intelligence Studio (v4.0.0) ----
+    // Pure orchestration. Every endpoint reuses existing v3.x services.
+    if (route === '/studio/session' && method === 'POST') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const body = await request.json()
+      try {
+        const out = await studioService.openSession(userId, body?.resumeId)
+        return cors(NextResponse.json(out))
+      } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'RESUME_NOT_FOUND' ? 404 : 400 })) }
+    }
+    if (route === '/studio/sessions' && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      return cors(NextResponse.json({ items: await studioService.list(userId) }))
+    }
+    const sesMatch = route.match(/^\/studio\/session\/([^/]+)$/)
+    if (sesMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const s = await studioService.get(userId, sesMatch[1])
+      return cors(s ? NextResponse.json(s) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
+    const runMatch = route.match(/^\/studio\/session\/([^/]+)\/step\/([^/]+)\/run$/)
+    if (runMatch && method === 'POST') {
+      const [, sid, stepKey] = runMatch
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      try {
+        const body = await request.json().catch(() => ({}))
+        const out = await studioService.runStep(userId, sid, stepKey, body || {})
+        return cors(NextResponse.json(out))
+      } catch (e) {
+        console.error('[studio/run]', stepKey, e?.stack || e)
+        return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NOT_FOUND' ? 404 : 400 }))
+      }
+    }
+    const acceptMatch = route.match(/^\/studio\/session\/([^/]+)\/accept$/)
+    if (acceptMatch && method === 'POST') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const body = await request.json()
+      const s = await studioService.acceptImprovement(userId, acceptMatch[1], body)
+      return cors(NextResponse.json(s))
+    }
+    const confMatch = route.match(/^\/studio\/session\/([^/]+)\/confidence$/)
+    if (confMatch && method === 'POST') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const body = await request.json()
+      const s = await studioService.logConfidence(userId, confMatch[1], body)
+      return cors(NextResponse.json(s))
+    }
+    const exportMatch = route.match(/^\/studio\/session\/([^/]+)\/export$/)
+    if (exportMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const out = await studioService.exportBundle(userId, exportMatch[1])
+      return cors(NextResponse.json(out))
+    }
+    // Individual PDF exports for the bundle (all use the ONE unified export engine).
+    const careerPdfMatch = route.match(/^\/studio\/session\/([^/]+)\/export\/career\.pdf$/)
+    if (careerPdfMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const s = await studioService.get(userId, careerPdfMatch[1])
+      if (!s) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const [resume, atsReport] = await Promise.all([
+        repos.resume.findById(s.resumeId, userId),
+        s.atsReportId ? repos.ats.findById(s.atsReportId, userId) : null,
+      ])
+      try {
+        const buffer = await renderCareerReportPdf({
+          profile: { name: resume?.name || 'Candidate', target_role: resume?.job_title || 'Next role' },
+          careerHealth: s.steps?.health?.data || {},
+          atsReport: atsReport || {},
+          recruiter: s.steps?.recruiter?.data || {},
+          roadmap: s.steps?.recruiter?.data?.roadmap || {},
+          learning: s.steps?.learning?.data || {},
+          linkedin: s.steps?.linkedin?.data || {},
+          meta: { generatedAt: new Date().toISOString() },
+        })
+        const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+        return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Career_Intelligence_Report.pdf"`, 'Content-Length': String(bytes.length), 'Cache-Control': 'no-store' } })
+      } catch (e) { console.error('[studio/career.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
+    }
+    const coverPdfMatch = route.match(/^\/studio\/session\/([^/]+)\/export\/cover\.pdf$/)
+    if (coverPdfMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const s = await studioService.get(userId, coverPdfMatch[1])
+      if (!s) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const letters = s.steps?.cover?.data?.letters || []
+      const primary = letters[0] || { body: '(no cover letter generated)', tone: 'professional', title: 'Cover Letter' }
+      try {
+        const buffer = await renderCoverLetterPdf({ letter: { title: primary.title || 'Cover Letter', body: primary.body || primary.content || '', tone: primary.tone, company: primary.company, role: primary.role }, meta: { generatedAt: new Date().toISOString() } })
+        const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+        return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Cover_Letter.pdf"`, 'Content-Length': String(bytes.length), 'Cache-Control': 'no-store' } })
+      } catch (e) { console.error('[studio/cover.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
+    }
+    const resumePdfMatch = route.match(/^\/studio\/session\/([^/]+)\/export\/resume\.pdf$/)
+    if (resumePdfMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const s = await studioService.get(userId, resumePdfMatch[1])
+      if (!s) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const resume = await repos.resume.findById(s.resumeId, userId)
+      try {
+        const buffer = await renderResumePdf({ resume: { name: resume?.name || resume?.file_name || 'Resume', headline: resume?.job_title || '', resume_text: resume?.resume_text || '' }, meta: { generatedAt: new Date().toISOString() } })
+        const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+        return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Resume.pdf"`, 'Content-Length': String(bytes.length), 'Cache-Control': 'no-store' } })
+      } catch (e) { console.error('[studio/resume.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
     }
 
     // ---- Jobs ----
