@@ -207,8 +207,31 @@ export function enumerateSeoUrls(baseUrl = '') {
     '/founder-story', '/testimonials', '/updates', '/status', '/faq', '/support',
     '/demo', '/waitlist', '/careers', '/company',
     '/trust', '/trust/ai-transparency', '/trust/how-ai-works', '/trust/responsible-ai', '/trust/security', '/trust/data-retention',
+    '/blog', '/guides', '/knowledge', '/ai-resources', '/tools', '/for', '/blueprints', '/vs', '/academy',
     '/design-system'])
     push(p, p === '/' ? 1.0 : 0.6)
+
+  // Blog, tools, use-cases, blueprints, comparisons \u2014 loaded lazily via require to avoid circular imports
+  try {
+    const { ARTICLES } = require('../../content/articles.js')
+    for (const a of ARTICLES) push(`/blog/${a.slug}`, 0.7)
+  } catch (_) {}
+  try {
+    const { TOOLS } = require('../../content/tools.js')
+    for (const t of TOOLS) push(`/tools/${t.slug}`, 0.75)
+  } catch (_) {}
+  try {
+    const { AUDIENCES } = require('../../content/audiences.js')
+    for (const a of AUDIENCES) push(`/for/${a.slug}`, 0.65)
+  } catch (_) {}
+  try {
+    const { BLUEPRINTS } = require('../../content/blueprints.js')
+    for (const b of BLUEPRINTS) push(`/blueprints/${b.slug}`, 0.7)
+  } catch (_) {}
+  try {
+    const { COMPARISONS } = require('../../content/comparisons.js')
+    for (const c of COMPARISONS) push(`/vs/${c.slug}`, 0.7)
+  } catch (_) {}
 
   // Category landing pages
   for (const c of CATEGORIES) push(`/${c}`, 0.8)

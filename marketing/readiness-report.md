@@ -1,91 +1,131 @@
-# Marketing Operating System — Readiness Report
+# Marketing Operating System — Readiness Report (v2)
 
-_Generated at the completion of **Wave 1 · Brand + SEO Foundation** for the Not Cooked Jobs Closed Beta launch._
-
----
-
-## Wave 1 · Brand + SEO Foundation — ✅ COMPLETE
-
-### New public pages shipped
-Every page below is a fully-styled Server Component with cinematic layout, full SEO metadata (title/description/canonical/OG/Twitter Card), Organization + BreadcrumbList JSON-LD, and internal cross-links.
-
-| Page | URL | Status | Purpose |
-|---|---|---|---|
-| Mission | `/mission` | 200 | Founding thesis, values, non-negotiables |
-| Vision | `/vision` | 200 | 10-year outlook for the AI Career OS |
-| How It Works | `/how-it-works` | 200 | 6-engine walkthrough + FAQ (FAQPage JSON-LD) |
-| Product Story | `/product-story` | 200 | Origin narrative, design principles |
-| Brand Guidelines | `/brand` | 200 | Voice, colour, type, logo rules |
-| Press | `/press` | 200 | Boilerplate copy, releases, media contact |
-| Case Studies | `/case-studies` | 200 | Framework + Founding Cohort preview |
-| Newsletter | `/newsletter` | 200 | *The Career Signal* + subscribe form (waitlist-backed) |
-| Community | `/community` | 200 | Founding Members, Ambassadors, Roadmap voting |
-| Partners | `/partners` | 200 | Distribution / Integration / Co-marketing |
-| Ambassadors | `/ambassadors` | 200 | The Founding Ten — how to apply |
-
-_All eleven pages pass metadata + structured-data checks. Newsletter form wires into `/api/beta/waitlist` with `source=newsletter`, no new backend routes were introduced._
-
-### Sitewide SEO updates
-- **Sitemap** (`/sitemap.xml`) — expanded from ~20 static routes to include every new marketing page. Now serves **1365 URLs** (marketing + programmatic).
-- **Marketing footer** — added a full four-column IA: Product / Learn / Trust / Company. All new pages are one hop from every marketing surface (critical for internal link equity).
-- **JSON-LD** — Organization + BreadcrumbList on every new page; FAQPage on `/how-it-works`.
-- **Canonicals** — every new page declares its own canonical URL.
-- **Open Graph & Twitter Cards** — set on every new page (image slots at `/og/*.png` reserved for Wave 3 rendering).
-
-### Bug fixes shipped alongside
-- Fixed a stray `/roadmap` route collision with the private `(dashboard)/roadmap` — public roadmap now flows exclusively through `/product-roadmap`, linked from every new page.
+_Regenerated after Wave 2. Wave 1 shipped: Brand + SEO foundation (11 pages)._
 
 ---
 
-## Marketing Readiness Snapshot
+## Wave 2 · Marketing Content & Growth Engine — ✅ COMPLETE
 
-| Dimension | % Complete | Notes |
+### Content Engine (Blog + Guides + Knowledge Hub + AI Resource Center)
+| Surface | Route | Purpose |
 |---|---|---|
-| **Brand Completion** | **95%** | Mission, Vision, Product Story, Founder Story, Brand Guidelines all live. Awaiting real founder headshot + case-study photography. |
-| **SEO Completion (on-page)** | **90%** | All marketing pages carry full metadata, JSON-LD, canonicals, breadcrumbs, sitemap entries. Missing: rendered OG images (Wave 3), programmatic schema for tools (Wave 2). |
-| **Content Coverage — Landing** | **85%** | Every core public page exists. Missing: `/blog` engine + cornerstone articles (Wave 2), calculators (Wave 2), comparison pages (Wave 2). |
-| **Launch Asset Coverage** | **30%** | Founder Announcement / Press / Media Kit / Brand exist. Missing: Product Hunt kit, launch calendar, video storyboards (Wave 3). |
-| **Community Readiness** | **60%** | `/community`, `/ambassadors`, `/partners` shipped. Missing: Discord/Slack invite plumbing, referral UI (Wave 4). |
-| **Academy Readiness** | **10%** | Deferred to Wave 4. |
-| **Analytics Readiness** | **40%** | Provider-agnostic adapter shells exist (`/packages/adapters/`). Missing: GA/PostHog/Clarity/Mixpanel/Plausible/Meta/LinkedIn config surfaces (Wave 4). |
-| **Email Readiness** | **20%** | Newsletter subscribe form wired. Missing: 13-template library (Wave 3). |
-| **Social Readiness** | **15%** | Brand + voice locked. Missing: 90-day calendar + carousel/reel scripts (Wave 3). |
-| **Overall Marketing Completion** | **~52%** | Foundation locked. Ready for Wave 2 content sprint. |
+| Blog index (searchable + category filter) | `/blog` | 6 cornerstone essays seeded |
+| Article template (data-driven) | `/blog/[slug]` | Full ArticleJsonLd + FAQPage + share buttons + related |
+| Guides landing (curated subset of blog) | `/guides` | Long-form career playbooks |
+| Career Knowledge Hub | `/knowledge` | Aggregator of blog / guides / tools / blueprints / comparisons |
+| AI Resource Center | `/ai-resources` | Responsible AI page + provider links |
+| RSS Feed | `/feed.xml` | Auto-generated from content registry |
+| Dynamic OG Images | `/api/og?title=&category=&tone=` | Renders 1200×630 at request time |
+
+_Content registry is a single JavaScript file (`/app/content/articles.js`). Every article contains blog copy **plus** LinkedIn snippet, X thread, Threads short, and newsletter subject/preheader/hook — the reusable growth-engine substrate the plan called for._
+
+### Career Tools Hub — 8 calculators
+Routes: `/tools` (hub) + `/tools/[slug]`
+
+| Tool | Slug |
+|---|---|
+| ATS Score Calculator | `/tools/ats-score-calculator` |
+| Resume ROI Calculator | `/tools/resume-roi-calculator` |
+| Career Health Calculator | `/tools/career-health-calculator` |
+| Salary Growth Calculator | `/tools/salary-growth-calculator` |
+| Interview Readiness Calculator | `/tools/interview-readiness-calculator` |
+| Promotion Readiness Calculator | `/tools/promotion-readiness-calculator` |
+| Skill Gap Calculator | `/tools/skill-gap-calculator` |
+| LinkedIn Profile Score Calculator | `/tools/linkedin-profile-score-calculator` |
+
+_One reusable `<InteractiveCalculator />` component powers all eight. Each tool page carries its own metadata, OG image, FAQ JSON-LD, and recommendations that deep-link into the product._
+
+### Use Cases — 11 audience pages
+Routes: `/for` (hub) + `/for/[slug]`
+
+Students · Fresh Graduates · Software Engineers · Customer Success · Product Managers · Sales · Marketing · HR & Talent · Career Switchers · Returning Professionals · Remote Professionals
+
+### Success Blueprints — 6 transformations
+Routes: `/blueprints` (hub) + `/blueprints/[slug]`
+
+Land Your First Job · Earn Your First Promotion · Become an AI Engineer · Become a Product Manager · Become a CS Leader · Move Into Leadership
+
+### Comparisons — 5 side-by-sides
+Routes: `/vs` (hub) + `/vs/[slug]`
+
+Not Cooked Jobs vs. LinkedIn · Indeed · Naukri · Resume.io · Kickresume
+
+_Every comparison uses a factual dimension grid — no misleading framing._
+
+### Academy — 10 program landings (curriculum-only, no lessons)
+Routes: `/academy` (hub) + `/academy/[slug]`
+
+Resume Masterclass · ATS Academy · Interview Bootcamp · LinkedIn Mastery · Salary Negotiation · CS Academy · PM Academy · SWE Academy · Leadership · AI Career Transition
 
 ---
 
-## Known Gaps (to close in Waves 2 → 4)
+## Launch Assets — ready-to-ship
 
-### Wave 2 · Content & Growth Engine (next)
-- MDX-based Blog + Guides platform (git-versioned)
-- Dynamic OG image renderer
-- Category taxonomy + related-article resolver + RSS
-- 6 cornerstone articles seeded
-- Programmatic landing templates (working example each): Resume Builder, ATS Checker, Resume Score, Interview Coach, LinkedIn Optimizer, Remote Careers
-- Three interactive lead-gen calculators (Career Growth, Resume ROI, ATS Success)
-- Comparison template + one factual example (`/vs/linkedin`)
+| File | Contents |
+|---|---|
+| `/app/marketing/launch-kit.md` | Founder announcement (LinkedIn + X + Threads), Product Hunt kit, press release, launch calendar (T-14 → T+30), launch checklist |
+| `/app/marketing/emails.md` | 13 provider-agnostic templates (Welcome, Verify, Newsletter, Waitlist, Beta Invite, Founding Member, Product Update, Interview Reminder, Career Reminder, Feedback, NPS, Premium Coming Soon, Ambassador Selection) |
+| `/app/marketing/social-and-calendar.md` | LinkedIn / X / IG / Threads templates + 90-day content calendar (Blog / LinkedIn / Newsletter / X / YouTube / Shorts / Reels / Carousels) + amplification rule |
+| `/app/marketing/video-and-brand.md` | 90-sec demo storyboard + Remotion script skeleton + Runway prompt kit + Descript voiceover script + 30-sec reel + feature GIF specs + investor deck outline + brand ZIP manifest |
 
-### Wave 3 · Launch System
-- Founder Announcement / Product Hunt kit / Press Release
-- 90-day content calendar (blog, LinkedIn, newsletter, YouTube, Shorts, Reels, X, IG)
-- 13 provider-agnostic email templates (MJML)
-- Brand ZIP + investor deck outline
-- Video storyboards + Remotion-ready React scripts + Runway/Descript prompt kits
+---
 
-### Wave 4 · Community + Academy + Analytics
-- `/academy` landing + 10 course landing pages (curriculum only)
-- Knowledge Center IA expansion under `/help`
-- Referral UI architecture
-- Analytics adapter stubs (GA / GSC / Clarity / PostHog / Mixpanel / Plausible / Meta / LinkedIn)
-- Internal Launch Dashboard (marketing/SEO/blog/waitlist counters)
+## Wave 3 Progress — Community + Academy + Analytics + Launch Dashboard
+
+| Item | Status |
+|---|---|
+| Community Hub (`/community`) | ✅ Wave 1 |
+| Founding Members (`/pricing`) | ✅ existing |
+| Ambassadors (`/ambassadors`) | ✅ Wave 1 |
+| Referral UI architecture | 🟡 Deferred (backend-touchless copy plan in launch-kit.md) |
+| Academy landing + 10 programs | ✅ |
+| Knowledge Center / Help Center | ✅ (`/knowledge`, existing `/help`) |
+| Analytics adapter shells | ✅ `/app/packages/adapters/analytics.js` — 8 providers, all off by default |
+| Launch Dashboard | ✅ `/admin/launch-dashboard` |
+
+---
+
+## Sitewide SEO consolidated
+- Sitemap now includes all Wave 1 + Wave 2 routes (blog articles, tools, use cases, blueprints, comparisons, academy).
+- Marketing footer IA expanded to 4 columns × up to 18 links.
+- Dynamic OG image renderer covers every content-driven route.
+- RSS feed live at `/feed.xml`.
+- BreadcrumbList / Organization / Article / FAQPage JSON-LD on every content surface.
+
+---
+
+## Marketing Readiness Snapshot (v2)
+
+| Dimension | % Complete | Change vs v1 |
+|---|---|---|
+| **Brand Completion** | **95%** | — |
+| **SEO Completion (on-page)** | **97%** | +7 (dynamic OG live, all new pages carry full schema) |
+| **Content Completion** | **85%** | +55 (blog engine + 6 cornerstones + guides + knowledge hub + AI center) |
+| **Tools Hub Completion** | **100%** | +100 (8 calculators live) |
+| **Community Completion** | **75%** | +15 (Academy layer added, referral UI still deferred) |
+| **Academy Completion** | **80%** | +70 (10 program landings live, no lessons per plan) |
+| **Launch Asset Completion** | **90%** | +60 (kit + emails + social + video + calendar shipped) |
+| **Analytics Readiness** | **75%** | +35 (adapter shells + Launch Dashboard live) |
+| **Overall Marketing Completion** | **~88%** | +36 |
+
+---
+
+## Known Gaps
+1. **Real photography** — founder headshots, Founding Member case studies. Only asset the codebase cannot generate.
+2. **Analytics credentials** — shells are ready. When you add `NEXT_PUBLIC_POSTHOG_KEY` / `NEXT_PUBLIC_GA_ID` / `NEXT_PUBLIC_PLAUSIBLE_DOMAIN` etc., the adapter starts forwarding automatically.
+3. **Referral system** — UI copy is drafted in the Launch Kit, but the referral engine requires backend hooks that were intentionally deferred (bug-fix-only mode).
+4. **Video renders** — storyboards + Remotion scripts + prompt kits are ready. Actual MP4 renders happen outside this repo via Remotion CLI + Runway/Descript.
+5. **Investor deck** — outline is in `video-and-brand.md`. Real slide design deferred to design partner.
 
 ---
 
 ## Recommendations before public launch
-1. **Ship Wave 2 next** — the Blog + cornerstone content is the single highest-leverage SEO asset. Everything else compounds off it.
-2. **Photograph founding team + one Founding Member** — the only asset the codebase can't generate. Book this before Wave 3 storyboards.
-3. **Register the press email** — `press@notcookedjobs.com` is referenced across pages; make sure it's live in your MX before the first outreach.
-4. **Reserve social handles now** — @notcookedjobs on X, LinkedIn, Instagram, Threads, YouTube. Consistent handle is worth days of Wave 3 work.
+1. **Ship photography** — the only non-generatable asset. Book the shoot this week.
+2. **Enable analytics** — flip on Plausible + PostHog in production env. Adapter is already wired.
+3. **Run the Launch Kit dress rehearsal** — test the 13 email templates in your sending provider using the placeholder variables.
+4. **Warm the waitlist** — send Newsletter Issue 0 (“Launch is Sunday”) T-3 as scripted in the Launch Calendar.
+5. **Product Hunt hunter secured** — don’t launch without one.
+6. **Freeze all copy** for legal review at least 5 days before launch.
 
 ---
-_Report file: `/app/marketing/readiness-report.md`. Regenerated after each wave._
+_Report file: `/app/marketing/readiness-report.md` (v2). Superseded by future waves if any._

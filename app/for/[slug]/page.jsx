@@ -1,0 +1,45 @@
+import { notFound } from 'next/navigation'
+import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
+import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
+import { getAudience, AUDIENCES } from '@/content/audiences'
+import Link from 'next/link'
+
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+
+export function generateStaticParams() { return AUDIENCES.map(a => ({ slug: a.slug })) }
+
+export async function generateMetadata({ params }) {
+  const { slug } = await params
+  const a = getAudience(slug); if (!a) return { title: 'Not found' }
+  const og = `${BASE}/api/og?title=${encodeURIComponent(a.title)}&category=${encodeURIComponent('Use Case')}&tone=${a.tone}`
+  return {
+    title: `${a.title} · The AI Career OS · Not Cooked Jobs`,
+    description: a.lead,
+    alternates: { canonical: `/for/${a.slug}` },
+    openGraph: { title: a.title, description: a.lead, url: `${BASE}/for/${a.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: a.title }] },
+    twitter: { card: 'summary_large_image', title: a.title, description: a.lead, images: [og] },
+    keywords: [a.title.toLowerCase(), 'career os', 'ai career'],
+  }
+}
+
+export default async function Page({ params }) {
+  const { slug } = await params
+  const a = getAudience(slug); if (!a) notFound()
+  return (
+    <>
+      <OrganizationJsonLd />
+      <BreadcrumbJsonLd items={[{ label: 'Home', href: '/' }, { label: 'For every path', href: '/for' }, { label: a.title, href: `/for/${a.slug}` }]} />
+      <MarketingPageShell eyebrow="Use Case" title={a.title} emphasis={a.lead} tone={a.tone} backHref="/for" backLabel="All use cases"
+        subtitle="The engines don’t change. The tuning does. Here’s how the Career OS meets you where you are.">
+        <h2>Where it hurts today</h2>
+        <ul>{a.pain.map((p) => (<li key={p}>{p}</li>))}</ul>
+        <h2>What the OS gives you</h2>
+        <ul>{a.value.map((v) => (<li key={v}>{v}</li>))}</ul>
+        <h2>Start now</h2>
+        <p>Try the <Link href="/demo">live demo</Link> — no signup, no card. If it fits, <Link href="/sign-up">claim Founding Access</Link>.</p>
+        <h2>Read next</h2>
+        <p><Link href="/how-it-works">How the OS works</Link> · <Link href="/tools">Career Tools Hub</Link> · <Link href="/blog">Blog</Link></p>
+      </MarketingPageShell>
+    </>
+  )
+}
