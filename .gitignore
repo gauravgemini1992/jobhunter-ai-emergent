@@ -47,3 +47,4 @@ jobhunter-ai-latest.tar.gz
 .env.*
 *.env
 .next/cache/webpack/client-development/9.pack.gz
+.next/cache/webpack/client-development/12.pack.gz
