@@ -306,6 +306,94 @@ async function handler(request, { params }) {
     if (route === '/ats/semantic/skill-diff' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await atsService.semanticSkillDiff({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
     if (route === '/ats/list' && method === 'GET') return cors(NextResponse.json({ items: await atsService.list(userId) }))
     if (route === '/ats/engine/info' && method === 'GET') return cors(NextResponse.json(atsService.info()))
+
+    // ---- v3.1.3 Resume Rewrite Suite ----
+    // Every rewrite is anchored to an ATS-derived intent (recommendation, style, or ATS report).
+    if (route === '/resume/rewrite/bullet' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'resume_rewrite'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.rewriteBullet({ userId, ...b }); await consume(userId, 'resume_rewrite', { resource_id: r.version_id, kind: 'bullet' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REWRITE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/rewrite/section' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'resume_rewrite'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.rewriteSection({ userId, ...b }); await consume(userId, 'resume_rewrite', { resource_id: r.version_id, kind: 'section', section: b.section }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REWRITE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/rewrite/full' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'resume_rewrite'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.rewriteFull({ userId, ...b }); await consume(userId, 'resume_rewrite', { resource_id: r.version_id, kind: 'full', style: b.style }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REWRITE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/rewrite/apply-recommendation' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'resume_rewrite'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.applyRecommendation({ userId, ...b }); await consume(userId, 'resume_rewrite', { resource_id: r.version_id, kind: 'apply_rec', recommendation: b.recommendation?.title }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REWRITE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/versions' && method === 'GET') {
+      const u = new URL(request.url); const resumeId = u.searchParams.get('resumeId')
+      if (!resumeId) return cors(NextResponse.json({ error: 'resumeId required' }, { status: 400 }))
+      const { versionsService } = await import('@/services/resume/versions.service')
+      return cors(NextResponse.json({ items: await versionsService.list(userId, resumeId) }))
+    }
+    const vm = route.match(/^\/resume\/versions\/([^/]+)(?:\/(accept|reject|restore))?$/)
+    if (vm && method === 'GET' && !vm[2]) {
+      const { versionsService } = await import('@/services/resume/versions.service')
+      const v = await versionsService.get(vm[1], userId); return cors(v ? NextResponse.json(v) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
+    if (vm && method === 'POST' && vm[2]) {
+      const { versionsService } = await import('@/services/resume/versions.service')
+      const r = await versionsService[vm[2]](vm[1], userId).catch(e => ({ error: e.message, code: e.code }))
+      return cors(NextResponse.json(r, { status: r?.error ? 400 : 200 }))
+    }
+    if (route === '/resume/diff' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const { diffText, diffResumes } = await import('@/services/resume/diff.service')
+      const { versionsService } = await import('@/services/resume/versions.service')
+      let A = b.text_a, B = b.text_b
+      if (b.from_version_id && b.to_version_id) {
+        const [va, vb] = await Promise.all([versionsService.get(b.from_version_id, userId), versionsService.get(b.to_version_id, userId)])
+        if (!va || !vb) return cors(NextResponse.json({ error: 'version(s) not found' }, { status: 404 }))
+        A = va.resume_text; B = vb.resume_text
+      }
+      if (A == null || B == null) return cors(NextResponse.json({ error: 'text_a + text_b OR from_version_id + to_version_id required' }, { status: 400 }))
+      if (b.mode === 'sections') return cors(NextResponse.json(await diffResumes(A, B)))
+      return cors(NextResponse.json(diffText(A, B, { granularity: b.granularity || 'line' })))
+    }
+    if (route === '/resume/cover-letter' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'cover_letter_generation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.generateCoverLetter({ userId, ...b }); await consume(userId, 'cover_letter_generation', { tone: b.tone }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'COVER_LETTER_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/export/docx' && method === 'POST') {
+      const gate = await featureGate(userId, 'pdf_export'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      let text = b.resume_text
+      if (b.version_id) { const { versionsService } = await import('@/services/resume/versions.service'); const v = await versionsService.get(b.version_id, userId); if (!v) return cors(NextResponse.json({ error: 'version not found' }, { status: 404 })); text = v.resume_text }
+      if (!text) return cors(NextResponse.json({ error: 'version_id or resume_text required' }, { status: 400 }))
+      const { renderResumeDocx } = await import('@/services/exports/docx.service')
+      const buf = await renderResumeDocx({ resumeText: text, headerLine: b.headerLine || null })
+      await consume(userId, 'pdf_export', { format: 'docx' })
+      return new Response(buf, { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': `attachment; filename="resume_${(b.version_id || 'current').slice(0,8)}.docx"` } })
+    }
+    if (route === '/resume/cover-letter/export/docx' && method === 'POST') {
+      const gate = await featureGate(userId, 'pdf_export'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      if (!b?.text) return cors(NextResponse.json({ error: 'text required' }, { status: 400 }))
+      const { renderCoverLetterDocx } = await import('@/services/exports/docx.service')
+      const buf = await renderCoverLetterDocx({ text: b.text, senderName: b.senderName, company: b.company, date: b.date })
+      await consume(userId, 'pdf_export', { format: 'docx_cover' })
+      return new Response(buf, { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': 'attachment; filename="cover_letter.docx"' } })
+    }
     // Sub-reports \u2014 all reuse the SAME cached analysis (no recomputation).
     const subReport = route.match(/^\/ats\/([^/]+)\/(keyword|skill|recruiter|formatting|detailed)$/)
     if (subReport && method === 'GET') {
@@ -760,6 +848,23 @@ async function handler(request, { params }) {
         const r = await purgeCache({ olderThanEngineVersion: (await import('@/services/ats/engine/version')).ENGINE_VERSION })
         await auditLog({ userId, action: 'ats.cache.purge', resource: 'ats_report_cache', details: r, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
         return cors(NextResponse.json({ ok: true, ...r }))
+      }
+      // v3.1.3 \u2014 Configurable ATS scoring weights (admin editable)
+      if (route === '/admin/ats/engine/weights' && method === 'GET') {
+        const { getWeights, DEFAULT_WEIGHTS } = await import('@/services/ats/engine/config')
+        return cors(NextResponse.json({ current: await getWeights(), defaults: DEFAULT_WEIGHTS }))
+      }
+      if (route === '/admin/ats/engine/weights' && method === 'POST') {
+        const { setWeights } = await import('@/services/ats/engine/config')
+        const b = await request.json().catch(() => ({}))
+        try { const r = await setWeights(b, { by: userId }); await auditLog({ userId, action: 'ats.weights.set', resource: 'ats_engine_weights', details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json({ ok: true, weights: r })) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'INVALID_WEIGHTS' }, { status: 400 })) }
+      }
+      if (route === '/admin/ats/engine/weights/reset' && method === 'POST') {
+        const { resetWeights } = await import('@/services/ats/engine/config')
+        const r = await resetWeights({ by: userId })
+        await auditLog({ userId, action: 'ats.weights.reset', resource: 'ats_engine_weights', ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json({ ok: true, weights: r }))
       }
       // ---- Admin: Beta Waitlist ----
       if (route === '/admin/beta/waitlist' && method === 'GET') {

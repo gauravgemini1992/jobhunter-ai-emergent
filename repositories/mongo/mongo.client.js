@@ -33,6 +33,8 @@ async function ensureIndexes(db) {
     ['referral_rewards',   [{ userId: 1, created_at: -1 }]],
     ['audit_logs',         [{ userId: 1, created_at: -1 }, { event: 1, created_at: -1 }]],
     ['system_config',      [{ key: 1 }]],
+    ['resume_versions',    [{ userId: 1, resumeId: 1, created_at: -1 }, { id: 1 }, { userId: 1, status: 1 }]],
+    ['ats_report_cache',   [{ 'report.engine_version': 1 }]],
   ]
   await Promise.allSettled(plans.map(async ([col, idxs]) => {
     for (const key of idxs) {

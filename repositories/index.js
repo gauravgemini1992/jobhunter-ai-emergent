@@ -16,6 +16,7 @@ import { SeoPageMongoRepository, RoadmapMongoRepositoryPublic } from './mongo/se
 import { SavedSearchMongoRepository } from './mongo/saved-search.mongo.repo.js'
 import { FavoriteJobMongoRepository } from './mongo/favorite-job.mongo.repo.js'
 import { JobViewHistoryMongoRepository } from './mongo/job-view-history.mongo.repo.js'
+import { ResumeVersionMongoRepository } from './mongo/resume-version.mongo.repo.js'
 import {
   FeatureRegistryRepo, FeatureUsageRepo, UsageHistoryRepo,
   PaymentRepo, PaymentEventRepo, SubscriptionLogRepo,
@@ -43,6 +44,7 @@ export const repos = {
   savedSearch: new SavedSearchMongoRepository(),
   favoriteJob: new FavoriteJobMongoRepository(),
   jobViewHistory: new JobViewHistoryMongoRepository(),
+  resumeVersion: new ResumeVersionMongoRepository(),
   // v3.1.1a \u2014 Commercial Architecture Foundation
   featureRegistry:   new FeatureRegistryRepo(),
   featureUsage:      new FeatureUsageRepo(),

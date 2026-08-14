@@ -77,7 +77,7 @@ export async function analyzeResume({ userId, resumeId, resumeText, jobDescripti
   timings.parse_ms = Date.now() - started
 
   const t1 = Date.now()
-  const scoreMap = runAllAnalyzers({ resumeText: norm, jd, sectionsIdx, resumeMeta })
+  const scoreMap = await runAllAnalyzers({ resumeText: norm, jd, sectionsIdx, resumeMeta })
   const composed = composeOverall(scoreMap)
   const sections = analyzeAllSections(sectionsIdx)
   const priorityFixes = collectRecommendations(scoreMap)
