@@ -305,6 +305,15 @@ async function handler(request, { params }) {
     if (route === '/ats/semantic/role-match' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); return cors(NextResponse.json(await atsService.semanticRoleMatch({ candidateTitle: b.candidateTitle, targetTitle: b.targetTitle }))) }
     if (route === '/ats/semantic/skill-diff' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await atsService.semanticSkillDiff({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
     if (route === '/ats/list' && method === 'GET') return cors(NextResponse.json({ items: await atsService.list(userId) }))
+    if (route === '/ats/engine/info' && method === 'GET') return cors(NextResponse.json(atsService.info()))
+    // Sub-reports \u2014 all reuse the SAME cached analysis (no recomputation).
+    const subReport = route.match(/^\/ats\/([^/]+)\/(keyword|skill|recruiter|formatting|detailed)$/)
+    if (subReport && method === 'GET') {
+      const [, id, kind] = subReport
+      const fn = { keyword: 'keywordReport', skill: 'skillReport', recruiter: 'recruiterReport', formatting: 'formattingReport', detailed: 'detailedReport' }[kind]
+      const data = await atsService[fn](id, userId)
+      return cors(data ? NextResponse.json(data) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
     const am2 = route.match(/^\/ats\/([^/]+)(?:\/(pdf))?$/)
     if (am2) {
       const [, id, sub] = am2
@@ -728,6 +737,29 @@ async function handler(request, { params }) {
         if (u.searchParams.get('subscription_id')) q.subscription_id = u.searchParams.get('subscription_id')
         const items = await db.collection('subscription_logs').find(q).sort({ created_at: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 100), 500)).project({ _id: 0 }).toArray()
         return cors(NextResponse.json({ items }))
+      }
+
+      // ---- Admin: ATS Engine (v3.1.2) ----
+      // Debug endpoint \u2014 run the engine on inline text WITHOUT persisting.
+      // Admin-only so we can smoke-test without needing a real user resume.
+      if (route === '/admin/ats/engine/analyze' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        if (!b?.resume_text) return cors(NextResponse.json({ error: 'resume_text required' }, { status: 400 }))
+        const { analyzeResume } = await import('@/services/ats/engine/engine')
+        try {
+          const r = await analyzeResume({ userId: `admin_debug_${userId}`, resumeId: 'debug', resumeText: b.resume_text, jobDescription: b.job_description || null, resumeMeta: { job_title: b.job_title || null }, useCache: b.use_cache !== false })
+          return cors(NextResponse.json(r))
+        } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'ENGINE_FAILED' }, { status: 500 })) }
+      }
+      if (route === '/admin/ats/engine/info' && method === 'GET') {
+        const { ENGINE_VERSION, ENGINE_NAME, ENGINE_CHANGELOG } = await import('@/services/ats/engine/version')
+        return cors(NextResponse.json({ engine_version: ENGINE_VERSION, engine_name: ENGINE_NAME, changelog: ENGINE_CHANGELOG }))
+      }
+      if (route === '/admin/ats/engine/cache/purge' && method === 'POST') {
+        const { purgeCache } = await import('@/services/ats/engine/cache')
+        const r = await purgeCache({ olderThanEngineVersion: (await import('@/services/ats/engine/version')).ENGINE_VERSION })
+        await auditLog({ userId, action: 'ats.cache.purge', resource: 'ats_report_cache', details: r, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json({ ok: true, ...r }))
       }
       // ---- Admin: Beta Waitlist ----
       if (route === '/admin/beta/waitlist' && method === 'GET') {
