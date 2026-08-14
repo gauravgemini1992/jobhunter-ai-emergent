@@ -20,6 +20,12 @@ import {
   Trophy, Wrench, Layers, LineChart, Users, Linkedin, Mail, GraduationCap,
   ShieldCheck, History, Package, Play, ChevronRight, X, RotateCcw, Download
 } from 'lucide-react'
+import { TransformationSummary, AnimatedNumber } from '@/packages/ui/studio/TransformationSummary'
+
+// Scenes whose data becomes stale when an improvement is accepted upstream.
+// Accepting a bullet (achievement) or a learning item should refresh health,
+// recruiter and deliverables.
+const DEPENDENT_SCENES = ['health', 'recruiter', 'deliverables']
 
 const STEP_META = [
   { key: 'scan',         n: 1,  icon: Sparkles,   title: 'Career Intelligence Scan',    hint: 'A complete recruiter-grade read of your career graph.' },
@@ -43,6 +49,7 @@ const STEP_META = [
 function StepPill({ meta, state, isCurrent, onClick }) {
   const Icon = meta.icon
   const done = state?.status === 'complete'
+  const stale = state?.status === 'stale'
   return (
     <button
       onClick={onClick}
@@ -51,14 +58,18 @@ function StepPill({ meta, state, isCurrent, onClick }) {
           ? 'border-primary/50 bg-primary/10'
           : done
           ? 'border-emerald-500/25 bg-emerald-500/5 hover:bg-emerald-500/10'
+          : stale
+          ? 'border-amber-500/25 bg-amber-500/5 hover:bg-amber-500/10'
           : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
       }`}
     >
-      <span className={`w-8 h-8 grid place-items-center rounded-lg ${done ? 'bg-emerald-500/20 text-emerald-300' : isCurrent ? 'bg-gradient-to-br from-primary/25 to-secondary/25 text-primary' : 'bg-white/[0.04] text-muted-foreground'}`}>
+      <span className={`w-8 h-8 grid place-items-center rounded-lg ${done ? 'bg-emerald-500/20 text-emerald-300' : stale ? 'bg-amber-500/20 text-amber-300' : isCurrent ? 'bg-gradient-to-br from-primary/25 to-secondary/25 text-primary' : 'bg-white/[0.04] text-muted-foreground'}`}>
         {done ? <CheckCircle2 className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
       </span>
       <span className="flex-1 min-w-0">
-        <span className="block text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Scene {String(meta.n).padStart(2, '0')}</span>
+        <span className="block text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+          Scene {String(meta.n).padStart(2, '0')}{stale ? ' · refresh' : ''}
+        </span>
         <span className="block text-sm font-medium text-foreground truncate">{meta.title}</span>
       </span>
     </button>
@@ -396,7 +407,35 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
   const acceptImprovement = async (imp) => {
     if (!session?.id) return
     const r = await fetch(`/api/studio/session/${session.id}/accept`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(imp) })
-    if (r.ok) { const d = await r.json(); setSession(d); onGain?.(Number(imp?.gain) || 3); toast.success('Improvement accepted') }
+    if (r.ok) {
+      const d = await r.json()
+      // Mark dependent scenes stale so their next Run reflects the new state.
+      const stalePatch = { ...d, steps: { ...(d.steps || {}) } }
+      for (const k of DEPENDENT_SCENES) {
+        if (stalePatch.steps[k]?.status === 'complete') {
+          stalePatch.steps[k] = { ...stalePatch.steps[k], status: 'stale' }
+        }
+      }
+      setSession(stalePatch)
+      onGain?.(Number(imp?.gain) || 3)
+      toast.success(`+${Number(imp?.gain) || 3} projected — Career Health updating…`)
+    }
+  }
+
+  const downloadFromBundle = async (it) => {
+    if (!it?.href) { toast.message(`${it.title} is available inline.`); return }
+    try {
+      const opts = it.method === 'POST' ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it.body || {}) } : {}
+      const r = await fetch(it.href, opts)
+      if (!r.ok) throw new Error('failed')
+      const blob = await r.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = it.title.replace(/[^a-z0-9]+/gi, '_') + '.' + (it.format || 'bin')
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch { toast.error(`${it.title} failed`) }
   }
 
   const jumpTo = (key) => setCurrent(key)
@@ -456,7 +495,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
               {/* Scene content */}
               {current === 'scan' && (stepState?.data
                 ? <SceneScan data={stepState.data} />
-                : <ScenePlaceholder title="Run the scan to see your Career Intelligence." description="This reads your resume, ATS report, applications, saved jobs and coach history." />)}
+                : <ScenePlaceholder title="Tap Run scene to reveal your Career Intelligence." description="I’ll read your resume, ATS report, applications, saved jobs and coach history in one pass." />)}
 
               {current === 'interview' && (
                 <SceneInterview session={session} data={stepState?.data} running={running}
@@ -466,21 +505,21 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
 
               {current === 'skills' && (stepState?.data
                 ? <SceneSkills data={stepState.data} onDecision={(skill, decision) => {
-                    if (decision === 'have') return toast.success(`Marked "${skill.skill || skill}" as owned`)
+                    if (decision === 'have') return toast.success(`Marked “${skill.skill || skill}” as owned`)
                     if (decision === 'learning') { acceptImprovement({ kind: 'learning_added', skill, gain: 1 }); return }
                     return
                   }} />
-                : <ScenePlaceholder title="Run the scene to load your missing/emerging/transferable skills." />)}
+                : <ScenePlaceholder title="Discover the skills the market wants." description="Tap Run scene to load your missing, emerging and transferable skills — nothing is invented." />)}
 
               {current === 'achievements' && (stepState?.data
                 ? <SceneAchievements data={stepState.data} onAccept={(b) => acceptImprovement({ kind: 'bullet', bullet: b, gain: 3 })} />
-                : <ScenePlaceholder title="Answer the interview questions first — then run this scene to generate bullets." />)}
+                : <ScenePlaceholder title="Turn your wins into recruiter-quality bullets." description="Answer a few Interview questions first — I’ll craft the bullets when you run this scene." />)}
 
-              {current === 'experience' && <ScenePlaceholder title="Deep-dive per company." description="Use the Interview scene to capture company-by-company details; they populate here automatically." />}
+              {current === 'experience' && <ScenePlaceholder title="Every company, every story." description="Interview answers populate this deep dive automatically. Return here after Scene 02." />}
 
               {current === 'sections' && (stepState?.data
                 ? <SceneList title={`Missing sections (${stepState.data.missing_sections?.length || 0})`} items={stepState.data.missing_sections} renderItem={(s, i) => <div key={i} className="text-sm text-foreground capitalize">• {s.replace(/_/g, ' ')}</div>} />
-                : <ScenePlaceholder title="Run the scan to detect missing resume sections." />)}
+                : <ScenePlaceholder title="Sections that hurt your ATS score." description="Tap Run scene to detect what’s missing." />)}
 
               {current === 'timeline' && (stepState?.data
                 ? <SceneList title={`Timeline (${stepState.data.roles?.length || 0} roles)`} items={stepState.data.roles} renderItem={(r, i) => (
@@ -489,18 +528,18 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
                       <div className="text-[11px] text-muted-foreground">{r.start} → {r.end}</div>
                     </div>
                   )} />
-                : <ScenePlaceholder title="Verify your career timeline." />)}
+                : <ScenePlaceholder title="Verify your career timeline." description="Confirm every role, date and promotion before recruiters see them." />)}
 
               {current === 'jd' && (stepState?.data?.jd_report_id
                 ? <ScenePlaceholder title={`JD-specific score: ${stepState.data.score}%`} description="A dedicated ATS report has been generated for this JD in your Reports library." />
-                : <ScenePlaceholder title="Paste a JD above and hit Run scene." />)}
+                : <ScenePlaceholder title="Optional: optimise for a specific role." description="Paste the job description above and tap Run scene for a tailored variant." />)}
 
-              {current === 'recruiter' && (stepState?.data ? <SceneRecruiter data={stepState.data} /> : <ScenePlaceholder title="Run to see the recruiter/hiring-manager perspective." />)}
-              {current === 'health' && (stepState?.data ? <SceneHealth data={stepState.data} /> : <ScenePlaceholder title="Run to project your live Career Health with accepted improvements." />)}
-              {current === 'linkedin' && (stepState?.data ? <SceneLinkedIn data={stepState.data} /> : <ScenePlaceholder title="Run to generate your LinkedIn optimization." />)}
-              {current === 'cover' && (stepState?.data ? <SceneCover data={stepState.data} /> : <ScenePlaceholder title="Paste JD + company above and hit Run scene." />)}
-              {current === 'learning' && (stepState?.data ? <SceneLearning data={stepState.data} /> : <ScenePlaceholder title="Run to build a Learning Plan for real gaps only." />)}
-              {current === 'confidence' && <ScenePlaceholder title={`Ledger entries: ${session.confidence_ledger?.length || 0}`} description="Every accepted improvement gets an entry: Verified · Derived · Suggested · Estimated." />}
+              {current === 'recruiter' && (stepState?.data ? <SceneRecruiter data={stepState.data} /> : <ScenePlaceholder title="See yourself the way a recruiter will." description="Strengths, concerns and hiring confidence — in one tap." />)}
+              {current === 'health' && (stepState?.data ? <SceneHealth data={stepState.data} /> : <ScenePlaceholder title="Project your live Career Health." description="Every accepted improvement updates this scene." />)}
+              {current === 'linkedin' && (stepState?.data ? <SceneLinkedIn data={stepState.data} /> : <ScenePlaceholder title="Ready-to-paste LinkedIn." description="Headline, About, skills and keywords generated together." />)}
+              {current === 'cover' && (stepState?.data ? <SceneCover data={stepState.data} /> : <ScenePlaceholder title="Six voices, one workflow." description="Paste JD + company above and tap Run scene." />)}
+              {current === 'learning' && (stepState?.data ? <SceneLearning data={stepState.data} /> : <ScenePlaceholder title="A plan for the real gaps only." description="No filler courses — only what closes the gap." />)}
+              {current === 'confidence' && <ScenePlaceholder title={`Ledger entries: ${session.confidence_ledger?.length || 0}`} description="Every accepted claim is tagged Verified · Derived · Suggested · Estimated." />}
               {current === 'versions' && (stepState?.data
                 ? <SceneList title={`Resume versions (${stepState.data.versions?.length || 0})`} items={stepState.data.versions} renderItem={(v, i) => (
                     <div key={i} className="flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2">
@@ -508,8 +547,14 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
                       <div className="text-[11px] text-muted-foreground">{v.status || v.state || '—'}</div>
                     </div>
                   )} />
-                : <ScenePlaceholder title="Run to list your resume versions." />)}
-              {current === 'deliverables' && (stepState?.data ? <SceneDeliverables data={stepState.data} /> : <ScenePlaceholder title="Hit Run scene to assemble your export bundle." description="Everything in one place: ATS PDF, Career Report PDF, Resume PDF, Cover Letter PDF, DOCX, LinkedIn, Learning Plan." />)}
+                : <ScenePlaceholder title="Preview, diff, accept, restore." description="All your named resume variants, ready to open." />)}
+              {current === 'deliverables' && (
+                <TransformationSummary
+                  session={session}
+                  atsBase={atsReport?.overall_ats_score || 0}
+                  onDownload={downloadFromBundle}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </div>

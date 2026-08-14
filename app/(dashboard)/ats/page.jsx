@@ -20,7 +20,6 @@ import Link from 'next/link'
 import { toast } from 'sonner'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { CareerIntelligenceStudio } from '@/packages/ui/studio/CareerIntelligenceStudio'
-
 // ---------------- helpers ----------------
 const scoreTone = (v) => v >= 80 ? 'text-emerald-400' : v >= 65 ? 'text-lime-400' : v >= 50 ? 'text-amber-400' : 'text-rose-400'
 const priBg = { high: 'bg-red-500/15 text-red-300 border-red-500/30', critical: 'bg-red-500/25 text-red-200 border-red-500/40', medium: 'bg-amber-500/15 text-amber-300 border-amber-500/30', low: 'bg-blue-500/15 text-blue-300 border-blue-500/30' }
