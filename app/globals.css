@@ -171,3 +171,36 @@
 
 /* Utility class name aliases used across app */
 .container { max-width: 1400px; }
+
+
+/* --------------------------------- A11y --------------------------------- */
+/* Consistent focus ring across the OS */
+*:focus-visible {
+  outline: 2px solid hsl(40 87% 66% / 0.85);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, [role="button"]:focus-visible {
+  box-shadow: 0 0 0 4px hsl(40 87% 66% / 0.20);
+}
+
+/* Respect reduced-motion for every animated primitive */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* Framer Motion respects prefers-reduced-motion at the element level;
+     also disable our custom CSS keyframes for full parity. */
+  .animate-ping, .animate-pulse, .animate-spin {
+    animation: none !important;
+  }
+}
+
+/* Screen-reader-only utility (shadcn provides sr-only; ensure focus:not-sr-only reveals it) */
+.sr-only:not(:focus):not(:active) {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+}

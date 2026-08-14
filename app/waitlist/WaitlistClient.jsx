@@ -19,7 +19,7 @@ export function WaitlistClient() {
     if (!email) return
     setBusy(true); setErr('')
     try {
-      const r = await fetch('/api/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, reason }) })
+      const r = await fetch('/api/beta/waitlist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, reason }) })
       if (r.ok) setDone(true)
       else setErr('Please double-check the email and try again.')
     } catch { setErr('Network hiccup — please try once more.') }

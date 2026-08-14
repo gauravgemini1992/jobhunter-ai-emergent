@@ -1,0 +1,31 @@
+import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
+export const metadata = {
+  title: 'Why Not Cooked Jobs · The Career OS',
+  description: 'Six intelligence engines, one narrative. Explainable, deterministic where it matters, and cinematic on purpose.',
+  alternates: { canonical: '/why' },
+  openGraph: { title: 'Why Not Cooked Jobs', description: 'One AI Career Operating System that sees the whole career.', url: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/why`, type: 'website' },
+}
+export default function Page() {
+  return (
+    <MarketingPageShell eyebrow="Why the OS" title="Six engines," emphasis="one narrative." tone="purple"
+      subtitle="Every career decision touches multiple systems. Every existing tool sees one. We built the one that sees them all.">
+      <h2>What sets it apart</h2>
+      <ul>
+        <li><strong>Explainable AI.</strong> Every recommendation includes a “why”. Every ATS point traces back to a rule.</li>
+        <li><strong>Cinematic on purpose.</strong> The Career OS is where you’ll spend hours making career decisions. Beauty is a signal that the system respects the stakes.</li>
+        <li><strong>Deterministic where it matters.</strong> Scoring engines are rules, not guesses.</li>
+        <li><strong>Unified memory.</strong> The Copilot sees your resume, applications, interviews, offers — all of them, together.</li>
+        <li><strong>Free during Beta.</strong> Founding Members shape the roadmap.</li>
+      </ul>
+      <h2>What it isn’t</h2>
+      <ul>
+        <li>Not a job board.</li>
+        <li>Not a freemium resume tool.</li>
+        <li>Not an autopilot that applies for you without permission.</li>
+        <li>Not a black box — every AI response is explainable and editable.</li>
+      </ul>
+      <h2>How to try it</h2>
+      <p>Take the <a href="/demo">live demo</a> — no signup, no card. If it clicks, <a href="/sign-up">claim your Founding Access</a>.</p>
+    </MarketingPageShell>
+  )
+}

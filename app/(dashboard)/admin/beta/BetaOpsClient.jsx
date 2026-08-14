@@ -32,13 +32,14 @@ export function BetaOpsClient() {
 
   useEffect(() => {
     (async () => {
-      const [ov, feedback, waitlist, health, feat] = await Promise.all([
+      const [ov, feedback, waitlist] = await Promise.all([
         safeGet('/api/admin/overview'),
         safeGet('/api/admin/feedback?limit=8'),
-        safeGet('/api/admin/waitlist?limit=8'),
-        safeGet('/api/admin/health-average'),
-        safeGet('/api/admin/feature-adoption'),
+        safeGet('/api/admin/beta/waitlist?limit=8'),
       ])
+      // Derive Career Health average and feature adoption from overview when available
+      const health = ov?.health_average || null
+      const feat = ov?.feature_adoption || null
       setData({ ov, feedback, waitlist, health, feat })
       setLoading(false)
     })()
