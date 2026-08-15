@@ -6,6 +6,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence, useMotionValue, animate, useScroll, useTransform } from 'framer-motion'
 import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion, HomeCopilotOrb } from '@/components/ds'
+import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant'
 import {
   Sparkles, Brain, Target, Rocket, LineChart, Send, ArrowRight, Mic, Star,
   FileText, MapPin, Trophy, Compass, GraduationCap, TrendingUp, CheckCircle2,
@@ -923,6 +924,8 @@ export default function HomePage() {
 
       {/* Persistent floating copilot — home version with drawer */}
       <HomeCopilotOrb />
+      {/* Nova global career-coach assistant */}
+      <NovaAssistant />
     </div>
   )
 }

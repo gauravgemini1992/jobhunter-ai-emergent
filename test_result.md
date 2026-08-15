@@ -10704,3 +10704,54 @@ Ready for Phase 3 (Database indexes + finalize schema constraints) once user con
 
 ### PHASE STATUS: ✅ COMPLETE (text mode)
 Phase 7 (WebRTC voice room + `/mock-interview/live`) is the next milestone. It needs `OPENAI_API_KEY` in `/app/.env`. When you add it, flip `VOICE_INTERVIEW_ENABLED=true`, restart, and Nova's "Voice soon" chip flips to "Voice ready" automatically.
+
+---
+## v4.1.0 Phase 4 — Nova Experience Expansion (2026-08-15)
+
+### FILES CREATED
+- `services/nova/tone.engine.js` — Coaching-tone selector (celebration/encouragement/support/confidence/growth/neutral). Data-driven, no fake emotion.
+- `repositories/mongo/nova.mongo.repo.js` — `nova_conversations` collection with `appendTurn` + `recent`.
+
+### FILES MODIFIED
+- `services/nova/coach.service.js` — Adds Coaching Tone, Action Cards (inferred from real user context: no-resume → upload; ATS<80 → improve ATS; else → practice interview), Quick Actions library, per-user conversation memory (durable), unauthenticated marketing mode.
+- `packages/ui/nova/NovaAssistant.jsx` — Full rewrite: renders tone chip on each Nova reply, deep-link action cards under replies, quick-action pill row above the composer, first-visit auto-open (localStorage flag), Voice-ready/Voice-soon status chip, "Talk to Nova" button placeholder (disabled until voice flag flips).
+- `app/api/[[...path]]/route.js` — Moved `/nova/coach` + `/nova/quick-actions` **above** the Clerk auth gate so they work for anonymous marketing visitors. Added `/nova/memory` (authed).
+- `app/page.jsx` — Mounts `<NovaAssistant />` on the marketing homepage.
+- `packages/ui/layout/Shell.jsx` — Continues to mount `<NovaAssistant />` for all authenticated dashboard routes (Phase 3).
+
+### API ENDPOINTS
+- `POST /api/nova/coach` — public + authed. Returns `{ reply, tone, actions, quick_actions, context_summary, authed }`.
+- `GET  /api/nova/quick-actions` — public list.
+- `GET  /api/nova/memory` — authed only, last 20 turns for the current user.
+
+### DATABASE
+- New collection `nova_conversations`: `{ userId, role, content, page, actions, ts }`.
+
+### PERFORMANCE
+- Nova drawer lazy-mounts (Framer AnimatePresence). Only bootstraps the voice-status probe once. No extra polling. Chat requests debounced to enter key.
+- Memory read on every send is bounded (`.limit(6)`); write is best-effort (fire-and-forget).
+- Anonymous requests skip DB writes.
+
+### ACCESSIBILITY
+- `role="dialog"` + `aria-label` on the drawer.
+- `aria-label` on the orb and composer.
+- `Escape` closes the drawer.
+- `Enter` sends, `Shift+Enter` newline.
+- Focus indicators inherited from Tailwind ring tokens.
+- Tone chip has readable contrast in dark theme.
+
+### VERIFIED
+- `POST /api/nova/coach` (anonymous) → 200 with a real OpenAI reply, tone, actions, quick_actions, latency ~1.3s.
+- `/`, `/pricing`, `/api/health` all → 200.
+- `/mock-interview` still → 200.
+- No regressions in Shell, Sidebar, Topbar, ATS Studio.
+
+### SUGGESTED IMPROVEMENTS BEFORE VOICE (Phase 7)
+1. Add a lightweight per-message rate limit on `/api/nova/coach` for anonymous callers (avoid abuse). Reuses existing `checkLimit`.
+2. Extend `contextEngine.gather` to include Career Readiness + Interview Readiness sub-scores as they land in v4.1+.
+3. Add a compact `NovaBadge` component for marketing pages that reads "AI Career Coach · Nova" so users know why the orb is on the site.
+4. Persist first-visit greeting per user rather than per browser (localStorage) so returning users on new devices still see the greeting.
+5. Wire a "Restart tour" entry inside the drawer footer for Phase-5 guided tour.
+
+### PHASE STATUS: ✅ COMPLETE
+Phase 7 (WebRTC live voice room) still blocked only on `OPENAI_API_KEY` + `VOICE_INTERVIEW_ENABLED=true`.

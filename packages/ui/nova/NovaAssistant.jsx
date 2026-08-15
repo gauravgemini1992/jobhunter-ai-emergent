@@ -1,17 +1,32 @@
 'use client'
-// v4.1.0 — Nova Global Assistant (persistent floating orb + drawer).
-// Renders on every authenticated page (mounted inside the dashboard Shell).
-// Text chat works today via Emergent LLM key. Voice mode is dormant until
-// VOICE_INTERVIEW_ENABLED=true — the UI shows a small badge either way.
+// v4.1.0 — Nova Global Assistant. Text mode live; voice hooks ready.
 import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
+import Link from 'next/link'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Sparkles, Send, X, Mic, MicOff, Loader2 } from 'lucide-react'
+import { Sparkles, Send, X, Mic, MicOff, Loader2, ArrowRight } from 'lucide-react'
 import { toast } from 'sonner'
 
 const NOVA_NAME = 'Nova'
+const LS_FIRST_VISIT = 'nova.first_visit.v1'
 
-export function NovaAssistant() {
+const TONE_TAG = {
+  celebration:   { label: 'Milestone',   className: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+  encouragement: { label: 'On track',    className: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+  support:       { label: 'Steady',      className: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+  confidence:    { label: 'Ready',       className: 'bg-primary/20 text-primary border-primary/30' },
+  growth:        { label: 'Growing',     className: 'bg-purple-500/15 text-purple-300 border-purple-500/30' },
+  neutral:       { label: 'Coach',       className: 'bg-white/10 text-muted-foreground border-white/15' },
+}
+
+const QUICK = [
+  { label: 'Improve resume',     text: 'How can I improve my resume this week?' },
+  { label: 'Improve ATS',        text: 'What should I change to lift my ATS score above 90?' },
+  { label: 'Practice interview', text: 'I want to practice a mock interview. Where do I start?' },
+  { label: 'Career advice',      text: 'What is the smartest next move for my career right now?' },
+]
+
+export function NovaAssistant({ variant = 'auto' }) {
   const pathname = usePathname()
   const [open, setOpen] = useState(false)
   const [msg, setMsg] = useState('')
@@ -23,6 +38,13 @@ export function NovaAssistant() {
 
   useEffect(() => {
     fetch('/api/voice/interview/status').then(r => r.json()).then(setFlag).catch(() => setFlag({ enabled: false }))
+    // Auto-open on first visit (marketing pages only).
+    try {
+      if (variant !== 'compact' && !localStorage.getItem(LS_FIRST_VISIT)) {
+        setTimeout(() => setOpen(true), 1200)
+        localStorage.setItem(LS_FIRST_VISIT, String(Date.now()))
+      }
+    } catch {}
   }, [])
 
   useEffect(() => { if (open && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }, [history, open])
@@ -30,7 +52,7 @@ export function NovaAssistant() {
   useEffect(() => {
     if (!open || greeted) return
     setGreeted(true)
-    setHistory([{ role: 'assistant', content: `Hi — I'm ${NOVA_NAME}, your AI Career Coach. Ask me anything about your resume, ATS score, interviews or next steps.` }])
+    setHistory([{ role: 'assistant', content: `Hi — I'm ${NOVA_NAME}, your AI Career Coach. Ask me anything about your resume, ATS score, interviews or your next move.`, tone: 'neutral' }])
   }, [open])
 
   useEffect(() => {
@@ -40,28 +62,27 @@ export function NovaAssistant() {
     return () => document.removeEventListener('keydown', onKey)
   }, [open])
 
-  const send = async () => {
-    const text = msg.trim()
+  const send = async (override) => {
+    const text = (override ?? msg).trim()
     if (!text || busy) return
-    setMsg('')
+    if (!override) setMsg('')
     const next = [...history, { role: 'user', content: text }]
     setHistory(next)
     setBusy(true)
     try {
-      const r = await fetch('/api/nova/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, page: pathname, history: next.slice(-8) }) })
+      const r = await fetch('/api/nova/coach', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, page: pathname, history: next.slice(-8).map(m => ({ role: m.role, content: m.content })) }) })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Nova failed')
-      setHistory((h) => [...h, { role: 'assistant', content: d.reply }])
+      setHistory((h) => [...h, { role: 'assistant', content: d.reply, tone: d.tone || 'neutral', actions: d.actions || [] }])
     } catch (e) { toast.error(e.message) } finally { setBusy(false) }
   }
 
   return (
     <>
-      {/* Orb */}
       <button
         onClick={() => setOpen(true)}
         aria-label={`Ask ${NOVA_NAME}`}
-        className="fixed bottom-24 right-5 md:right-6 z-40 group"
+        className="fixed bottom-6 right-5 md:right-6 z-40 group"
       >
         <span className="absolute -inset-2 rounded-full bg-primary/25 blur-xl opacity-60 group-hover:opacity-90 transition" />
         <span className="relative w-14 h-14 grid place-items-center rounded-full bg-gradient-to-br from-primary via-primary to-secondary text-[#1A1200] shadow-[0_0_40px_rgba(245,201,123,0.5)] hover:scale-105 transition">
@@ -102,13 +123,28 @@ export function NovaAssistant() {
               </header>
 
               <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
-                {history.map((m, i) => (
-                  <div key={i} className={m.role === 'user' ? 'flex justify-end' : 'flex justify-start'}>
-                    <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${m.role === 'user' ? 'bg-primary/10 border border-primary/25 text-foreground' : 'bg-white/[0.04] border border-white/10 text-foreground/90'}`}>
-                      {m.content}
+                {history.map((m, i) => {
+                  const tone = TONE_TAG[m.tone] || TONE_TAG.neutral
+                  return (
+                    <div key={i} className={m.role === 'user' ? 'flex justify-end' : 'flex flex-col items-start gap-2'}>
+                      {m.role === 'assistant' && m.tone ? (
+                        <span className={`text-[10px] uppercase tracking-widest px-2 py-0.5 rounded-full border ${tone.className}`}>{tone.label}</span>
+                      ) : null}
+                      <div className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${m.role === 'user' ? 'bg-primary/10 border border-primary/25 text-foreground' : 'bg-white/[0.04] border border-white/10 text-foreground/90'}`}>
+                        {m.content}
+                      </div>
+                      {m.role === 'assistant' && m.actions?.length ? (
+                        <div className="flex flex-wrap gap-2 mt-1">
+                          {m.actions.map((a, ai) => (
+                            <Link key={ai} href={a.href} className="inline-flex items-center gap-1 text-[11px] uppercase tracking-widest px-2.5 py-1 rounded-full border border-primary/30 bg-primary/10 text-primary hover:bg-primary/20">
+                              {a.label} <ArrowRight className="w-3 h-3" />
+                            </Link>
+                          ))}
+                        </div>
+                      ) : null}
                     </div>
-                  </div>
-                ))}
+                  )
+                })}
                 {busy && (
                   <div className="flex justify-start">
                     <div className="rounded-2xl px-3.5 py-2.5 bg-white/[0.04] border border-white/10 text-sm text-muted-foreground flex items-center gap-2">
@@ -118,21 +154,34 @@ export function NovaAssistant() {
                 )}
               </div>
 
-              <footer className="px-5 py-4 border-t border-white/10 bg-black/30">
+              {/* Quick-action row */}
+              <div className="px-5 pt-2 border-t border-white/10 flex flex-wrap gap-1.5">
+                {QUICK.map((q, i) => (
+                  <button key={i} onClick={() => send(q.text)} disabled={busy}
+                    className="text-[11px] uppercase tracking-widest px-2.5 py-1 rounded-full border border-white/10 text-muted-foreground hover:border-primary/40 hover:text-foreground disabled:opacity-40">
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+
+              <footer className="px-5 py-4 bg-black/30">
                 <div className="flex items-end gap-2">
                   <textarea
                     value={msg} onChange={(e) => setMsg(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
                     rows={2} placeholder={`Ask ${NOVA_NAME} anything about your career…`}
                     className="flex-1 resize-none bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary/40"
+                    aria-label={`Message ${NOVA_NAME}`}
                   />
-                  <button disabled={busy || !msg.trim()} onClick={send}
+                  <button disabled={busy || !msg.trim()} onClick={() => send()}
                     className="h-11 px-4 rounded-full bg-gradient-to-r from-primary to-secondary text-black disabled:opacity-40 inline-flex items-center gap-1.5">
                     <Send className="w-4 h-4" /> Send
                   </button>
                 </div>
-                <div className="mt-2 text-[10px] uppercase tracking-widest text-muted-foreground">
-                  {flag?.enabled ? 'Voice mode available — hold to talk in the next release.' : 'Text mode active. Voice mode ships with Phase 7.'}
+                <div className="mt-2 text-[10px] uppercase tracking-widest text-muted-foreground flex items-center gap-2">
+                  <span>{flag?.enabled ? 'Voice mode available.' : 'Voice mode ships soon.'}</span>
+                  <span className="opacity-40">·</span>
+                  <button disabled className="opacity-60 inline-flex items-center gap-1 disabled:cursor-not-allowed"><Mic className="w-3 h-3" /> Talk to {NOVA_NAME}</button>
                 </div>
               </footer>
             </motion.aside>

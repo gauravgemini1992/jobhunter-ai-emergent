@@ -214,6 +214,24 @@ async function handler(request, { params }) {
       }
     }
 
+    // ---- Nova (public — works for both anon and authed users) ----
+    if (route === '/nova/coach' && method === 'POST') {
+      let uid = null; try { const a = await auth(); uid = a?.userId || null } catch {}
+      const { novaCoach } = await import('@/services/nova/coach.service.js')
+      try {
+        const body = await request.json()
+        const out = await novaCoach.chat({ userId: uid, message: String(body?.message || '').slice(0, 4000), page: body?.page || null, history: Array.isArray(body?.history) ? body.history.slice(-8) : [] })
+        return cors(NextResponse.json({ ...out, authed: !!uid }))
+      } catch (e) {
+        console.error('[nova/coach]', e?.stack || e)
+        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+      }
+    }
+    if (route === '/nova/quick-actions' && method === 'GET') {
+      const { novaCoach } = await import('@/services/nova/coach.service.js')
+      return cors(NextResponse.json({ items: novaCoach.quickActions() }))
+    }
+
     // ---- Auth gate ----
     const { userId } = await auth()
     if (!userId) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -692,17 +710,9 @@ async function handler(request, { params }) {
       } catch (e) { console.error('[studio/resume.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
     }
 
-    if (route === '/nova/coach' && method === 'POST') {
-      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+    if (route === '/nova/memory' && method === 'GET') {
       const { novaCoach } = await import('@/services/nova/coach.service.js')
-      try {
-        const body = await request.json()
-        const out = await novaCoach.chat({ userId, message: String(body?.message || '').slice(0, 4000), page: body?.page || null, history: Array.isArray(body?.history) ? body.history.slice(-8) : [] })
-        return cors(NextResponse.json(out))
-      } catch (e) {
-        console.error('[nova/coach]', e?.stack || e)
-        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
-      }
+      return cors(NextResponse.json({ items: await novaCoach.recentMemory(userId) }))
     }
 
     // ---- Voice Mock Interview (v4.1.0) ----
