@@ -218,23 +218,30 @@ async function handler(request, { params }) {
     if (route === '/nova/coach' && method === 'POST') {
       let uid = null; try { const a = await auth(); uid = a?.userId || null } catch {}
       // v4.1 Phase 5 — Anonymous protection. Per-IP rate limit for unauth traffic
-      // shields the LLM budget from marketing-page abuse. Signed-in users use their
-      // own bucket in the coach.service (unlimited within reason).
+      // shields the LLM budget from marketing-page abuse.
       if (!uid) {
         const ip = clientIp(request)
         const rl = securityRateLimit(`nova-anon:${ip}`, { limit: 12, windowMs: 60_000 })
         if (!rl.ok) return cors(NextResponse.json({ error: 'Too many requests. Please slow down.', code: 'RATE_LIMITED', retry_after: rl.retryAfter }, { status: 429, headers: rateLimitHeaders(rl) }))
         const rlDaily = securityRateLimit(`nova-anon-daily:${ip}`, { limit: 120, windowMs: 24 * 60 * 60_000 })
         if (!rlDaily.ok) return cors(NextResponse.json({ error: 'Daily limit reached. Please sign in to keep chatting with Nova.', code: 'DAILY_LIMIT', retry_after: rlDaily.retryAfter }, { status: 429, headers: rateLimitHeaders(rlDaily) }))
+      } else {
+        // v4.1 Phase 7 Sprint 7.2 (SEC-001) — per-user rate limit for authed chat
+        // to protect LLM budget from cost-abuse by legitimate accounts.
+        const rl = checkLimit(uid, 'ai_light'); if (rl) return cors(rl)
       }
+      // v4.1 Phase 7 — hard request-size limit (32KB) as first line of defence.
+      const raw = await request.text()
+      if (raw && raw.length > 32_000) return cors(NextResponse.json({ error: 'Payload too large', code: 'PAYLOAD_TOO_LARGE' }, { status: 413 }))
       const { novaCoach } = await import('@/services/nova/coach.service.js')
       try {
-        const body = await request.json()
+        const body = raw ? JSON.parse(raw) : {}
         const out = await novaCoach.chat({ userId: uid, message: String(body?.message || '').slice(0, 4000), page: body?.page || null, history: Array.isArray(body?.history) ? body.history.slice(-8) : [] })
         return cors(NextResponse.json({ ...out, authed: !!uid }))
       } catch (e) {
         console.error('[nova/coach]', e?.stack || e)
-        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+        // Do not leak stack trace to the client.
+        return cors(NextResponse.json({ error: 'Nova is temporarily unavailable. Please try again.', code: 'NOVA_UNAVAILABLE' }, { status: 500 }))
       }
     }
     if (route === '/nova/quick-actions' && method === 'GET') {
@@ -249,9 +256,14 @@ async function handler(request, { params }) {
       const rl = securityRateLimit(`nova-ev:${ip}`, { limit: 60, windowMs: 60_000 })
       if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
       try {
-        const body = await request.json().catch(() => ({}))
+        // v4.1 Phase 7 — hard size cap on beacon payloads (defence against abuse).
+        const raw = await request.text()
+        if (!raw || raw.length > 8000) return cors(NextResponse.json({ ok: false, reason: 'payload_too_large' }, { status: 413 }))
+        const body = JSON.parse(raw)
+        const event = String(body?.event || '').slice(0, 64).replace(/[^a-z0-9_.-]/gi, '')
+        if (!event) return cors(NextResponse.json({ ok: false, reason: 'no_event' }, { status: 400 }))
         const { NovaAnalyticsMongoRepository } = await import('@/repositories/mongo/nova-state.mongo.repo.js')
-        const r = await new NovaAnalyticsMongoRepository().track(uid || null, { event: body.event, meta: body.meta || {} })
+        const r = await new NovaAnalyticsMongoRepository().track(uid || null, { event, meta: body?.meta || {} })
         return cors(NextResponse.json(r || { ok: true }))
       } catch { return cors(NextResponse.json({ ok: false })) }
     }
@@ -750,7 +762,7 @@ async function handler(request, { params }) {
         return cors(NextResponse.json({ briefing, context_summary: contextEngine.summarize(ctx) }))
       } catch (e) {
         console.error('[nova/briefing]', e?.stack || e)
-        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+        return cors(NextResponse.json({ error: 'Nova could not compose today\'s briefing. Please try again.', code: 'NOVA_BRIEFING_FAILED' }, { status: 500 }))
       }
     }
     if (route === '/nova/briefing/refresh' && method === 'POST') {
@@ -760,7 +772,10 @@ async function handler(request, { params }) {
         const ctx = await contextEngine.gather(userId, { page: 'dashboard' })
         const briefing = await dailyBriefingEngine.refreshForUser(userId, ctx)
         return cors(NextResponse.json({ briefing }))
-      } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 500 })) }
+      } catch (e) {
+        console.error('[nova/briefing/refresh]', e?.stack || e)
+        return cors(NextResponse.json({ error: 'Refresh failed. Please try again.', code: 'NOVA_BRIEFING_REFRESH_FAILED' }, { status: 500 }))
+      }
     }
     // Ranked recommendations for the current user (uses recommendation engine).
     if (route === '/nova/recommendations' && method === 'GET') {
@@ -775,7 +790,7 @@ async function handler(request, { params }) {
         return cors(NextResponse.json({ items, hero }))
       } catch (e) {
         console.error('[nova/recommendations]', e?.stack || e)
-        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+        return cors(NextResponse.json({ error: 'Nova could not load your recommendations. Please try again.', code: 'NOVA_RECS_FAILED' }, { status: 500 }))
       }
     }
     // Dismiss / complete / snooze a recommendation.
@@ -801,7 +816,7 @@ async function handler(request, { params }) {
         return cors(NextResponse.json(timelineEngine.build(ctx)))
       } catch (e) {
         console.error('[nova/timeline]', e?.stack || e)
-        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+        return cors(NextResponse.json({ error: 'Nova could not load your journey. Please try again.', code: 'NOVA_TIMELINE_FAILED' }, { status: 500 }))
       }
     }
     // Full context snapshot — used by Nova UI to show expanded memory.
@@ -812,7 +827,10 @@ async function handler(request, { params }) {
         const ctx = await contextEngine.gather(userId, { page: null })
         const coaching = coachingEngine.pick(ctx, { atsGain: ctx?.atsGain })
         return cors(NextResponse.json({ context: ctx, summary: contextEngine.summarize(ctx), coaching }))
-      } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 500 })) }
+      } catch (e) {
+        console.error('[nova/context]', e?.stack || e)
+        return cors(NextResponse.json({ error: 'Nova could not load your context. Please try again.', code: 'NOVA_CONTEXT_FAILED' }, { status: 500 }))
+      }
     }
 
     // ---- Voice Mock Interview (v4.1.0) ----

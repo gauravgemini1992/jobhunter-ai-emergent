@@ -81,6 +81,33 @@ export function useNovaVoice() {
     }
   }, [provider])
 
+  // v4.1 Phase 7 — Voice stability hardening.
+  // 1. When the tab is hidden, pause speech + stop listening so we don't burn
+  //    a mic session or read audibly into an inactive tab.
+  // 2. On beforeunload, cancel everything so the next page load starts clean.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible') {
+        try { provider.cancelSpeak() } catch {}
+        try { sessionRef.current?.stop() } catch {}
+        setIsListening(false); setIsSpeaking(false)
+      }
+    }
+    const onBeforeUnload = () => {
+      try { provider.cancelSpeak() } catch {}
+      try { sessionRef.current?.abort?.() } catch {}
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('beforeunload', onBeforeUnload)
+    window.addEventListener('pagehide', onBeforeUnload)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('beforeunload', onBeforeUnload)
+      window.removeEventListener('pagehide', onBeforeUnload)
+    }
+  }, [provider])
+
   const startListen = useCallback(({ continuous = false, lang = 'en-US', onFinal, onPartial, onError } = {}) => {
     if (!caps.canListen) { setError(new Error('speech-recognition-unavailable')); return }
     // Cancel any in-flight speech so it doesn’t bleed into the mic.
