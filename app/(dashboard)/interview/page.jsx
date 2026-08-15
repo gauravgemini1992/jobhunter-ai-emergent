@@ -170,14 +170,27 @@ export default function InterviewPage() {
     return () => { try { voice.cancelSpeak() } catch {} }
   }, [phase, activeQid, activeQuestionText, textMode])
 
-  // Mic control
+  // Mic control. The browser provider passes CUMULATIVE final buffer each
+  // time — so we OVERWRITE transcript with `f`, never append. Interim results
+  // live in `voice.partial` and are rendered separately.
   const startMic = () => {
     try { voice.cancelSpeak() } catch {}
     durationRef.current.start = Date.now()
     voice.startListen({
       continuous: true,
-      onPartial: (p) => setTranscript(p),
-      onFinal: (f) => setTranscript((cur) => (cur ? (cur + ' ' + f).trim() : f)),
+      onPartial: (_p) => { /* partial is exposed via voice.partial; no state write */ },
+      onFinal:   (f) => setTranscript(f || ''),
+    }).catch((err) => {
+      // Surface the failure so the user sees why nothing happens.
+      const msg = err?.message || 'mic-error'
+      if (msg === 'mic-permission-denied') {
+        toast.error('Microphone permission denied. Click the mic icon in the address bar → Allow.')
+      } else if (msg === 'speech-recognition-unavailable') {
+        toast.error('Voice input not supported in this browser. Switching to text.')
+        setTextMode(true)
+      } else {
+        toast.error('Could not start the mic. Please try again.')
+      }
     })
   }
   const stopMic = () => {
@@ -546,12 +559,13 @@ function LivePhase({
       if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null }
       return
     }
-    // Detect change in partial to reset the silence timer
-    if (voice.partial && voice.partial !== lastPartialRef.current) {
-      lastPartialRef.current = voice.partial
+    // Reset the silence timer whenever ANY new speech is detected — partial OR final.
+    const marker = (voice.partial || '') + '||' + (transcript || '')
+    if (marker && marker !== lastPartialRef.current) {
+      lastPartialRef.current = marker
       if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current)
       silenceTimerRef.current = setTimeout(() => {
-        // After 2.5s of no new partial → assume user finished, auto-submit.
+        // After 2.5s of no new speech → assume user finished, auto-submit.
         const draft = (transcript || voice.partial || '').trim()
         if (draft.length >= 8 && !submittedRef.current && !evaluating && !completing) {
           submittedRef.current = true
@@ -565,20 +579,33 @@ function LivePhase({
     }
   }, [voice.partial, voice.isListening, textMode, transcript, submitAnswer, stopMic, evaluating, completing])
 
-  // Auto-start mic when Nova finishes speaking the question (voice mode only)
+  // Auto-start mic when Nova finishes speaking the question (voice mode only).
+  // Guards against firing before TTS actually starts by requiring at least
+  // one "isSpeaking → false" transition after the question changes.
   const autoStartedRef = useRef(null)
+  const wasSpeakingRef = useRef(false)
   useEffect(() => {
-    if (textMode || voice.isSpeaking || voice.isMuted) return
+    if (textMode) return
     if (!canListen) return
     if (evaluating || completing) return
     if (voice.isListening) return
-    // Auto-start once per active question, after Nova stops speaking
-    if (autoStartedRef.current === activeQuestionText) return
-    autoStartedRef.current = activeQuestionText
-    // Slight delay so the TTS onend has time to settle
-    const t = setTimeout(() => { if (!voice.isListening) startMic() }, 600)
-    return () => clearTimeout(t)
-  }, [voice.isSpeaking, voice.isMuted, voice.isListening, canListen, textMode, activeQuestionText, startMic, evaluating, completing])
+    // Reset per-question if the question text changed
+    if (autoStartedRef.current !== activeQuestionText && !voice.isSpeaking) {
+      // Only auto-start if we previously observed Nova speaking OR the browser
+      // reports voice cannot speak at all (muted / TTS unavailable).
+      const shouldAutoStart = wasSpeakingRef.current || voice.isMuted || !voice.canSpeak
+      if (!shouldAutoStart) return
+      autoStartedRef.current = activeQuestionText
+      wasSpeakingRef.current = false
+      const t = setTimeout(() => { if (!voice.isListening) startMic() }, 700)
+      return () => clearTimeout(t)
+    }
+  }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, textMode, activeQuestionText, startMic, evaluating, completing])
+
+  // Record that Nova started speaking for this question.
+  useEffect(() => {
+    if (voice.isSpeaking) wasSpeakingRef.current = true
+  }, [voice.isSpeaking])
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
