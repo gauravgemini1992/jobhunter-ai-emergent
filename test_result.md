@@ -10591,3 +10591,23 @@ From review request: "Verify the v4.0.4 Studio Interview reliability fix."
 
 ### FRONTEND
 Manual sanity smoke: preview compiles green; home / pricing / /api/health all return 200. Full walkthrough of the new preflight + gating is best verified with the frontend testing agent using the credentials in `/app/memory/test_credentials.md`.
+
+---
+## v4.0.5 — Scene 06 Interview Studio mobile fix (2026-08-14)
+### FILE
+- `app/page.jsx` — Scene 06 layout.
+
+### CHANGES
+- Container padding: `px-6` → `px-4 sm:px-6` (mobile edge safety).
+- Headline: fixed `text-4xl` → responsive `clamp(2rem, 8vw, 4rem)` with `leading-[1.02]`.
+- Grid gap: `gap-8` → `gap-6 md:gap-8`.
+- **Reordered** columns via `order-*` classes so mobile flow is CENTER (orb+CTA) → LEFT (transcript) → RIGHT (rubrics), matching users' scroll expectations.
+- AI orb: `w-40` → `w-28 sm:w-36 md:w-40` (stops dominating small screens).
+- Waveform: `max-w-md` (448px, overflowed 390px viewports) → `max-w-sm md:max-w-md`; bars reduced 44 → 28 with `overflow-hidden` hard safety net.
+- Rubric grid: `grid-cols-2` → `grid-cols-2 sm:grid-cols-4 lg:grid-cols-2`; added `min-w-0` so cards never overflow their container.
+
+### VERIFICATION
+Mobile screenshots at 390×844 show all 4 rubric cards (STAR / COMMS / IMPACT / DEPTH) fully inside viewport, no horizontal scroll, orb+CTA balanced, transcript legible. No regression on desktop grid.
+
+### DEPLOYMENT NOTE
+User reported this issue on production (notcookedjobs.com). Fix is live on preview only — user must redeploy to push it to production.

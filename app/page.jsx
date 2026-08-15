@@ -679,18 +679,56 @@ export default function HomePage() {
           ))}
         </>}
       >
-        <div className="container mx-auto max-w-6xl px-6">
+        <div className="container mx-auto max-w-6xl px-4 sm:px-6">
           <div className="flex flex-col items-center text-center">
             <Chapter n="06" title="Interview Studio" tone="purple" />
-            <h3 className="mt-8 max-w-3xl font-display text-4xl leading-[1.02] md:text-6xl">
+            <h3 className="mt-8 max-w-3xl font-display leading-[1.02] text-[clamp(2rem,8vw,4rem)] md:text-6xl md:leading-[0.98]">
               <span className="text-purple-gradient">Rehearse</span> until the <span className="italic">panel</span> feels easy.
             </h3>
           </div>
 
           {/* Studio layout */}
-          <div className="mt-14 grid gap-8 lg:grid-cols-[0.8fr_1.2fr_0.8fr] lg:items-center">
+          <div className="mt-10 md:mt-14 grid gap-6 md:gap-8 lg:grid-cols-[0.8fr_1.2fr_0.8fr] lg:items-center">
+            {/* CENTER — Coach avatar + waveform (rendered first on mobile so orb+CTA are the anchor) */}
+            <div className="order-1 lg:order-2 flex flex-col items-center gap-5 md:gap-8">
+              <motion.div
+                initial={{ opacity: 0, scale: 0.9 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }}
+                transition={{ duration: 0.9 }}
+                className="relative aspect-square w-28 sm:w-36 md:w-40"
+              >
+                <div className="absolute inset-0 rounded-full"
+                     style={{ background: 'radial-gradient(circle at 40% 35%, #E9DDFF 0%, #A88BFA 40%, #4C1E80 100%)',
+                              boxShadow: '0 0 60px rgba(168,139,250,0.6), inset 0 0 40px rgba(255,255,255,0.15)' }} />
+                <motion.div
+                  animate={{ scale: interviewOn ? [1, 1.15, 1] : 1 }}
+                  transition={{ duration: 1.4, repeat: interviewOn ? Infinity : 0 }}
+                  className="absolute -inset-3 rounded-full border border-secondary/30"
+                />
+                <motion.div
+                  animate={{ scale: interviewOn ? [1, 1.35, 1] : 1, opacity: interviewOn ? [0.6, 0, 0.6] : 0.35 }}
+                  transition={{ duration: 2, repeat: interviewOn ? Infinity : 0 }}
+                  className="absolute -inset-8 rounded-full border border-secondary/25"
+                />
+                <div className="absolute inset-0 grid place-items-center font-display text-2xl sm:text-3xl italic text-white/95">AI</div>
+              </motion.div>
+              {/* Waveform */}
+              <div className="flex h-16 sm:h-20 md:h-24 w-full max-w-sm md:max-w-md items-center justify-center gap-[3px] sm:gap-1 md:gap-1.5 overflow-hidden">
+                {Array.from({ length: 28 }).map((_, i) => (
+                  <motion.div
+                    key={i}
+                    className="w-1 md:w-1.5 rounded-full bg-gradient-to-t from-secondary to-primary"
+                    animate={{ height: interviewOn ? [6, 22 + (i % 9) * 6, 6] : 5 }}
+                    transition={{ duration: 0.7 + (i % 5) * 0.15, repeat: Infinity, delay: (i % 14) * 0.04 }}
+                  />
+                ))}
+              </div>
+              <GradientButton variant="purple" size="lg" icon={Mic} onClick={() => setInterviewOn((v) => !v)}>
+                {interviewOn ? 'Coach listening…' : 'Start voice mock'}
+              </GradientButton>
+            </div>
+
             {/* LEFT — live transcript */}
-            <div className="space-y-2.5">
+            <div className="order-2 lg:order-1 space-y-2.5">
               {[
                 { who: 'Coach', t: 'Walk me through a product you shipped end-to-end.' },
                 { who: 'You',   t: 'At Ramp, I owned the onboarding funnel…' },
@@ -708,46 +746,8 @@ export default function HomePage() {
               ))}
             </div>
 
-            {/* CENTER — Coach avatar + waveform */}
-            <div className="flex flex-col items-center gap-8">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }}
-                transition={{ duration: 0.9 }}
-                className="relative aspect-square w-40"
-              >
-                <div className="absolute inset-0 rounded-full"
-                     style={{ background: 'radial-gradient(circle at 40% 35%, #E9DDFF 0%, #A88BFA 40%, #4C1E80 100%)',
-                              boxShadow: '0 0 60px rgba(168,139,250,0.6), inset 0 0 40px rgba(255,255,255,0.15)' }} />
-                <motion.div
-                  animate={{ scale: interviewOn ? [1, 1.15, 1] : 1 }}
-                  transition={{ duration: 1.4, repeat: interviewOn ? Infinity : 0 }}
-                  className="absolute -inset-3 rounded-full border border-secondary/30"
-                />
-                <motion.div
-                  animate={{ scale: interviewOn ? [1, 1.35, 1] : 1, opacity: interviewOn ? [0.6, 0, 0.6] : 0.35 }}
-                  transition={{ duration: 2, repeat: interviewOn ? Infinity : 0 }}
-                  className="absolute -inset-8 rounded-full border border-secondary/25"
-                />
-                <div className="absolute inset-0 grid place-items-center font-display text-3xl italic text-white/95">AI</div>
-              </motion.div>
-              {/* Waveform */}
-              <div className="flex h-24 w-full max-w-md items-center justify-center gap-1.5">
-                {Array.from({ length: 44 }).map((_, i) => (
-                  <motion.div
-                    key={i}
-                    className="w-1.5 rounded-full bg-gradient-to-t from-secondary to-primary"
-                    animate={{ height: interviewOn ? [6, 22 + (i % 9) * 6, 6] : 5 }}
-                    transition={{ duration: 0.7 + (i % 5) * 0.15, repeat: Infinity, delay: (i % 14) * 0.04 }}
-                  />
-                ))}
-              </div>
-              <GradientButton variant="purple" size="lg" icon={Mic} onClick={() => setInterviewOn((v) => !v)}>
-                {interviewOn ? 'Coach listening…' : 'Start voice mock'}
-              </GradientButton>
-            </div>
-
             {/* RIGHT — rubric mini-rings */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="order-3 lg:order-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5 md:gap-3">
               {[
                 { l: 'STAR', v: 87, c: '#F5C97B' },
                 { l: 'Comms', v: 92, c: '#A88BFA' },
@@ -758,16 +758,16 @@ export default function HomePage() {
                   key={r.l}
                   initial={{ opacity: 0, y: 12 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}
                   transition={{ delay: 0.4 + i * 0.1 }}
-                  className="glass rounded-2xl p-3"
+                  className="glass rounded-2xl p-2.5 md:p-3 min-w-0"
                 >
                   <MiniRing value={r.v} color={r.c} />
-                  <div className="mt-1.5 text-center text-[10px] uppercase tracking-[0.2em] text-muted-foreground">{r.l}</div>
+                  <div className="mt-1.5 text-center text-[10px] uppercase tracking-[0.2em] text-muted-foreground truncate">{r.l}</div>
                 </motion.div>
               ))}
             </div>
           </div>
 
-          <div className="mt-14 flex justify-center">
+          <div className="mt-10 md:mt-14 flex justify-center">
             <Narrator text="Nine rubrics. Scored deterministically. So every rep counts." tone="purple" />
           </div>
         </div>
