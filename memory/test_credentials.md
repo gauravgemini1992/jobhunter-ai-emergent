@@ -38,7 +38,7 @@
 CLERK_TEST_EMAIL=qa+clerk_test@notcookedjobs.dev
 CLERK_TEST_PASSWORD=NotCooked!Beta2026
 CLERK_TEST_OTP=424242
-CLERK_TESTING_TOKEN=1786781400-iCNMj24GU1x43OMAzuRNAJdnqPQVsUyE1ly5WjFwXMg
-# Token expires ~2026-08-15T09:30:00 UTC. Regenerate if expired.
+CLERK_TESTING_TOKEN=1786787400-sOwKOIe-UZjKcJiPlyXD8CsRsNgXbtlxXT1udpauwVg
+# Token expires ~2026-08-15T11:10:00 UTC. Regenerate if expired.
 
 CLERK_TEST_USER_ID=user_3HusZfTgsUmPPRXhB4evlDiZmDh

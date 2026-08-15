@@ -1,8 +1,13 @@
 'use client'
+// v4.1 Post-Beta Fix — Timeline page previously stacked TWO different timelines
+// (Nova's + legacy CareerSuccessTimeline). This caused visual jank, double
+// fetches, and confusion about which was the source of truth. We now render
+// ONLY Nova's structured 9-milestone timeline. The legacy CareerSuccessTimeline
+// component is kept in the codebase for potential admin views but is no longer
+// mounted here.
 import { Milestone } from 'lucide-react'
-import { GlassCard } from '@/packages/ui/cards/GlassCard'
-import { CareerSuccessTimeline } from '@/packages/ui/timeline/CareerSuccessTimeline'
 import { CareerTimeline } from '@/packages/ui/nova/CareerTimeline'
+import { NovaErrorBoundary } from '@/packages/ui/nova/NovaErrorBoundary'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 export default function TimelinePage() {
@@ -16,12 +21,10 @@ export default function TimelinePage() {
         narrator="Every milestone — resumes, ATS wins, applications, interviews, offers, certifications — composes your story."
         tone="purple"
       />
-      <div className="max-w-4xl mx-auto space-y-6">
-        {/* v4.1 Phase 5 — Nova's structured 9-milestone career arc */}
-        <CareerTimeline />
-        <GlassCard className="p-6">
-          <CareerSuccessTimeline limit={50} />
-        </GlassCard>
+      <div className="max-w-4xl mx-auto">
+        <NovaErrorBoundary name="career_timeline">
+          <CareerTimeline />
+        </NovaErrorBoundary>
       </div>
     </Room>
   )

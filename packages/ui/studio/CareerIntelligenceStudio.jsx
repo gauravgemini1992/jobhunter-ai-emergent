@@ -28,28 +28,23 @@ import { GlobalRefreshBanner, ConfidenceLedgerPanel, CompletionFeedback } from '
 // recruiter and deliverables.
 const DEPENDENT_SCENES = ['health', 'recruiter', 'deliverables']
 
-// Which scenes each scene REQUIRES before it can run. Prevents users from
-// skipping the Interview and landing on Achievement Discovery with nothing
-// to work with, and prevents "next scene" progression before the current
-// required scene is complete.
-const SCENE_REQUIRES = {
-  scan:         [],
-  interview:    ['scan'],
-  skills:       ['scan'],
-  achievements: ['scan', 'interview'],
-  experience:   ['scan', 'interview'],
-  sections:     ['scan'],
-  timeline:     ['scan'],
-  jd:           ['scan'],
-  recruiter:    ['scan'],
-  health:       ['scan'],
-  linkedin:     ['scan'],
-  cover:        ['scan'],
-  learning:     ['scan', 'skills'],
-  confidence:   ['scan'],
-  versions:     ['scan'],
-  deliverables: ['scan', 'skills', 'achievements'],
-}
+// v4.1 Post-Beta Fix — Strict sequential scene progression.
+// User must complete Scene N before Scene N+1 unlocks. This replaces the
+// looser "requires scan + interview" gating so onboarding always follows a
+// single, unambiguous path.
+const SCENE_REQUIRES = (() => {
+  const ORDER = [
+    'scan', 'interview', 'skills', 'achievements', 'experience',
+    'sections', 'timeline', 'jd', 'recruiter', 'health',
+    'linkedin', 'cover', 'learning', 'confidence', 'versions', 'deliverables',
+  ]
+  const map = {}
+  for (let i = 0; i < ORDER.length; i++) {
+    // Each scene requires ALL previous scenes to be complete.
+    map[ORDER[i]] = ORDER.slice(0, i)
+  }
+  return map
+})()
 
 const STEP_META = [
   { key: 'scan',         n: 1,  icon: Sparkles,   title: 'Career Intelligence Scan',    hint: 'A complete recruiter-grade read of your career graph.' },
@@ -500,10 +495,11 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
     if (!preflightComplete) { setPreflightOpen(true); toast.message('Add your target role and job description to start.'); return }
     const runKey = key || current
     if (!unlocked[runKey]) {
+      // Strict sequential gating — always point to the immediate previous scene the user still needs to complete.
       const req = SCENE_REQUIRES[runKey] || []
       const missing = req.filter((r) => session?.steps?.[r]?.status !== 'complete')
       const first = STEP_META.find(s => s.key === missing[0])
-      toast.error(`Complete "${first?.title || missing[0]}" first — it unlocks this scene.`)
+      toast.error(`Complete the previous scene to unlock this stage — "${first?.title || missing[0]}" is next.`)
       return
     }
     setRunning(true)
@@ -525,7 +521,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
       const req = SCENE_REQUIRES[key] || []
       const missing = req.filter((r) => session?.steps?.[r]?.status !== 'complete')
       const first = STEP_META.find(s => s.key === missing[0])
-      toast.error(`Complete "${first?.title || missing[0]}" first — it unlocks this scene.`)
+      toast.error(`Complete the previous scene to unlock this stage — "${first?.title || missing[0]}" is next.`)
       return
     }
     setCurrent(key)

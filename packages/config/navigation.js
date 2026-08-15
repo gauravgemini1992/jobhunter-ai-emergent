@@ -25,7 +25,6 @@ export const NAV_GROUPS = [
     label: 'Preparation',
     items: [
       { key: 'interview', label: 'Interview Prep', icon: MessageSquare, href: '/interview' },
-      { key: 'coach',     label: 'Career Coach',   icon: Sparkles,      href: '/coach' },
     ],
   },
   {

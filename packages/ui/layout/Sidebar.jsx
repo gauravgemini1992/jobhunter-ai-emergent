@@ -40,15 +40,19 @@ export function Sidebar() {
                 {group.items.map(item => {
                   const Icon = item.icon
                   const active = pathname === item.href || (item.href !== '/dashboard' && pathname?.startsWith(item.href))
-                  // v4.1 Phase 5 — expose stable data-nova-tour hooks so the Guided Tour Engine
-                  // can spotlight the correct sidebar link on each step.
+                  // v4.1 Post-Beta — tour target keys map. Only routes that ACTUALLY exist
+                  // are listed here. Broken targets (resume-health, job-match, career-readiness)
+                  // were removed because those routes don't exist yet.
                   const tourKey = ({
                     '/resume':          'resume-nav',
                     '/ats':             'ats-nav',
-                    '/resume-health':   'resume-health-nav',
-                    '/job-match':       'job-match-nav',
+                    '/jobs':            'jobs-nav',
+                    '/applications':    'applications-nav',
+                    '/interview':       'interview-nav',
                     '/mock-interview':  'mock-interview-nav',
-                    '/career-readiness':'career-readiness-nav',
+                    '/roadmap':         'roadmap-nav',
+                    '/timeline':        'timeline-nav',
+                    '/reports':         'reports-nav',
                   })[item.href] || null
                   return (
                     <Link

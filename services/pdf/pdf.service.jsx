@@ -92,92 +92,158 @@ function PageChrome({ title, subtitle, docKind, dateISO, children }) {
 
 /* =========================================================================
    ATS INTELLIGENCE REPORT
+   -------------------------------------------------------------------------
+   v4.1 Post-Beta redesign — ATS/recruiter-friendly formatting.
+   Requirements:
+     • Single-column layout (no side-by-side blocks)
+     • Standard fonts (Helvetica), pure black on white
+     • Clean section hierarchy — H1 / H2 with underline / plain body
+     • No decorative chips / colored backgrounds that hurt ATS readability
+     • Bullet points for lists, plain KV rows for scores
+     • Professional spacing throughout
+   Other PDFs (Career Intelligence, Cover Letter, Recruiter) intentionally
+   left with their existing branded styling.
 ========================================================================= */
+const atsStyles = StyleSheet.create({
+  page:       { padding: 48, fontFamily: 'Helvetica', fontSize: 11, color: '#000000', backgroundColor: '#ffffff' },
+  header:     { marginBottom: 22, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#000000', borderBottomStyle: 'solid' },
+  headerRow:  { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
+  brand:      { fontSize: 12, fontWeight: 700, color: '#000000' },
+  dateMeta:   { fontSize: 9, color: '#000000' },
+  title:      { fontSize: 22, fontWeight: 700, marginTop: 6, color: '#000000' },
+  subtitle:   { fontSize: 11, color: '#333333', marginTop: 2 },
+  scoreBlock: { marginTop: 18, marginBottom: 18, paddingTop: 12, paddingBottom: 12, borderTopWidth: 1, borderTopColor: '#000000', borderTopStyle: 'solid', borderBottomWidth: 1, borderBottomColor: '#000000', borderBottomStyle: 'solid' },
+  scoreLabel: { fontSize: 9, letterSpacing: 1, color: '#000000', textTransform: 'uppercase' },
+  scoreValue: { fontSize: 34, fontWeight: 700, marginTop: 2, color: '#000000' },
+  section:    { marginTop: 18 },
+  h2:         { fontSize: 13, fontWeight: 700, marginBottom: 8, color: '#000000', paddingBottom: 3, borderBottomWidth: 0.5, borderBottomColor: '#000000', borderBottomStyle: 'solid', textTransform: 'uppercase', letterSpacing: 0.6 },
+  para:       { fontSize: 10.5, lineHeight: 1.5, color: '#000000', marginBottom: 6 },
+  bullet:     { fontSize: 10.5, lineHeight: 1.5, color: '#000000', marginBottom: 4, paddingLeft: 12, textIndent: -12 },
+  kvRow:      { flexDirection: 'row', marginBottom: 3 },
+  kvKey:      { width: 220, fontSize: 10.5, color: '#000000', textTransform: 'capitalize' },
+  kvVal:      { fontSize: 10.5, fontWeight: 700, color: '#000000' },
+  keywordList:{ fontSize: 10.5, lineHeight: 1.6, color: '#000000' },
+  impBlock:   { marginBottom: 10, paddingLeft: 12 },
+  impTitle:   { fontSize: 10.5, fontWeight: 700, color: '#000000', marginBottom: 2 },
+  impMeta:    { fontSize: 9.5, color: '#333333', marginBottom: 2, lineHeight: 1.45 },
+  impExample: { fontSize: 9.5, color: '#000000', fontStyle: 'italic', marginTop: 2, lineHeight: 1.45 },
+  footer:     { position: 'absolute', bottom: 24, left: 48, right: 48, fontSize: 8.5, color: '#000000', textAlign: 'center', borderTopWidth: 0.5, borderTopColor: '#000000', borderTopStyle: 'solid', paddingTop: 6 },
+})
+
 export function AtsReportPdf({ report = {}, resume = {} }) {
   const scores = (report && typeof report.scores === 'object' && report.scores) || {}
+  const matched = asArray(report.matched_keywords).map((k) => text(k)).filter(Boolean)
+  const missing = asArray(report.missing_keywords).map((k) => text(k)).filter(Boolean)
   return (
     <Document>
-      <PageChrome
-        title="ATS Intelligence Report"
-        subtitle={`${text(resume?.file_name, 'Resume')} · target: ${text(resume?.job_title, 'General')}`}
-        docKind="AI Career Operating System · ATS Report"
-        dateISO={report?.createdAt}
-      >
-        <View style={styles.row}>
-          <View style={{ ...styles.card, flex: 1 }}>
-            <Text style={styles.score}>{num(report.overall_ats_score, 0)}%</Text>
-            <Text style={styles.scoreLabel}>Overall ATS Score</Text>
+      <Page size="A4" style={atsStyles.page}>
+        {/* Header */}
+        <View style={atsStyles.header}>
+          <View style={atsStyles.headerRow}>
+            <Text style={atsStyles.brand}>Not Cooked Jobs · ATS Intelligence Report</Text>
+            <Text style={atsStyles.dateMeta}>{new Date(report?.createdAt || Date.now()).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}</Text>
           </View>
-          <View style={{ flex: 2 }}>
-            <Text style={styles.para}>{text(report.executive_summary, 'No executive summary available.')}</Text>
-          </View>
+          <Text style={atsStyles.title}>ATS Intelligence Report</Text>
+          <Text style={atsStyles.subtitle}>
+            {text(resume?.file_name, 'Resume')} · Target role: {text(resume?.job_title, 'General')}
+          </Text>
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.h2}>Score Breakdown</Text>
-          {Object.entries(scores).map(([k, v]) => (
-            <View key={k} style={styles.kvRow}>
-              <Text style={styles.kvKey}>{text(k).replace(/_/g, ' ')}</Text>
-              <Text style={styles.kvVal}>{num(v)}/100</Text>
-            </View>
-          ))}
+        {/* Overall score */}
+        <View style={atsStyles.scoreBlock}>
+          <Text style={atsStyles.scoreLabel}>Overall ATS Score</Text>
+          <Text style={atsStyles.scoreValue}>{num(report.overall_ats_score, 0)} / 100</Text>
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.h2}>Strengths</Text>
-          {asArray(report.strengths).map((t, i) => (
-            <Text key={i} style={styles.bullet}>• {text(t)}</Text>
-          ))}
+        {/* Executive summary */}
+        <View style={atsStyles.section}>
+          <Text style={atsStyles.h2}>Executive Summary</Text>
+          <Text style={atsStyles.para}>{text(report.executive_summary, 'No executive summary available.')}</Text>
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.h2}>Weaknesses</Text>
-          {asArray(report.weaknesses).map((t, i) => (
-            <Text key={i} style={styles.bullet}>• {text(t)}</Text>
-          ))}
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.h2}>Matched Keywords</Text>
-          <View style={styles.chipRow}>
-            {asArray(report.matched_keywords).map((k, i) => <Chip key={i} color="#dcfce7">{text(k)}</Chip>)}
-          </View>
-        </View>
-
-        <View style={styles.section} break>
-          <Text style={styles.h2}>Missing Keywords</Text>
-          <View style={styles.chipRow}>
-            {asArray(report.missing_keywords).map((k, i) => <Chip key={i} color="#fee2e2">{text(k)}</Chip>)}
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.h2}>Immediate Improvements</Text>
-          {asArray(report.immediate_improvements).map((imp, i) => {
-            const title = text(imp?.title || imp?.action, 'Improvement')
-            const priority = text(imp?.priority)
-            const why = text(imp?.why_matters)
-            const impact = text(imp?.impact)
-            const fix = text(imp?.how_to_improve)
-            const ex = text(imp?.example_rewrite)
-            const headline = priority ? `${title} — ${priority}` : title
-            return (
-              <View key={i} style={styles.card}>
-                <Text style={{ fontWeight: 700, fontSize: 10, marginBottom: 3, color: priority ? '#7c2d12' : '#0f0f14' }}>{headline}</Text>
-                {why ? <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Why: {why}</Text> : null}
-                {impact ? <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Impact: {impact}</Text> : null}
-                {fix ? <Text style={{ fontSize: 9, marginBottom: 3, color: '#404040' }}>Fix: {fix}</Text> : null}
-                {ex ? <Text style={{ fontSize: 9, fontStyle: 'italic', backgroundColor: '#f0fdf4', padding: 4, marginTop: 3 }}>Example: {ex}</Text> : null}
+        {/* Score breakdown */}
+        {Object.keys(scores).length > 0 && (
+          <View style={atsStyles.section}>
+            <Text style={atsStyles.h2}>Score Breakdown</Text>
+            {Object.entries(scores).map(([k, v]) => (
+              <View key={k} style={atsStyles.kvRow}>
+                <Text style={atsStyles.kvKey}>{text(k).replace(/_/g, ' ')}</Text>
+                <Text style={atsStyles.kvVal}>{num(v)} / 100</Text>
               </View>
-            )
-          })}
+            ))}
+          </View>
+        )}
+
+        {/* Strengths */}
+        {asArray(report.strengths).length > 0 && (
+          <View style={atsStyles.section}>
+            <Text style={atsStyles.h2}>Strengths</Text>
+            {asArray(report.strengths).map((t, i) => (
+              <Text key={i} style={atsStyles.bullet}>• {text(t)}</Text>
+            ))}
+          </View>
+        )}
+
+        {/* Weaknesses */}
+        {asArray(report.weaknesses).length > 0 && (
+          <View style={atsStyles.section}>
+            <Text style={atsStyles.h2}>Weaknesses</Text>
+            {asArray(report.weaknesses).map((t, i) => (
+              <Text key={i} style={atsStyles.bullet}>• {text(t)}</Text>
+            ))}
+          </View>
+        )}
+
+        {/* Matched keywords — plain comma-separated list (ATS-parser friendly). */}
+        {matched.length > 0 && (
+          <View style={atsStyles.section}>
+            <Text style={atsStyles.h2}>Matched Keywords</Text>
+            <Text style={atsStyles.keywordList}>{matched.join(', ')}</Text>
+          </View>
+        )}
+
+        {/* Missing keywords */}
+        {missing.length > 0 && (
+          <View style={atsStyles.section}>
+            <Text style={atsStyles.h2}>Missing Keywords</Text>
+            <Text style={atsStyles.keywordList}>{missing.join(', ')}</Text>
+          </View>
+        )}
+
+        {/* Immediate improvements */}
+        {asArray(report.immediate_improvements).length > 0 && (
+          <View style={atsStyles.section} break>
+            <Text style={atsStyles.h2}>Immediate Improvements</Text>
+            {asArray(report.immediate_improvements).map((imp, i) => {
+              const tt = text(imp?.title || imp?.action, 'Improvement')
+              const pr = text(imp?.priority)
+              const why = text(imp?.why_matters)
+              const impact = text(imp?.impact)
+              const fix = text(imp?.how_to_improve)
+              const ex = text(imp?.example_rewrite)
+              return (
+                <View key={i} style={atsStyles.impBlock}>
+                  <Text style={atsStyles.impTitle}>{i + 1}. {tt}{pr ? ` (${pr})` : ''}</Text>
+                  {why    ? <Text style={atsStyles.impMeta}>Why it matters: {why}</Text>    : null}
+                  {impact ? <Text style={atsStyles.impMeta}>Expected impact: {impact}</Text> : null}
+                  {fix    ? <Text style={atsStyles.impMeta}>How to fix: {fix}</Text>         : null}
+                  {ex     ? <Text style={atsStyles.impExample}>Example rewrite: {ex}</Text>  : null}
+                </View>
+              )
+            })}
+          </View>
+        )}
+
+        {/* Recruiter perspective */}
+        <View style={atsStyles.section}>
+          <Text style={atsStyles.h2}>Recruiter Perspective</Text>
+          <Text style={atsStyles.para}>{text(report.recruiter_perspective, 'No recruiter perspective available.')}</Text>
         </View>
 
-        <View style={styles.section}>
-          <Text style={styles.h2}>Recruiter Perspective</Text>
-          <Text style={styles.para}>{text(report.recruiter_perspective, 'No recruiter perspective available.')}</Text>
-        </View>
-      </PageChrome>
+        <Text style={atsStyles.footer} fixed>
+          Not Cooked Jobs · Generated by JobHunter AI · Confidential
+        </Text>
+      </Page>
     </Document>
   )
 }

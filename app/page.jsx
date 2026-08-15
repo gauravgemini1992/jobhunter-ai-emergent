@@ -5,7 +5,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence, useMotionValue, animate, useScroll, useTransform } from 'framer-motion'
-import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion, HomeCopilotOrb } from '@/components/ds'
+import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion } from '@/components/ds'
 import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant'
 import {
   Sparkles, Brain, Target, Rocket, LineChart, Send, ArrowRight, Mic, Star,
@@ -257,7 +257,7 @@ export default function HomePage() {
               <span className="italic text-purple-gradient">together.</span>
             </h1>
             <div className="mt-10">
-              <Narrator text="I’m your Career Copilot. I’ve been waiting for you." delay={1.6} />
+              <Narrator text="I’m Nova, your AI Career Coach. I’ve been waiting for you." delay={1.6} />
             </div>
           </motion.div>
 
@@ -922,9 +922,7 @@ export default function HomePage() {
         </div>
       </Scene>
 
-      {/* Persistent floating copilot — home version with drawer */}
-      <HomeCopilotOrb />
-      {/* Nova global career-coach assistant */}
+      {/* v4.1 Post-Beta — HomeCopilotOrb removed. Nova is the only AI assistant across the platform. */}
       <NovaAssistant />
     </div>
   )

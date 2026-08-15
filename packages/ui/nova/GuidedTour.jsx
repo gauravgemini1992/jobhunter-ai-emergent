@@ -249,14 +249,19 @@ export function NovaGuidedTour({ tourId = 'dashboard', steps = [], autoStart = t
   )
 }
 
-// Default dashboard tour — exported so pages can import + drop in.
+// Default dashboard tour — v4.1 Post-Beta: extended beyond ATS to cover the
+// full Career OS journey. Broken targets (`resume-health-nav`, `job-match-nav`,
+// `career-readiness-nav`) removed because those routes don't exist yet.
+// Sidebar links referenced here are guaranteed to be present.
 export const DASHBOARD_TOUR_STEPS = [
-  { target: 'today-with-nova', title: 'This is your day, briefed.', body: 'Every morning, Nova composes one focused action for you — based on your resume, ATS score, and career readiness.' },
-  { target: 'resume-nav',      title: 'Resume is the foundation.',  body: 'Nova personalises everything from your resume. Upload once, iterate forever.' },
-  { target: 'ats-nav',         title: 'ATS = the recruiter filter.', body: 'Every serious application passes through ATS. See exactly what your CV looks like to the machine.' },
-  { target: 'resume-health-nav', title: 'Resume health, at a glance.', body: 'Beyond ATS — clarity, impact, and recruiter-readability all live here.' },
-  { target: 'job-match-nav',   title: 'Match against real jobs.',   body: 'Paste a JD, get a match score, and know exactly what to strengthen before you apply.' },
-  { target: 'mock-interview-nav', title: 'Practise before the panel.', body: 'Mock interviews build muscle memory. Nova scores every answer and shows the delta.' },
-  { target: 'career-readiness-nav', title: 'Career Readiness — the composite score.', body: 'One number that tells you whether you are ready to interview, negotiate, or accept.' },
-  { target: 'nova-orb',        title: `Meet ${nova.name}.`, body: `I am your career coach. Every recommendation, briefing, and reminder in this app is powered by me. Talk to me anytime.` },
+  { target: 'today-with-nova',   title: 'This is your day, briefed.', body: 'Every morning, I compose one focused action for you — based on your resume, ATS score, and career readiness.' },
+  { target: 'resume-nav',        title: 'Resume — the foundation.',   body: 'Everything I recommend starts from your resume. Upload it once, iterate forever.' },
+  { target: 'ats-nav',           title: 'ATS — the recruiter filter.', body: 'Every serious application passes through ATS. Run an analysis to see what your CV looks like to the machine.' },
+  { target: 'jobs-nav',          title: 'Smart Job Search.',           body: 'Once your resume is sharp, find roles worth your time. I rank every match against your target role.' },
+  { target: 'applications-nav',  title: 'Track every application.',    body: 'Log applications here so we can measure your funnel — response rate, interviews, offers. Momentum compounds.' },
+  { target: 'interview-nav',     title: 'Interview Prep.',             body: 'Voice or text mock interviews — Nova asks role-relevant questions and scores your delivery.' },
+  { target: 'roadmap-nav',       title: 'Your Career Roadmap.',        body: 'A personalised plan for the next 30, 60, 90 days — skills, certifications, milestones.' },
+  { target: 'timeline-nav',      title: 'Success Timeline.',           body: 'Every win — resume upload, ATS improvement, interview, offer — becomes part of your story.' },
+  { target: 'reports-nav',       title: 'Reports.',                    body: 'Downloadable ATS, Career Readiness, and Interview reports live here — recruiter-friendly PDFs, on demand.' },
+  { target: 'nova-orb',          title: `Talk to me any time.`,        body: `I'm your Career Coach — the only AI on this platform. Tap the orb, ask anything, or use the mic for a natural conversation.` },
 ]

@@ -16,7 +16,7 @@ const STEPS = [
   {
     icon: Sparkles,        chapter: '00 · Booting',
     title: 'Welcome to your',    emph: 'Career Operating System.',
-    narrate: "I'm your Career Copilot. I'll walk you through each system as it comes online.",
+    narrate: "I'm Nova, your AI Career Coach. I'll walk you through each system as it comes online.",
     tone: 'gold',
     visual: 'welcome',
   },

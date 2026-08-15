@@ -96,6 +96,21 @@ export class StudioService {
     const runner = STEP_RUNNERS[stepKey]
     if (!runner) { const e = new Error('Step not implemented'); e.code = 'NOT_IMPL'; throw e }
 
+    // v4.1 Post-Beta Fix — Server-side sequential gating.
+    // Prevent URL / API bypass. A scene can only run if EVERY prior scene has
+    // status:'complete'. Client-side gating alone is not enough.
+    const idx = STUDIO_STEPS.findIndex(s => s.key === stepKey)
+    if (idx > 0) {
+      const priorSteps = STUDIO_STEPS.slice(0, idx)
+      const missing = priorSteps.find((p) => (session.steps?.[p.key]?.status !== 'complete'))
+      if (missing) {
+        const e = new Error(`Complete "${missing.title}" first — it unlocks this stage.`)
+        e.code = 'SCENE_LOCKED'
+        e.locked = { requires: missing.key, requiresTitle: missing.title }
+        throw e
+      }
+    }
+
     const result = await runner({ userId, session, payload })
 
     const patch = {

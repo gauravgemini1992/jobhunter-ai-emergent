@@ -672,7 +672,9 @@ async function handler(request, { params }) {
         return cors(NextResponse.json(out))
       } catch (e) {
         console.error('[studio/run]', stepKey, e?.stack || e)
-        return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NOT_FOUND' ? 404 : 400 }))
+        // v4.1 Post-Beta Fix — return 409 Conflict for locked scenes so the client can render a helpful message.
+        const status = e.code === 'NOT_FOUND' ? 404 : e.code === 'SCENE_LOCKED' ? 409 : 400
+        return cors(NextResponse.json({ error: e.message, code: e.code, locked: e.locked || null }, { status }))
       }
     }
     const acceptMatch = route.match(/^\/studio\/session\/([^/]+)\/accept$/)
