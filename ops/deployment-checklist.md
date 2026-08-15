@@ -1,119 +1,106 @@
-# Production Deployment Checklist — Not Cooked Jobs
+# Deployment Checklist — NotCookedJobs
+**Owner:** Founder + Main Agent  
+**Frequency:** Every deployment (preview → production)  
+**Version:** v1.0 · June 2025
 
-_Sign off every item in order. Do not skip. Do not deploy without both founders present in the launch war-room._
-
----
-
-## Pre-flight (T-24 hours)
-
-### Domains & SSL
-- [ ] `notcookedjobs.com` DNS points at the production host (A / AAAA / CNAME correct)
-- [ ] `www.notcookedjobs.com` redirects to root (or vice versa) with a 301
-- [ ] TLS certificate active, expiry ≥ 60 days out
-- [ ] HTTPS strict (`Strict-Transport-Security: max-age=31536000; includeSubDomains; preload`)
-- [ ] Preview and staging domains isolated behind auth (not indexable)
-
-### Sending domain (email)
-- [ ] SPF record includes the email provider (Resend/Postmark/SES) once selected
-- [ ] DKIM keys published in DNS
-- [ ] DMARC policy set to `p=quarantine` at minimum (upgrade to `reject` post-first send)
-- [ ] `abuse@`, `postmaster@`, and `security@` inboxes forward to `hello@notcookedjobs.com`
-
-### Environment variables (see `/app/ops/runbook.md §3`)
-- [ ] `MONGO_URL` — production cluster, least-privilege user
-- [ ] `NEXT_PUBLIC_BASE_URL` — `https://notcookedjobs.com`
-- [ ] `CLERK_SECRET_KEY` — `sk_live_…` (not `sk_test_`)
-- [ ] `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` — `pk_live_…`
-- [ ] `EMERGENT_LLM_KEY` — production key, scoped
-- [ ] `NEXT_PUBLIC_PLAUSIBLE_DOMAIN` (recommended for launch)
-- [ ] `NEXT_PUBLIC_POSTHOG_KEY` (recommended for launch)
-- [ ] `NEXT_PUBLIC_GA_ID` (optional)
-- [ ] `GOOGLE_SITE_VERIFICATION` — for Search Console
-- [ ] `NEXT_ALLOWED_ORIGINS` includes `https://notcookedjobs.com`
-
-### Clerk (production)
-- [ ] Production instance created, dev instance archived (not deleted)
-- [ ] OAuth providers configured (Google minimum, LinkedIn optional)
-- [ ] Redirect URLs whitelisted for `notcookedjobs.com`
-- [ ] Session lifetime + refresh strategy confirmed
-- [ ] Both founders hold admin owner role on the Clerk workspace
-- [ ] Backup admin owner is a non-primary email
-
-### MongoDB (production)
-- [ ] Atlas cluster in the target region
-- [ ] IP allowlist configured (`0.0.0.0/0` only if the host uses egress NAT with static IPs; otherwise VPC peering)
-- [ ] Backup: continuous PITR ON, daily snapshots ON, retention ≥ 14 days
-- [ ] Indexes verified for every collection (see runbook §5)
-- [ ] Read/Write concern `majority` for `applications`, `offers`, `career_profiles`
-- [ ] TTL indexes verified on `waitlist_analytics`, `client_error_logs`, `event_logs`
-
-### Analytics
-- [ ] Plausible domain added, snippet or env var configured
-- [ ] PostHog project created, key added, autocapture reviewed
-- [ ] Google Analytics 4 property + measurement ID (if enabled)
-- [ ] Google Search Console verification submitted
-- [ ] Meta Pixel + LinkedIn Insight tag added if paid social is planned for launch week
-
-### Error logging
-- [ ] `/api/log/client-error` endpoint receives events
-- [ ] `/api/log/event` endpoint receives events
-- [ ] Log retention set (14 days Beta, 30 days GA)
-- [ ] Alert set at error rate > 3% for 5 minutes (see runbook §6)
-
-### Email provider
-- [ ] Provider chosen (Resend / Postmark / SES) and account provisioned
-- [ ] API key stored in secret manager (not committed)
-- [ ] Templates rehearsed end-to-end using the 13 templates in `/app/marketing/emails.md`
-- [ ] Test email lands in Gmail + Outlook without spam-folder routing
-- [ ] Reply-to set to a real, monitored inbox
-- [ ] Unsubscribe endpoint returns 200 and updates state
-
-### Caching + CDN
-- [ ] Static asset cache headers: `Cache-Control: public, s-maxage=31536000, immutable`
-- [ ] HTML cache headers: `Cache-Control: public, s-maxage=60, stale-while-revalidate=86400`
-- [ ] Sitemap + RSS cache headers: `s-maxage=3600, stale-while-revalidate=86400` (already in code)
-- [ ] Dynamic OG image edge-cached
-- [ ] Purge policy documented (on release, purge HTML but not immutable assets)
-
-### SEO surfaces
-- [ ] `/sitemap.xml` returns 200, ≥ 1,400 URLs
-- [ ] `/feed.xml` returns valid RSS 2.0
-- [ ] `/robots.txt` allows public routes, disallows dashboard + `/api/`, declares the sitemap
-- [ ] Search Console: sitemap submitted, coverage report accepted
-- [ ] Bing Webmaster Tools: sitemap submitted (nice-to-have)
-
-### Social previews
-- [ ] Homepage OG image renders (share to LinkedIn, X, WhatsApp preview)
-- [ ] `/pricing`, `/demo`, `/blog`, `/how-it-works` OG images render
-- [ ] Every blog article renders a dynamic OG image (spot-check three)
-- [ ] Twitter Card validator passes for homepage + one article
-- [ ] LinkedIn Post Inspector passes for homepage + one article
+Use this checklist BEFORE clicking "Deploy". If any item fails, HALT the deployment.
 
 ---
 
-## Deploy (T-2 hours)
-1. Merge `main` → production branch.
-2. Trigger production build. Wait for `✓ Ready` in build logs.
-3. Smoke-test the 12 golden routes (see runbook §1).
-4. Verify Clerk sign-up + sign-in with a burner email.
-5. Verify `/api/beta/waitlist` accepts an email.
-6. Confirm analytics events appear in the provider dashboards.
+## 1. Pre-Deployment Gate (Automated)
 
-## Post-deploy (T-0 to T+1h)
-- [ ] Error rate < 0.5%
-- [ ] p95 latency < 800ms on marketing routes
-- [ ] MongoDB connection pool < 60% saturation
-- [ ] Clerk dashboard shows sign-ups incrementing
-- [ ] Waitlist counter incrementing
-- [ ] Admin `/admin/launch-dashboard` overall ≥ 95%
-- [ ] No SEV-1/2 alerts in the last 60 minutes
+Run the master pipeline:
+```bash
+bash /app/scripts/pre-deploy/run-all.sh
+```
 
-## Rollback trigger (see runbook §2)
-- Error rate > 3% for 5 minutes
-- Any golden route returning 5xx
-- Clerk sign-in success rate < 95%
-- MongoDB pool > 90% saturation
+The pipeline runs 11 checks. Every one MUST return exit 0:
+
+- [ ] **01 Environment variables** — all required keys present
+- [ ] **02 Legacy assistant references** — Nova is the only assistant (grep guard)
+- [ ] **03 Dead routes** — every href in NAV_GROUPS + Spotlight resolves to a real page.jsx
+- [ ] **04 Nova auth boundary** — `<NovaAssistant />` rendered from exactly one file, only inside `(dashboard)/`
+- [ ] **05 Interview engine sanity** — service files, exports, API routes, prompt schema all intact
+- [ ] **06 PDF / DOCX generation** — service files + `@react-pdf/renderer` + `docx` dependencies present
+- [ ] **07 Voice feature flags** — if voice enabled, provider + limits set
+- [ ] **08 MongoDB connectivity** — `db.runCommand({ping:1}).ok === 1`
+- [ ] **09 Middleware auth guard** — `clerkMiddleware` + `auth.protect()` present, protects /dashboard /resume /ats /interview
+- [ ] **10 Broken-import quick scan** — grep-based fast pre-check
+- [ ] **11 Next.js production build** — authoritative compile + type + lint + dead-import check (slow)
+
+Command output must end with: `✅  All pre-deploy checks passed. Safe to deploy.`
 
 ---
 
-_Checklist file: `/app/ops/deployment-checklist.md`._
+## 2. Change Review
+
+- [ ] Git diff reviewed by at least one human
+- [ ] No `.env` values changed unless explicitly required (see `/app/memory/handoff.md` protected variables list)
+- [ ] No `.git` or `.emergent` folders modified
+- [ ] `test_result.md` updated with any test outcomes
+- [ ] `/app/testing/final-user-acceptance/` audit trail updated if this deploy is post-UAT
+- [ ] Any new 3rd-party integration went through `integration_playbook_expert_v2`
+- [ ] Any new API keys / secrets added to `.env` (never in code)
+
+---
+
+## 3. Feature Flags
+
+- [ ] `VOICE_INTERVIEW_ENABLED` is intentional for this release (false during beta hardening; true when voice is opened up)
+- [ ] `PAYMENT_PROVIDER` matches the current business decision (razorpay for INR; none for demo)
+- [ ] Any new feature flags default to OFF unless explicitly rolling out
+
+---
+
+## 4. Data Integrity
+
+- [ ] MongoDB indexes present for hot collections (`nova_state`, `users`, `resumes`, `interview_sessions`, `applications`)
+- [ ] No destructive migrations in this release
+- [ ] `RESUME_ENCRYPTION_KEY` unchanged (rotating it would invalidate existing resume decryption)
+
+---
+
+## 5. Third-Party Credentials
+
+- [ ] Clerk publishable + secret keys valid (test via `curl https://api.clerk.com/v1/testing_tokens ...`)
+- [ ] Emergent LLM key valid (`GET $EMERGENT_LLM_BASE_URL/v1/models` returns 200)
+- [ ] Razorpay keys valid (skip if payments disabled)
+- [ ] Resend key valid (skip if email disabled)
+
+---
+
+## 6. Deployment Trigger
+
+- [ ] Preview build passed all 11 gates
+- [ ] Founder has explicitly approved the deploy
+- [ ] Deploy time falls within a safe window (avoid Friday evening in peak beta usage)
+- [ ] Rollback plan reviewed (see `rollback-checklist.md`)
+
+---
+
+## 7. Post-Deploy Verification
+
+After deployment, run smoke tests against the live URL:
+```bash
+bash /app/scripts/post-deploy/smoke.sh https://notcookedjobs.com
+```
+
+- [ ] Smoke test exit code = 0
+- [ ] Homepage loads visually correct (open in a real browser)
+- [ ] Sign-in works (real Clerk redirect + session)
+- [ ] Dashboard renders for a signed-in user
+- [ ] `/api/health` returns 200
+- [ ] Nova orb visible on /dashboard; NOT visible on /
+- [ ] Interview page setup phase renders
+- [ ] No new Sentry / console errors within first 15 minutes
+
+---
+
+## 8. Sign-Off
+
+- Deployed by: ________________________  
+- Deploy time: ________________________  
+- Preview URL: ________________________  
+- Production URL: ________________________  
+- Smoke test: PASS / FAIL  
+- Notes: ________________________________________

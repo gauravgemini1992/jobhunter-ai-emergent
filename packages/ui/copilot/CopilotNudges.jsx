@@ -38,7 +38,7 @@ function computeNudges({ data }) {
   if (b.offer_received || (b.offers_pending && b.offers_pending > 0)) {
     nudges.push({ id: 'offer', icon: Trophy, tone: 'gold', title: 'You have an offer to review',
       body: 'Let me benchmark it against public market data before you reply.',
-      href: '/offers', cta: 'Review offer' })
+      href: '/applications', cta: 'Review offer' })
   }
   if (b.milestone_hit) {
     const label = typeof b.milestone_hit === 'string' ? b.milestone_hit : (b.milestone_hit.name || 'milestone unlocked')

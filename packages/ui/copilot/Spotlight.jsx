@@ -20,7 +20,7 @@ const ROUTES = [
   { grp: 'My Career',   label: 'Career Roadmap',      hint: 'Your 90-day / 6-mo / 1-yr plan',     href: '/roadmap',      icon: Compass,         keys: ['roadmap','my roadmap','career path','plan'] },
   { grp: 'My Career',   label: 'Interview Studio',    hint: 'Rehearse with the AI panel',         href: '/interview',    icon: MessageSquare,   keys: ['interview','mock','my interviews','practice'] },
   { grp: 'My Career',   label: 'Applications',        hint: '13-stage pipeline',                  href: '/applications', icon: Send,            keys: ['applications','apps','my applications','pipeline'] },
-  { grp: 'My Career',   label: 'Offers',              hint: 'Negotiate with market intel',        href: '/offers',       icon: Star,            keys: ['offers','my offers','negotiate','salary'] },
+  { grp: 'My Career',   label: 'Applications',        hint: 'Track and manage your applications',  href: '/applications', icon: Star,            keys: ['offers','my offers','negotiate','salary','applications'] },
   { grp: 'Discover',    label: 'Opportunities',       hint: 'Live job matches',                   href: '/jobs',         icon: Briefcase,       keys: ['jobs','opportunities','matches','openings'] },
   { grp: 'Discover',    label: 'Companies',           hint: 'AI research briefs',                 href: '/companies',    icon: Building2,       keys: ['companies','company','research'] },
   { grp: 'Insights',    label: 'Analytics',           hint: 'Your career metrics',                href: '/analytics',    icon: LineChart,       keys: ['analytics','metrics','stats'] },
