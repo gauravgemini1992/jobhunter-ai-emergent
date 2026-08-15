@@ -528,200 +528,253 @@ function LivePhase({
   submitAnswer, evaluating, endEarly, completing,
 }) {
   const total = session.questions.length
-  const canSpeakBack = voice.canSpeak
-  const canListen    = voice.canListen && !textMode
+  const canListen = voice.canListen && !textMode
+
+  // Silence-based auto-submit: after ~2.5s of no new partial transcript AND
+  // we've captured at least a few words, we stop the mic and submit.
+  // Only active in pure voice mode (no textMode) and while listening.
+  const silenceTimerRef = useRef(null)
+  const lastPartialRef = useRef('')
+  const submittedRef = useRef(false)
+  useEffect(() => {
+    // Reset the submitted flag on new question
+    submittedRef.current = false
+    lastPartialRef.current = ''
+  }, [activeQuestionText])
+  useEffect(() => {
+    if (textMode || !voice.isListening) {
+      if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null }
+      return
+    }
+    // Detect change in partial to reset the silence timer
+    if (voice.partial && voice.partial !== lastPartialRef.current) {
+      lastPartialRef.current = voice.partial
+      if (silenceTimerRef.current) clearTimeout(silenceTimerRef.current)
+      silenceTimerRef.current = setTimeout(() => {
+        // After 2.5s of no new partial → assume user finished, auto-submit.
+        const draft = (transcript || voice.partial || '').trim()
+        if (draft.length >= 8 && !submittedRef.current && !evaluating && !completing) {
+          submittedRef.current = true
+          stopMic()
+          setTimeout(() => submitAnswer(), 250)
+        }
+      }, 2500)
+    }
+    return () => {
+      if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null }
+    }
+  }, [voice.partial, voice.isListening, textMode, transcript, submitAnswer, stopMic, evaluating, completing])
+
+  // Auto-start mic when Nova finishes speaking the question (voice mode only)
+  const autoStartedRef = useRef(null)
+  useEffect(() => {
+    if (textMode || voice.isSpeaking || voice.isMuted) return
+    if (!canListen) return
+    if (evaluating || completing) return
+    if (voice.isListening) return
+    // Auto-start once per active question, after Nova stops speaking
+    if (autoStartedRef.current === activeQuestionText) return
+    autoStartedRef.current = activeQuestionText
+    // Slight delay so the TTS onend has time to settle
+    const t = setTimeout(() => { if (!voice.isListening) startMic() }, 600)
+    return () => clearTimeout(t)
+  }, [voice.isSpeaking, voice.isMuted, voice.isListening, canListen, textMode, activeQuestionText, startMic, evaluating, completing])
 
   return (
-    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-4">
-      {/* Progress bar */}
-      <GlassCard className="p-3 sm:p-4 flex items-center gap-3">
-        <Badge className="bg-purple-500/15 text-purple-300 border-purple-500/30 text-[10px] sm:text-[11px]">
-          Q {currentIdx + 1} of {total}{followUp ? ' · follow-up' : ''}
-        </Badge>
-        <div className="flex-1 h-1.5 rounded-full bg-white/5 overflow-hidden">
-          <div className="h-full gradient-purple" style={{ width: `${((currentIdx + (followUp ? 0.5 : 0)) / total) * 100}%` }} />
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
+
+      {/* Slim progress bar */}
+      <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+        <span className="text-purple-300">Q {currentIdx + 1} / {total}{followUp ? ' · follow-up' : ''}</span>
+        <div className="flex-1 h-1 rounded-full bg-white/5 overflow-hidden">
+          <div className="h-full gradient-purple transition-all" style={{ width: `${((currentIdx + (followUp ? 0.5 : 0)) / total) * 100}%` }} />
         </div>
         <button
           type="button"
           onClick={voice.toggleMute}
-          className="text-muted-foreground hover:text-foreground transition"
+          className="hover:text-foreground transition"
           aria-label={voice.isMuted ? 'Unmute Nova' : 'Mute Nova'}
         >
-          {voice.isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          {voice.isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
         </button>
-      </GlassCard>
+      </div>
 
-      {/* Nova + question */}
-      <GlassCard strong className="p-5 md:p-8 relative overflow-hidden">
-        <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full opacity-40"
-             style={{ background: 'radial-gradient(closest-side, rgba(168,139,250,0.35), transparent 70%)' }} />
-        <div className="relative flex flex-col md:flex-row items-start gap-6">
-          <div className="relative flex-shrink-0 mx-auto md:mx-0">
-            <NovaAvatar speaking={voice.isSpeaking} size="md" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="text-[10px] uppercase tracking-[0.28em] text-primary/80 flex items-center gap-2 flex-wrap">
-              <span>{nova.name} asks</span>
-              {followUp && <span className="text-amber-300">follow-up</span>}
-            </div>
-            <div className="mt-1 font-display text-xl md:text-2xl leading-snug text-foreground/95">
-              {activeQuestionText || '…'}
-            </div>
-            <div className="mt-3 flex items-center gap-2 flex-wrap">
-              <button
-                onClick={replayQuestion}
-                disabled={!canSpeakBack || voice.isMuted || voice.isSpeaking}
-                className="inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground disabled:opacity-30 transition"
-              >
-                <RotateCcw className="w-3 h-3" /> Replay question
-              </button>
-              <button
-                onClick={() => setShowTranscript((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition"
-              >
-                <Type className="w-3 h-3" /> {showTranscript ? 'Hide' : 'Show'} transcript
-              </button>
-              <button
-                onClick={() => setTextMode((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition"
-              >
-                <Keyboard className="w-3 h-3" /> {textMode ? 'Voice mode' : 'Use text instead'}
-              </button>
-            </div>
+      {/* CENTRE STAGE — Nova + question + live transcript, all voice, no boxes */}
+      <div className="relative min-h-[52vh] md:min-h-[56vh] flex flex-col items-center justify-center text-center px-2">
+        {/* Ambient glow */}
+        <div className="absolute inset-0 pointer-events-none">
+          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[380px] h-[380px] md:w-[520px] md:h-[520px] rounded-full opacity-30"
+               style={{ background: 'radial-gradient(closest-side, rgba(168,139,250,0.35), transparent 70%)' }} />
+        </div>
+
+        {/* Nova avatar — the hero */}
+        <div className="relative z-10">
+          <NovaAvatar speaking={voice.isSpeaking} size="lg" />
+          <div className="mt-3 text-[10px] uppercase tracking-[0.32em] text-primary/80">
+            {voice.isSpeaking ? `${nova.name} is asking…` : voice.isListening ? 'Listening…' : evaluating ? 'Thinking…' : `${nova.name} asks`}
+            {followUp && !voice.isSpeaking ? ' · follow-up' : ''}
           </div>
         </div>
-      </GlassCard>
 
-      {/* Live transcript / typing surface */}
-      {showTranscript && (
-        <GlassCard className="p-4 sm:p-5">
-          <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
-            <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground inline-flex items-center gap-1.5">
-              {voice.isListening ? (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" /> Listening…
-                </>
-              ) : (
-                <>
-                  <Mic className="w-3 h-3" /> Your answer
-                </>
-              )}
-            </div>
-            {!editingTranscript ? (
-              <button
-                onClick={() => setEditingTranscript(true)}
-                className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition inline-flex items-center gap-1"
-              >
-                <PenSquare className="w-3 h-3" /> Edit transcript
-              </button>
-            ) : (
-              <button
-                onClick={() => setEditingTranscript(false)}
-                className="text-[11px] uppercase tracking-[0.22em] text-primary hover:brightness-125 transition inline-flex items-center gap-1"
-              >
-                <CheckCircle2 className="w-3 h-3" /> Done editing
-              </button>
-            )}
-          </div>
-          {editingTranscript || textMode ? (
-            <Textarea
-              value={transcript}
-              onChange={(e) => setTranscript(e.target.value)}
-              rows={5}
-              placeholder={textMode ? 'Type your answer here…' : 'Edit the captured transcript…'}
-              className="text-sm bg-black/30 border-white/10 rounded-2xl"
-            />
+        {/* Question text — subtle, single block */}
+        <div className="relative z-10 mt-4 max-w-2xl font-display text-lg md:text-2xl leading-snug text-foreground/95">
+          {activeQuestionText || '…'}
+        </div>
+
+        {/* Live transcript — flowing text, NO borders, NO textbox */}
+        <div
+          className="relative z-10 mt-6 max-w-2xl min-h-[3.5em] text-sm md:text-base leading-relaxed text-foreground/85"
+          aria-live="polite"
+          aria-label="Live transcript"
+        >
+          {voice.isListening ? (
+            <span>
+              {transcript && <span>{transcript} </span>}
+              {voice.partial && <span className="italic text-muted-foreground">{voice.partial}</span>}
+              {!transcript && !voice.partial && <span className="text-muted-foreground/70 italic">Speak now — I'm listening.</span>}
+            </span>
+          ) : transcript ? (
+            <span>{transcript}</span>
+          ) : evaluating ? (
+            <span className="text-muted-foreground/70 italic">Evaluating your answer…</span>
+          ) : textMode ? (
+            <TextModeInput value={transcript} onChange={setTranscript} onSubmit={submitAnswer} />
+          ) : canListen ? (
+            <span className="text-muted-foreground/70">Tap the mic to start answering.</span>
           ) : (
-            <div
-              className={cn(
-                'min-h-[110px] rounded-2xl px-4 py-3 text-sm leading-relaxed border transition-colors',
-                voice.isListening
-                  ? 'border-red-500/40 bg-red-500/[0.04] text-foreground/95'
-                  : transcript
-                    ? 'border-white/10 bg-black/30 text-foreground/95'
-                    : 'border-dashed border-white/10 bg-black/20 text-muted-foreground'
-              )}
-              aria-live="polite"
-              aria-label="Live transcript"
-            >
-              {transcript || (voice.isListening ? 'Speak now — I\'m capturing everything.' : (canListen ? 'Tap the mic below to answer with your voice.' : 'Voice input unavailable in this browser. Switch to Use text instead.'))}
-              {voice.isListening && voice.partial && voice.partial !== transcript && (
-                <span className="text-muted-foreground italic"> {voice.partial}</span>
-              )}
-            </div>
+            <span className="text-amber-300 text-sm">
+              Voice input isn't available in this browser. <button className="underline" onClick={() => setTextMode(true)}>Use text instead</button>.
+            </span>
           )}
-          {transcript && (
-            <div className="mt-2 text-[10px] uppercase tracking-[0.22em] text-muted-foreground flex items-center gap-3 flex-wrap">
-              <span className="inline-flex items-center gap-1"><Type className="w-3 h-3" /> {wordCount(transcript)} words</span>
-              <span className="inline-flex items-center gap-1"><Zap className="w-3 h-3" /> Fillers: {countFillers(transcript).count}</span>
-            </div>
-          )}
-        </GlassCard>
-      )}
+        </div>
 
-      {/* Control bar */}
-      <div className="sticky bottom-2 z-10">
-        <GlassCard className="p-3 sm:p-4">
-          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-            {canListen && !textMode ? (
-              voice.isListening ? (
-                <button
-                  type="button"
-                  onClick={stopMic}
-                  className="w-14 h-14 rounded-full bg-red-500 hover:bg-red-600 text-white grid place-items-center shadow-[0_0_40px_rgba(239,68,68,0.5)] transition"
-                  aria-label="Stop recording"
-                >
-                  <StopCircle className="w-6 h-6" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={startMic}
-                  disabled={evaluating || completing}
-                  className="w-14 h-14 rounded-full bg-gradient-to-br from-purple-500 to-primary hover:brightness-110 text-white grid place-items-center shadow-[0_0_40px_rgba(168,139,250,0.5)] disabled:opacity-40 transition"
-                  aria-label="Start recording"
-                >
-                  <Mic className="w-6 h-6" />
-                </button>
-              )
-            ) : (
-              <div className="w-14 h-14 rounded-full grid place-items-center bg-white/[0.04] border border-white/10 text-muted-foreground">
-                <MicOff className="w-5 h-5" />
-              </div>
-            )}
-            <div className="flex-1 min-w-0">
-              <div className="text-[12px] font-medium text-foreground/95 truncate">
-                {evaluating ? `${nova.name} is evaluating…` :
-                 voice.isListening ? 'Recording — tap stop when done.' :
-                 canListen ? 'Tap mic to answer.' : textMode ? 'Type your answer, then submit.' : 'Voice not available — switch to text.'}
-              </div>
-              <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mt-0.5">
-                {followUp ? 'Follow-up question' : `Question ${currentIdx + 1} of ${total}`}
-              </div>
-            </div>
-            <Button
-              variant="outline"
-              onClick={endEarly}
-              disabled={completing}
-              className="rounded-full h-10 gap-1.5 border-white/10 hover:border-red-400/40"
-            >
-              {completing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <StopCircle className="w-3.5 h-3.5" />}
-              End interview
-            </Button>
-            <Button
-              onClick={submitAnswer}
-              disabled={evaluating || completing || !transcript.trim()}
-              className="rounded-full h-10 gap-1.5 bg-purple-500 hover:bg-purple-600 text-white"
-            >
-              {evaluating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowRight className="w-3.5 h-3.5" />}
-              {(currentIdx + 1 >= total && !followUp) ? 'Submit & finish' : 'Submit answer'}
-            </Button>
+        {/* Waveform bars while listening */}
+        {voice.isListening && !textMode && (
+          <div className="relative z-10 mt-4 flex items-end gap-1 h-8" aria-hidden="true">
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <span
+                key={i}
+                className="w-1.5 rounded-full bg-purple-400/70"
+                style={{ height: `${20 + (i % 3) * 15}%`, animation: `waveform 0.9s ease-in-out ${i * 0.1}s infinite alternate` }}
+              />
+            ))}
+            <style jsx>{`
+              @keyframes waveform { from { transform: scaleY(0.3); } to { transform: scaleY(1); } }
+            `}</style>
           </div>
-        </GlassCard>
+        )}
+      </div>
+
+      {/* Bottom control bar — voice-only. No submit button (auto-submits on silence). */}
+      <div className="sticky bottom-2 z-10">
+        <div className="glass rounded-2xl p-3 sm:p-4 flex items-center gap-3 sm:gap-4">
+          {/* Mic button — HERO */}
+          {canListen && !textMode ? (
+            voice.isListening ? (
+              <button
+                type="button"
+                onClick={stopMic}
+                className="w-16 h-16 rounded-full bg-red-500 hover:bg-red-600 text-white grid place-items-center shadow-[0_0_50px_rgba(239,68,68,0.5)] transition"
+                aria-label="Stop listening"
+              >
+                <StopCircle className="w-7 h-7" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={startMic}
+                disabled={evaluating || completing || voice.isSpeaking}
+                className="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-primary hover:brightness-110 text-white grid place-items-center shadow-[0_0_50px_rgba(168,139,250,0.5)] disabled:opacity-40 transition"
+                aria-label="Start listening"
+              >
+                <Mic className="w-7 h-7" />
+              </button>
+            )
+          ) : (
+            <button
+              type="button"
+              onClick={() => setTextMode(false)}
+              className="w-16 h-16 rounded-full grid place-items-center bg-white/[0.04] border border-white/10 text-muted-foreground hover:text-foreground"
+              title="Switch to voice"
+              aria-label="Voice unavailable — click to retry"
+            >
+              <MicOff className="w-6 h-6" />
+            </button>
+          )}
+
+          {/* Status text */}
+          <div className="flex-1 min-w-0">
+            <div className="text-[12px] font-medium text-foreground/95 truncate">
+              {evaluating ? `${nova.name} is evaluating…` :
+               voice.isListening ? 'Recording — pause when done, I\'ll take it from there.' :
+               voice.isSpeaking ? `${nova.name} is speaking…` :
+               canListen ? 'Tap the mic to answer.' :
+               textMode ? 'Type your answer above, hit Enter to submit.' :
+               'Voice not available.'}
+            </div>
+            <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mt-0.5">
+              {followUp ? 'Follow-up · answers auto-submit on silence' : `Question ${currentIdx + 1} of ${total} · answers auto-submit on silence`}
+            </div>
+          </div>
+
+          {/* Compact actions — no big submit button; auto-submit handles it */}
+          <div className="flex items-center gap-1">
+            <IconGhostBtn onClick={replayQuestion} disabled={!voice.canSpeak || voice.isMuted || voice.isSpeaking} label="Replay question" title="Replay question">
+              <RotateCcw className="w-4 h-4" />
+            </IconGhostBtn>
+            <IconGhostBtn onClick={() => setTextMode((v) => !v)} label={textMode ? 'Voice mode' : 'Type instead'} title={textMode ? 'Voice mode' : 'Type instead'}>
+              <Keyboard className="w-4 h-4" />
+            </IconGhostBtn>
+            <IconGhostBtn onClick={endEarly} disabled={completing} label="End interview" title="End interview" tone="danger">
+              {completing ? <Loader2 className="w-4 h-4 animate-spin" /> : <StopCircle className="w-4 h-4" />}
+            </IconGhostBtn>
+          </div>
+        </div>
       </div>
     </motion.div>
   )
 }
+
+// Compact icon-only ghost button for the bottom bar.
+function IconGhostBtn({ children, onClick, disabled = false, label, title, tone = 'neutral' }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={title}
+      className={cn(
+        'w-10 h-10 rounded-full grid place-items-center border border-white/10 bg-white/[0.02] hover:bg-white/[0.06] transition disabled:opacity-30',
+        tone === 'danger' ? 'hover:border-red-400/40 hover:text-red-300 text-muted-foreground' : 'text-muted-foreground hover:text-foreground'
+      )}
+    >{children}</button>
+  )
+}
+
+// Text-mode inline input — only rendered when user explicitly opts in.
+function TextModeInput({ value, onChange, onSubmit }) {
+  return (
+    <div className="flex items-center gap-2 max-w-xl mx-auto">
+      <input
+        autoFocus
+        value={value || ''}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit() } }}
+        placeholder="Type your answer, press Enter to submit."
+        className="flex-1 bg-transparent border-b border-white/20 focus:border-primary/60 outline-none py-2 text-sm text-foreground/95 placeholder:text-muted-foreground/60"
+      />
+      <button
+        type="button"
+        onClick={onSubmit}
+        className="text-[11px] uppercase tracking-[0.22em] text-primary hover:brightness-125 transition inline-flex items-center gap-1"
+      >
+        Submit <ArrowRight className="w-3 h-3" />
+      </button>
+    </div>
+  )
+}
+
 
 // -------------------------------------------------------------------------
 // Final Report — enriched with 12+ dimensions + client-side speaking metrics
