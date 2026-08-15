@@ -149,10 +149,12 @@ export function createBrowserVoiceProvider() {
       rec.maxAlternatives = 1
       let finalBuf = ''
       let watchdog = null
+      let sessionEnded = false        // Set true when caller explicitly stops
+      let sessionStartedAt = Date.now()
 
       rec.onstart = () => {
         onStart?.()
-        if (maxDurationMs) watchdog = setTimeout(() => { try { rec.stop() } catch {} }, maxDurationMs)
+        if (maxDurationMs) watchdog = setTimeout(() => { sessionEnded = true; try { rec.stop() } catch {} }, maxDurationMs)
       }
       rec.onresult = (event) => {
         let interim = ''
@@ -169,6 +171,13 @@ export function createBrowserVoiceProvider() {
         onError?.(new Error(e?.error || 'speech-recognition-failed'))
       }
       rec.onend = () => {
+        // iOS Safari + some Android browsers END recognition after each
+        // utterance even when continuous:true. If the caller wanted a
+        // continuous session AND hasn't explicitly stopped AND we're still
+        // within the max-duration window, restart it transparently.
+        if (continuous && !sessionEnded && (Date.now() - sessionStartedAt) < maxDurationMs) {
+          try { rec.start(); return } catch { /* fall through to end */ }
+        }
         if (watchdog) clearTimeout(watchdog)
         currentRecognition = null
         onEnd?.(finalBuf)
@@ -176,8 +185,8 @@ export function createBrowserVoiceProvider() {
       try { rec.start() } catch (e) { onError?.(e); return { stop() {} } }
       currentRecognition = rec
       return {
-        stop() { try { rec.stop() } catch {} },
-        abort() { try { rec.abort() } catch {} },
+        stop() { sessionEnded = true; try { rec.stop() } catch {} },
+        abort() { sessionEnded = true; try { rec.abort() } catch {} },
       }
     },
 

@@ -108,18 +108,18 @@ export function useNovaVoice() {
     }
   }, [provider])
 
-  const startListen = useCallback(async ({ continuous = false, lang = 'en-US', onFinal, onPartial, onError } = {}) => {
+  const startListen = useCallback(async ({ continuous = false, lang = 'en-US', onFinal, onPartial, onError, skipPermissionCheck = false } = {}) => {
     if (!caps.canListen) { setError(new Error('speech-recognition-unavailable')); onError?.(new Error('speech-recognition-unavailable')); return }
     // Cancel any in-flight speech so it doesn't bleed into the mic.
     try { provider.cancelSpeak() } catch {}
     // Explicitly request microphone permission via getUserMedia BEFORE starting
     // SpeechRecognition. Chrome sometimes refuses to prompt otherwise, and the
     // recognition just fails silently with `not-allowed`.
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+    // Callers can pass skipPermissionCheck=true when they've already obtained
+    // the grant inside a user gesture (required for iOS Safari).
+    if (!skipPermissionCheck && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        // We only needed the permission grant; stop the stream immediately so
-        // SpeechRecognition (which opens its own stream) isn't blocked.
         stream.getTracks().forEach((t) => t.stop())
       } catch (permErr) {
         const e = new Error('mic-permission-denied')

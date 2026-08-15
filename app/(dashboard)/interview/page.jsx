@@ -109,6 +109,10 @@ export default function InterviewPage() {
   const [novaSpokenForQid, setNovaSpokenForQid] = useState(null)
 
   const durationRef = useRef({ start: null, elapsed: 0 })
+  // Tracks whether we've already obtained the mic permission grant in this
+  // page-load. Set inside `beginQuestioning` (during a user gesture) so
+  // subsequent auto-starts don't need to re-request on iOS Safari.
+  const micGrantedRef = useRef(false)
 
   // ---- Setup Phase ---------------------------------------------------------
   const start = async () => {
@@ -146,7 +150,32 @@ export default function InterviewPage() {
     return () => { try { voice.cancelSpeak() } catch {} }
   }, [phase, session, textMode, voice.canSpeak, voice.isMuted])
 
-  const beginQuestioning = () => {
+  const beginQuestioning = async () => {
+    // CRITICAL for iOS Safari: mic permission MUST be requested inside a user
+    // gesture (the click on "I'm ready — begin"). We call getUserMedia here
+    // synchronously in the click handler chain. Once granted, subsequent
+    // auto-starts within this page load will work on ALL browsers.
+    if (!textMode && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+        // Immediately release the mic; SpeechRecognition opens its own stream.
+        // We only needed the permission grant.
+        stream.getTracks().forEach((t) => t.stop())
+        micGrantedRef.current = true
+      } catch (err) {
+        // Permission denied or hardware unavailable — offer text mode.
+        const name = err?.name || ''
+        if (name === 'NotAllowedError' || name === 'SecurityError') {
+          toast.error('Microphone blocked. Enable it in your browser settings, or switch to text mode.')
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          toast.error('No microphone detected. Switching to text mode.')
+          setTextMode(true)
+        } else {
+          toast.error('Could not access the microphone. Try again or switch to text mode.')
+        }
+        // Continue anyway — user can retry the mic or switch to text
+      }
+    }
     setPhase('live')
     setTranscript('')
     durationRef.current = { start: null, elapsed: 0 }
@@ -178,6 +207,9 @@ export default function InterviewPage() {
     durationRef.current.start = Date.now()
     voice.startListen({
       continuous: true,
+      // If beginQuestioning already got the grant in a user gesture, skip
+      // re-requesting so iOS Safari doesn't lose the gesture context here.
+      skipPermissionCheck: micGrantedRef.current,
       onPartial: (_p) => { /* partial is exposed via voice.partial; no state write */ },
       onFinal:   (f) => setTranscript(f || ''),
     }).catch((err) => {
