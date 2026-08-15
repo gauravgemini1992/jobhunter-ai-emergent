@@ -10676,3 +10676,31 @@ User reported this issue on production (notcookedjobs.com). Fix is live on previ
 
 ### PHASE 2 STATUS: ✅ COMPLETE
 Ready for Phase 3 (Database indexes + finalize schema constraints) once user confirms.
+
+---
+## v4.1.0 Phase 3 — Nova Global Coach (Text Mode Live) (2026-08-14)
+
+### FILES CREATED
+- `packages/config/nova.js` — Brand config. Name, personality bullets, voice id, provider — all read from env / this file. Renaming Nova later = one file change.
+- `services/nova/context.engine.js` — Read-only, user-scoped aggregator. Gathers resume + ATS + page for Nova prompts.
+- `services/nova/coach.service.js` — Career-Coach chat. Uses existing `aiService` (Emergent LLM key) so it works TODAY. Voice mode will reuse the same conversation payload when Phase 7 lands.
+- `packages/ui/nova/NovaAssistant.jsx` — Persistent floating orb + drawer, mounted in the dashboard Shell so it appears on every authenticated page. Text chat live now; voice badge automatically flips to "Voice ready" when `VOICE_INTERVIEW_ENABLED=true` and provider is available.
+
+### FILES MODIFIED
+- `packages/ui/layout/Shell.jsx` — Mounts `<NovaAssistant />` inside the Career OS Shell so Nova is present on every dashboard route.
+- `app/api/[[...path]]/route.js` — New endpoint `POST /api/nova/coach` (auth-gated + rate-limited via existing `ai_light` bucket).
+
+### ARCHITECTURE DECISIONS
+- **Brand-config as data**: `nova.name`, personality, voice, tagline all in one file. No component references a hard-coded "Nova".
+- **Context Engine is server-side**: PII never leaves server. Client only sees Nova's reply + a short summary string.
+- **Text works without OpenAI key**: Nova is functional TODAY. Voice is dormant until Phase 7 goes live.
+- **Same drawer, same conversation memory** — voice mode reuses the exact same `NovaAssistant` component; we just switch the input from textarea → WebRTC track in Phase 7.
+
+### VERIFICATION
+- `/api/health` → 200.
+- `POST /api/nova/coach` → 401 unauthenticated (auth gate confirmed).
+- `/mock-interview` still renders 200.
+- Preview compile clean; no regressions in Shell / Sidebar / Topbar.
+
+### PHASE STATUS: ✅ COMPLETE (text mode)
+Phase 7 (WebRTC voice room + `/mock-interview/live`) is the next milestone. It needs `OPENAI_API_KEY` in `/app/.env`. When you add it, flip `VOICE_INTERVIEW_ENABLED=true`, restart, and Nova's "Voice soon" chip flips to "Voice ready" automatically.

@@ -692,6 +692,19 @@ async function handler(request, { params }) {
       } catch (e) { console.error('[studio/resume.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
     }
 
+    if (route === '/nova/coach' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const { novaCoach } = await import('@/services/nova/coach.service.js')
+      try {
+        const body = await request.json()
+        const out = await novaCoach.chat({ userId, message: String(body?.message || '').slice(0, 4000), page: body?.page || null, history: Array.isArray(body?.history) ? body.history.slice(-8) : [] })
+        return cors(NextResponse.json(out))
+      } catch (e) {
+        console.error('[nova/coach]', e?.stack || e)
+        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+      }
+    }
+
     // ---- Voice Mock Interview (v4.1.0) ----
     // ALL routes gated by the feature flag. If disabled they return 200 with `{ enabled: false }`
     // or 503 depending on route so the UI can gracefully hide the feature.

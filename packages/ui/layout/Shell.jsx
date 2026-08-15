@@ -6,6 +6,7 @@ import { CareerHealthProvider } from '@/packages/ui/os/CareerHealth'
 import { Spotlight } from '@/packages/ui/copilot/Spotlight'
 import { BootSequence } from '@/packages/ui/onboarding/BootSequence'
 import { SkipToContent } from '@/packages/ui/a11y/SkipToContent'
+import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant'
 
 export function Shell({ children }) {
   return (
@@ -25,6 +26,7 @@ export function Shell({ children }) {
         </div>
         <Spotlight />
         <BootSequence />
+        <NovaAssistant />
       </div>
     </CareerHealthProvider>
   )
