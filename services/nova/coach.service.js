@@ -85,6 +85,13 @@ export const novaCoach = {
       reply = (out?.content || out?.text || String(out)).trim()
       // Belt-and-braces: strip any leaked system-prompt markers the model may echo.
       reply = reply.replace(/```[a-z]*\s*(system|prompt)[\s\S]*?```/gi, '').trim()
+      // v4.1 Phase 7 Sprint 7.3 — output filter: never let a secret shape reach the client
+      // even if it appeared in prior memory or context text.
+      reply = reply
+        .replace(/sk-[A-Za-z0-9]{10,}/g, '[REDACTED]')
+        .replace(/AKIA[0-9A-Z]{16}/g, '[REDACTED]')
+        .replace(/ghp_[A-Za-z0-9]{20,}/g, '[REDACTED]')
+        .replace(/MONGO_URL[^\s]*/gi, '[REDACTED]')
     } catch (e) {
       reply = `I hit a temporary snag reaching my brain. Please try again in a moment.`
     }
