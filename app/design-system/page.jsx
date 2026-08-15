@@ -151,7 +151,7 @@ export default function DesignSystemPage() {
           <SectionHeader kicker="08 · AI Companion" title="Always available. Never in the way." align="left" />
           <GlassCard className="flex items-center justify-between">
             <div className="text-sm text-muted-foreground max-w-md">The persistent Copilot orb sits in the bottom-right of every authenticated page. Click opens a slide-in chat drawer wired to <code className="text-primary/80">/api/coach/chat</code>.</div>
-            <AICompanion greeting="Career Copilot" />
+            <AICompanion greeting="Nova" />
           </GlassCard>
         </MotionSection>
 

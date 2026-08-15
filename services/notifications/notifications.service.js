@@ -63,7 +63,7 @@ class NotificationsService {
     await this.push({
       userId, type: 'system',
       title: 'Product tour available',
-      body: 'Explore the AI Coach, Interview Prep, and Career Roadmap modules.',
+      body: 'Explore Nova, Interview Prep, and Career Roadmap modules.',
       url: '/dashboard', dedupeKey: 'tour:v1',
     })
   }

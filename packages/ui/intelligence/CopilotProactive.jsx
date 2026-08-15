@@ -48,7 +48,7 @@ export function CopilotProactive() {
     } finally { setLoading(false) }
   })() }, [])
 
-  if (loading) return <GlassCard className="p-5 flex items-center gap-3"><Loader2 className="w-4 h-4 animate-spin text-purple-400" /><span className="text-sm text-muted-foreground">Career Copilot is thinking…</span></GlassCard>
+  if (loading) return <GlassCard className="p-5 flex items-center gap-3"><Loader2 className="w-4 h-4 animate-spin text-purple-400" /><span className="text-sm text-muted-foreground">Nova is thinking…</span></GlassCard>
   if (!data) return null
 
   return (

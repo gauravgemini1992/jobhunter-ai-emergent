@@ -59,7 +59,7 @@ export class CareerIntelligenceService {
     if (!g.latest_resume) return { recommendations: [{ title: 'Upload your resume to unlock everything', action: 'upload_resume', priority: 'high' }] }
     const p = this.ai.provider()
     const a = g.latest_resume.analysis || {}
-    const system = `You are JobHunter AI's proactive Career Copilot. You already know the user—don't ask questions. Produce actionable, personalized next-actions. Output STRICT JSON.`
+    const system = `You are Nova, NotCookedJobs' proactive AI career OS. You already know the user—don't ask questions. Produce actionable, personalized next-actions. Output STRICT JSON.`
     const user = `Career context: ATS ${g.latest_ats?.overall_ats_score ?? a.ats_score ?? '?'}%, target: ${g.latest_resume.job_title || '?'}, apps: ${g.applications.length}, saved: ${g.saved_jobs.length}, missing skills: ${(a.missing_keywords || []).slice(0, 8).join(', ')}, strengths: ${(a.top_strengths || []).slice(0, 3).join('; ')}.
 
 STRICT OUTPUT RULES (must follow, no exceptions):

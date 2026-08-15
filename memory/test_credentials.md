@@ -11,7 +11,7 @@
 #
 #   await context.addCookies([{
 #     name: '__clerk_testing_token',
-#     value: process.env.CLERK_TESTING_TOKEN || '1786735200-786Ts3evxyIcgG5WQmYbf4Cg_Pvuz5s9QEVeEkOoy6k',
+#     value: process.env.CLERK_TESTING_TOKEN || '1786800000-tJP_zgXgKs4K1d066bild1KGV4QmZQpW9QdvIamh5PA',
 #     domain: new URL(process.env.NEXT_PUBLIC_BASE_URL).hostname,
 #     path: '/',
 #     httpOnly: false,

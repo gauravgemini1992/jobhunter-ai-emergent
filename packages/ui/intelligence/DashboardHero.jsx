@@ -339,7 +339,7 @@ export function DashboardHero({ firstName }) {
 
       {/* Ask the AI — conversational suggestions */}
       {b.ask_ai_prompts && (
-        <Panel className="mt-8" title="Ask your Career Copilot" subtitle="Any of these will open the coach with context.">
+        <Panel className="mt-8" title="Ask Nova" subtitle="Any of these will open Nova with context.">
           <div className="flex flex-wrap gap-2">
             {(b.ask_ai_prompts || []).slice(0, 6).map((q, i) => (
               <Link key={i}
