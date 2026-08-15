@@ -6,7 +6,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence, useMotionValue, animate, useScroll, useTransform } from 'framer-motion'
 import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion } from '@/components/ds'
-import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant'
+import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant' // eslint-disable-line no-unused-vars — kept for backward compat, no longer rendered on marketing
 import {
   Sparkles, Brain, Target, Rocket, LineChart, Send, ArrowRight, Mic, Star,
   FileText, MapPin, Trophy, Compass, GraduationCap, TrendingUp, CheckCircle2,
@@ -922,8 +922,7 @@ export default function HomePage() {
         </div>
       </Scene>
 
-      {/* v4.1 Post-Beta — HomeCopilotOrb removed. Nova is the only AI assistant across the platform. */}
-      <NovaAssistant />
+      {/* v4.1 Post-Beta — Nova appears ONLY inside the authenticated OS. Marketing homepage no longer mounts it. */}
     </div>
   )
 }

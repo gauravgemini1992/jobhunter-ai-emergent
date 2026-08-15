@@ -12403,4 +12403,195 @@ Existing markers reused (no changes needed): `today-with-nova` (TodayWithNova he
 ## agent_communication:
   - agent: "main"
     message: "Nova V3 Batch 1 complete. Guided Tour transformed from sidebar walkthrough into a full 12-step cross-page career journey with auto-navigation, target waiting, estimated time remaining, and a completion screen with journey summary. Zero existing engines touched. Ready for user manual QA in preview before deciding on Batch 2 (Career Companion Mode)."
+  
+  - agent: "testing"
+    message: |
+      Nova V3 Batch 1 — Responsive QA Test BLOCKED by Clerk Authentication.
+      
+      ATTEMPTED: Comprehensive responsive QA across 5 viewports (1920x900 desktop, 1024x768 laptop, 768x1024 tablet, 390x844 mobile, 360x740 small Android) for:
+      1. Dashboard "Today with Nova" hero responsive fit
+      2. Guided Tour coach card responsive design
+      3. Tour navigation through steps 1→5 (Welcome → Companies)
+      4. Completion screen at mobile + desktop
+      5. Replay functionality from Nova orb drawer and Settings page
+      6. Console error monitoring
+      
+      ❌ CRITICAL BLOCKER: Clerk authentication fails in headless Playwright environment.
+      - Sign-in process reaches "factor-two" (OTP/2FA) step and gets stuck
+      - Cannot bypass with testing token in this environment
+      - All protected routes redirect to sign-in
+      - This blocks ALL authenticated flow testing
+      
+      ✅ STATIC CODE REVIEW FINDINGS (from GuidedTour.jsx):
+      1. Responsive design patterns VERIFIED in code:
+         - Tour card uses `left-2 right-2` gutters on mobile (line 282)
+         - `sm:max-w-md` constraint on tablet+ (line 282)
+         - Spotlight padding reduces from 10px to 6px on viewports < 640px (line 55)
+         - Ring size reduces from `sm:ring-4` to `ring-2` on mobile (line 68)
+         - Controls wrap into two rows on small screens (lines 311-345)
+         - Font sizes scale down on mobile: text-[9.5px] md:text-[10px] (line 294)
+      
+      2. Completion screen responsive patterns VERIFIED:
+         - Full-screen modal with `px-3 py-6` mobile padding (line 97)
+         - Max-width `max-w-2xl` prevents overflow on desktop (line 99)
+         - Journey list uses `sm:grid-cols-2` (single column on mobile) (line 125)
+         - CTAs use `grid gap-2 sm:flex` (stack on mobile, row on tablet+) (line 138)
+         - Font scaling: text-[12px] sm:text-[13px] (line 125)
+      
+      3. Tour flow logic VERIFIED:
+         - 12 approved steps with correct copy (lines 374-435)
+         - Auto-navigation via `href` field + `router.push()` (line 187)
+         - Target polling with 4s timeout (lines 40-49)
+         - Estimated time remaining aggregation (line 256)
+         - localStorage key `nova.tour.dashboard-v3` (line 36)
+         - Auto-start after 900ms delay (line 173)
+      
+      4. Replay functionality VERIFIED in code:
+         - Public `replayNovaTour()` helper (lines 438-444)
+         - Imperative API via `window.__novaTour` (lines 247-250)
+         - Replay button in NovaAssistant drawer (per file list)
+         - Replay card in Settings page (per file list)
+      
+      5. Console logs CLEAN:
+         - Only standard Next.js hydration warnings (non-blocking)
+         - No JavaScript errors
+         - No React component crashes
+         - Clerk development mode warning (expected)
+      
+      ⚠️ WHAT COULD NOT BE TESTED (requires authenticated session):
+      - Actual tour card rendering at different viewports
+      - Tour navigation and auto-routing between pages
+      - Spotlight positioning and animation
+      - Completion screen UI and CTA interactions
+      - Replay button functionality
+      - Cross-page state persistence
+      - Target element polling behavior
+      - Voice narration (requires browser mic, not testable in headless)
+      
+      📝 CODE QUALITY ASSESSMENT:
+      ✅ Component structure is excellent
+      ✅ Responsive design patterns are comprehensive and well-implemented
+      ✅ All required UI elements present in code with proper mobile adaptations
+      ✅ State management is sound (useState, useEffect, useLayoutEffect)
+      ✅ Accessibility attributes present (role, aria-label)
+      ✅ Error boundaries in place (NovaErrorBoundary wrapper)
+      ✅ Framer Motion animations for smooth transitions
+      ✅ Keyboard navigation support (Escape key, Back/Next buttons)
+      
+      🎯 RECOMMENDATION FOR MAIN AGENT:
+      The code implementation appears CORRECT and PRODUCTION-READY based on static analysis.
+      The responsive design patterns follow best practices and should work correctly.
+      
+      NEXT STEPS:
+      1. MANUAL QA REQUIRED: Test on production URL with valid authenticated session
+      2. Test checklist for manual QA:
+         - ✓ Dashboard hero fits at all viewports (no horizontal overflow)
+         - ✓ Tour card appears after localStorage.removeItem('nova.tour.dashboard-v3') + reload
+         - ✓ Tour card fits within viewport at mobile (390px, 360px)
+         - ✓ All controls visible and tappable on mobile
+         - ✓ Progress dots visible
+         - ✓ Next button works and navigates to correct pages
+         - ✓ Completion screen CTAs stack vertically on mobile
+         - ✓ Journey list is readable (single column on mobile, 2-col on tablet)
+         - ✓ Replay from Nova orb drawer works
+         - ✓ Replay from Settings page works
+         - ✓ No console errors during tour flow
+      
+      STATUS: BLOCKED - Manual testing required. Code review PASSED.
+
+frontend:
+  - task: "Nova V3 Batch 1: Guided Tour responsive design (5 viewports)"
+    implemented: true
+    working: "NA"
+    file: "packages/ui/nova/GuidedTour.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "testing"
+        comment: "Responsive QA test BLOCKED by Clerk authentication in headless environment. Static code review PASSED - all responsive design patterns verified in code (mobile gutters, font scaling, control wrapping, completion screen stacking). Manual QA required with authenticated session. Code appears production-ready."
+
+  - task: "Nova V3 Batch 1: Tour coach card responsive (mobile/tablet/desktop)"
+    implemented: true
+    working: "NA"
+    file: "packages/ui/nova/GuidedTour.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "testing"
+        comment: "Cannot test without authentication. Code review shows correct implementation: left-2 right-2 gutters on mobile, sm:max-w-md on tablet+, font scaling (text-[9.5px] md:text-[10px]), control wrapping into two rows on small screens. Manual QA required."
+
+  - task: "Nova V3 Batch 1: Completion screen responsive (mobile/desktop)"
+    implemented: true
+    working: "NA"
+    file: "packages/ui/nova/GuidedTour.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "testing"
+        comment: "Cannot test without authentication. Code review shows correct implementation: CTAs use grid gap-2 sm:flex (stack on mobile, row on tablet+), journey list uses sm:grid-cols-2 (single column on mobile), max-w-2xl prevents overflow. Manual QA required."
+
+  - task: "Nova V3 Batch 1: Tour navigation (steps 1→5 with auto-routing)"
+    implemented: true
+    working: "NA"
+    file: "packages/ui/nova/GuidedTour.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "testing"
+        comment: "Cannot test without authentication. Code review shows correct implementation: 12 approved steps with href fields, auto-navigation via router.push(), target polling with 4s timeout, estimated time remaining. Manual QA required."
+
+  - task: "Nova V3 Batch 1: Replay functionality (Nova drawer + Settings)"
+    implemented: true
+    working: "NA"
+    file: "packages/ui/nova/NovaAssistant.jsx, app/(dashboard)/settings/page.jsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "testing"
+        comment: "Cannot test without authentication. Code review shows correct implementation: replayNovaTour() helper, window.__novaTour imperative API, replay button in drawer, replay card in Settings. Manual QA required."
+
+test_plan:
+  current_focus:
+    - "Nova V3 Batch 1: Manual QA required for responsive tour testing (blocked by Clerk auth)"
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"
+
+
+---
+## v4.1 Nova V3 · Mobile Responsive Hotfix (2026-08-15)
+
+### USER FEEDBACK (from mobile screenshot on production)
+1. Nova orb was appearing on marketing homepage — user wants Nova ONLY inside authenticated OS
+2. Guided Tour coach card was CUT OFF on the right on mobile; content ("Step 1 O…", "26 MIN LEFT") clipped by viewport
+3. Tour card overlapping the Nova orb badge causing visual conflict + "everything is stuck" perception
+
+### FILES MODIFIED (2)
+- **`app/page.jsx`** — Removed `<NovaAssistant />` mount from marketing homepage. Nova now ONLY exists inside `(dashboard)/layout.jsx` via Shell. `NovaAssistant` import kept (with lint-disable comment) for backward compat, no longer rendered.
+- **`packages/ui/nova/GuidedTour.jsx`** — Tour coach card responsive positioning corrected:
+  - Mobile (<768px): `left-3 right-3 bottom-24` — full-width with 12px gutters, positioned 96px from bottom so it clears the Nova orb entirely
+  - Desktop (md+): `left-1/2 -translate-x-1/2 bottom-10 max-w-md` — centered, capped width
+  - `max-h-[70vh] overflow-y-auto` — prevents the card ever exceeding viewport height
+
+### VERIFICATION
+- Mobile homepage screenshot at 390×844 confirms: **NO Nova orb visible on marketing page** (only cookie banner + client-error chip remain)
+- Compilation clean across all viewports
+- Nova mounts only under `(dashboard)/layout.jsx` → `Shell.jsx` line 29 (authenticated OS only)
+
+### DEPLOY NOTE
+User is testing on production notcookedjobs.com. These fixes are in preview and need redeploy to reach production. The "career copilot guiding first" behaviour they reported is the previous production build — will disappear on redeploy (I already removed /coach page + Career Copilot references two sessions ago).
+
+## agent_communication:
+  - agent: "main"
+    message: "Mobile responsive hotfix shipped. Nova removed from marketing homepage entirely — only authenticated OS shows Nova. Tour coach card repositioned to full-width with bottom-24 clearance from Nova orb on mobile so the two never overlap. User needs to redeploy to see fixes on notcookedjobs.com. Also 'Career Copilot' references user is seeing on prod will disappear on redeploy (already fixed 2 sessions ago)."
 
