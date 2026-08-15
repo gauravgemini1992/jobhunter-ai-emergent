@@ -9,6 +9,8 @@ import Link from 'next/link'
 import { timeAgo } from '@/packages/utils/format'
 import { AnalysisResults } from '@/packages/ui/resume/AnalysisResults'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
+import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
+import { NovaLoader } from '@/packages/ui/nova/NovaLoader'
 
 export default function ReportsPage() {
   const [items, setItems] = useState([])
@@ -41,14 +43,9 @@ export default function ReportsPage() {
       />
       <div className="space-y-6">
 
-      {loading ? <LoadingSkeleton count={3} height="h-24" /> :
+      {loading ? <NovaLoader context="reports" /> :
         items.length === 0 ? (
-          <GlassCard className="p-10 text-center">
-            <div className="w-14 h-14 mx-auto rounded-3xl gradient-purple grid place-items-center mb-4 soft-glow"><FileBarChart2 className="w-6 h-6 text-white" /></div>
-            <div className="text-lg font-medium">No reports yet</div>
-            <div className="text-sm text-muted-foreground mt-1 mb-4">Upload a resume to generate your first report.</div>
-            <Link href="/resume"><Button className="bg-purple-500 hover:bg-purple-600 rounded-2xl">Analyze Resume</Button></Link>
-          </GlassCard>
+          <NovaEmptyState {...NOVA_EMPTY_PRESETS.no_reports} />
         ) : (
           <GlassCard className="p-4">
             <div className="flex flex-col gap-2">

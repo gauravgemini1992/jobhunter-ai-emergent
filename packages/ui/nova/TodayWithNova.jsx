@@ -16,6 +16,7 @@ import { motion } from 'framer-motion'
 import { Sparkles, RefreshCw, ArrowRight, Loader2, Target, Zap } from 'lucide-react'
 import { nova } from '@/packages/config/nova.js'
 import { RecommendationCard, RecommendationCardCompact } from './RecommendationCard.jsx'
+import { NovaLoader } from './NovaLoader.jsx'
 
 function greeting() {
   if (typeof window === 'undefined') return 'Welcome'
@@ -81,10 +82,9 @@ export function TodayWithNova({ firstName }) {
 
   if (loading) {
     return (
-      <section className="glass rounded-3xl p-8 mb-8 flex items-center gap-3 text-muted-foreground">
-        <Loader2 className="w-4 h-4 animate-spin" />
-        <span className="font-sans-brand text-sm">Composing your day with {nova.name}…</span>
-      </section>
+      <div className="mb-8">
+        <NovaLoader context="briefing" />
+      </div>
     )
   }
 

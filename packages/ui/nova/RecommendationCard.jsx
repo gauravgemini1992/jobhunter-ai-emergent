@@ -10,6 +10,7 @@ import {
   ArrowRight, X, Clock, Sparkles, Zap, Shield, FileText, GraduationCap,
   MessageSquare, Rocket, Award, Send, Trophy,
 } from 'lucide-react'
+import { RecommendationSource } from './RecommendationSource.jsx'
 
 const KIND_ICON = {
   resume:    FileText,
@@ -112,6 +113,12 @@ export function RecommendationCard({ rec, size = 'md', onDismiss }) {
               <span className="text-[12px] text-foreground/80 leading-relaxed">{rec.benefit}</span>
             </div>
           )}
+          {/* v4.1 Phase 7 — Trust & Transparency: source attribution */}
+          {rec.sources?.length ? (
+            <div className="mt-3">
+              <RecommendationSource sources={rec.sources} />
+            </div>
+          ) : null}
           <div className="mt-4 flex items-center gap-3 flex-wrap">
             {rec.cta?.href && (
               <Link

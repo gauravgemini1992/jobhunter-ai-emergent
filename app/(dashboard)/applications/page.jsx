@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 import { APPLICATION_STATUS, APPLICATION_STATUS_LABELS } from '@/packages/config/constants'
 import { motion } from 'framer-motion'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
+import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
 
 const COLUMN_STYLES = {
   wishlist: 'from-slate-500/20 to-slate-500/0', saved: 'from-slate-400/20 to-slate-400/0',
@@ -59,6 +60,11 @@ export default function ApplicationsPage() {
         <Input value={role} onChange={e => setRole(e.target.value)} placeholder="Role" className="h-11 bg-secondary/60 border-border/60 rounded-2xl flex-1" />
         <Button onClick={add} className="h-11 bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2 px-5"><Plus className="w-4 h-4" /> Add</Button>
       </GlassCard>
+
+      {/* v4.1 Phase 7 — Nova empty state when the whole pipeline is empty */}
+      {items.length === 0 && (
+        <NovaEmptyState {...NOVA_EMPTY_PRESETS.no_applications} />
+      )}
 
       <div className="overflow-x-auto scrollbar-thin -mx-2 px-2">
         <div className="flex gap-3 min-w-max pb-2">

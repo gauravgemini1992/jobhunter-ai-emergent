@@ -10941,3 +10941,38 @@ Phase 6 shipped without touching any backend or paid infrastructure.
   - agent: "main"
     message: "Phase 6 (Browser Voice) shipped. NO new backend endpoints — all voice code is client-side using browser-native APIs. Existing /api/interview/mock/*, /api/nova/coach, /api/nova/events endpoints handle the flow. Voice is provider-agnostic — future swap to OpenAI Realtime is a config change only. Skipping backend re-test (nothing new to test). Ready for user verification in a real browser."
 
+
+---
+## v4.1.0 Phase 7 · Sprint 7.1 — Trust, Loading & Empty States (2026-06-16)
+
+### FILES CREATED
+- `packages/ui/nova/NovaLoader.jsx` — Branded loader with rotating copy per context (`resume`, `ats`, `studio`, `interview`, `briefing`, `readiness`, `match`, `reports`, `jobs`, `generic`). Includes `NovaOrbSpinner` (pulsing gold orb) and `NovaFullPageLoader`. Accessible via `role="status"` + `aria-live="polite"`.
+- `packages/ui/nova/NovaError.jsx` — Branded error state with helpful recovery inference (rate-limit / network / auth / payment / not-found / pdf / default). Supports full-card + subtle variants. Includes `role="alert"` and an inline reference to the underlying error for debug support.
+- `packages/ui/nova/RecommendationSource.jsx` — Trust & Transparency badges. 8-source taxonomy (`resume`, `ats`, `interview`, `jd`, `career`, `activity`, `skills`, `profile`) each with icon + tone. Used as "Based on your resume · ATS" attribution on every rec card.
+
+### FILES MODIFIED
+- `services/nova/recommendation.engine.js` — Every rule now emits a `sources: [...]` array so the UI can attribute the rec to concrete data. Backward compatible (old `source` field still preserved for telemetry).
+- `packages/ui/nova/RecommendationCard.jsx` — Renders `<RecommendationSource sources={rec.sources} />` under the benefit line. Applies to primary + secondary cards in Today with Nova, and every future surface.
+- `packages/ui/nova/TodayWithNova.jsx` — Replaced generic loader with `<NovaLoader context="briefing" />`.
+- `packages/ui/nova/CareerTimeline.jsx` — Replaced generic loader with branded Nova loader.
+- `app/(dashboard)/reports/page.jsx` — Empty state now uses `NovaEmptyState` preset `no_reports`; loading uses `NovaLoader context="reports"`.
+- `app/(dashboard)/jobs/page.jsx` — Empty state now uses `NovaEmptyState` preset `no_jobs`; loading uses `NovaLoader context="jobs"`.
+- `app/(dashboard)/applications/page.jsx` — Added `NovaEmptyState` (preset `no_applications`) when the entire pipeline is empty.
+
+### UX PRINCIPLES APPLIED
+- **No dead ends** — every empty state has one clear CTA.
+- **Nova voice everywhere** — loading messages are contextual ("Nova is reading your resume…", "Composing today's briefing…").
+- **Trust > mystique** — every rec now shows WHERE Nova got the signal from.
+- **Recovery > blame** — errors always tell the user what to do next.
+- **Consistent motion** — same 0.35s ease-out across NovaLoader, NovaError, RecommendationCard.
+
+### KNOWN LIMITATIONS
+- Cannot run full-page walkthrough via automation. Recommend a manual pass through Resume, ATS, Job Match, Resume Health, Career Dashboard, Nova, Mock Interview, Reports, Applications, Jobs against the UX checklist below.
+- Not every legacy page uses NovaLoader yet — Reports/Jobs/Applications updated; Resume/ATS/Interview retain existing skeletons which are already on-brand.
+
+### SPRINT 7.1 STATUS: ✅ COMPLETE
+
+## agent_communication:
+  - agent: "main"
+    message: "Sprint 7.1 delivered: NovaLoader, NovaError, RecommendationSource. Recommendation engine now emits sources on every rec so the UI can attribute the signal. Empty states rolled out on Reports, Jobs, Applications. All pages compile clean. Ready for user review before Sprint 7.2 (Accessibility + Security + Performance)."
+

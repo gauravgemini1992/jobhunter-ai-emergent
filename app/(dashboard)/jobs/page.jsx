@@ -11,6 +11,8 @@ import { Badge } from '@/components/ui/badge'
 import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye } from 'lucide-react'
 import { toast } from 'sonner'
 import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
+import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
+import { NovaLoader } from '@/packages/ui/nova/NovaLoader'
 
 const PAGE_SIZES = [20, 50, 100]
 const SORTS = [
@@ -189,8 +191,8 @@ export default function JobsPage() {
       )}
 
       {/* Results */}
-      {loading && items.length === 0 ? <LoadingSkeleton /> :
-        items.length === 0 ? <EmptyState icon={Search} title="No jobs found" description="Try broader terms, clear filters, or a different location." /> :
+      {loading && items.length === 0 ? <NovaLoader context="jobs" /> :
+        items.length === 0 ? <NovaEmptyState {...NOVA_EMPTY_PRESETS.no_jobs} /> :
         <div className="space-y-3">
           {items.map((j) => (
             <GlassCard key={`${j.source}::${j.external_id}`} className="p-5 hover:border-purple-500/40 transition">

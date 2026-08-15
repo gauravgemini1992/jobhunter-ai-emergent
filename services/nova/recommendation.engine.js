@@ -62,6 +62,7 @@ const RULES = [
       estimated_time: '2 min',
       cta: { label: 'Upload resume', href: '/resume' },
       source: 'rule_no_resume',
+      sources: [], // no data yet — nothing to attribute
     })
   },
 
@@ -79,6 +80,7 @@ const RULES = [
       estimated_time: '3 min',
       cta: { label: 'Analyse ATS', href: '/ats' },
       source: 'rule_no_ats',
+      sources: ['resume'],
     })
   },
 
@@ -98,6 +100,7 @@ const RULES = [
       cta: { label: 'Open Resume Rewrite', href: '/resume' },
       secondary_cta: { label: 'See ATS details', href: '/ats' },
       source: 'rule_ats_low',
+      sources: ['resume', 'ats'],
     })
   },
 
@@ -116,6 +119,7 @@ const RULES = [
       estimated_time: '12 min',
       cta: { label: 'Optimize resume', href: '/resume' },
       source: 'rule_ats_mid',
+      sources: ['resume', 'ats'],
     })
   },
 
@@ -134,6 +138,7 @@ const RULES = [
       estimated_time: '20 min',
       cta: { label: 'Practice interview', href: '/mock-interview' },
       source: 'rule_ready_for_interview',
+      sources: ['ats', 'resume'],
     })
   },
 
@@ -153,6 +158,7 @@ const RULES = [
       cta: { label: 'Rehearse again', href: '/mock-interview' },
       secondary_cta: { label: 'Review last session', href: '/interview' },
       source: 'rule_interview_low',
+      sources: ['interview'],
     })
   },
 
@@ -170,6 +176,7 @@ const RULES = [
       estimated_time: '10 min',
       cta: { label: 'Open Studio', href: '/studio' },
       source: 'rule_no_studio',
+      sources: ['resume', 'ats'],
     })
   },
 
@@ -188,6 +195,7 @@ const RULES = [
       estimated_time: '20 min',
       cta: { label: 'View learning plan', href: '/roadmap' },
       source: 'rule_skill_gap',
+      sources: ['skills', 'resume'],
     })
   },
 
@@ -207,6 +215,7 @@ const RULES = [
       estimated_time: '3 min',
       cta: { label: 'Add application', href: '/applications' },
       source: 'rule_no_apps_week',
+      sources: ['activity'],
     })
   },
 
@@ -225,6 +234,7 @@ const RULES = [
       estimated_time: '30 min',
       cta: { label: 'Rehearse now', href: '/mock-interview' },
       source: 'rule_readiness_low',
+      sources: ['interview', 'career'],
     })
   },
 
@@ -242,6 +252,7 @@ const RULES = [
       estimated_time: '2 hours (over a week)',
       cta: { label: 'Explore certs', href: '/roadmap' },
       source: 'rule_cert_push',
+      sources: ['career', 'skills'],
     })
   },
 
@@ -262,6 +273,7 @@ const RULES = [
       cta: { label: 'Find jobs', href: '/jobs' },
       secondary_cta: { label: 'Track applications', href: '/applications' },
       source: 'rule_ready_apply',
+      sources: ['ats', 'interview'],
     })
   },
 ]

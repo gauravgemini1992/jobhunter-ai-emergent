@@ -8,6 +8,7 @@ import {
   Sparkles, FileText, Shield, TrendingUp, Mic, Trophy, Rocket, Send, Award, Check, Clock,
 } from 'lucide-react'
 import { nova } from '@/packages/config/nova.js'
+import { NovaLoader } from './NovaLoader.jsx'
 
 const ICONS = { file: FileText, sparkles: Sparkles, shield: Shield, 'trending-up': TrendingUp, mic: Mic, trophy: Trophy, rocket: Rocket, send: Send, award: Award }
 const TONE = {
@@ -41,7 +42,7 @@ export function CareerTimeline() {
   }, [])
 
   if (loading) {
-    return <div className="glass rounded-3xl p-6 text-muted-foreground text-sm">Loading your journey…</div>
+    return <NovaLoader context="generic" lines={['Loading your career journey…', 'Composing your milestones…']} />
   }
   if (!data) return null
 
