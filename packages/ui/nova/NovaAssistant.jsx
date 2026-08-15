@@ -82,6 +82,7 @@ export function NovaAssistant({ variant = 'auto' }) {
       <button
         onClick={() => setOpen(true)}
         aria-label={`Ask ${NOVA_NAME}`}
+        data-nova-tour="nova-orb"
         className="fixed bottom-6 right-5 md:right-6 z-40 group"
       >
         <span className="absolute -inset-2 rounded-full bg-primary/25 blur-xl opacity-60 group-hover:opacity-90 transition" />

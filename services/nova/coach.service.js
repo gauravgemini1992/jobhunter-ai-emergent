@@ -5,7 +5,7 @@
 import { aiService } from '@/services/ai/ai.service.js'
 import { nova } from '@/packages/config/nova.js'
 import { contextEngine } from './context.engine.js'
-import { toneEngine } from './tone.engine.js'
+import { coachingEngine } from './coaching.engine.js'
 import { NovaConversationMongoRepository } from '@/repositories/mongo/nova.mongo.repo.js'
 
 const memoryRepo = new NovaConversationMongoRepository()
@@ -36,8 +36,9 @@ export const novaCoach = {
 
   async chat({ userId, message, page, history = [] }) {
     const authed = !!userId
-    const ctx = authed ? await contextEngine.gather(userId, { page }) : { page }
-    const tone = toneEngine.pick(ctx)
+    const ctx = authed ? await contextEngine.gather(userId, { page }) : { page, anonymous: true }
+    const coaching = coachingEngine.pick(ctx, { atsGain: ctx?.atsGain })
+    const tone = coaching.style
     const memory = authed ? await memoryRepo.recent(userId, { limit: 6 }).catch(() => []) : []
 
     const system = [
@@ -50,7 +51,7 @@ export const novaCoach = {
       '- Never invent numbers. Use the user profile below when available.',
       '- Keep replies to 2-4 sentences unless asked for a deep dive.',
       '- If the user just visited (no profile yet), stay warm and product-aware; nudge them to upload a resume.',
-      `- Tone guidance: ${toneEngine.guidance(tone)}`,
+      `- Coaching style: ${tone}. ${coaching.guidance}`,
       '',
       `USER CONTEXT: ${contextEngine.summarize(ctx)}`,
       memory.length ? `PRIOR MEMORY: ${memory.map((m) => `${m.role}: ${String(m.content).slice(0, 140)}`).join(' | ').slice(0, 900)}` : '',
@@ -66,7 +67,7 @@ export const novaCoach = {
     let reply = ''
     try {
       const p = aiService.provider()
-      const out = await p.generate({ messages, temperature: 0.55, userId: userId || 'anonymous', operation: 'nova_coach_chat' })
+      const out = await p.generate({ messages, temperature: coaching.temperature ?? 0.55, userId: userId || 'anonymous', operation: 'nova_coach_chat' })
       reply = (out?.content || out?.text || String(out)).trim()
     } catch (e) {
       reply = `I hit a temporary snag reaching my brain. Please try again in a moment.`
@@ -82,7 +83,7 @@ export const novaCoach = {
       } catch (e) { /* memory is best-effort */ }
     }
 
-    return { reply, tone, actions, quick_actions: QUICK_ACTIONS, context_summary: contextEngine.summarize(ctx) }
+    return { reply, tone, coaching_signals: coaching.signals, actions, quick_actions: QUICK_ACTIONS, context_summary: contextEngine.summarize(ctx) }
   },
 
   async recentMemory(userId) {

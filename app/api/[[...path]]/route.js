@@ -217,6 +217,16 @@ async function handler(request, { params }) {
     // ---- Nova (public — works for both anon and authed users) ----
     if (route === '/nova/coach' && method === 'POST') {
       let uid = null; try { const a = await auth(); uid = a?.userId || null } catch {}
+      // v4.1 Phase 5 — Anonymous protection. Per-IP rate limit for unauth traffic
+      // shields the LLM budget from marketing-page abuse. Signed-in users use their
+      // own bucket in the coach.service (unlimited within reason).
+      if (!uid) {
+        const ip = clientIp(request)
+        const rl = securityRateLimit(`nova-anon:${ip}`, { limit: 12, windowMs: 60_000 })
+        if (!rl.ok) return cors(NextResponse.json({ error: 'Too many requests. Please slow down.', code: 'RATE_LIMITED', retry_after: rl.retryAfter }, { status: 429, headers: rateLimitHeaders(rl) }))
+        const rlDaily = securityRateLimit(`nova-anon-daily:${ip}`, { limit: 120, windowMs: 24 * 60 * 60_000 })
+        if (!rlDaily.ok) return cors(NextResponse.json({ error: 'Daily limit reached. Please sign in to keep chatting with Nova.', code: 'DAILY_LIMIT', retry_after: rlDaily.retryAfter }, { status: 429, headers: rateLimitHeaders(rlDaily) }))
+      }
       const { novaCoach } = await import('@/services/nova/coach.service.js')
       try {
         const body = await request.json()
@@ -230,6 +240,20 @@ async function handler(request, { params }) {
     if (route === '/nova/quick-actions' && method === 'GET') {
       const { novaCoach } = await import('@/services/nova/coach.service.js')
       return cors(NextResponse.json({ items: novaCoach.quickActions() }))
+    }
+    // Public anonymous analytics beacon — captures marketing-page interactions.
+    // Signed-in analytics take a different path below (userId is preserved).
+    if (route === '/nova/events' && method === 'POST') {
+      let uid = null; try { const a = await auth(); uid = a?.userId || null } catch {}
+      const ip = clientIp(request)
+      const rl = securityRateLimit(`nova-ev:${ip}`, { limit: 60, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      try {
+        const body = await request.json().catch(() => ({}))
+        const { NovaAnalyticsMongoRepository } = await import('@/repositories/mongo/nova-state.mongo.repo.js')
+        const r = await new NovaAnalyticsMongoRepository().track(uid || null, { event: body.event, meta: body.meta || {} })
+        return cors(NextResponse.json(r || { ok: true }))
+      } catch { return cors(NextResponse.json({ ok: false })) }
     }
 
     // ---- Auth gate ----
@@ -713,6 +737,82 @@ async function handler(request, { params }) {
     if (route === '/nova/memory' && method === 'GET') {
       const { novaCoach } = await import('@/services/nova/coach.service.js')
       return cors(NextResponse.json({ items: await novaCoach.recentMemory(userId) }))
+    }
+
+    // ---- v4.1 Phase 5 · Nova Intelligence (authed) ----
+    // Daily briefing — cached per (user, day, context signature).
+    if (route === '/nova/briefing' && method === 'GET') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { dailyBriefingEngine } = await import('@/services/nova/daily-briefing.engine.js')
+        const ctx = await contextEngine.gather(userId, { page: 'dashboard' })
+        const briefing = await dailyBriefingEngine.forUser(userId, ctx)
+        return cors(NextResponse.json({ briefing, context_summary: contextEngine.summarize(ctx) }))
+      } catch (e) {
+        console.error('[nova/briefing]', e?.stack || e)
+        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+      }
+    }
+    if (route === '/nova/briefing/refresh' && method === 'POST') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { dailyBriefingEngine } = await import('@/services/nova/daily-briefing.engine.js')
+        const ctx = await contextEngine.gather(userId, { page: 'dashboard' })
+        const briefing = await dailyBriefingEngine.refreshForUser(userId, ctx)
+        return cors(NextResponse.json({ briefing }))
+      } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 500 })) }
+    }
+    // Ranked recommendations for the current user (uses recommendation engine).
+    if (route === '/nova/recommendations' && method === 'GET') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { recommendationEngine } = await import('@/services/nova/recommendation.engine.js')
+        const { NovaRecommendationStateMongoRepository } = await import('@/repositories/mongo/nova-state.mongo.repo.js')
+        const ctx = await contextEngine.gather(userId, { page: null })
+        const dismissed = await new NovaRecommendationStateMongoRepository().listDismissed(userId).catch(() => [])
+        const items = recommendationEngine.rank(ctx, { dismissed, limit: 8 })
+        const hero = recommendationEngine.hero(ctx, { dismissed })
+        return cors(NextResponse.json({ items, hero }))
+      } catch (e) {
+        console.error('[nova/recommendations]', e?.stack || e)
+        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+      }
+    }
+    // Dismiss / complete / snooze a recommendation.
+    const recActionMatch = route.match(/^\/nova\/recommendations\/([^/]+)\/(dismiss|complete|snooze)$/)
+    if (recActionMatch && method === 'POST') {
+      const [, recId, action] = recActionMatch
+      const { NovaRecommendationStateMongoRepository, NovaBriefingMongoRepository } = await import('@/repositories/mongo/nova-state.mongo.repo.js')
+      const body = await request.json().catch(() => ({}))
+      const until = action === 'snooze'
+        ? new Date(Date.now() + (Number(body.hours || 24) * 60 * 60 * 1000)).toISOString()
+        : (action === 'dismiss' ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() : null)
+      const r = await new NovaRecommendationStateMongoRepository().record(userId, { recId, action, until, meta: body.meta || {} })
+      // Invalidate briefing cache so next call reflects the change.
+      try { await new NovaBriefingMongoRepository().invalidate(userId) } catch {}
+      return cors(NextResponse.json({ ok: true, ...r }))
+    }
+    // Career journey timeline (derived from context — no separate collection).
+    if (route === '/nova/timeline' && method === 'GET') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { timelineEngine } = await import('@/services/nova/timeline.engine.js')
+        const ctx = await contextEngine.gather(userId, { page: 'timeline' })
+        return cors(NextResponse.json(timelineEngine.build(ctx)))
+      } catch (e) {
+        console.error('[nova/timeline]', e?.stack || e)
+        return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+      }
+    }
+    // Full context snapshot — used by Nova UI to show expanded memory.
+    if (route === '/nova/context' && method === 'GET') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { coachingEngine } = await import('@/services/nova/coaching.engine.js')
+        const ctx = await contextEngine.gather(userId, { page: null })
+        const coaching = coachingEngine.pick(ctx, { atsGain: ctx?.atsGain })
+        return cors(NextResponse.json({ context: ctx, summary: contextEngine.summarize(ctx), coaching }))
+      } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 500 })) }
     }
 
     // ---- Voice Mock Interview (v4.1.0) ----

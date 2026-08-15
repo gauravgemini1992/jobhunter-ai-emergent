@@ -40,10 +40,21 @@ export function Sidebar() {
                 {group.items.map(item => {
                   const Icon = item.icon
                   const active = pathname === item.href || (item.href !== '/dashboard' && pathname?.startsWith(item.href))
+                  // v4.1 Phase 5 — expose stable data-nova-tour hooks so the Guided Tour Engine
+                  // can spotlight the correct sidebar link on each step.
+                  const tourKey = ({
+                    '/resume':          'resume-nav',
+                    '/ats':             'ats-nav',
+                    '/resume-health':   'resume-health-nav',
+                    '/job-match':       'job-match-nav',
+                    '/mock-interview':  'mock-interview-nav',
+                    '/career-readiness':'career-readiness-nav',
+                  })[item.href] || null
                   return (
                     <Link
                       key={item.key}
                       href={item.href}
+                      {...(tourKey ? { 'data-nova-tour': tourKey } : {})}
                       className={cn(
                         'group relative flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] transition-all',
                         active
