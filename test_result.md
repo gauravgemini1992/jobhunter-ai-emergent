@@ -688,6 +688,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "v2.2.0-career-os tested. Tested with body {\"type\":\"behavioral\",\"targetRole\":\"PM\",\"difficulty\":\"medium\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+      - working: true
+        agent: "testing"
+        comment: "Voice-First Redesign Backend Regression (v4.1.0+). Tested with authenticated request: {type: 'behavioral', targetRole: 'Product Manager', targetCompany: 'Amazon', difficulty: 'medium', questionCount: 3}. Returns 200 with session ID and 3 questions. Each question has id, question, why_asked, what_theyre_evaluating, answer_framework, hints, green_flags, red_flags, sample_strong_answer_outline, difficulty, expected_duration_sec. No regressions detected after prompt schema changes."
 
   - task: "GET /api/interview/sessions — NEW P2 Interview Intelligence (Clerk-protected)"
     implemented: true
@@ -724,6 +727,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "v2.2.0-career-os tested. Tested with fake UUID and body {\"questionId\":\"q1\",\"answer\":\"test\"}. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+      - working: true
+        agent: "testing"
+        comment: "Voice-First Redesign Backend Regression (v4.1.0+). Tested with authenticated request: {questionId: 'q1', answer: 'In my last role I led a team of five engineers to ship a payments feature. I set OKRs, ran daily standups, and shipped the feature two weeks ahead of schedule. Result: 12% revenue increase over the next quarter.'}. Returns 200 with overall_score (70), verdict ('strong'), star_breakdown (situation/task/action/result with scores and comments), dimensions (clarity/specificity/impact/relevance/communication with scores and comments), strengths, improvements, improved_answer_outline, and follow_up_question ('Can you elaborate on the specific challenges your team faced during this project and how you addressed them?'). All expected fields present. No regressions detected."
 
   - task: "POST /api/interview/:id/complete — NEW P2 Interview Intelligence (Clerk-protected)"
     implemented: true
@@ -736,6 +742,9 @@ backend:
       - working: true
         agent: "testing"
         comment: "v2.2.0-career-os tested. Tested with fake UUID. Returns 401 for unauthenticated requests. No data leak. Auth enforcement working correctly."
+      - working: true
+        agent: "testing"
+        comment: "Voice-First Redesign Backend Regression (v4.1.0+). CRITICAL VERIFICATION PASSED. Tested with authenticated request after evaluating one answer. Returns 200 with ALL NEW DIMENSIONS correctly populated: session_id, readiness_score (70), readiness_tier ('strong'), verdict, dimensions (communication: 75/100, vocabulary: 70/100, response_structure: 65/100, star: 70/100, leadership: 80/100, business_impact: 75/100, confidence: 70/100 - all with score 0-100 and comment string), estimated_practice_minutes (30 - integer), top_strengths, top_gaps, coaching_plan, next_session_recommendation, confidence_booster. Schema changes in completeSession prompt verified working. No regressions detected. All dimensions present and correctly formatted."
 
   - task: "POST /api/roadmap/generate — NEW P3 Career Roadmap (Clerk-protected)"
     implemented: true
@@ -13125,7 +13134,7 @@ None - all critical functionality working
 
 test_plan:
   current_focus:
-    - "Phase 8.4: Backend regression testing complete - NO regressions detected"
+    - "Voice-First Redesign Backend Regression Complete - ALL TESTS PASSED"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -13176,5 +13185,107 @@ agent_communication:
       RECOMMENDATION FOR MAIN AGENT:
       ✅ Backend regression testing complete - NO action needed.
       ✅ Main agent can summarize and finish.
+      
+      YOU MUST ASK USER BEFORE DOING FRONTEND TESTING
+
+  - agent: "testing"
+    message: |
+      Voice-First Redesign — Backend Regression Test COMPLETE (v4.1.0+)
+      
+      ✅ ALL TESTS PASSED - NO REGRESSIONS DETECTED
+      
+      CONTEXT:
+      - Primary /interview page replaced with voice-first UI (React only, no backend route changes)
+      - ONLY modified JSON schema in completeSession prompt in /app/services/interview/interview.service.js
+      - Added 7 new coaching dimensions to the response
+      
+      TESTS RUN: 4 automated tests with authenticated requests
+      
+      TEST RESULTS:
+      1. ✅ POST /api/interview/start
+         - Status: 200 ✅
+         - Returns: session ID + 3 questions
+         - Questions structure: id, question, why_asked, what_theyre_evaluating, answer_framework, hints, green_flags, red_flags, sample_strong_answer_outline, difficulty, expected_duration_sec
+         - No regressions detected
+      
+      2. ✅ POST /api/interview/:sessionId/evaluate
+         - Status: 200 ✅
+         - Returns: overall_score (70), verdict ('strong'), star_breakdown, dimensions, strengths, improvements, improved_answer_outline, follow_up_question
+         - Follow-up question verified: "Can you elaborate on the specific challenges your team faced during this project and how you addressed them?"
+         - All expected fields present
+         - No regressions detected
+      
+      3. ✅ POST /api/interview/:sessionId/complete (CRITICAL VERIFICATION)
+         - Status: 200 ✅
+         - Returns: session_id, readiness_score (70), readiness_tier ('strong'), verdict, dimensions, estimated_practice_minutes (30), top_strengths, top_gaps, coaching_plan, next_session_recommendation, confidence_booster
+         
+         🎯 CRITICAL: ALL NEW DIMENSIONS VERIFIED:
+         - ✅ communication: 75/100 (score + comment)
+         - ✅ vocabulary: 70/100 (score + comment)
+         - ✅ response_structure: 65/100 (score + comment)
+         - ✅ star: 70/100 (score + comment)
+         - ✅ leadership: 80/100 (score + comment)
+         - ✅ business_impact: 75/100 (score + comment)
+         - ✅ confidence: 70/100 (score + comment)
+         - ✅ estimated_practice_minutes: 30 (integer)
+         
+         All dimensions correctly formatted:
+         - Score: number 0-100 ✅
+         - Comment: string ✅
+         - No missing fields ✅
+         - No malformed data ✅
+         
+         Schema changes in completeSession prompt VERIFIED WORKING
+         No regressions detected
+      
+      4. ✅ Auth guard - POST /api/interview/start without auth
+         - Status: 401 ✅
+         - Correctly returns Unauthorized without authentication
+         - Auth enforcement working correctly
+      
+      PASS RATE: 4/4 (100%)
+      FAIL RATE: 0/4 (0%)
+      
+      CRITICAL FINDINGS:
+      ✅ Backend /api/interview/* endpoints working end-to-end after prompt schema changes
+      ✅ All new dimensions (communication, vocabulary, response_structure, star, leadership, business_impact, confidence) are populated correctly
+      ✅ estimated_practice_minutes is an integer as expected
+      ✅ No parse or schema drift issues
+      ✅ Auth enforcement intact (401 without token)
+      ✅ No regressions detected
+      
+      ACTUAL JSON SHAPE VERIFIED:
+      {
+        "session_id": "string",
+        "readiness_score": "integer",
+        "readiness_tier": "string",
+        "verdict": "string",
+        "dimensions": {
+          "communication": {"score": 75, "comment": "..."},
+          "vocabulary": {"score": 70, "comment": "..."},
+          "response_structure": {"score": 65, "comment": "..."},
+          "star": {"score": 70, "comment": "..."},
+          "leadership": {"score": 80, "comment": "..."},
+          "business_impact": {"score": 75, "comment": "..."},
+          "confidence": {"score": 70, "comment": "..."}
+        },
+        "estimated_practice_minutes": 30,
+        "top_strengths": ["array"],
+        "top_gaps": ["array"],
+        "coaching_plan": [{"area": "...", "why": "...", "action": "...", "resource_hint": "..."}],
+        "next_session_recommendation": {"type": "...", "focus_areas": [...], "difficulty": "..."},
+        "confidence_booster": "string"
+      }
+      
+      CONCLUSION:
+      ✅ Voice-First Redesign backend regression test PASSED
+      ✅ Prompt schema changes working correctly
+      ✅ All new dimensions populated and formatted correctly
+      ✅ No regressions detected
+      ✅ Backend is production-ready
+      
+      RECOMMENDATION FOR MAIN AGENT:
+      ✅ Backend regression testing complete - NO action needed
+      ✅ Main agent can summarize and finish
       
       YOU MUST ASK USER BEFORE DOING FRONTEND TESTING

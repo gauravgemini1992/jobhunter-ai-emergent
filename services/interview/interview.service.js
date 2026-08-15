@@ -174,6 +174,16 @@ Return JSON:
   "readiness_score": 0-100,
   "readiness_tier": "excellent|strong|good|needs_practice|weak",
   "verdict": "1-2 sentence honest verdict",
+  "dimensions": {
+    "communication":       {"score": 0-100, "comment": "1-sentence"},
+    "vocabulary":          {"score": 0-100, "comment": "1-sentence"},
+    "response_structure":  {"score": 0-100, "comment": "1-sentence"},
+    "star":                {"score": 0-100, "comment": "1-sentence"},
+    "leadership":          {"score": 0-100, "comment": "1-sentence"},
+    "business_impact":     {"score": 0-100, "comment": "1-sentence"},
+    "confidence":          {"score": 0-100, "comment": "1-sentence"}
+  },
+  "estimated_practice_minutes": integer,
   "top_strengths": [strings],
   "top_gaps": [strings],
   "coaching_plan": [
