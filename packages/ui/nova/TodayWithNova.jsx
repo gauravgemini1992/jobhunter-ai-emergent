@@ -40,9 +40,9 @@ async function trackEvent(event, meta = {}) {
 function ProgressStat({ label, value, unit = '%', accent = 'text-primary' }) {
   const display = value == null ? '—' : `${value}${unit}`
   return (
-    <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
-      <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">{label}</div>
-      <div className={`mt-1 font-display text-2xl tabular-nums ${accent}`}>{display}</div>
+    <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-3 sm:px-4 py-2.5 sm:py-3">
+      <div className="text-[9px] sm:text-[10px] uppercase tracking-[0.18em] sm:tracking-[0.22em] text-muted-foreground leading-tight">{label}</div>
+      <div className={`mt-1 font-display text-xl sm:text-2xl tabular-nums ${accent}`}>{display}</div>
     </div>
   )
 }
@@ -106,9 +106,9 @@ export function TodayWithNova({ firstName }) {
     >
       <div className="absolute inset-0"
            style={{ background: 'radial-gradient(1200px 400px at 20% 0%, rgba(245,201,123,0.14), transparent 60%), radial-gradient(900px 300px at 90% 100%, rgba(168,139,250,0.14), transparent 60%)' }} />
-      <div className="relative glass rounded-3xl p-6 md:p-8">
+      <div className="relative glass rounded-3xl p-4 sm:p-6 md:p-8">
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 mb-5">
+        <div className="flex items-start justify-between gap-3 sm:gap-4 mb-5">
           <div className="flex items-center gap-3">
             <div className="relative">
               <div className="absolute inset-0 rounded-full bg-primary/30 blur-xl animate-pulse" />
@@ -149,7 +149,7 @@ export function TodayWithNova({ firstName }) {
         )}
 
         {/* Progress bar */}
-        <div className="grid gap-3 md:grid-cols-4 mb-6">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 mb-6">
           <ProgressStat label="Career Readiness" value={career}    accent="text-gold-gradient" />
           <ProgressStat label="Resume"           value={resumeScore} accent="text-primary" />
           <ProgressStat label="ATS score"        value={atsScore} unit="" accent="text-emerald-300" />

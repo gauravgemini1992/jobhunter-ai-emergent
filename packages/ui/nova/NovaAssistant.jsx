@@ -104,7 +104,8 @@ export function NovaAssistant({ variant = 'auto' }) {
         onClick={() => setOpen(true)}
         aria-label={`Ask ${NOVA_NAME}`}
         data-nova-tour="nova-orb"
-        className="fixed bottom-6 right-5 md:right-6 z-40 group"
+        className="fixed bottom-6 right-4 sm:right-5 md:right-6 z-40 group"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
       >
         <span className="absolute -inset-2 rounded-full bg-primary/25 blur-xl opacity-60 group-hover:opacity-90 transition" />
         <span className="relative w-14 h-14 grid place-items-center rounded-full bg-gradient-to-br from-primary via-primary to-secondary text-[#1A1200] shadow-[0_0_40px_rgba(245,201,123,0.5)] hover:scale-105 transition">
@@ -150,7 +151,14 @@ export function NovaAssistant({ variant = 'auto' }) {
                 </div>
               </header>
 
-              <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4 space-y-3">
+              <div
+                ref={scrollRef}
+                className="flex-1 overflow-y-auto px-5 py-4 space-y-3"
+                role="log"
+                aria-live="polite"
+                aria-relevant="additions text"
+                aria-label={`${NOVA_NAME} conversation`}
+              >
                 {history.map((m, i) => {
                   const tone = TONE_TAG[m.tone] || TONE_TAG.neutral
                   return (
