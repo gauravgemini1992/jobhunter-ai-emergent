@@ -1,19 +1,11 @@
 'use client'
-// v4.1.0 Phase 5 — Nova Guided Tour Engine.
-// Reusable, desktop + mobile, persistent completion. Spotlights any element
-// tagged with `data-nova-tour="<step-id>"`.
-//
-// Usage:
-//   1. Add data-nova-tour="<id>" to elements you want to spotlight.
-//   2. <NovaGuidedTour tourId="dashboard" steps={[...]} autoStart />
-//   3. Persistence: localStorage key `nova.tour.<tourId>` = 'done' | 'paused'.
-//
-// Users can Skip / Pause / Resume / Restart.
+// v4.1.0 Phase 5+6 — Nova Guided Tour Engine (voice-enabled).
 
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Sparkles, X, ArrowRight, Pause, Play, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Sparkles, X, ArrowRight, Pause, Play, RotateCcw, ChevronLeft, ChevronRight, Volume2, VolumeX } from 'lucide-react'
 import { nova } from '@/packages/config/nova.js'
+import { useNovaVoice } from '@/hooks/useNovaVoice'
 
 async function trackEvent(event, meta = {}) {
   try {
@@ -64,8 +56,26 @@ export function NovaGuidedTour({ tourId = 'dashboard', steps = [], autoStart = t
   const [index, setIndex] = useState(0)
   const [rect, setRect] = useState(null)
   const bootedRef = useRef(false)
+  const voice = useNovaVoice()
 
   const step = steps[index]
+
+  // v4.1 Phase 6 — speak the current step (title + body). Respects mute + browser support.
+  useEffect(() => {
+    if (state !== 'running' || !step) return
+    if (!voice.canSpeak || voice.isMuted) return
+    const text = [step.title, step.body].filter(Boolean).join('. ')
+    voice.cancelSpeak()
+    // Delay slightly so the spotlight animation finishes before Nova starts speaking.
+    const t = setTimeout(() => voice.speak(text).catch(() => {}), 260)
+    return () => { clearTimeout(t); voice.cancelSpeak() }
+  }, [state, index, step, voice.canSpeak, voice.isMuted])
+
+  function speakCurrent() {
+    if (!step || !voice.canSpeak || voice.isMuted) return
+    voice.cancelSpeak()
+    voice.speak([step.title, step.body].filter(Boolean).join('. ')).catch(() => {})
+  }
 
   // Restore prior state on mount.
   useEffect(() => {
@@ -189,6 +199,20 @@ export function NovaGuidedTour({ tourId = 'dashboard', steps = [], autoStart = t
                   className="inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">
                   <Pause className="w-3 h-3" /> Pause
                 </button>
+                {voice.canSpeak && (
+                  <>
+                    <button onClick={voice.toggleMute}
+                      aria-label={voice.isMuted ? 'Unmute Nova' : 'Mute Nova'}
+                      className="inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">
+                      {voice.isMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                      {voice.isMuted ? 'Muted' : 'Voice'}
+                    </button>
+                    <button onClick={speakCurrent} disabled={voice.isMuted || voice.isSpeaking}
+                      className="inline-flex items-center gap-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground disabled:opacity-30 transition">
+                      <RotateCcw className="w-3 h-3" /> Replay
+                    </button>
+                  </>
+                )}
                 <div className="ml-auto flex items-center gap-2">
                   <div className="flex gap-1">
                     {steps.map((_, i) => (

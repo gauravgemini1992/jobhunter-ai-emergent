@@ -121,6 +121,9 @@ export default function MockInterviewPage() {
             </Field>
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-2 justify-end">
+            <Link href="/mock-interview/browser" className="text-[12px] uppercase tracking-widest text-primary hover:brightness-125 transition inline-flex items-center gap-1">
+              <Mic className="w-3 h-3" /> Try browser voice (free) →
+            </Link>
             <Link href="/interview" className="text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition">Back to Interview</Link>
             <Button disabled={!enabled || starting} onClick={start} className="rounded-full bg-gradient-to-r from-primary to-secondary text-black gap-1.5">
               {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />} Start interview

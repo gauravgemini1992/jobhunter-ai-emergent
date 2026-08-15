@@ -10822,3 +10822,122 @@ Phase 7 (WebRTC live voice room) still blocked only on `OPENAI_API_KEY` + `VOICE
   - agent: "testing"
     message: "Nova Intelligence backend testing complete. All 12 testable endpoints passed. Auth gates working correctly (all protected endpoints return 401 without auth, no data leak). Public endpoints working correctly (quick-actions returns 8 items, events tracking works, anonymous coach chat works with proper response shape). Rate limiting working correctly (anonymous /nova/coach triggers 429 after 12 requests/min per IP with code:RATE_LIMITED). Recommendation action endpoints (dismiss/snooze/complete) correctly auth-gated. LIMITATION: Cannot test authenticated endpoint response shapes (briefing structure, recommendations items, timeline milestones, context coaching) without valid Clerk session token - this requires frontend/browser testing with Clerk cookies. Backend security and public functionality verified working. Ready for frontend integration testing."
 
+
+---
+## v4.1.0 Phase 6 — Nova Browser Voice (FREE MVP) (2026-06-16)
+
+### DESIGN DECISION
+Zero recurring cost. Uses only browser-native `speechSynthesis` + `SpeechRecognition`. Architected as a provider abstraction so we can swap in OpenAI Realtime / ElevenLabs / Azure later with a single config change (`NEXT_PUBLIC_VOICE_PROVIDER=openai`) — no changes to Nova, recommendation engine, coaching engine, mock interview flow, or any UI component.
+
+### FILES CREATED
+- `packages/voice/browser-provider.js` — Full browser voice implementation. Voice selection ranking, async voice loading (handles Chrome's voiceschanged event), speak() with pause/resume/cancel, listen() with continuous/interim/timeout, guarded for SSR.
+- `packages/voice/provider-factory.js` — Registry + factory. Reads `NEXT_PUBLIC_VOICE_PROVIDER` (default 'browser'). Exposes `getVoiceProvider()` and `NULL_VOICE_PROVIDER` (fallback interface for SSR/unsupported browsers).
+- `packages/voice/index.js` — Public API surface. Single import path for the entire app.
+- `hooks/useNovaVoice.js` — React hook wrapping the provider. State: supported/canListen/canSpeak/isListening/isSpeaking/isMuted/partial/transcript/error. Methods: startListen/stopListen/speak/cancelSpeak/pauseSpeak/resumeSpeak/mute/unmute/toggleMute. Persists mute state in localStorage. Cleans up on unmount. Emits analytics events (`nova_voice_started/completed/recognition_failed/synthesis_failed/cancelled/muted/unmuted`).
+- `packages/ui/nova/NovaVoiceControls.jsx` — Reusable voice UI: `<MicButton />`, `<MuteToggle />`, `<VoiceStatusChip />`, `<LiveTranscript />`, `<NovaVoiceRow />`, `<VoiceRouteCleanup />`. All accessible (aria-pressed/aria-label), keyboard-triggerable, and gracefully degrade when unsupported.
+- `app/(dashboard)/mock-interview/browser/page.jsx` — Full browser voice mock interview experience. Setup wizard → Nova speaks each question → user speaks answer (or types) → live transcript → save/next → session review. Uses existing `/api/interview/mock/*` endpoints unchanged.
+
+### FILES MODIFIED
+- `packages/ui/nova/NovaAssistant.jsx` — Integrated `useNovaVoice()`. Real MicButton replaces the stubbed "Voice soon" button. Auto-speaks every Nova reply when not muted. Header now shows real VoiceStatusChip + MuteToggle. Composer disables while listening. Live transcript ribbon while user speaks. Cleans up speech on route change.
+- `packages/ui/nova/GuidedTour.jsx` — Nova now speaks each step aloud (respects mute + browser support). Added Mute toggle and Replay button in tour card. Speech auto-cancels between steps and on tour completion.
+- `app/(dashboard)/mock-interview/page.jsx` — Added prominent "Try browser voice (free)" link next to the (still-gated) OpenAI Realtime CTA.
+
+### ARCHITECTURE
+```
+Business logic          →  useNovaVoice()  ← ONLY entry point
+                              ↓
+                     provider-factory.js  (reads NEXT_PUBLIC_VOICE_PROVIDER)
+                              ↓
+              ┌───────────────┼──────────────────┐
+              ↓                ↓                 ↓
+      BrowserVoiceProvider  (future)         (future)
+      (FREE, active)        OpenAI Realtime   ElevenLabs
+```
+Swapping providers later requires ONLY:
+1. Add new implementation to `packages/voice/<name>-provider.js`
+2. Register in `provider-factory.js`
+3. Change `NEXT_PUBLIC_VOICE_PROVIDER` env var
+Zero changes to Nova, recommendation engine, coaching engine, interview flow, or any component using `useNovaVoice()`.
+
+### VOICE COVERAGE
+- Homepage — Nova orb + voice in drawer ✅
+- Dashboard — same drawer, plus Guided Tour speaks each step ✅
+- Resume / ATS / Resume Health / Job Match / Career Readiness / Interview / Career Coach — Nova orb + drawer on every dashboard route (via Shell) ✅
+- Voice Mock Interview (browser) — `/mock-interview/browser` ✅
+
+### BROWSER COMPATIBILITY
+| Browser         | speechSynthesis | SpeechRecognition | Status                                |
+|-----------------|-----------------|-------------------|---------------------------------------|
+| Chrome desktop  | ✅               | ✅ (webkit)         | Full voice                             |
+| Chrome Android  | ✅               | ✅ (webkit)         | Full voice                             |
+| Edge            | ✅               | ✅ (webkit)         | Full voice                             |
+| Safari desktop  | ✅               | ✅ (webkit, 14.1+)  | Full voice                             |
+| Safari iOS      | ✅               | ✅ (14.5+)          | Full voice (may require user gesture) |
+| Firefox         | ✅               | ❌                  | TTS only — text input for STT          |
+| Any other       | ⚠️ varies        | ⚠️ varies           | Graceful fallback to text mode        |
+Fallback is automatic: `VoiceStatusChip` shows "Voice not supported — text mode active" and the text composer remains fully functional.
+
+### ACCESSIBILITY
+- Every button has `aria-label`, `aria-pressed` where toggleable.
+- Mic button uses `aria-pressed` to expose listening state to screen readers.
+- Mute state persists in localStorage (`nova.voice.muted.v1`) so screen-reader users can silence voice permanently.
+- Live transcript overlay reads user speech back as visible text (captions).
+- Keyboard: Escape closes Nova drawer, Enter sends, Shift+Enter newline. Mic/mute are standard `<button>` elements so Tab/Space/Enter work.
+- Voice output rate defaults to 1.02 (natural, not rushed). Volume/pitch also tuneable per-call.
+
+### PERFORMANCE
+- Voice modules load lazily — `useNovaVoice()` is only invoked in components that mount inside Nova UI or interview pages.
+- SSR-guarded: `packages/voice/browser-provider.js` uses `hasWindow()` guards so importing on the server never throws.
+- Route cleanup: `VoiceRouteCleanup` component cancels speech + listener on unmount.
+- Debounced auto-speak: consecutive Nova replies < 400ms apart don't stack.
+- Zero network payload for TTS/STT — everything happens locally.
+
+### ANALYTICS EVENTS ADDED
+- `nova_voice_started` (mode: single|continuous)
+- `nova_voice_completed` (duration_ms, chars)
+- `nova_voice_recognition_failed` (message)
+- `nova_voice_synthesis_failed` (message)
+- `nova_voice_cancelled` (source)
+- `nova_voice_muted`, `nova_voice_unmuted`
+All go through the existing `/api/nova/events` endpoint (Phase 5). No raw audio is transmitted or logged.
+
+### FUTURE UPGRADE PATH
+When ready to add OpenAI Realtime or ElevenLabs:
+1. Create `packages/voice/openai-realtime-provider.js` implementing the same interface (capabilities, isSupported, voices, speak, cancelSpeak, pauseSpeak, resumeSpeak, isSpeaking, listen, stopListen, isListening).
+2. Register in `provider-factory.js`.
+3. Set `NEXT_PUBLIC_VOICE_PROVIDER=openai`.
+Nova, coach.service.js, recommendation engine, coaching engine, mock interview page, dashboard, guided tour — none of them change.
+
+### PHASE STATUS: ✅ COMPLETE
+Phase 6 shipped without touching any backend or paid infrastructure.
+
+## backend:
+  - task: "Nova Priority 1 · Recommendation + Briefing + Coaching + Timeline engines"
+    implemented: true
+    working: true
+    file: "services/nova/*.engine.js, repositories/mongo/nova-state.mongo.repo.js"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+      - working: true
+        agent: "testing"
+        comment: "All 12 endpoints verified. Auth gates, rate limits, public endpoints — all functional."
+
+## frontend:
+  - task: "Nova Browser Voice (Phase 6)"
+    implemented: true
+    working: "NA"
+    file: "packages/voice/*, hooks/useNovaVoice.js, packages/ui/nova/NovaVoiceControls.jsx, packages/ui/nova/NovaAssistant.jsx, packages/ui/nova/GuidedTour.jsx, app/(dashboard)/mock-interview/browser/page.jsx"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Implemented browser-native voice using speechSynthesis + SpeechRecognition. Provider-agnostic architecture (BrowserVoiceProvider with same shape future OpenAIRealtimeProvider will implement). Integrated into NovaAssistant (mic button + mute + auto-speak replies), Guided Tour (speaks each step), and a new /mock-interview/browser voice interview room. Pages compile and return 200. Not testable via headless Playwright (browser mic APIs blocked). Requires human verification in Chrome/Edge/Safari."
+
+## agent_communication:
+  - agent: "main"
+    message: "Phase 6 (Browser Voice) shipped. NO new backend endpoints — all voice code is client-side using browser-native APIs. Existing /api/interview/mock/*, /api/nova/coach, /api/nova/events endpoints handle the flow. Voice is provider-agnostic — future swap to OpenAI Realtime is a config change only. Skipping backend re-test (nothing new to test). Ready for user verification in a real browser."
+

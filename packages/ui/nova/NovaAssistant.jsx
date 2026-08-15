@@ -1,11 +1,13 @@
 'use client'
-// v4.1.0 — Nova Global Assistant. Text mode live; voice hooks ready.
+// v4.1.0 — Nova Global Assistant. Text + Browser Voice (Phase 6).
 import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import Link from 'next/link'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Sparkles, Send, X, Mic, MicOff, Loader2, ArrowRight } from 'lucide-react'
+import { Sparkles, Send, X, Mic, MicOff, Loader2, ArrowRight, VolumeX } from 'lucide-react'
 import { toast } from 'sonner'
+import { useNovaVoice } from '@/hooks/useNovaVoice'
+import { MicButton, MuteToggle, VoiceStatusChip, LiveTranscript, VoiceRouteCleanup } from './NovaVoiceControls.jsx'
 
 const NOVA_NAME = 'Nova'
 const LS_FIRST_VISIT = 'nova.first_visit.v1'
@@ -35,6 +37,8 @@ export function NovaAssistant({ variant = 'auto' }) {
   const [flag, setFlag] = useState({ enabled: false })
   const [greeted, setGreeted] = useState(false)
   const scrollRef = useRef(null)
+  const voice = useNovaVoice()
+  const lastSpokenRef = useRef(0)
 
   useEffect(() => {
     fetch('/api/voice/interview/status').then(r => r.json()).then(setFlag).catch(() => setFlag({ enabled: false }))
@@ -66,6 +70,8 @@ export function NovaAssistant({ variant = 'auto' }) {
     const text = (override ?? msg).trim()
     if (!text || busy) return
     if (!override) setMsg('')
+    // If Nova was speaking, cut off before we send a new turn.
+    try { voice.cancelSpeak() } catch {}
     const next = [...history, { role: 'user', content: text }]
     setHistory(next)
     setBusy(true)
@@ -74,7 +80,21 @@ export function NovaAssistant({ variant = 'auto' }) {
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Nova failed')
       setHistory((h) => [...h, { role: 'assistant', content: d.reply, tone: d.tone || 'neutral', actions: d.actions || [] }])
+      // v4.1 Phase 6 — auto-speak Nova's reply if voice is available and not muted.
+      // Debounce so rapid-fire replies don't overlap.
+      if (voice.canSpeak && !voice.isMuted && d.reply) {
+        const now = Date.now()
+        if (now - lastSpokenRef.current > 400) {
+          lastSpokenRef.current = now
+          voice.speak(d.reply).catch(() => {})
+        }
+      }
     } catch (e) { toast.error(e.message) } finally { setBusy(false) }
+  }
+
+  // Voice input handler — feeds the transcript into send() when the user is done speaking.
+  const onFinalTranscript = (finalText) => {
+    if (finalText && finalText.trim()) send(finalText.trim())
   }
 
   return (
@@ -115,10 +135,8 @@ export function NovaAssistant({ variant = 'auto' }) {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className={`inline-flex items-center gap-1 text-[10px] uppercase tracking-widest px-2 py-1 rounded-full border ${flag?.enabled ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-white/10 bg-white/[0.03] text-muted-foreground'}`}>
-                    {flag?.enabled ? <Mic className="w-3 h-3" /> : <MicOff className="w-3 h-3" />}
-                    {flag?.enabled ? 'Voice ready' : 'Voice soon'}
-                  </span>
+                  <VoiceStatusChip voice={voice} />
+                  <MuteToggle voice={voice} />
                   <button onClick={() => setOpen(false)} className="w-9 h-9 grid place-items-center rounded-full border border-white/10 hover:bg-white/[0.04]" aria-label="Close"><X className="w-4 h-4" /></button>
                 </div>
               </header>
@@ -166,24 +184,34 @@ export function NovaAssistant({ variant = 'auto' }) {
               </div>
 
               <footer className="px-5 py-4 bg-black/30">
+                {/* Live transcript while user is speaking */}
+                <div className="mb-2"><LiveTranscript voice={voice} /></div>
                 <div className="flex items-end gap-2">
                   <textarea
                     value={msg} onChange={(e) => setMsg(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() } }}
-                    rows={2} placeholder={`Ask ${NOVA_NAME} anything about your career…`}
+                    rows={2} placeholder={voice.isListening ? 'Listening…' : `Ask ${NOVA_NAME} anything about your career…`}
                     className="flex-1 resize-none bg-white/[0.03] border border-white/10 rounded-xl px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground outline-none focus:border-primary/40"
                     aria-label={`Message ${NOVA_NAME}`}
+                    disabled={voice.isListening}
                   />
+                  <MicButton voice={voice} onFinal={onFinalTranscript} disabled={busy} />
                   <button disabled={busy || !msg.trim()} onClick={() => send()}
                     className="h-11 px-4 rounded-full bg-gradient-to-r from-primary to-secondary text-black disabled:opacity-40 inline-flex items-center gap-1.5">
                     <Send className="w-4 h-4" /> Send
                   </button>
                 </div>
-                <div className="mt-2 text-[10px] uppercase tracking-widest text-muted-foreground flex items-center gap-2">
-                  <span>{flag?.enabled ? 'Voice mode available.' : 'Voice mode ships soon.'}</span>
-                  <span className="opacity-40">·</span>
-                  <button disabled className="opacity-60 inline-flex items-center gap-1 disabled:cursor-not-allowed"><Mic className="w-3 h-3" /> Talk to {NOVA_NAME}</button>
+                <div className="mt-2 text-[10px] uppercase tracking-widest text-muted-foreground flex items-center gap-2 flex-wrap">
+                  {voice.canListen
+                    ? <span>Press mic and speak — {NOVA_NAME} listens, thinks, and speaks back.</span>
+                    : <span>Voice input is not supported in this browser. Text mode still works everywhere.</span>}
+                  {voice.isSpeaking && (
+                    <button onClick={voice.cancelSpeak} className="inline-flex items-center gap-1 text-primary hover:brightness-125">
+                      <VolumeX className="w-3 h-3" /> Stop speaking
+                    </button>
+                  )}
                 </div>
+                <VoiceRouteCleanup voice={voice} />
               </footer>
             </motion.aside>
           </>
