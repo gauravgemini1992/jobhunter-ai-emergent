@@ -7,9 +7,10 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
-import { Sun, Moon, Sparkles, Bell, Key, User } from 'lucide-react'
+import { Sun, Moon, Sparkles, Bell, Key, User, Compass, RotateCcw } from 'lucide-react'
 import { cn } from '@/packages/utils/cn'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
+import { replayNovaTour } from '@/packages/ui/nova/GuidedTour'
 
 export default function SettingsPage() {
   const { user } = useUser()
@@ -122,6 +123,26 @@ export default function SettingsPage() {
               <Button onClick={() => setTab('profile')} className="bg-purple-500 hover:bg-purple-600 rounded-2xl">Open Security Settings</Button>
             </div>
           )}
+
+          {/* v4.1 Nova V3 · Batch 1 — Replay Guided Tour from Settings (Help surface) */}
+          <div className="mt-8 pt-6 border-t border-white/[0.06]">
+            <div className="flex items-start gap-3">
+              <div className="grid h-10 w-10 place-items-center rounded-2xl border border-primary/25 bg-primary/10 text-primary">
+                <Compass className="w-4 h-4" />
+              </div>
+              <div className="flex-1">
+                <div className="font-semibold">Guided tour</div>
+                <p className="text-sm text-muted-foreground mt-0.5">Take Nova's 12-step guided walkthrough of the entire platform again — anytime you want a refresher.</p>
+              </div>
+              <Button
+                onClick={() => { replayNovaTour('dashboard-v3'); toast.success('Nova is starting the tour again.') }}
+                variant="outline"
+                className="rounded-2xl gap-2"
+              >
+                <RotateCcw className="w-3.5 h-3.5" /> Replay tour
+              </Button>
+            </div>
+          </div>
         </GlassCard>
       </div>
     </Room>

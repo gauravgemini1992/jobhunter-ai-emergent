@@ -180,7 +180,7 @@ export default function AtsWorkspacePage() {
           </div>
         ) : null}
       />
-      <div className="space-y-6 pb-16">
+      <div data-nova-tour="ats-primary" className="space-y-6 pb-16">
 
       {/* --------- Analyze form (shown until we have a report) --------- */}
       {!report && (

@@ -21,7 +21,7 @@ export default function TimelinePage() {
         narrator="Every milestone — resumes, ATS wins, applications, interviews, offers, certifications — composes your story."
         tone="purple"
       />
-      <div className="max-w-4xl mx-auto">
+      <div className="max-w-4xl mx-auto" data-nova-tour="timeline-primary">
         <NovaErrorBoundary name="career_timeline">
           <CareerTimeline />
         </NovaErrorBoundary>

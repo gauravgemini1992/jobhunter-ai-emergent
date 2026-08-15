@@ -102,7 +102,7 @@ export default function JobsPage() {
         narrator={items.length ? `${items.length} matches loaded${meta?.source ? ` \u00b7 ${meta.source}` : ''}` : 'Search live opportunities \u2014 filtered by fit, remoteness, salary and stack.'}
         tone="gold"
       />
-      <div className="space-y-6">
+      <div data-nova-tour="jobs-matches" className="space-y-6">
       {/* Search bar */}
       <GlassCard className="p-4">
         <div className="flex flex-wrap items-center gap-3">

@@ -41,7 +41,7 @@ export default function ReportsPage() {
         narrator={items.length ? `${items.length} report${items.length > 1 ? 's' : ''} on file. Open any to review, print or share.` : 'Every resume analysis becomes a shareable, printable report.'}
         tone="gold"
       />
-      <div className="space-y-6">
+      <div data-nova-tour="reports-primary" className="space-y-6">
 
       {loading ? <NovaLoader context="reports" /> :
         items.length === 0 ? (

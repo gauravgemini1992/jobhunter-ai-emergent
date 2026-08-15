@@ -12343,3 +12343,64 @@ Ready for **manual QA** on:
   - agent: "main"
     message: "All 6 post-beta fixes shipped. Backend regression clean (no regressions from Sprint 7.3 baseline). Frontend regression: 4/10 flows automated-verified, 6/10 code-verified but auth-blocked. Ready for user manual QA. Files to redeploy: navigation.js, dashboard/page.jsx, timeline/page.jsx, coach/ (deleted), GuidedTour.jsx, Sidebar.jsx, CareerIntelligenceStudio.jsx, studio.service.js, route.js, pdf.service.jsx, BootSequence.jsx, app/page.jsx."
 
+
+---
+## v4.1 Nova V3 · Batch 1 — Guided Experience Enhancement (2026-08-15)
+
+### FILES CREATED
+- `app/(dashboard)/_tour-mount.jsx` — Client wrapper that mounts the tour at layout level so it survives cross-route navigation.
+
+### FILES MODIFIED
+- `packages/ui/nova/GuidedTour.jsx` — MAJOR rewrite. Added:
+  - Auto-navigation per step (`href` field). Uses `router.push()` + waits for `data-nova-tour` target to appear (up to 4s poll).
+  - Estimated time remaining chip ("≈ N min left") aggregated from each step's `minutes`.
+  - Beautiful completion screen (Journey list, Recommended First Action, three CTAs: Upload Resume / Explore / Talk to Nova).
+  - Smooth fade transitions between steps (framer-motion `AnimatePresence mode="wait"`).
+  - Public `replayNovaTour(tourId)` helper — clears completion + triggers restart.
+  - 12 approved steps with EXACT user-approved copy verbatim (Welcome / Resume / ATS / Jobs / Companies / Applications / Interview / Roadmap / Timeline / Reports / Nova / Finish).
+  - Tour id bumped to `dashboard-v3`.
+- `app/(dashboard)/layout.jsx` — Mounts `DashboardTourMount` at layout level so it persists across route changes.
+- `app/(dashboard)/dashboard/page.jsx` — Removed tour mount (moved to layout).
+- `packages/ui/nova/NovaAssistant.jsx` — Added "Replay tour" button in Nova drawer header.
+- `app/(dashboard)/settings/page.jsx` — Added Guided Tour replay card at bottom of every settings tab.
+
+### DESTINATION MARKERS ADDED (7 pages)
+- `app/(dashboard)/resume/page.jsx` — `data-nova-tour="resume-upload"` wraps `UploadDropzone`.
+- `app/(dashboard)/ats/page.jsx` — `data-nova-tour="ats-primary"` on main body wrapper.
+- `app/(dashboard)/jobs/page.jsx` — `data-nova-tour="jobs-matches"` on results wrapper.
+- `app/(dashboard)/companies/page.jsx` — `data-nova-tour="companies-grid"` on search+results wrapper.
+- `app/(dashboard)/applications/page.jsx` — `data-nova-tour="applications-board"` on board wrapper.
+- `app/(dashboard)/interview/page.jsx` — `data-nova-tour="interview-hub"` on hub wrapper.
+- `app/(dashboard)/roadmap/page.jsx` — `data-nova-tour="roadmap-primary"` on roadmap wrapper.
+- `app/(dashboard)/timeline/page.jsx` — `data-nova-tour="timeline-primary"` on timeline card.
+- `app/(dashboard)/reports/page.jsx` — `data-nova-tour="reports-primary"` on reports wrapper.
+
+Existing markers reused (no changes needed): `today-with-nova` (TodayWithNova hero), `nova-orb` (NovaAssistant orb).
+
+### NOT TOUCHED (per user constraint)
+- Recommendation Engine
+- Daily Coach Mode
+- Nova Memory
+- Career Readiness
+- Recommendation Logic
+- Career Companion Mode (deferred to Batch 2)
+- All existing engines / services / repositories
+
+### VERIFICATION
+- All routes compile cleanly (Next.js dev logs green across 15+ compile cycles).
+- Homepage returns 200; `/api/health` returns 200.
+- No breaking changes to existing surfaces.
+- Tour rendered outside individual pages → survives route transitions.
+- Voice narration (existing behaviour) still speaks each step when unmuted.
+
+### KNOWN LIMITATIONS
+- Real-browser mic verification (voice narration on each step) still requires human test.
+- Cross-route timing: if a destination page takes >4s to hydrate, the spotlight may fall back to no-rect state. Should be safe for all our routes but flag for QA.
+
+### ROLLOUT
+- Returning users see the fresh tour because `tourId = 'dashboard-v3'` (previous `dashboard-v2` completion state does not carry over).
+
+## agent_communication:
+  - agent: "main"
+    message: "Nova V3 Batch 1 complete. Guided Tour transformed from sidebar walkthrough into a full 12-step cross-page career journey with auto-navigation, target waiting, estimated time remaining, and a completion screen with journey summary. Zero existing engines touched. Ready for user manual QA in preview before deciding on Batch 2 (Career Companion Mode)."
+

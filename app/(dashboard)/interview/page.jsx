@@ -95,7 +95,7 @@ export default function InterviewPage() {
           </Link>
         }
       />
-      <div className="space-y-6">
+      <div data-nova-tour="interview-hub" className="space-y-6">
 
       <AnimatePresence mode="wait">
         {phase === 'setup' && (

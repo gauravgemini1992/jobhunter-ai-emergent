@@ -65,7 +65,7 @@ export default function ResumePage() {
       />
       <div className="space-y-6">
 
-      {!current && <UploadDropzone onUploaded={(d) => { setCurrent(d); refresh(); setTimeout(() => document.getElementById('results-anchor')?.scrollIntoView({ behavior: 'smooth' }), 200) }} loading={loading} setLoading={setLoading} />}
+      {!current && <div data-nova-tour="resume-upload"><UploadDropzone onUploaded={(d) => { setCurrent(d); refresh(); setTimeout(() => document.getElementById('results-anchor')?.scrollIntoView({ behavior: 'smooth' }), 200) }} loading={loading} setLoading={setLoading} /></div>}
 
       {current && (
         <div className="flex items-center justify-between">

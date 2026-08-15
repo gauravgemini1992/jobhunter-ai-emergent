@@ -56,7 +56,7 @@ export default function RoadmapPage() {
         narrator={roadmap?.summary || 'Your AI-generated 90-day, 6-month, and 12-month plan \u2014 always in sync with your Career Profile.'}
         tone="purple"
       />
-      <div className="space-y-6">
+      <div data-nova-tour="roadmap-primary" className="space-y-6">
 
       {!roadmap ? (
         <GlassCard strong className="p-8">

@@ -8,6 +8,7 @@ import { Sparkles, Send, X, Mic, MicOff, Loader2, ArrowRight, VolumeX } from 'lu
 import { toast } from 'sonner'
 import { useNovaVoice } from '@/hooks/useNovaVoice'
 import { MicButton, MuteToggle, VoiceStatusChip, LiveTranscript, VoiceRouteCleanup } from './NovaVoiceControls.jsx'
+import { replayNovaTour } from './GuidedTour.jsx'
 
 const NOVA_NAME = 'Nova'
 const LS_FIRST_VISIT = 'nova.first_visit.v1'
@@ -137,6 +138,14 @@ export function NovaAssistant({ variant = 'auto' }) {
                 <div className="flex items-center gap-2">
                   <VoiceStatusChip voice={voice} />
                   <MuteToggle voice={voice} />
+                  {/* v4.1 Nova V3 · Batch 1 — Replay tour from Nova drawer */}
+                  <button
+                    onClick={() => { setOpen(false); replayNovaTour('dashboard-v3') }}
+                    className="hidden md:inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.22em] px-2 py-1 rounded-full border border-white/10 hover:border-primary/40 text-muted-foreground hover:text-primary transition"
+                    aria-label="Replay guided tour"
+                  >
+                    <ArrowRight className="w-3 h-3" /> Replay tour
+                  </button>
                   <button onClick={() => setOpen(false)} className="w-9 h-9 grid place-items-center rounded-full border border-white/10 hover:bg-white/[0.04]" aria-label="Close"><X className="w-4 h-4" /></button>
                 </div>
               </header>

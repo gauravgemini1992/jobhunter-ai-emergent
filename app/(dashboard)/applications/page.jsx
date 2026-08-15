@@ -53,7 +53,7 @@ export default function ApplicationsPage() {
           { label: 'Wishlist', value: stageCount('wishlist') + stageCount('saved') },
         ]}
       />
-      <div className="space-y-6">
+      <div data-nova-tour="applications-board" className="space-y-6">
 
       <GlassCard strong className="p-4 flex flex-col md:flex-row gap-3">
         <Input value={company} onChange={e => setCompany(e.target.value)} placeholder="Company" className="h-11 bg-secondary/60 border-border/60 rounded-2xl md:w-56" />

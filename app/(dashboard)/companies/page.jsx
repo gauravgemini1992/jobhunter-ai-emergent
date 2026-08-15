@@ -34,7 +34,7 @@ export default function CompaniesPage() {
         narrator="AI-powered company briefs \u2014 culture, hiring style, tech stack, and how to shine there."
         tone="cyan"
       />
-      <div className="space-y-6">
+      <div data-nova-tour="companies-grid" className="space-y-6">
 
       <GlassCard strong className="p-4 flex flex-col md:flex-row gap-3">
         <div className="flex-1 relative"><Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" /><Input value={name} onChange={e => setName(e.target.value)} onKeyDown={e => e.key === 'Enter' && research()} placeholder="Enter a company name (e.g. Microsoft, Stripe, Anthropic)" className="pl-11 h-11 bg-secondary/60 border-border/60 rounded-2xl" /></div>
