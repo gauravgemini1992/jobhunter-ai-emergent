@@ -187,19 +187,106 @@ async function runInterview({ userId, session, payload }) {
   // Adaptive interview question generator. The client will POST multiple times
   // as the user answers; we return a NEXT batch each time until `done` = true.
   const resume = await repos.resume.findById(session.resumeId, userId)
-  const role = payload?.role || resume?.job_title || session.interview?.role || 'candidate'
+  const role = payload?.role || session.interview?.role || resume?.job_title || 'candidate'
+  const jd = payload?.jobDescription || session.jobDescription || resume?.job_description || ''
   const priorTurns = payload?.turns || session.interview?.turns || []
+  const turnNumber = priorTurns.length + 1
 
-  const p = aiService.provider()
-  const system = `You are a Senior Recruiter + Hiring Manager conducting a deep, ADAPTIVE career interview. Ask 3 focused questions per turn tailored to the candidate's ROLE. Never generic. STRICT JSON only. Cover: architecture/scale (engineering), retention/expansion (CS), KPIs/discovery (PM), quota/pipeline (sales), hiring/L&D (HR), etc.`
-  const user = `ROLE: ${role}\nRESUME_SNIPPET:\n${(resume?.resume_text || '').slice(0, 2500)}\nPRIOR_TURNS:\n${JSON.stringify(priorTurns).slice(0, 4000)}\n\nReturn JSON: {\n  "role": string,\n  "turn": number,\n  "questions": [{"id": string, "q": string, "kind": "achievement|scope|leadership|technical|business|behavioral", "why_asking": string}],\n  "done": boolean,\n  "next_hint": string\n}`
-  const out = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.5, userId, operation: 'studio_interview' })
-  const turn = { role, questions: out?.questions || [], askedAt: new Date().toISOString() }
+  // Deterministic fallback questions per turn — ensures the interview ALWAYS
+  // has something to answer, even if the LLM is slow / unavailable / returns
+  // malformed JSON. Roles are matched by keyword.
+  const roleLc = (role || '').toLowerCase()
+  const familyKey = (
+    /(software|engineer|developer|swe|sde|backend|frontend|full[- ]?stack|architect|devops|sre)/i.test(roleLc) ? 'engineering' :
+    /(product manager|pm\b|product\b)/i.test(roleLc) ? 'product' :
+    /(customer success|cs manager|csm|account manager)/i.test(roleLc) ? 'cs' :
+    /(sales|ae\b|account executive|bdr|sdr|revenue)/i.test(roleLc) ? 'sales' :
+    /(hr|people|talent|recruit)/i.test(roleLc) ? 'hr' :
+    /(data|analytics|ml|ai\b|scientist)/i.test(roleLc) ? 'data' :
+    /(design|ux|ui\b)/i.test(roleLc) ? 'design' :
+    /(marketing|growth|brand)/i.test(roleLc) ? 'marketing' :
+    'general'
+  )
+  const FALLBACK_BANK = {
+    engineering: [
+      { q: 'Describe the largest system you designed. What was the scale (RPS, data volume, users) and what tradeoffs did you own?', kind: 'scope',       why_asking: 'Establishes real production scope, not just titles.' },
+      { q: 'Walk me through an incident you led or resolved. What was the root cause and how did you prevent recurrence?', kind: 'technical',   why_asking: 'Signals ownership and engineering maturity to recruiters.' },
+      { q: 'What is the most impactful engineering improvement you shipped this year — and how did you measure it?', kind: 'achievement', why_asking: 'Turns work into a quantified bullet the ATS can read.' },
+    ],
+    product: [
+      { q: 'Which product bet did you own that changed a KPI most? What was the metric and delta?', kind: 'achievement', why_asking: 'Products are judged by KPI outcomes, not features.' },
+      { q: 'How did you decide what NOT to build in the last quarter?', kind: 'business',    why_asking: 'Prioritisation signals seniority.' },
+      { q: 'Walk me through a discovery-to-launch cycle you led end-to-end.', kind: 'scope',       why_asking: 'Captures cross-functional ownership.' },
+    ],
+    cs: [
+      { q: 'What is the largest expansion or renewal you personally drove, and what was the ARR movement?', kind: 'achievement', why_asking: 'CS is measured in retention and expansion dollars.' },
+      { q: 'Describe an escalation you owned — what was the risk, and what did you save?', kind: 'behavioral',  why_asking: 'Shows stakeholder management under pressure.' },
+      { q: 'How do you decide which accounts get executive engagement each quarter?', kind: 'business',    why_asking: 'Signals portfolio thinking.' },
+    ],
+    sales: [
+      { q: 'What was your most recent quota attainment (%) and pipeline coverage ratio?', kind: 'achievement', why_asking: 'Concrete numbers are the first thing recruiters scan for.' },
+      { q: 'Walk me through the largest deal you closed — deal size, cycle, key stakeholders?', kind: 'scope',       why_asking: 'Establishes deal complexity.' },
+      { q: 'How do you build pipeline in a quarter where inbound is flat?', kind: 'business',    why_asking: 'Signals outbound and prospecting muscle.' },
+    ],
+    hr: [
+      { q: 'What is the hardest hiring bar you helped raise — role, geo, and outcome?', kind: 'achievement', why_asking: 'Talent quality signals are portable across companies.' },
+      { q: 'Which L&D or performance program did you launch, and what did the data show?', kind: 'business',    why_asking: 'People programs need outcome evidence.' },
+      { q: 'Describe a policy or culture intervention you led during a period of change.', kind: 'behavioral',  why_asking: 'Captures change-management scope.' },
+    ],
+    data: [
+      { q: 'Which model / pipeline / analysis you shipped moved a business metric — and by how much?', kind: 'achievement', why_asking: 'Data work must connect to $ or KPI.' },
+      { q: 'How do you decide when a heuristic is enough vs. building an ML model?', kind: 'technical',   why_asking: 'Signals engineering pragmatism.' },
+      { q: 'Walk me through the largest dataset you owned end-to-end.', kind: 'scope',       why_asking: 'Captures technical scope.' },
+    ],
+    design: [
+      { q: 'Which design shipped this year had the clearest business impact? Show me the metric.', kind: 'achievement', why_asking: 'Portfolios need numbers.' },
+      { q: 'How do you decide when to design a new system vs. extend an existing one?', kind: 'business',    why_asking: 'Systems thinking.' },
+      { q: 'Walk me through a research-to-launch loop you led.', kind: 'scope',       why_asking: 'End-to-end ownership signals seniority.' },
+    ],
+    marketing: [
+      { q: 'Which campaign or growth loop drove the most pipeline or revenue? What was the number?', kind: 'achievement', why_asking: 'Growth is judged on outcomes.' },
+      { q: 'How do you decide budget allocation across channels each quarter?', kind: 'business',    why_asking: 'Signals CFO-grade thinking.' },
+      { q: 'Describe an experiment that failed and what you learned.', kind: 'behavioral',  why_asking: 'Growth teams need honest reflection.' },
+    ],
+    general: [
+      { q: 'What is the most important thing you shipped in the last 12 months, and how did you measure it?', kind: 'achievement', why_asking: 'Anchors the resume in outcomes.' },
+      { q: 'Describe the largest team or budget you have influenced (directly or indirectly).', kind: 'scope',       why_asking: 'Captures true scope of influence.' },
+      { q: 'What is a challenge you owned that you would call a career-defining moment?', kind: 'behavioral',  why_asking: 'Reveals depth beyond the resume text.' },
+    ],
+  }
+  const bank = FALLBACK_BANK[familyKey] || FALLBACK_BANK.general
+  const fallbackQuestions = bank.map((q, idx) => ({ id: `${familyKey}_t${turnNumber}_${idx}`, ...q }))
+
+  // Ask the LLM for adaptive questions but never let a failure block the user.
+  let llmOut = null
+  try {
+    const p = aiService.provider()
+    const system = `You are a Senior Recruiter + Hiring Manager conducting a deep, ADAPTIVE career interview. Ask EXACTLY 3 focused questions per turn tailored to the candidate's ROLE and the JOB DESCRIPTION. Never generic. STRICT JSON only.`
+    const userMsg = `ROLE: ${role}\nJOB_DESCRIPTION:\n${(jd || '').slice(0, 2000)}\nRESUME_SNIPPET:\n${(resume?.resume_text || '').slice(0, 2500)}\nPRIOR_TURNS:\n${JSON.stringify(priorTurns).slice(0, 3500)}\nTURN_NUMBER: ${turnNumber}\n\nReturn JSON: {\n  "role": string,\n  "turn": ${turnNumber},\n  "questions": [{"id": string, "q": string, "kind": "achievement|scope|leadership|technical|business|behavioral", "why_asking": string}],\n  "done": boolean,\n  "next_hint": string\n}`
+    llmOut = await Promise.race([
+      p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: userMsg }], temperature: 0.5, userId, operation: 'studio_interview' }),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('interview_llm_timeout')), 45000)),
+    ])
+  } catch (e) {
+    console.warn('[studio/interview] LLM fallback engaged:', e?.message || e)
+  }
+
+  const questions = (Array.isArray(llmOut?.questions) && llmOut.questions.length >= 2)
+    ? llmOut.questions.map((q, idx) => ({ id: q.id || `t${turnNumber}_${idx}`, q: q.q, kind: q.kind || 'behavioral', why_asking: q.why_asking || '' }))
+    : fallbackQuestions
+  const done = !!llmOut?.done || turnNumber >= 3
+  const nextHint = llmOut?.next_hint || (done ? 'Interview complete — bullets ready to generate.' : 'Answer these to unlock the next turn.')
+
+  const turn = { role, questions, answers: payload?.answers || {}, askedAt: new Date().toISOString(), turn: turnNumber }
   const nextTurns = [...priorTurns, turn]
   return {
-    data: { role, ...out },
-    sessionPatch: { interview: { ...(session.interview || {}), role, turns: nextTurns, plan: out?.next_hint || null } },
-    nextStep: out?.done ? 'skills' : 'interview',
+    data: { role, turn: turnNumber, questions, done, next_hint: nextHint, source: llmOut ? 'ai' : 'fallback' },
+    sessionPatch: {
+      interview: { ...(session.interview || {}), role, turns: nextTurns, plan: nextHint, complete: done },
+      jobDescription: jd || session.jobDescription || null,
+      targetRole: role,
+    },
+    nextStep: done ? 'skills' : 'interview',
   }
 }
 

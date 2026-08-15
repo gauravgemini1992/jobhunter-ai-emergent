@@ -18,7 +18,7 @@ import { toast } from 'sonner'
 import {
   Sparkles, Loader2, ArrowRight, CheckCircle2, MessageSquare, Compass, FileText,
   Trophy, Wrench, Layers, LineChart, Users, Linkedin, Mail, GraduationCap,
-  ShieldCheck, History, Package, Play, ChevronRight, X, RotateCcw, Download
+  ShieldCheck, History, Package, Play, ChevronRight, X, RotateCcw, Download, Lock, Target
 } from 'lucide-react'
 import { TransformationSummary, AnimatedNumber } from '@/packages/ui/studio/TransformationSummary'
 import { GlobalRefreshBanner, ConfidenceLedgerPanel, CompletionFeedback } from '@/packages/ui/studio/StudioPolish'
@@ -27,6 +27,29 @@ import { GlobalRefreshBanner, ConfidenceLedgerPanel, CompletionFeedback } from '
 // Accepting a bullet (achievement) or a learning item should refresh health,
 // recruiter and deliverables.
 const DEPENDENT_SCENES = ['health', 'recruiter', 'deliverables']
+
+// Which scenes each scene REQUIRES before it can run. Prevents users from
+// skipping the Interview and landing on Achievement Discovery with nothing
+// to work with, and prevents "next scene" progression before the current
+// required scene is complete.
+const SCENE_REQUIRES = {
+  scan:         [],
+  interview:    ['scan'],
+  skills:       ['scan'],
+  achievements: ['scan', 'interview'],
+  experience:   ['scan', 'interview'],
+  sections:     ['scan'],
+  timeline:     ['scan'],
+  jd:           ['scan'],
+  recruiter:    ['scan'],
+  health:       ['scan'],
+  linkedin:     ['scan'],
+  cover:        ['scan'],
+  learning:     ['scan', 'skills'],
+  confidence:   ['scan'],
+  versions:     ['scan'],
+  deliverables: ['scan', 'skills', 'achievements'],
+}
 
 const STEP_META = [
   { key: 'scan',         n: 1,  icon: Sparkles,   title: 'Career Intelligence Scan',    hint: 'A complete recruiter-grade read of your career graph.' },
@@ -47,15 +70,19 @@ const STEP_META = [
   { key: 'deliverables', n: 16, icon: Package,    title: 'Final Deliverables',          hint: 'One click. Everything exported.' },
 ]
 
-function StepPill({ meta, state, isCurrent, onClick }) {
+function StepPill({ meta, state, isCurrent, isLocked, onClick }) {
   const Icon = meta.icon
   const done = state?.status === 'complete'
   const stale = state?.status === 'stale'
   return (
     <button
       onClick={onClick}
+      disabled={isLocked}
+      aria-disabled={isLocked || undefined}
       className={`w-full text-left flex items-center gap-3 px-3 py-2 rounded-xl border transition ${
-        isCurrent
+        isLocked
+          ? 'border-white/[0.05] bg-white/[0.01] opacity-60 cursor-not-allowed'
+          : isCurrent
           ? 'border-primary/50 bg-primary/10'
           : done
           ? 'border-emerald-500/25 bg-emerald-500/5 hover:bg-emerald-500/10'
@@ -64,12 +91,18 @@ function StepPill({ meta, state, isCurrent, onClick }) {
           : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
       }`}
     >
-      <span className={`w-8 h-8 grid place-items-center rounded-lg ${done ? 'bg-emerald-500/20 text-emerald-300' : stale ? 'bg-amber-500/20 text-amber-300' : isCurrent ? 'bg-gradient-to-br from-primary/25 to-secondary/25 text-primary' : 'bg-white/[0.04] text-muted-foreground'}`}>
-        {done ? <CheckCircle2 className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
+      <span className={`w-8 h-8 grid place-items-center rounded-lg ${
+        isLocked ? 'bg-white/[0.04] text-muted-foreground/60'
+                 : done ? 'bg-emerald-500/20 text-emerald-300'
+                        : stale ? 'bg-amber-500/20 text-amber-300'
+                                : isCurrent ? 'bg-gradient-to-br from-primary/25 to-secondary/25 text-primary'
+                                            : 'bg-white/[0.04] text-muted-foreground'
+      }`}>
+        {isLocked ? <Lock className="w-4 h-4" /> : done ? <CheckCircle2 className="w-4 h-4" /> : <Icon className="w-4 h-4" />}
       </span>
       <span className="flex-1 min-w-0">
         <span className="block text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-          Scene {String(meta.n).padStart(2, '0')}{stale ? ' · refresh' : ''}
+          Scene {String(meta.n).padStart(2, '0')}{stale ? ' · refresh' : isLocked ? ' · locked' : ''}
         </span>
         <span className="block text-sm font-medium text-foreground truncate">{meta.title}</span>
       </span>
@@ -418,6 +451,10 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
   const [jd, setJd] = useState('')
   const [company, setCompany] = useState('')
   const [feedbackDismissed, setFeedbackDismissed] = useState(false)
+  // Preflight (target role + JD) — enforced before any scene can run.
+  const [targetRole, setTargetRole] = useState(resume?.job_title || '')
+  const [preflightJd, setPreflightJd] = useState('')
+  const [preflightOpen, setPreflightOpen] = useState(false)
   const startedRef = useRef(false)
 
   useEffect(() => {
@@ -426,19 +463,53 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
     ;(async () => {
       const r = await fetch('/api/studio/session', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id }) })
       const d = await r.json()
-      if (r.ok) { setSession(d.session); setCurrent(d.session?.currentStep || 'scan') }
+      if (r.ok) {
+        setSession(d.session)
+        setCurrent(d.session?.currentStep || 'scan')
+        // Auto-seed from any previously-saved preflight.
+        if (d.session?.targetRole) setTargetRole(d.session.targetRole)
+        if (d.session?.jobDescription) setPreflightJd(d.session.jobDescription)
+        // If we don't have a target role yet, force the preflight modal open.
+        const hasRole = !!(d.session?.targetRole || resume?.job_title)
+        const hasJd   = !!(d.session?.jobDescription || resume?.job_description)
+        if (!hasRole || !hasJd) setPreflightOpen(true)
+      }
     })()
   }, [resume?.id])
+
+  const preflightComplete = !!(
+    (targetRole?.trim() || session?.targetRole || resume?.job_title) &&
+    (preflightJd?.trim() || session?.jobDescription || resume?.job_description)
+  )
 
   const step = useMemo(() => STEP_META.find(s => s.key === current) || STEP_META[0], [current])
   const stepState = session?.steps?.[current]
 
+  // Compute the set of unlocked scenes based on completion state.
+  const unlocked = useMemo(() => {
+    const done = new Set(Object.entries(session?.steps || {}).filter(([, v]) => v?.status === 'complete').map(([k]) => k))
+    const out = {}
+    for (const s of STEP_META) {
+      out[s.key] = (SCENE_REQUIRES[s.key] || []).every((r) => done.has(r))
+    }
+    return out
+  }, [session])
+
   const runStep = async (payload = {}, key = null) => {
     if (!session?.id) return
+    if (!preflightComplete) { setPreflightOpen(true); toast.message('Add your target role and job description to start.'); return }
     const runKey = key || current
+    if (!unlocked[runKey]) {
+      const req = SCENE_REQUIRES[runKey] || []
+      const missing = req.filter((r) => session?.steps?.[r]?.status !== 'complete')
+      const first = STEP_META.find(s => s.key === missing[0])
+      toast.error(`Complete "${first?.title || missing[0]}" first — it unlocks this scene.`)
+      return
+    }
     setRunning(true)
     try {
-      const r = await fetch(`/api/studio/session/${session.id}/step/${runKey}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      const augmented = { role: targetRole || session?.targetRole || resume?.job_title, jobDescription: preflightJd || session?.jobDescription, ...payload }
+      const r = await fetch(`/api/studio/session/${session.id}/step/${runKey}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(augmented) })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Step failed')
       setSession(d)
@@ -446,6 +517,18 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
       const label = STEP_META.find(s => s.key === runKey)?.title || 'Scene'
       toast.success(`${label} · ready`)
     } catch (e) { toast.error(e.message) } finally { setRunning(false) }
+  }
+
+  const jumpTo = (key) => {
+    if (!preflightComplete) { setPreflightOpen(true); return }
+    if (!unlocked[key]) {
+      const req = SCENE_REQUIRES[key] || []
+      const missing = req.filter((r) => session?.steps?.[r]?.status !== 'complete')
+      const first = STEP_META.find(s => s.key === missing[0])
+      toast.error(`Complete "${first?.title || missing[0]}" first — it unlocks this scene.`)
+      return
+    }
+    setCurrent(key)
   }
 
   const staleKeys = useMemo(() => Object.entries(session?.steps || {}).filter(([, v]) => v?.status === 'stale').map(([k]) => k), [session])
@@ -503,8 +586,6 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
     } catch { toast.error(`${it.title} failed`) }
   }
 
-  const jumpTo = (key) => setCurrent(key)
-
   if (!session) return <GlassCard className="p-6 flex items-center gap-3"><Loader2 className="w-4 h-4 animate-spin text-primary" /><span className="text-sm text-muted-foreground">Opening your Career Intelligence Studio…</span></GlassCard>
 
   return (
@@ -515,13 +596,97 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
         <p className="text-sm text-muted-foreground mt-1 max-w-2xl">Your ATS score is the beginning. From here, a senior recruiter, hiring manager, career coach, resume writer and interview coach work together — all through one guided workflow.</p>
       </div>
 
+      {/* Preflight banner — shown when target role / JD is missing. */}
+      {!preflightComplete && (
+        <GlassCard className="p-5 mb-4 border-primary/30">
+          <div className="flex items-start gap-3">
+            <span className="w-10 h-10 rounded-lg grid place-items-center bg-gradient-to-br from-primary/25 to-secondary/25 text-primary shrink-0">
+              <Target className="w-5 h-5" />
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="text-sm text-foreground">Set your target role and paste the job description to unlock the Studio.</div>
+              <div className="text-[12px] text-muted-foreground mt-1">Every scene — including the AI Career Interview — is tailored to these two inputs.</div>
+            </div>
+            <Button size="sm" onClick={() => setPreflightOpen(true)} className="rounded-full bg-gradient-to-r from-primary to-secondary text-black gap-1.5">
+              <Play className="w-3.5 h-3.5" /> Set target
+            </Button>
+          </div>
+        </GlassCard>
+      )}
+
+      {/* Preflight modal */}
+      <AnimatePresence>
+        {preflightOpen && (
+          <>
+            <motion.div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-md" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => preflightComplete && setPreflightOpen(false)} />
+            <motion.div
+              role="dialog" aria-label="Set target role and job description"
+              initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }}
+              className="fixed inset-x-4 top-16 md:top-24 md:left-1/2 md:-translate-x-1/2 md:w-[560px] z-50 rounded-2xl border border-white/10 bg-[#0a0d1a]/95 backdrop-blur-2xl p-6 shadow-[0_0_60px_rgba(168,139,250,0.25)]"
+            >
+              <div className="flex items-center gap-3 mb-4">
+                <span className="w-10 h-10 rounded-lg grid place-items-center bg-gradient-to-br from-primary/25 to-secondary/25 text-primary">
+                  <Target className="w-5 h-5" />
+                </span>
+                <div>
+                  <div className="text-lg font-semibold text-foreground">Target the Studio</div>
+                  <div className="text-[12px] text-muted-foreground">Both fields are required.</div>
+                </div>
+                {preflightComplete && (
+                  <button aria-label="Close" onClick={() => setPreflightOpen(false)} className="ml-auto w-8 h-8 grid place-items-center rounded-full border border-white/10 hover:bg-white/[0.04]"><X className="w-3.5 h-3.5" /></button>
+                )}
+              </div>
+              <div className="space-y-3">
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Target role</label>
+                  <Input value={targetRole} onChange={(e) => setTargetRole(e.target.value)} placeholder="e.g. Senior Software Engineer, SaaS" className="mt-1" />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Job description</label>
+                  <Textarea rows={6} value={preflightJd} onChange={(e) => setPreflightJd(e.target.value)} placeholder="Paste the full job description here. We use this to tailor every scene." className="mt-1" />
+                </div>
+              </div>
+              <div className="mt-5 flex items-center justify-end gap-2">
+                {preflightComplete && (
+                  <Button variant="outline" onClick={() => setPreflightOpen(false)} className="rounded-full">Keep as-is</Button>
+                )}
+                <Button
+                  disabled={!targetRole.trim() || !preflightJd.trim()}
+                  onClick={async () => {
+                    // Persist to session so downstream scenes always receive both.
+                    if (session?.id) {
+                      try {
+                        await fetch(`/api/studio/session/${session.id}/confidence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: 'verified', claim: `Target: ${targetRole}`, source: 'preflight' }) })
+                      } catch {}
+                    }
+                    setSession((s) => ({ ...s, targetRole, jobDescription: preflightJd }))
+                    setPreflightOpen(false)
+                    toast.success('Target locked in. Run Scene 01 to begin.')
+                  }}
+                  className="rounded-full bg-gradient-to-r from-primary to-secondary text-black gap-1.5"
+                >
+                  <Play className="w-3.5 h-3.5" /> Lock in target
+                </Button>
+              </div>
+            </motion.div>
+          </>
+        )}
+      </AnimatePresence>
+
       <GlobalRefreshBanner staleKeys={staleKeys} onRefreshAll={refreshEverything} running={running} />
 
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-5">
         {/* Scene rail */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-1 gap-2">
           {STEP_META.map((m) => (
-            <StepPill key={m.key} meta={m} state={session.steps?.[m.key]} isCurrent={current === m.key} onClick={() => jumpTo(m.key)} />
+            <StepPill
+              key={m.key}
+              meta={m}
+              state={session.steps?.[m.key]}
+              isCurrent={current === m.key}
+              isLocked={!preflightComplete || !unlocked[m.key]}
+              onClick={() => jumpTo(m.key)}
+            />
           ))}
         </div>
 
