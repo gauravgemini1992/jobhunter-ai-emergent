@@ -330,3 +330,70 @@ export async function renderCoverLetterPdf(props) {
 export async function renderResumePdf(props) {
   return await renderToBuffer(<ResumePdf {...props} />)
 }
+
+/* =========================================================================
+   MOCK INTERVIEW REPORT (v4.1)
+========================================================================= */
+export function InterviewReportPdf({ session = {}, score = {}, meta = {} }) {
+  const dims = score?.dimensions || {}
+  const dimEntries = Object.entries(dims)
+  return (
+    <Document>
+      <PageChrome
+        title="Mock Interview Report"
+        subtitle={`${text(session?.interviewType, 'Interview')} · ${text(session?.company, 'General')} · ${text(session?.difficulty, 'balanced')}`}
+        docKind="AI Career OS · Mock Interview"
+        dateISO={meta?.generatedAt}
+      >
+        <View style={styles.row}>
+          <View style={{ ...styles.card, flex: 1 }}>
+            <Text style={styles.score}>{num(score?.overall, 0)}%</Text>
+            <Text style={styles.scoreLabel}>Overall</Text>
+          </View>
+          <View style={{ ...styles.card, flex: 2 }}>
+            <Text style={{ ...styles.strong, fontSize: 11, marginBottom: 3 }}>Hiring recommendation: {text(score?.hiring_recommendation, 'maybe')}</Text>
+            <Text style={styles.para}>Selection probability: {num(score?.selection_probability, 0)}%</Text>
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.h2}>Scores by dimension</Text>
+          {dimEntries.map(([k, v]) => (
+            <View key={k} style={styles.card}>
+              <View style={styles.kvRow}>
+                <Text style={{ ...styles.kvKey, textTransform: 'capitalize' }}>{k.replace(/_/g, ' ')}</Text>
+                <Text style={styles.kvVal}>{num(v?.score, 0)}/100</Text>
+              </View>
+              {v?.explanation ? <Text style={{ fontSize: 9, color: '#404040' }}>{text(v.explanation)}</Text> : null}
+              {v?.evidence    ? <Text style={{ fontSize: 9, fontStyle: 'italic', marginTop: 2 }}>Evidence: {text(v.evidence)}</Text> : null}
+              {v?.improvement ? <Text style={{ fontSize: 9, marginTop: 2 }}>Improve: {text(v.improvement)}</Text> : null}
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.section} break>
+          <Text style={styles.h2}>Strengths</Text>
+          {asArray(score?.strengths).map((s, i) => <Text key={i} style={styles.bullet}>• {text(s)}</Text>)}
+          <Text style={{ ...styles.h2, marginTop: 12 }}>Weaknesses</Text>
+          {asArray(score?.weaknesses).map((s, i) => <Text key={i} style={styles.bullet}>• {text(s)}</Text>)}
+          <Text style={{ ...styles.h2, marginTop: 12 }}>Improvement plan</Text>
+          {asArray(score?.improvement_plan).map((s, i) => <Text key={i} style={styles.bullet}>• {text(s)}</Text>)}
+        </View>
+
+        <View style={styles.section} break>
+          <Text style={styles.h2}>Transcript</Text>
+          {asArray(session?.transcript).map((t, i) => (
+            <View key={i} style={{ marginBottom: 4 }}>
+              <Text style={{ fontSize: 8.5, color: '#7c3aed', textTransform: 'uppercase' }}>{text(t?.speaker)}</Text>
+              <Text style={{ fontSize: 9.5, lineHeight: 1.4 }}>{text(t?.text)}</Text>
+            </View>
+          ))}
+        </View>
+      </PageChrome>
+    </Document>
+  )
+}
+
+export async function renderInterviewReportPdf(props) {
+  return await renderToBuffer(<InterviewReportPdf {...props} />)
+}

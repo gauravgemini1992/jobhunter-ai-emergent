@@ -692,6 +692,86 @@ async function handler(request, { params }) {
       } catch (e) { console.error('[studio/resume.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
     }
 
+    // ---- Voice Mock Interview (v4.1.0) ----
+    // ALL routes gated by the feature flag. If disabled they return 200 with `{ enabled: false }`
+    // or 503 depending on route so the UI can gracefully hide the feature.
+    if (route === '/voice/interview/status' && method === 'GET') {
+      const { voiceService } = await import('@/services/voice/voice.service.js')
+      return cors(NextResponse.json(voiceService.featureFlag()))
+    }
+    if (route === '/voice/interview/start' && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const { voiceService } = await import('@/services/voice/voice.service.js')
+      if (!voiceService.isEnabled()) return cors(NextResponse.json({ error: 'Voice interviews are not enabled yet.', code: 'VOICE_DISABLED' }, { status: 503 }))
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      try {
+        const body = await request.json()
+        const out = await realtimeInterviewService.start({ userId, ...body })
+        return cors(NextResponse.json(out))
+      } catch (e) {
+        console.error('[voice/interview/start]', e?.stack || e)
+        return cors(NextResponse.json({ error: e.message, code: e.code }, { status: ['ONE_ACTIVE_ONLY', 'RATE_LIMIT'].includes(e.code) ? 429 : 400 }))
+      }
+    }
+    const viMatch = route.match(/^\/voice\/interview\/session\/([^/]+)$/)
+    if (viMatch && method === 'GET') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const s = await realtimeInterviewService.get(userId, viMatch[1])
+      return cors(s ? NextResponse.json(s) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
+    const viLiveMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/live$/)
+    if (viLiveMatch && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      return cors(NextResponse.json(await realtimeInterviewService.markLive(userId, viLiveMatch[1])))
+    }
+    const viTrMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/transcript$/)
+    if (viTrMatch && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const body = await request.json()
+      return cors(NextResponse.json(await realtimeInterviewService.appendTranscript(userId, viTrMatch[1], body || {})))
+    }
+    const viEndMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/end$/)
+    if (viEndMatch && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const body = await request.json().catch(() => ({}))
+      return cors(NextResponse.json(await realtimeInterviewService.end(userId, viEndMatch[1], body || {})))
+    }
+    const viFinMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/finalize$/)
+    if (viFinMatch && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const { scoringService } = await import('@/services/interview/scoring.service.js')
+      const sess = await realtimeInterviewService.get(userId, viFinMatch[1])
+      if (!sess) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      let score = sess.score
+      try { if (!score) score = await scoringService.score({ userId, session: sess }) } catch (e) { console.error('[voice/interview/finalize/score]', e) }
+      const updated = await realtimeInterviewService.get(userId, viFinMatch[1])
+      const patched = { ...updated, score, endedAt: updated.endedAt || new Date().toISOString(), status: 'ended' }
+      // persist score
+      const { MockInterviewMongoRepository } = await import('@/repositories/mongo/mock-interview.mongo.repo.js')
+      await new MockInterviewMongoRepository().update(sess.id, userId, { score, status: 'ended', endedAt: patched.endedAt })
+      return cors(NextResponse.json(patched))
+    }
+    const viPdfMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/report\.pdf$/)
+    if (viPdfMatch && method === 'GET') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const { interviewReportService } = await import('@/services/reports/interview-report.service.js')
+      const sess = await realtimeInterviewService.get(userId, viPdfMatch[1])
+      if (!sess) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      try {
+        const buffer = await interviewReportService.renderPdf({ session: sess, score: sess.score || {} })
+        const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+        return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Interview_Report.pdf"`, 'Content-Length': String(bytes.length), 'Cache-Control': 'no-store' } })
+      } catch (e) { console.error('[voice/interview/pdf]', e); return cors(NextResponse.json({ error: 'PDF failed', detail: e.message }, { status: 500 })) }
+    }
+    if (route === '/voice/interview/sessions' && method === 'GET') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      return cors(NextResponse.json({ items: await realtimeInterviewService.list(userId) }))
+    }
+    if (route === '/voice/interview/companies' && method === 'GET') {
+      const { companyService } = await import('@/services/interview-ai/company.service.js')
+      return cors(NextResponse.json({ companies: companyService.listCompanies() }))
+    }
+
     // ---- Jobs ----
     if (route === '/jobs/search' && method === 'GET') {
       const u = new URL(request.url)

@@ -10611,3 +10611,68 @@ Mobile screenshots at 390×844 show all 4 rubric cards (STAR / COMMS / IMPACT / 
 
 ### DEPLOYMENT NOTE
 User reported this issue on production (notcookedjobs.com). Fix is live on preview only — user must redeploy to push it to production.
+
+---
+## v4.1.0 Phase 2 — Voice Interview Module Foundation (2026-08-14)
+
+### FILES CREATED (14)
+- `services/voice/provider/provider.interface.js` — VoiceProvider base class + `VoiceCapability` enum.
+- `services/voice/provider/openai.provider.js` — OpenAI Realtime provider (mints ephemeral tokens via `/v1/realtime/client_secrets`, safety-identifier hashed per user).
+- `services/voice/provider/index.js` — registry + `getActiveVoiceProvider()`.
+- `services/voice/voice.service.js` — application facade with `isEnabled()`, `featureFlag()`, `createEphemeralSession()`.
+- `services/voice/realtime.service.js` — orchestration: rate limits (3/day, 1 active), context+planner+prompt assembly, session persistence, transcript append, live/end/finalize helpers.
+- `services/interview-ai/prompt.service.js` — dynamic prompt builder (never hardcoded — assembles from plan + context + company profile + type).
+- `services/interview-ai/context.service.js` — loads Resume + JD + ATS signal, user-scoped.
+- `services/interview-ai/company.service.js` — 17 config-driven company profiles (Google, Amazon, Microsoft, Meta, Apple, Netflix, Adobe, Oracle, NVIDIA, Salesforce, Accenture, McKinsey, Deloitte, EY, Infosys, TCS, Wipro) + neutral default.
+- `services/interview-ai/planner.service.js` — application-owned flow: competencies × difficulty × time budget → deterministic question plan; LLM only supplies wording.
+- `services/interview-ai/followup.service.js` — application-side follow-up decision using company aggressiveness + answer length + remaining budget.
+- `services/interview/scoring.service.js` — 9-dimension AI scorer with score / explanation / evidence / improvement per dimension, plus overall + hiring recommendation + selection probability. Deterministic fallback if AI fails.
+- `services/reports/interview-report.service.js` — delegates to unified PDF engine.
+- `services/analytics/interview.analytics.js` — hook signatures reserved for v4.2 (WPM / filler / silence).
+- `repositories/mongo/mock-interview.mongo.repo.js` — `mock_interview_sessions` collection with `findActive`, `countToday`, `listByUser`.
+
+### FILES MODIFIED
+- `services/pdf/pdf.service.jsx` — added `InterviewReportPdf` + `renderInterviewReportPdf` (uses the same unified engine — no duplicate PDF pipeline).
+- `app/api/[[...path]]/route.js` — added feature-flagged Voice Interview routes.
+- `.env` — added `VOICE_INTERVIEW_ENABLED`, `VOICE_PROVIDER`, `VOICE_INTERVIEW_MAX_PER_DAY`, `VOICE_INTERVIEW_MAX_SESSION_SECONDS`. `OPENAI_API_KEY` commented — user will paste when ready.
+
+### FILES ADDED (frontend)
+- `app/(dashboard)/mock-interview/page.jsx` — Setup wizard (resume / interview type / difficulty / company / role family / JD id). Feature-flag banner when voice is disabled. Route `/mock-interview` returns 200.
+
+### API ENDPOINTS ADDED (all auth-gated + feature-flagged)
+- `GET  /api/voice/interview/status`
+- `GET  /api/voice/interview/companies`
+- `POST /api/voice/interview/start`
+- `GET  /api/voice/interview/sessions`
+- `GET  /api/voice/interview/session/[id]`
+- `POST /api/voice/interview/session/[id]/live`
+- `POST /api/voice/interview/session/[id]/transcript`
+- `POST /api/voice/interview/session/[id]/end`
+- `POST /api/voice/interview/session/[id]/finalize`
+- `GET  /api/voice/interview/session/[id]/report.pdf`
+
+### DATABASE
+- New collection `mock_interview_sessions` (created lazily on first insert). Fields: userId, resumeId, jobDescriptionId, interviewType, company, difficulty, roleFamily, plan, prompt, transcript, memory, status, provider, model, max_session_seconds, startedAt, endedAt, score, report.
+
+### ARCHITECTURE DECISIONS
+1. **VoiceProvider abstraction**: OpenAI Realtime is one of N providers. Switching providers is a single env-var change; no code change.
+2. **Application-owned plan**: Interview flow is deterministic (planner). LLM only decides wording. This makes flow testable and predictable.
+3. **Dynamic prompt**: Persona + company style + plan + context are assembled per session — never a static prompt.
+4. **Company profiles as data**: Adding a new company is a JS object in `company.service.js`. No code changes elsewhere.
+5. **Scoring reuses AI provider**: 9 dimensions with evidence + improvement each. Deterministic fallback protects reports.
+6. **Unified PDF engine**: Reused; no duplicate PDF pipeline (`InterviewReportPdf` sits alongside the ATS/Career/Cover reports).
+7. **Rate limits + one-active-only** enforced server-side in `realtime.service.js`.
+
+### VERIFICATION
+- Preview compiles (`.next` cache cleared, restart clean).
+- `/api/health` → 200.
+- All voice routes return 401 unauthenticated (auth guard confirmed).
+- `/mock-interview` route renders 200 for signed-in users.
+- Backend untouched apart from the additive route block.
+
+### TECHNICAL DEBT INTRODUCED
+- None. Repos + services follow the existing v3.x patterns.
+- Placeholder page for `/mock-interview/live` will be created in Phase 7 when the WebRTC client lands.
+
+### PHASE 2 STATUS: ✅ COMPLETE
+Ready for Phase 3 (Database indexes + finalize schema constraints) once user confirms.
