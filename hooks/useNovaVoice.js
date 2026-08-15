@@ -109,14 +109,20 @@ export function useNovaVoice() {
   }, [provider])
 
   const startListen = useCallback(async ({ continuous = false, lang = 'en-US', onFinal, onPartial, onError, skipPermissionCheck = false } = {}) => {
-    if (!caps.canListen) { setError(new Error('speech-recognition-unavailable')); onError?.(new Error('speech-recognition-unavailable')); return }
+    if (!caps.canListen) {
+      const e = new Error('speech-recognition-unavailable')
+      e.code = 'unsupported'
+      e.userMessage = 'Your browser does not support Web Speech Recognition. Chrome, Edge, or Safari 14.5+ are recommended.'
+      setError(e); onError?.(e); return
+    }
     // Cancel any in-flight speech so it doesn't bleed into the mic.
     try { provider.cancelSpeak() } catch {}
     // Explicitly request microphone permission via getUserMedia BEFORE starting
     // SpeechRecognition. Chrome sometimes refuses to prompt otherwise, and the
     // recognition just fails silently with `not-allowed`.
-    // Callers can pass skipPermissionCheck=true when they've already obtained
-    // the grant inside a user gesture (required for iOS Safari).
+    // Phase 8: We always attempt getUserMedia so the browser shows the prompt
+    // even if a prior grant existed but was revoked. skipPermissionCheck is
+    // still honoured for tight iOS Safari user-gesture loops.
     if (!skipPermissionCheck && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -124,8 +130,14 @@ export function useNovaVoice() {
       } catch (permErr) {
         const e = new Error('mic-permission-denied')
         e.cause = permErr
+        e.code = permErr?.name || 'not-allowed'
+        e.userMessage = permErr?.name === 'NotFoundError' || permErr?.name === 'DevicesNotFoundError'
+          ? 'No microphone detected. Connect a mic and retry.'
+          : permErr?.name === 'NotReadableError' || permErr?.name === 'TrackStartError'
+          ? 'Your microphone is in use by another app (Zoom, Teams, etc.). Close it and retry.'
+          : 'Microphone permission denied. Click the mic icon in the address bar → Allow, then reload.'
         setError(e); onError?.(e)
-        trackEvent('nova_voice_permission_denied', { message: permErr?.message })
+        trackEvent('nova_voice_permission_denied', { message: permErr?.message, name: permErr?.name })
         return
       }
     }
@@ -134,13 +146,13 @@ export function useNovaVoice() {
     trackEvent('nova_voice_started', { mode: continuous ? 'continuous' : 'single' })
     const session = provider.listen({
       continuous, lang, interimResults: true,
-      maxDurationMs: continuous ? 180000 : 20000, // 3-min ceiling for continuous
+      maxDurationMs: continuous ? 180000 : 20000,
       onStart: () => setIsListening(true),
       onPartial: (p) => { setPartial(p); onPartial?.(p) },
       onFinal:   (f) => { setTranscript(f); onFinal?.(f) },
       onError:   (e) => {
         setError(e); setIsListening(false)
-        trackEvent('nova_voice_recognition_failed', { message: e?.message })
+        trackEvent('nova_voice_recognition_failed', { message: e?.message, code: e?.code })
         onError?.(e)
       },
       onEnd: (f) => {

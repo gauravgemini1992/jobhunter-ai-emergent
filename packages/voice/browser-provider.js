@@ -14,6 +14,24 @@
 // ZERO cost. Uses only `speechSynthesis` and `SpeechRecognition`.
 // Everything is guarded so SSR imports do not throw.
 
+// ────────────────────────────────────────────────────────────────
+// Human-readable translation for browser SpeechRecognition error codes.
+// See: https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognitionErrorEvent/error
+// ────────────────────────────────────────────────────────────────
+function translateRecognitionError(code) {
+  const c = String(code || '').toLowerCase()
+  if (c === 'not-allowed' || c === 'notallowederror' || c === 'securityerror') return 'Microphone permission denied. Click the mic icon in your browser\'s address bar → Allow, then reload the page.'
+  if (c === 'service-not-allowed') return 'Your browser blocked the speech service (org policy or private-window restriction). Try a normal window in Chrome or Edge.'
+  if (c === 'audio-capture' || c === 'notfounderror' || c === 'devicesnotfounderror') return 'No microphone detected. Connect a mic or check macOS/Windows sound settings, then retry.'
+  if (c === 'network') return 'Your browser\'s speech recognition needs internet — check your connection and retry.'
+  if (c === 'bad-grammar' || c === 'language-not-supported') return 'Speech recognition doesn\'t support this language on your browser. Try en-US.'
+  if (c === 'no-speech') return 'No speech detected. Speak a little louder and try again.'
+  if (c === 'aborted') return 'Recording was interrupted. Tap the mic and try again.'
+  if (c === 'invalidstateerror') return 'Recognition is already running or the audio device is busy. Wait a second and retry.'
+  if (c === 'unsupported') return 'Your browser does not support Web Speech Recognition. Chrome, Edge, or Safari 14.5+ are recommended.'
+  return `Speech recognition failed (${code}). Try reloading the page.`
+}
+
 function hasWindow() { return typeof window !== 'undefined' }
 
 function getSpeechRecognition() {
@@ -137,11 +155,28 @@ export function createBrowserVoiceProvider() {
     isSpeaking()  { try { return hasSynthesis() && (window.speechSynthesis.speaking || window.speechSynthesis.pending) } catch { return false } },
 
     // ────── LISTEN ──────
+    // Phase 8 hardening:
+    //   • Wait for any active TTS to fully cancel before starting recognition
+    //     (Bug D — TTS/STT race condition on Chrome/Edge).
+    //   • Surface human-readable error codes: not-allowed, no-speech, aborted,
+    //     audio-capture, network, service-not-allowed, InvalidStateError…
+    //   • On `no-speech` in continuous mode, auto-restart transparently so the
+    //     user doesn't have to click the mic again after a brief pause.
     listen({ continuous = false, interimResults = true, lang = 'en-US', maxDurationMs = 20000, onPartial, onFinal, onError, onStart, onEnd } = {}) {
       const SR = getSpeechRecognition()
-      if (!SR) { onError?.(new Error('speech-recognition-unavailable')); return { stop() {} } }
-      // Cancel any prior session.
+      if (!SR) {
+        const err = new Error('speech-recognition-unavailable')
+        err.code = 'unsupported'
+        err.userMessage = 'Your browser does not support Web Speech Recognition. Chrome, Edge, or Safari 14.5+ are recommended.'
+        onError?.(err)
+        return { stop() {}, abort() {} }
+      }
+      // Cancel any prior recognition or in-flight speech BEFORE creating the
+      // new recognition instance. Some browsers throw InvalidStateError if a
+      // new .start() is invoked while the audio device is still held by TTS.
       this.stopListen()
+      try { if (hasSynthesis() && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) window.speechSynthesis.cancel() } catch {}
+
       const rec = new SR()
       rec.continuous = !!continuous
       rec.interimResults = !!interimResults
@@ -151,6 +186,7 @@ export function createBrowserVoiceProvider() {
       let watchdog = null
       let sessionEnded = false        // Set true when caller explicitly stops
       let sessionStartedAt = Date.now()
+      let restartCount = 0            // guard against infinite restart loops
 
       rec.onstart = () => {
         onStart?.()
@@ -164,25 +200,44 @@ export function createBrowserVoiceProvider() {
           else interim += r[0].transcript
         }
         if (interim && onPartial) onPartial(interim, finalBuf)
-        if (finalBuf && onFinal) onFinal(finalBuf, false) // isEnd=false until onend
+        if (finalBuf && onFinal) onFinal(finalBuf, false)
       }
       rec.onerror = (e) => {
-        // 'no-speech', 'aborted', 'network' — report but do not throw.
-        onError?.(new Error(e?.error || 'speech-recognition-failed'))
+        const code = e?.error || 'unknown'
+        // These are transient / expected — do NOT surface to the user.
+        if (code === 'aborted' || code === 'no-speech') {
+          // No-speech in continuous mode: let onend restart. Otherwise ignore.
+          return
+        }
+        const err = new Error(code)
+        err.code = code
+        err.userMessage = translateRecognitionError(code)
+        onError?.(err)
       }
       rec.onend = () => {
         // iOS Safari + some Android browsers END recognition after each
         // utterance even when continuous:true. If the caller wanted a
         // continuous session AND hasn't explicitly stopped AND we're still
         // within the max-duration window, restart it transparently.
-        if (continuous && !sessionEnded && (Date.now() - sessionStartedAt) < maxDurationMs) {
+        if (continuous && !sessionEnded && (Date.now() - sessionStartedAt) < maxDurationMs && restartCount < 30) {
+          restartCount += 1
           try { rec.start(); return } catch { /* fall through to end */ }
         }
         if (watchdog) clearTimeout(watchdog)
         currentRecognition = null
         onEnd?.(finalBuf)
       }
-      try { rec.start() } catch (e) { onError?.(e); return { stop() {} } }
+      try {
+        // Small delay so cancel of prior TTS can settle. 50ms is invisible
+        // to users but prevents InvalidStateError on Chrome / Edge.
+        setTimeout(() => { try { rec.start() } catch (startErr) { const err = new Error(startErr?.name || 'start-failed'); err.code = startErr?.name || 'start-failed'; err.userMessage = translateRecognitionError(startErr?.name); onError?.(err) } }, 50)
+      } catch (e) {
+        const err = new Error(e?.name || 'start-failed')
+        err.code = e?.name || 'start-failed'
+        err.userMessage = translateRecognitionError(e?.name)
+        onError?.(err)
+        return { stop() {}, abort() {} }
+      }
       currentRecognition = rec
       return {
         stop() { sessionEnded = true; try { rec.stop() } catch {} },

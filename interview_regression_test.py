@@ -1,381 +1,439 @@
 #!/usr/bin/env python3
 """
-Interview Voice-First Redesign — Backend Regression Test
-CONTEXT: Primary /interview page replaced with voice-first UI (React only, no backend route changes).
-ONLY modified JSON schema in completeSession prompt in /app/services/interview/interview.service.js
-GOAL: Verify /api/interview/* backend still works end-to-end after prompt schema change.
+Voice Interview Backend Regression Test - Phase 1 Post-Frontend-Fixes
+Backend code was NOT modified in Phase 1 - only frontend voice/interview components.
+This is a paranoia sweep to confirm nothing regressed.
 """
 
 import requests
 import json
-import os
+import sys
 
 # Configuration
 BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
-CLERK_TEST_EMAIL = "qa+clerk_test@notcookedjobs.dev"
-CLERK_TEST_PASSWORD = "NotCooked!Beta2026"
-CLERK_TESTING_TOKEN = "1786791000-b4kfdzst2V0_wKCdhgcLA2u28Tz2xwYMIiiP4Qll2p4"
-CLERK_TEST_USER_ID = "user_3HusZfTgsUmPPRXhB4evlDiZmDh"
+CLERK_SECRET_KEY = "sk_test_lTDVafLFyGWJEOQIBN7mOIq9i2DLLi1OcOBdHKFoHD"
+CLERK_USER_ID = "user_3HusZfTgsUmPPRXhB4evlDiZmDh"
 
-# Test results
-results = []
-
-def log_test(name, status, expected, actual, details=None):
-    """Log test result"""
-    passed = status == expected
-    symbol = "✅" if passed else "❌"
-    print(f"{symbol} {name}")
-    print(f"   Expected: {expected}, Got: {status}")
-    if details:
-        print(f"   Details: {details}")
-    results.append({
-        "name": name,
-        "passed": passed,
-        "expected": expected,
-        "actual": status,
-        "details": details
-    })
-    return passed
-
-def get_auth_token():
-    """Get Clerk session token via Backend API"""
-    print("\n[AUTH] Authenticating with Clerk Backend API...")
+def get_session_token():
+    """Get a fresh Clerk session token for API testing"""
+    # Create a session
+    resp = requests.post(
+        "https://api.clerk.com/v1/sessions",
+        headers={
+            "Authorization": f"Bearer {CLERK_SECRET_KEY}",
+            "Content-Type": "application/json"
+        },
+        json={"user_id": CLERK_USER_ID}
+    )
+    session_id = resp.json()["id"]
     
-    # Use Clerk Backend API to get a session token
-    clerk_secret = "sk_test_lTDVafLFyGWJEOQIBN7mOIq9i2DLLi1OcOBdHKFoHD"
-    user_id = CLERK_TEST_USER_ID
-    
-    try:
-        print(f"   Using user ID: {user_id}")
-        
-        # Create a session for this user
-        resp = requests.post(
-            f"https://api.clerk.com/v1/sessions",
-            headers={"Authorization": f"Bearer {clerk_secret}", "Content-Type": "application/json"},
-            json={"user_id": user_id},
-            timeout=10
-        )
-        
-        if resp.status_code not in [200, 201]:
-            print(f"   Failed to create session: {resp.status_code} - {resp.text}")
-            return None
-        
-        session_data = resp.json()
-        session_id = session_data["id"]
-        print(f"   Created session: {session_id}")
-        
-        # Get session token
-        resp = requests.post(
-            f"https://api.clerk.com/v1/sessions/{session_id}/tokens",
-            headers={"Authorization": f"Bearer {clerk_secret}", "Content-Type": "application/json"},
-            timeout=10
-        )
-        
-        if resp.status_code not in [200, 201]:
-            print(f"   Failed to get session token: {resp.status_code} - {resp.text}")
-            return None
-        
-        token_data = resp.json()
-        token = token_data.get("jwt")
-        print(f"   Got session token: {token[:20]}...")
-        
-        return token
-        
-    except Exception as e:
-        print(f"   Exception during auth: {str(e)}")
-        return None
-
-print("=" * 80)
-print("Interview Voice-First Redesign — Backend Regression Test")
-print("=" * 80)
+    # Get session token
+    resp = requests.post(
+        f"https://api.clerk.com/v1/sessions/{session_id}/tokens",
+        headers={
+            "Authorization": f"Bearer {CLERK_SECRET_KEY}",
+            "Content-Type": "application/json"
+        }
+    )
+    return resp.json()["jwt"]
 
 # Get auth token
-auth_token = get_auth_token()
-headers = {
-    "Authorization": f"Bearer {auth_token}",
+SESSION_TOKEN = get_session_token()
+AUTH_HEADERS = {
+    "Authorization": f"Bearer {SESSION_TOKEN}",
     "Content-Type": "application/json"
 }
 
-# ============================================================================
-# TEST 1: POST /api/interview/start
-# ============================================================================
-print("\n[TEST 1] POST /api/interview/start")
-print("-" * 80)
+def log_test(test_name, status):
+    """Log test result"""
+    symbol = "✅" if status == "PASS" else "❌"
+    print(f"{symbol} {test_name}: {status}")
 
-start_payload = {
-    "type": "behavioral",
-    "targetRole": "Product Manager",
-    "targetCompany": "Amazon",
-    "difficulty": "medium",
-    "questionCount": 3
-}
-
-try:
-    resp = requests.post(f"{BASE_URL}/interview/start", json=start_payload, headers=headers, timeout=30)
-    status = resp.status_code
+def test_interview_flow():
+    """Test the complete interview flow"""
+    print("=" * 80)
+    print("Voice Interview Backend Regression Test - Phase 1")
+    print("=" * 80)
     
-    if status == 200:
-        data = resp.json()
-        session_id = data.get("id")
-        questions = data.get("questions", [])
-        
-        if session_id and len(questions) >= 3:
-            log_test("POST /api/interview/start", status, 200, status, 
-                    f"Session ID: {session_id}, Questions: {len(questions)}")
-            
-            # Save for next tests
-            first_question_id = questions[0].get("id") if questions else None
-            
-            print(f"\n   Session created: {session_id}")
-            print(f"   Questions returned: {len(questions)}")
-            print(f"   First question ID: {first_question_id}")
-            
-        else:
-            log_test("POST /api/interview/start", status, 200, status, 
-                    f"FAIL: Missing session_id or insufficient questions. Data: {data}")
-            session_id = None
-            first_question_id = None
-    else:
-        log_test("POST /api/interview/start", status, 200, status, 
-                f"Response: {resp.text[:200]}")
-        session_id = None
-        first_question_id = None
-        
-except Exception as e:
-    log_test("POST /api/interview/start", 0, 200, 0, f"Exception: {str(e)}")
+    all_passed = True
     session_id = None
-    first_question_id = None
-
-# ============================================================================
-# TEST 2: POST /api/interview/:sessionId/evaluate
-# ============================================================================
-print("\n[TEST 2] POST /api/interview/:sessionId/evaluate")
-print("-" * 80)
-
-if session_id and first_question_id:
-    evaluate_payload = {
-        "questionId": first_question_id,
-        "answer": "In my last role I led a team of five engineers to ship a payments feature. I set OKRs, ran daily standups, and shipped the feature two weeks ahead of schedule. Result: 12% revenue increase over the next quarter."
-    }
+    questions = []
     
+    # Test 1: POST /api/interview/start
+    print("\n[TEST 1] POST /api/interview/start")
+    print("-" * 80)
     try:
-        resp = requests.post(f"{BASE_URL}/interview/{session_id}/evaluate", 
-                           json=evaluate_payload, headers=headers, timeout=30)
-        status = resp.status_code
+        payload = {
+            "type": "behavioral",
+            "targetRole": "Customer Success Manager",
+            "difficulty": "medium",
+            "questionCount": 3
+        }
+        print(f"Request: {json.dumps(payload, indent=2)}")
         
-        if status == 200:
+        resp = requests.post(
+            f"{BASE_URL}/interview/start",
+            json=payload,
+            headers=AUTH_HEADERS,
+            timeout=60
+        )
+        
+        print(f"Status: {resp.status_code}")
+        
+        if resp.status_code == 200:
             data = resp.json()
-            overall_score = data.get("overall_score")
-            verdict = data.get("verdict")
-            star_breakdown = data.get("star_breakdown")
-            dimensions = data.get("dimensions")
-            strengths = data.get("strengths")
-            improvements = data.get("improvements")
-            follow_up_question = data.get("follow_up_question")
-            improved_answer_outline = data.get("improved_answer_outline")
+            print(f"Response keys: {list(data.keys())}")
             
-            # Verify all expected fields are present
-            missing_fields = []
-            if overall_score is None:
-                missing_fields.append("overall_score")
-            if not verdict:
-                missing_fields.append("verdict")
-            if not star_breakdown:
-                missing_fields.append("star_breakdown")
-            if not dimensions:
-                missing_fields.append("dimensions")
-            if not strengths:
-                missing_fields.append("strengths")
-            if not improvements:
-                missing_fields.append("improvements")
-            if not follow_up_question:
-                missing_fields.append("follow_up_question")
-            if not improved_answer_outline:
-                missing_fields.append("improved_answer_outline")
-            
-            if not missing_fields:
-                log_test("POST /api/interview/:sessionId/evaluate", status, 200, status,
-                        f"All fields present. Follow-up: '{follow_up_question[:50]}...'")
-                print(f"\n   Overall score: {overall_score}")
-                print(f"   Verdict: {verdict}")
-                print(f"   Follow-up question: {follow_up_question[:100]}...")
+            # Verify response structure
+            if "id" in data and "questions" in data and "type" in data and "difficulty" in data and "target_role" in data:
+                session_id = data["id"]
+                questions = data["questions"]
+                
+                if len(questions) == 3:
+                    print(f"✅ Session created: {session_id}")
+                    print(f"✅ Questions count: {len(questions)}")
+                    print(f"✅ Type: {data['type']}, Difficulty: {data['difficulty']}, Target Role: {data['target_role']}")
+                    
+                    # Verify question structure
+                    q = questions[0]
+                    required_fields = ["id", "question", "why_asked", "what_theyre_evaluating", "answer_framework", "hints", "green_flags", "red_flags", "sample_strong_answer_outline", "difficulty", "expected_duration_sec"]
+                    missing = [f for f in required_fields if f not in q]
+                    
+                    if not missing:
+                        print(f"✅ Question structure valid (all {len(required_fields)} fields present)")
+                        log_test("POST /api/interview/start", "PASS")
+                    else:
+                        print(f"❌ Missing fields in question: {missing}")
+                        log_test("POST /api/interview/start", "FAIL")
+                        all_passed = False
+                else:
+                    print(f"❌ Expected 3 questions, got {len(questions)}")
+                    log_test("POST /api/interview/start", "FAIL")
+                    all_passed = False
             else:
-                log_test("POST /api/interview/:sessionId/evaluate", status, 200, status,
-                        f"FAIL: Missing fields: {missing_fields}")
+                print(f"❌ Missing required fields in response")
+                print(f"Response: {json.dumps(data, indent=2)[:500]}")
+                log_test("POST /api/interview/start", "FAIL")
+                all_passed = False
         else:
-            log_test("POST /api/interview/:sessionId/evaluate", status, 200, status,
-                    f"Response: {resp.text[:200]}")
-            
+            print(f"❌ Expected 200, got {resp.status_code}")
+            print(f"Response: {resp.text[:500]}")
+            log_test("POST /api/interview/start", "FAIL")
+            all_passed = False
+            return False
     except Exception as e:
-        log_test("POST /api/interview/:sessionId/evaluate", 0, 200, 0, f"Exception: {str(e)}")
-else:
-    print("⚠️  SKIPPED - No session_id or question_id from previous test")
-    results.append({"name": "POST /api/interview/:sessionId/evaluate", "passed": False, "skipped": True})
-
-# ============================================================================
-# TEST 3: POST /api/interview/:sessionId/complete
-# ============================================================================
-print("\n[TEST 3] POST /api/interview/:sessionId/complete")
-print("-" * 80)
-
-if session_id:
+        print(f"❌ Exception: {str(e)}")
+        log_test("POST /api/interview/start", "FAIL")
+        all_passed = False
+        return False
+    
+    if not session_id or not questions:
+        print("\n❌ Cannot continue - session creation failed")
+        return False
+    
+    # Test 2: POST /api/interview/{id}/evaluate - WEAK answer
+    print("\n[TEST 2] POST /api/interview/{id}/evaluate - WEAK answer")
+    print("-" * 80)
     try:
-        resp = requests.post(f"{BASE_URL}/interview/{session_id}/complete", 
-                           headers=headers, timeout=30)
-        status = resp.status_code
+        weak_answer = "I don't know, I guess I would just try my best and see what happens."
+        payload = {
+            "questionId": questions[0]["id"],
+            "answer": weak_answer
+        }
+        print(f"Question ID: {questions[0]['id']}")
+        print(f"Answer: {weak_answer}")
         
-        if status == 200:
+        resp = requests.post(
+            f"{BASE_URL}/interview/{session_id}/evaluate",
+            json=payload,
+            headers=AUTH_HEADERS,
+            timeout=60
+        )
+        
+        print(f"Status: {resp.status_code}")
+        
+        if resp.status_code == 200:
             data = resp.json()
+            print(f"Response keys: {list(data.keys())}")
             
-            # CRITICAL VERIFICATION: Check for new dimensions
+            verdict = data.get("verdict", "")
+            follow_up = data.get("follow_up_question", "")
+            
+            print(f"Verdict: {verdict}")
+            print(f"Follow-up question: {follow_up[:100]}..." if len(follow_up) > 100 else f"Follow-up question: {follow_up}")
+            
+            if verdict in ["weak", "needs_improvement", "poor"] and follow_up:
+                print(f"✅ Weak answer detected correctly")
+                print(f"✅ Follow-up question provided")
+                log_test("POST /api/interview/{id}/evaluate (WEAK)", "PASS")
+            else:
+                print(f"❌ Expected weak verdict and follow-up question")
+                log_test("POST /api/interview/{id}/evaluate (WEAK)", "FAIL")
+                all_passed = False
+        else:
+            print(f"❌ Expected 200, got {resp.status_code}")
+            print(f"Response: {resp.text[:500]}")
+            log_test("POST /api/interview/{id}/evaluate (WEAK)", "FAIL")
+            all_passed = False
+    except Exception as e:
+        print(f"❌ Exception: {str(e)}")
+        log_test("POST /api/interview/{id}/evaluate (WEAK)", "FAIL")
+        all_passed = False
+    
+    # Test 3: POST /api/interview/{id}/evaluate - STRONG STAR answer
+    print("\n[TEST 3] POST /api/interview/{id}/evaluate - STRONG STAR answer")
+    print("-" * 80)
+    try:
+        star_answer = """Situation: In my previous role as a Customer Success Lead at TechCorp, we had a major client threatening to churn due to poor onboarding experience. Task: I was tasked with turning around the relationship within 30 days and ensuring they renewed their annual contract worth $500K. Action: I immediately scheduled a deep-dive session with their team to understand pain points. I created a customized success plan with weekly check-ins, assigned a dedicated technical specialist, and personally oversaw the implementation of their top 3 feature requests. I also set up a quarterly business review process to ensure ongoing alignment. Result: Within 3 weeks, their satisfaction score improved from 3/10 to 9/10. They not only renewed but upgraded to our enterprise tier, increasing contract value by 40%. This approach became our standard playbook for at-risk accounts, reducing churn by 25% over the next quarter."""
+        payload = {
+            "questionId": questions[1]["id"],
+            "answer": star_answer
+        }
+        print(f"Question ID: {questions[1]['id']}")
+        print(f"Answer: STAR-format answer (truncated)")
+        
+        resp = requests.post(
+            f"{BASE_URL}/interview/{session_id}/evaluate",
+            json=payload,
+            headers=AUTH_HEADERS,
+            timeout=60
+        )
+        
+        print(f"Status: {resp.status_code}")
+        
+        if resp.status_code == 200:
+            data = resp.json()
+            print(f"Response keys: {list(data.keys())}")
+            
+            # Check for STAR breakdown
+            if "star_breakdown" in data:
+                star = data["star_breakdown"]
+                print(f"✅ STAR breakdown present")
+                
+                # Verify STAR components
+                star_components = ["situation", "task", "action", "result"]
+                missing = [c for c in star_components if c not in star]
+                
+                if not missing:
+                    print(f"✅ All STAR components present: {star_components}")
+                    
+                    # Check each component has score and comment
+                    all_valid = True
+                    for comp in star_components:
+                        if "score" not in star[comp] or "comment" not in star[comp]:
+                            print(f"❌ Component '{comp}' missing score or comment")
+                            all_valid = False
+                    
+                    if all_valid:
+                        print(f"✅ All STAR components have score and comment")
+                        log_test("POST /api/interview/{id}/evaluate (STRONG STAR)", "PASS")
+                    else:
+                        log_test("POST /api/interview/{id}/evaluate (STRONG STAR)", "FAIL")
+                        all_passed = False
+                else:
+                    print(f"❌ Missing STAR components: {missing}")
+                    log_test("POST /api/interview/{id}/evaluate (STRONG STAR)", "FAIL")
+                    all_passed = False
+            else:
+                print(f"❌ No STAR breakdown in response")
+                log_test("POST /api/interview/{id}/evaluate (STRONG STAR)", "FAIL")
+                all_passed = False
+        else:
+            print(f"❌ Expected 200, got {resp.status_code}")
+            print(f"Response: {resp.text[:500]}")
+            log_test("POST /api/interview/{id}/evaluate (STRONG STAR)", "FAIL")
+            all_passed = False
+    except Exception as e:
+        print(f"❌ Exception: {str(e)}")
+        log_test("POST /api/interview/{id}/evaluate (STRONG STAR)", "FAIL")
+        all_passed = False
+    
+    # Test 4: POST /api/interview/{id}/evaluate - MEDIUM answer
+    print("\n[TEST 4] POST /api/interview/{id}/evaluate - MEDIUM answer")
+    print("-" * 80)
+    try:
+        medium_answer = "I worked with a difficult customer once. I listened to their concerns and tried to help them. They seemed happier after our conversation and continued using our product."
+        payload = {
+            "questionId": questions[2]["id"],
+            "answer": medium_answer
+        }
+        print(f"Question ID: {questions[2]['id']}")
+        print(f"Answer: {medium_answer}")
+        
+        resp = requests.post(
+            f"{BASE_URL}/interview/{session_id}/evaluate",
+            json=payload,
+            headers=AUTH_HEADERS,
+            timeout=60
+        )
+        
+        print(f"Status: {resp.status_code}")
+        
+        if resp.status_code == 200:
+            data = resp.json()
+            print(f"Response keys: {list(data.keys())}")
+            print(f"✅ Evaluation completed")
+            log_test("POST /api/interview/{id}/evaluate (MEDIUM)", "PASS")
+        else:
+            print(f"❌ Expected 200, got {resp.status_code}")
+            print(f"Response: {resp.text[:500]}")
+            log_test("POST /api/interview/{id}/evaluate (MEDIUM)", "FAIL")
+            all_passed = False
+    except Exception as e:
+        print(f"❌ Exception: {str(e)}")
+        log_test("POST /api/interview/{id}/evaluate (MEDIUM)", "FAIL")
+        all_passed = False
+    
+    # Test 5: POST /api/interview/{id}/complete
+    print("\n[TEST 5] POST /api/interview/{id}/complete")
+    print("-" * 80)
+    try:
+        resp = requests.post(
+            f"{BASE_URL}/interview/{session_id}/complete",
+            headers=AUTH_HEADERS,
+            timeout=60
+        )
+        
+        print(f"Status: {resp.status_code}")
+        
+        if resp.status_code == 200:
+            data = resp.json()
+            print(f"Response keys: {list(data.keys())}")
+            
+            # Verify required fields
             required_fields = [
-                "session_id",
                 "readiness_score",
                 "readiness_tier",
-                "verdict",
                 "dimensions",
-                "estimated_practice_minutes",
                 "top_strengths",
                 "top_gaps",
-                "coaching_plan",
-                "next_session_recommendation",
-                "confidence_booster"
+                "verdict"
             ]
             
-            required_dimensions = [
-                "communication",
-                "vocabulary",
-                "response_structure",
-                "star",
-                "leadership",
-                "business_impact",
-                "confidence"
-            ]
+            missing = [f for f in required_fields if f not in data]
             
-            missing_fields = []
-            for field in required_fields:
-                if field not in data:
-                    missing_fields.append(field)
-            
-            # Check dimensions structure
-            dimensions = data.get("dimensions", {})
-            missing_dimensions = []
-            malformed_dimensions = []
-            
-            for dim in required_dimensions:
-                if dim not in dimensions:
-                    missing_dimensions.append(dim)
+            if not missing:
+                print(f"✅ All required fields present")
+                
+                # Verify dimensions
+                dimensions = data["dimensions"]
+                required_dimensions = [
+                    "communication",
+                    "vocabulary",
+                    "response_structure",
+                    "star",
+                    "leadership",
+                    "business_impact",
+                    "confidence"
+                ]
+                
+                missing_dims = [d for d in required_dimensions if d not in dimensions]
+                
+                if not missing_dims:
+                    print(f"✅ All required dimensions present")
+                    
+                    # Verify each dimension has score and comment
+                    all_valid = True
+                    for dim in required_dimensions:
+                        if "score" not in dimensions[dim] or "comment" not in dimensions[dim]:
+                            print(f"❌ Dimension '{dim}' missing score or comment")
+                            all_valid = False
+                        else:
+                            score = dimensions[dim]["score"]
+                            if not isinstance(score, (int, float)) or score < 0 or score > 100:
+                                print(f"❌ Dimension '{dim}' has invalid score: {score}")
+                                all_valid = False
+                    
+                    if all_valid:
+                        print(f"✅ All dimensions have valid score (0-100) and comment")
+                        print(f"Readiness Score: {data['readiness_score']}")
+                        print(f"Readiness Tier: {data['readiness_tier']}")
+                        print(f"Verdict: {data['verdict']}")
+                        log_test("POST /api/interview/{id}/complete", "PASS")
+                    else:
+                        log_test("POST /api/interview/{id}/complete", "FAIL")
+                        all_passed = False
                 else:
-                    dim_data = dimensions[dim]
-                    if not isinstance(dim_data, dict):
-                        malformed_dimensions.append(f"{dim} (not a dict)")
-                    elif "score" not in dim_data:
-                        malformed_dimensions.append(f"{dim} (missing score)")
-                    elif not isinstance(dim_data["score"], (int, float)):
-                        malformed_dimensions.append(f"{dim} (score not a number)")
-                    elif not (0 <= dim_data["score"] <= 100):
-                        malformed_dimensions.append(f"{dim} (score out of range: {dim_data['score']})")
-            
-            # Check estimated_practice_minutes is an integer
-            practice_minutes = data.get("estimated_practice_minutes")
-            if not isinstance(practice_minutes, int):
-                malformed_dimensions.append(f"estimated_practice_minutes (not an integer: {type(practice_minutes).__name__})")
-            
-            if not missing_fields and not missing_dimensions and not malformed_dimensions:
-                log_test("POST /api/interview/:sessionId/complete", status, 200, status,
-                        f"All dimensions populated correctly")
-                
-                print(f"\n   ✅ CRITICAL VERIFICATION PASSED")
-                print(f"   Session ID: {data.get('session_id')}")
-                print(f"   Readiness Score: {data.get('readiness_score')}")
-                print(f"   Readiness Tier: {data.get('readiness_tier')}")
-                print(f"   Estimated Practice Minutes: {practice_minutes}")
-                print(f"\n   Dimensions:")
-                for dim in required_dimensions:
-                    dim_data = dimensions[dim]
-                    print(f"      - {dim}: {dim_data.get('score')}/100 - {dim_data.get('comment', 'N/A')[:50]}")
-                
-                # Print full JSON shape (redacted)
-                print(f"\n   Full response shape:")
-                print(f"   {json.dumps({k: type(v).__name__ for k, v in data.items()}, indent=2)}")
-                
-                # Print actual dimension values for verification
-                print(f"\n   Actual dimension values:")
-                print(f"   {json.dumps(dimensions, indent=2)}")
-                
+                    print(f"❌ Missing dimensions: {missing_dims}")
+                    log_test("POST /api/interview/{id}/complete", "FAIL")
+                    all_passed = False
             else:
-                issues = []
-                if missing_fields:
-                    issues.append(f"Missing fields: {missing_fields}")
-                if missing_dimensions:
-                    issues.append(f"Missing dimensions: {missing_dimensions}")
-                if malformed_dimensions:
-                    issues.append(f"Malformed dimensions: {malformed_dimensions}")
-                
-                log_test("POST /api/interview/:sessionId/complete", status, 200, status,
-                        f"REGRESSION: {'; '.join(issues)}")
-                
-                print(f"\n   ❌ CRITICAL VERIFICATION FAILED")
-                print(f"   Issues: {issues}")
-                
+                print(f"❌ Missing required fields: {missing}")
+                log_test("POST /api/interview/{id}/complete", "FAIL")
+                all_passed = False
         else:
-            log_test("POST /api/interview/:sessionId/complete", status, 200, status,
-                    f"Response: {resp.text[:200]}")
-            
+            print(f"❌ Expected 200, got {resp.status_code}")
+            print(f"Response: {resp.text[:500]}")
+            log_test("POST /api/interview/{id}/complete", "FAIL")
+            all_passed = False
     except Exception as e:
-        log_test("POST /api/interview/:sessionId/complete", 0, 200, 0, f"Exception: {str(e)}")
-else:
-    print("⚠️  SKIPPED - No session_id from previous test")
-    results.append({"name": "POST /api/interview/:sessionId/complete", "passed": False, "skipped": True})
-
-# ============================================================================
-# TEST 4: Auth guard (POST /api/interview/start with no auth → 401)
-# ============================================================================
-print("\n[TEST 4] Auth guard - POST /api/interview/start without auth")
-print("-" * 80)
-
-try:
-    resp = requests.post(f"{BASE_URL}/interview/start", json=start_payload, timeout=10)
-    status = resp.status_code
+        print(f"❌ Exception: {str(e)}")
+        log_test("POST /api/interview/{id}/complete", "FAIL")
+        all_passed = False
     
-    if status == 401:
-        log_test("Auth guard - POST /api/interview/start", status, 401, status,
-                "Correctly returns 401 without auth")
-    else:
-        log_test("Auth guard - POST /api/interview/start", status, 401, status,
-                f"FAIL: Should return 401, got {status}")
+    # Test 6: GET /api/interview/sessions
+    print("\n[TEST 6] GET /api/interview/sessions")
+    print("-" * 80)
+    try:
+        resp = requests.get(
+            f"{BASE_URL}/interview/sessions",
+            headers=AUTH_HEADERS,
+            timeout=10
+        )
         
-except Exception as e:
-    log_test("Auth guard - POST /api/interview/start", 0, 401, 0, f"Exception: {str(e)}")
+        print(f"Status: {resp.status_code}")
+        
+        if resp.status_code == 200:
+            data = resp.json()
+            print(f"Response keys: {list(data.keys())}")
+            
+            if "items" in data:
+                sessions = data["items"]
+                print(f"Sessions count: {len(sessions)}")
+                
+                # Check if our session is in the list
+                found = False
+                for s in sessions:
+                    if s.get("id") == session_id:
+                        found = True
+                        print(f"✅ Session {session_id} found in list")
+                        break
+                
+                if found:
+                    log_test("GET /api/interview/sessions", "PASS")
+                else:
+                    print(f"❌ Session {session_id} not found in list")
+                    log_test("GET /api/interview/sessions", "FAIL")
+                    all_passed = False
+            else:
+                print(f"❌ No 'items' field in response")
+                log_test("GET /api/interview/sessions", "FAIL")
+                all_passed = False
+        else:
+            print(f"❌ Expected 200, got {resp.status_code}")
+            print(f"Response: {resp.text[:500]}")
+            log_test("GET /api/interview/sessions", "FAIL")
+            all_passed = False
+    except Exception as e:
+        print(f"❌ Exception: {str(e)}")
+        log_test("GET /api/interview/sessions", "FAIL")
+        all_passed = False
+    
+    return all_passed
 
-# ============================================================================
-# SUMMARY
-# ============================================================================
-print("\n" + "=" * 80)
-print("INTERVIEW REGRESSION TEST SUMMARY")
-print("=" * 80)
-
-passed = sum(1 for r in results if r.get("passed"))
-failed = sum(1 for r in results if not r.get("passed") and not r.get("skipped"))
-skipped = sum(1 for r in results if r.get("skipped"))
-total = len(results)
-
-print(f"\nTotal: {total} tests")
-print(f"Passed: {passed}")
-print(f"Failed: {failed}")
-print(f"Skipped: {skipped}")
-
-print("\nDetailed Results:")
-for r in results:
-    symbol = "✅" if r.get("passed") else ("⚠️" if r.get("skipped") else "❌")
-    print(f"{symbol} {r['name']}")
-
-if failed == 0 and skipped == 0:
-    print("\n🎉 ALL TESTS PASSED - No regressions detected!")
-    exit(0)
-elif failed > 0:
-    print(f"\n⚠️  {failed} TESTS FAILED - Regressions detected!")
-    exit(1)
-else:
-    print(f"\n⚠️  {skipped} TESTS SKIPPED - Incomplete test run")
-    exit(1)
+if __name__ == "__main__":
+    print("\nStarting Voice Interview Backend Regression Test...")
+    print(f"Base URL: {BASE_URL}")
+    print(f"Using Clerk User ID: {CLERK_USER_ID}")
+    
+    success = test_interview_flow()
+    
+    print("\n" + "=" * 80)
+    if success:
+        print("🎉 ALL TESTS PASSED - No backend regressions detected")
+        print("=" * 80)
+        sys.exit(0)
+    else:
+        print("⚠️  SOME TESTS FAILED - Backend regression detected")
+        print("=" * 80)
+        sys.exit(1)

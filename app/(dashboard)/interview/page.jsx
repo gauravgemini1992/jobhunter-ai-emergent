@@ -23,7 +23,7 @@
 //
 // Mobile-first: full-height layout, no giant textarea, mic is the hero.
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
@@ -202,36 +202,35 @@ export default function InterviewPage() {
   // Mic control. The browser provider passes CUMULATIVE final buffer each
   // time — so we OVERWRITE transcript with `f`, never append. Interim results
   // live in `voice.partial` and are rendered separately.
-  const startMic = () => {
+  // Phase 8 (Bug A + E fix): Always pass onError so failures are visible;
+  // never skip the getUserMedia gate (the mic-button click IS a user gesture).
+  const startMic = useCallback(() => {
     try { voice.cancelSpeak() } catch {}
     durationRef.current.start = Date.now()
     voice.startListen({
       continuous: true,
-      // If beginQuestioning already got the grant in a user gesture, skip
-      // re-requesting so iOS Safari doesn't lose the gesture context here.
-      skipPermissionCheck: micGrantedRef.current,
-      onPartial: (_p) => { /* partial is exposed via voice.partial; no state write */ },
+      onPartial: (_p) => { /* voice.partial handles the UI */ },
       onFinal:   (f) => setTranscript(f || ''),
-    }).catch((err) => {
-      // Surface the failure so the user sees why nothing happens.
-      const msg = err?.message || 'mic-error'
-      if (msg === 'mic-permission-denied') {
-        toast.error('Microphone permission denied. Click the mic icon in the address bar → Allow.')
-      } else if (msg === 'speech-recognition-unavailable') {
-        toast.error('Voice input not supported in this browser. Switching to text.')
-        setTextMode(true)
-      } else {
-        toast.error('Could not start the mic. Please try again.')
-      }
+      onError:   (err) => {
+        // The hook already sets voice.error — but toast the human message
+        // so the user knows why nothing happened.
+        const msg = err?.userMessage || err?.message || 'Could not start the microphone.'
+        toast.error(msg)
+        // Fall back to text mode automatically for terminal errors.
+        if (err?.code === 'unsupported' || err?.code === 'audio-capture' || err?.code === 'NotFoundError') {
+          setTextMode(true)
+        }
+      },
     })
-  }
-  const stopMic = () => {
+  }, [voice])
+
+  const stopMic = useCallback(() => {
     voice.stopListen()
     if (durationRef.current.start) {
       durationRef.current.elapsed += Date.now() - durationRef.current.start
       durationRef.current.start = null
     }
-  }
+  }, [voice])
 
   const replayQuestion = () => {
     if (!activeQuestionText || !voice.canSpeak) return
@@ -496,8 +495,83 @@ function SetupPhase({
             </span>
           )}
         </div>
+
+        {/* Phase 8 · Inline voice diagnostics (Bug F) */}
+        <VoiceDiagnosticsPanel voice={voice} />
       </GlassCard>
     </motion.div>
+  )
+}
+
+function VoiceDiagnosticsPanel({ voice }) {
+  const [permState, setPermState] = useState('unknown')
+  const [secure, setSecure]       = useState(true)
+  const [hasMD,   setHasMD]       = useState(true)
+  const [ua,      setUA]          = useState('')
+  const [open,    setOpen]        = useState(false)
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    setSecure(!!window.isSecureContext)
+    setHasMD(!!navigator.mediaDevices?.getUserMedia)
+    setUA(navigator.userAgent || '')
+    if (navigator.permissions?.query) {
+      navigator.permissions.query({ name: 'microphone' }).then((p) => {
+        setPermState(p.state)
+        p.onchange = () => setPermState(p.state)
+      }).catch(() => setPermState('unknown'))
+    }
+  }, [])
+
+  const verdict = (() => {
+    if (!secure) return { level: 'error', label: 'HTTPS required — Speech Recognition needs a secure context.' }
+    if (!voice.canListen) return { level: 'error', label: 'Browser does not support Web Speech Recognition. Use Chrome, Edge, or Safari 14.5+.' }
+    if (!hasMD) return { level: 'error', label: 'This browser blocks getUserMedia. Voice input will not work.' }
+    if (permState === 'denied') return { level: 'error', label: 'Microphone permission denied. Click the mic icon in your address bar → Allow.' }
+    if (permState === 'granted' && voice.canSpeak) return { level: 'ok', label: 'All voice systems ready — you can start the interview.' }
+    return { level: 'warn', label: 'Voice ready — permission will be requested when you tap the mic.' }
+  })()
+
+  const tone = verdict.level === 'ok' ? 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10'
+              : verdict.level === 'warn' ? 'text-amber-300 border-amber-500/30 bg-amber-500/10'
+              : 'text-red-300 border-red-500/40 bg-red-500/10'
+
+  return (
+    <div className={cn('mt-5 rounded-2xl border px-3 py-2.5', tone)}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] w-full text-left"
+      >
+        {verdict.level === 'ok' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+        <span className="flex-1 normal-case tracking-normal text-xs">{verdict.label}</span>
+        <span className="text-[10px] opacity-70">{open ? 'Hide' : 'Details'}</span>
+      </button>
+      {open && (
+        <div className="mt-3 grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[11px] font-mono text-foreground/85">
+          <DiagRow label="Secure context (HTTPS)"  value={String(secure)} good={secure} />
+          <DiagRow label="Speech Recognition API"  value={voice.canListen ? 'available' : 'MISSING'} good={voice.canListen} />
+          <DiagRow label="Speech Synthesis API"    value={voice.canSpeak ? 'available' : 'MISSING'} good={voice.canSpeak} />
+          <DiagRow label="getUserMedia API"        value={hasMD ? 'available' : 'MISSING'} good={hasMD} />
+          <DiagRow label="Microphone permission"   value={permState} good={permState === 'granted'} warn={permState === 'prompt' || permState === 'unknown'} />
+          <DiagRow label="Provider"                value={voice.provider_name || 'browser'} good />
+          <div className="md:col-span-2 text-[10px] text-muted-foreground/70 truncate mt-1" title={ua}>UA: {ua}</div>
+          <div className="md:col-span-2 flex gap-2 mt-1">
+            <Link href="/mic-test" className="text-[11px] underline text-purple-300 hover:text-purple-200">Run full diagnostics →</Link>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DiagRow({ label, value, good, warn }) {
+  const color = good ? 'text-emerald-300' : warn ? 'text-amber-300' : 'text-red-300'
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-muted-foreground">{label}</span>
+      <span className={color}>{value}</span>
+    </div>
   )
 }
 
@@ -612,8 +686,12 @@ function LivePhase({
   }, [voice.partial, voice.isListening, textMode, transcript, submitAnswer, stopMic, evaluating, completing])
 
   // Auto-start mic when Nova finishes speaking the question (voice mode only).
-  // Guards against firing before TTS actually starts by requiring at least
-  // one "isSpeaking → false" transition after the question changes.
+  // Phase 8 (Bug B fix): We used to require wasSpeakingRef=true (i.e. TTS
+  // observably started). That silently blocked the mic on devices where
+  // TTS is muted, canceled, or the OS blocks autoplay. Now:
+  //   - If we ever observed TTS speaking → auto-start ~700ms after TTS ends.
+  //   - Otherwise → auto-start after a 3.5s fallback timer per question.
+  //   - User can always tap the mic manually to override.
   const autoStartedRef = useRef(null)
   const wasSpeakingRef = useRef(false)
   useEffect(() => {
@@ -621,17 +699,20 @@ function LivePhase({
     if (!canListen) return
     if (evaluating || completing) return
     if (voice.isListening) return
-    // Reset per-question if the question text changed
-    if (autoStartedRef.current !== activeQuestionText && !voice.isSpeaking) {
-      // Only auto-start if we previously observed Nova speaking OR the browser
-      // reports voice cannot speak at all (muted / TTS unavailable).
-      const shouldAutoStart = wasSpeakingRef.current || voice.isMuted || !voice.canSpeak
-      if (!shouldAutoStart) return
+    // Reset per-question when the question text changes.
+    if (autoStartedRef.current === activeQuestionText) return
+    if (voice.isSpeaking) return  // wait for TTS to finish
+
+    const shouldStartAfterTTS = wasSpeakingRef.current
+    // Delay 700ms if TTS just ended, 3500ms if we're using the fallback path.
+    const delay = shouldStartAfterTTS ? 700 : 3500
+    const t = setTimeout(() => {
+      if (voice.isListening) return
       autoStartedRef.current = activeQuestionText
       wasSpeakingRef.current = false
-      const t = setTimeout(() => { if (!voice.isListening) startMic() }, 700)
-      return () => clearTimeout(t)
-    }
+      startMic()
+    }, delay)
+    return () => clearTimeout(t)
   }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, textMode, activeQuestionText, startMic, evaluating, completing])
 
   // Record that Nova started speaking for this question.
@@ -641,6 +722,22 @@ function LivePhase({
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
+
+      {/* Phase 8 · Voice error banner — surfaces WHY the mic isn't working. */}
+      {voice.error && !textMode && (
+        <div className="rounded-2xl border border-red-500/40 bg-red-500/10 text-red-200 px-4 py-3 flex items-start gap-3">
+          <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-semibold">Voice issue detected</div>
+            <div className="text-xs mt-0.5 text-red-100/90">{voice.error?.userMessage || voice.error?.message || 'Unknown microphone error.'}</div>
+            <div className="mt-2 flex gap-3 flex-wrap text-[11px]">
+              <button onClick={startMic} className="underline hover:text-white">Retry mic</button>
+              <button onClick={() => setTextMode(true)} className="underline hover:text-white">Switch to typing</button>
+              <Link href="/mic-test" className="underline hover:text-white">Run diagnostics</Link>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Slim progress bar */}
       <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
