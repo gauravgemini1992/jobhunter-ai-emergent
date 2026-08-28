@@ -141,6 +141,67 @@ export class StudioService {
     return studioRepo.update(sessionId, userId, { confidence_ledger: next })
   }
 
+  /**
+   * Phase 11 — closes the Studio ↔ Master Resume gap (the "Job-Specific
+   * Optimization" scene previously only produced a JD-scored ATS report and
+   * never materialized an actual job-specific resume). This method performs
+   * the last two steps of the desired flow:
+   *   ... Preview / Accept / Edit / Reject (already exists, on /ats) → Job-specific Resume → ATS Re-score
+   *
+   * It creates NO new AI content of its own: it takes a resume_versions row
+   * the user has ALREADY reviewed and explicitly accepted or edited via the
+   * existing /ats Preview/Accept/Edit/Reject flow (services/resume/versions.service.js),
+   * and persists its already-approved text as a real, independent variant via
+   * the existing Phase 6 variantService — never fabricating anything, never
+   * touching the master resume.
+   */
+  async finalizeJobSpecificVariant(userId, sessionId, versionId) {
+    const session = await this.get(userId, sessionId)
+    if (!session) { const e = new Error('Session not found'); e.code = 'NOT_FOUND'; throw e }
+    const { versionsService } = await import('@/services/resume/versions.service')
+    const { isVersionApprovedForVariant, versionBelongsToResume, resolveMasterResumeId } = await import('./variant-eligibility.js')
+    const version = await versionsService.get(versionId, userId)
+    if (!version) { const e = new Error('Version not found'); e.code = 'VERSION_NOT_FOUND'; throw e }
+    if (!versionBelongsToResume(version, session.resumeId)) { const e = new Error('Version does not belong to this session\'s resume'); e.code = 'VERSION_MISMATCH'; throw e }
+    if (!isVersionApprovedForVariant(version)) {
+      const e = new Error(`Version is '${version.status}' — only an accepted or edited version can become a job-specific resume`)
+      e.code = 'VERSION_NOT_APPROVED'
+      throw e
+    }
+
+    const { variantService } = await import('@/services/resume/variant.service')
+    const baseResume = await repos.resume.findById(session.resumeId, userId)
+    if (!baseResume) { const e = new Error('Resume not found'); e.code = 'RESUME_NOT_FOUND'; throw e }
+    const masterResumeId = resolveMasterResumeId(baseResume)
+
+    const variant = await variantService.createVariant({
+      userId,
+      masterResumeId,
+      jobDescription: session.jobDescription || null,
+      jobTitle: session.targetRole || baseResume.job_title || null,
+      resumeText: version.resume_text,
+      provenance: [{
+        version_id: version.id,
+        action: version.status, // 'accepted' | 'edited'
+        ats_report_id: version.ats_report_id || null,
+        note: 'Created from Studio → Job-Specific Optimization (Phase 11)',
+      }],
+    })
+
+    // ATS Re-score, against the same JD, per the desired flow's final step.
+    let rescore = null
+    if (session.jobDescription) {
+      try { rescore = await atsService.analyze({ userId, resumeId: variant.id, jobDescription: session.jobDescription }) }
+      catch (e) { rescore = { error: e.message } }
+    }
+
+    await studioRepo.update(sessionId, userId, {
+      jobSpecificVariant: { resumeId: variant.id, atsReportId: rescore?.id || null, versionId: version.id, createdAt: new Date().toISOString() },
+    })
+
+    return { variant, rescore }
+  }
+
   /** Build the export bundle spec (client renders each PDF via existing endpoints). */
   async exportBundle(userId, sessionId) {
     const session = await this.get(userId, sessionId)
@@ -353,7 +414,21 @@ async function runJd({ userId, session, payload }) {
   if (!payload?.jobDescription) return { data: { skipped: true } }
   // Reuse existing ATS engine against the JD for a JD-specific report.
   const jdReport = await atsService.analyze({ userId, resumeId: session.resumeId, jobDescription: payload.jobDescription })
-  return { data: { jd_report_id: jdReport.id, score: jdReport.overall_ats_score, kw_match: jdReport.keyword_intelligence } }
+  // Phase 11 — the other half of "Job Intelligence": the same 6-tier evidence
+  // classification wired into /ats's Gap Intelligence tab, reused here rather
+  // than re-implemented, so this scene and /ats never compute gaps two
+  // different ways for the same resume+JD pair.
+  let gaps = null
+  try {
+    const { gapIntelligenceService } = await import('@/services/resume/gap-intelligence.service')
+    gaps = await gapIntelligenceService.analyze({ userId, resumeId: session.resumeId, jobDescription: payload.jobDescription })
+  } catch (e) {
+    gaps = { error: e.message } // never block the scene on the gap step failing
+  }
+  return {
+    data: { jd_report_id: jdReport.id, score: jdReport.overall_ats_score, kw_match: jdReport.keyword_intelligence, gaps },
+    sessionPatch: { jobDescription: payload.jobDescription, targetRole: session.targetRole || null },
+  }
 }
 
 async function runRecruiter({ userId, session, payload }) {

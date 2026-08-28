@@ -738,6 +738,24 @@ async function handler(request, { params }) {
       const s = await studioService.logConfidence(userId, confMatch[1], body)
       return cors(NextResponse.json(s))
     }
+    // Phase 11 — closes the Studio ↔ Master Resume gap: materializes an
+    // already-accepted/edited resume_versions row (from the existing /ats
+    // Preview/Accept/Edit/Reject flow) as a real, independent job-specific
+    // resume variant, then re-scores it against the same JD.
+    const finalizeVariantMatch = route.match(/^\/studio\/session\/([^/]+)\/finalize-variant$/)
+    if (finalizeVariantMatch && method === 'POST') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      try {
+        const body = await request.json().catch(() => ({}))
+        if (!body?.versionId) return cors(NextResponse.json({ error: 'versionId required' }, { status: 400 }))
+        const out = await studioService.finalizeJobSpecificVariant(userId, finalizeVariantMatch[1], body.versionId)
+        return cors(NextResponse.json(out))
+      } catch (e) {
+        console.error('[studio/finalize-variant]', e?.stack || e)
+        const status = e.code === 'NOT_FOUND' || e.code === 'VERSION_NOT_FOUND' || e.code === 'RESUME_NOT_FOUND' ? 404 : 400
+        return cors(NextResponse.json({ error: e.message, code: e.code }, { status }))
+      }
+    }
     const exportMatch = route.match(/^\/studio\/session\/([^/]+)\/export$/)
     if (exportMatch && method === 'GET') {
       const { studioService } = await import('@/services/studio/studio.service.js')
