@@ -9,6 +9,7 @@ import { careerIntelligenceService } from '@/services/intelligence/career-intell
 import { companiesService } from '@/services/companies/companies.service'
 import { resolveRoleProfile, describeRoleProfile } from '@/services/interview/role-profile'
 import { normalizeInterviewMode, buildLivePresenceRecord } from '@/services/interview/video-session-model'
+import { selectNextQuestionIndex } from '@/services/interview/adaptive-engine'
 
 export const QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scenario']
 
@@ -171,6 +172,7 @@ RED FLAGS TO AVOID: ${(q.red_flags || []).join('; ')}
 
 CANDIDATE ANSWER:
 """${(answer || '').slice(0, 4000)}"""
+${session.role_profile ? `\nCANDIDATE SENIORITY CONTEXT (Phase 10 — calibrate strictness to this; a ${session.role_profile.seniority?.label || 'candidate'}-level answer should not be scored against a bar they have not had the career runway to meet, and a senior/executive answer should NOT get full credit for merely competent basics):\nSeniority: ${session.role_profile.seniority?.label || 'unknown'}\nRole family: ${session.role_profile.role_family?.label || 'unknown'}` : ''}
 
 Return JSON:
 {
@@ -197,7 +199,17 @@ Return JSON:
     const evalRes = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3, userId, operation: 'interview_evaluation' })
     const answers = [...(session.answers || []).filter(a => a.questionId !== questionId), { questionId, answer, evaluation: evalRes, answeredAt: new Date().toISOString() }]
     await repos.interview.update(sessionId, userId, { answers })
-    return evalRes
+
+    // Phase 10 — Adaptive Interviewing: recommend which of the remaining,
+    // already-generated questions to ask next based on the candidate's
+    // recent scores, instead of always the next array index. Additive field
+    // -- the client falls back to its own original-order logic if this is
+    // ever absent, so no existing consumer of this endpoint breaks.
+    const askedIndices = session.questions.map((_, i) => i).filter((i) => answers.some((a) => a.questionId === session.questions[i].id))
+    const recentScores = answers.map((a) => a.evaluation?.overall_score).filter((v) => typeof v === 'number')
+    const recommended_next_index = selectNextQuestionIndex({ questions: session.questions, askedIndices, recentScores })
+
+    return { ...evalRes, recommended_next_index }
   }
 
   /**

@@ -29,6 +29,7 @@ import { interviewConfig, READINESS_DIMENSIONS } from './config'
 import { bankQuery, bankCatalog } from './question-bank'
 import { evaluateAnswerRubric } from './rubrics'
 import { resolveRoleProfile, describeRoleProfile } from './role-profile'
+import { calibrateRubricWeights } from './adaptive-engine'
 
 export const INTERVIEW_ENGINE_VERSION = 'v3.1.6'
 
@@ -221,7 +222,14 @@ export const interviewIntelService = {
     const q = question_id ? (s.questions || []).find(x => x.id === question_id) : s.questions[s.cursor || 0]
     if (!q) { const e = new Error('Question not found'); e.code = 'QUESTION_NOT_FOUND'; throw e }
 
-    const weights = await interviewConfig.rubricWeights()
+    // Phase 10 \u2014 Adaptive Evaluation: calibrate the deterministic rubric's
+    // weights to the seniority Phase 7 already resolved for this session
+    // (role_profile, persisted on mockStart/prepare, previously computed
+    // and then never read again). Senior (level 3, or no role_profile at
+    // all -- older sessions) is a deliberate no-op, so this changes nothing
+    // for the level the base weights were already tuned for.
+    const baseWeights = await interviewConfig.rubricWeights()
+    const weights = calibrateRubricWeights(baseWeights, s.role_profile?.seniority?.level)
     const rubric = evaluateAnswerRubric({ answer, expectedTopics: q.expected_topics || [], weights })
 
     const coaching = await _llmJSON(
