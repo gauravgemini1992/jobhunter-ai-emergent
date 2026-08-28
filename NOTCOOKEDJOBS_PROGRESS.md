@@ -4,19 +4,52 @@ Maintained continuously per phase. Most recent phase first.
 
 ---
 
-## CURRENT PHASE: Phase 5 — ATS Precision (starting)
+## CURRENT PHASE: Phase 6 — Resume Intelligence (starting next)
 
-Phases 3 and 4 are complete (below). Phase 5 is in progress — see its own
-section once started; this line is updated as work proceeds.
+Phases 3, 4, and 5 are complete (below).
 
 ### REMAINING (roadmap)
-Phase 5 (ATS precision) → Phase 6 (resume intelligence + job-specific builder) → Phase 7 (universal role intelligence + interview blueprint) → Phase 8 (audio interview reliability) → Phase 9 (video interview) → Phase 10 (adaptive interviewing + evaluation) → Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
+Phase 6 (resume intelligence + job-specific builder) → Phase 7 (universal role intelligence + interview blueprint) → Phase 8 (audio interview reliability) → Phase 9 (video interview) → Phase 10 (adaptive interviewing + evaluation) → Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
 
 ### GITHUB
-Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note; re-verified, not re-checked again this round since nothing about the network/connector situation would have changed on its own). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 4 (`ec92690`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
+Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 5 (`53ab624`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
 
 ### NEXT
-Phase 5 — audit the existing ATS engine (`services/ats/engine/*`, `services/ats/semantic.service.js`) in full before changing anything, per the explicit instruction to enhance rather than replace it.
+Phase 6 — Resume Intelligence: transform ATS's "missing X" into "here is how to improve X" via the 6-step evidence framework (already-present / present-but-weak / other-experience-evidence / transferable / genuinely-missing / would-fabricate) with Preview/Accept/Edit/Reject, and a Master Resume + provenance-tracked job-specific variants. Phase 5's skill-tier data (matched_strong/matched_weak/transferable/genuinely_missing) is the foundation this builds on — see Phase 5 section below for exactly what's already there vs. what Phase 6 still needs to add (the "would-fabricate" judgment and the actionable UI).
+
+---
+
+## Phase 5 — ATS Precision
+
+**STATUS**: Complete for the scope defined below. Audited the existing engine in full before changing anything (see below), enhanced rather than rewrote it.
+
+### COMPLETED
+- **Audit first** (per explicit instruction): read every file in `services/ats/*` and `services/ats/engine/*` (~1,640 lines) plus every call site (12+ across `services/`, `app/api/`) before making any change. Confirmed the engine's existing 13 analyzers were already deterministic, evidence-backed, and admin-weight-configurable — genuinely one of the strongest parts of the product, exactly as Phase 1 found. Also specifically checked for a hardcoded "Customer Success" bias the mandate worried about: found none in the scoring engine — the one hit was a single role-family alias among ten in an unrelated, optional semantic role-matching helper.
+- **Fixed a real bug**: `parseJobDescription`'s required/preferred-skill hint extraction only ever captured the same line as the "Required Qualifications:" / "Preferred:" header — for the overwhelmingly common JD shape where the actual list follows on subsequent lines, it silently captured nothing. This made the already-extracted `required_hint`/`preferred_hint` fields dead code (extracted, stored, never consumed). Fixed and verified with a before/after test.
+- **Required-vs-preferred skill weighting**: now that the hint extraction actually works, every JD skill is tiered `required` / `preferred` / `unspecified`, and "critical missing" now means "the JD explicitly requires this," not just "belongs to a high-value category."
+- **Tiered skill-gap classification** (the master command's central ATS ask): replaced the flat present/absent boolean with `matched_strong` (evidenced 2+ times) / `matched_weak` (mentioned once) / `transferable` (not named, but the resume has other skills in the same category — a deterministic proxy for "other-experience-evidence") / `genuinely_missing` (no evidence at all). Explicitly did NOT attempt a "would-fabricate" tier inside ATS — that requires generating and vetting actual resume content, which is Resume Intelligence's job (Phase 6, next), not ATS scoring's. All existing API field shapes (`matched`, `missing`, `transferable`, `critical_missing`, `emerging`, `recommended`) kept as plain string arrays for backward compatibility with `app/(dashboard)/ats/page.jsx` and `studio.service.js`, which render/consume them directly — new tiers are additive fields only.
+- **Two new analyzers** for dimensions the audit found completely absent or buried: `analyzeResponsibilities` (JD "Responsibilities" section vs. resume bullets, via token overlap — did not exist at all before) and `analyzeSeniorityAlignment` (promoted out of being a buried sub-signal inside Experience into its own explainable dimension, comparing candidate's inferred seniority level against the JD's). 13 analyzers → 15.
+- **Rewrote the Industry Relevance analyzer**: was a duplicate of the keyword-overlap analyzer with no actual industry concept. Now classifies the JD against 10 broad, role-agnostic industry vocabularies and scores whether the resume speaks that industry's language, falling back to the old behavior only when the JD doesn't clearly read as any specific industry.
+- **Fixed an AI-observability gap**: the narrator's LLM call was hitting the provider directly with no `operation`/`userId`, meaning it silently used the cheap default model instead of the `ATS_REASONING` heavy-model routing Phase 3 already built for it, and was invisible to AI usage/cost tracking. Now routed through `aiService.providerFor(AI_OPERATIONS.ATS_REASONING)` with `userId` threaded through.
+- Bumped `ENGINE_VERSION` to 3.2.0.0 (cache-busting, since scoring logic changed) with a full changelog entry.
+
+### DELIBERATELY NOT DONE
+- Did **not** touch `services/ats/semantic.service.js` (the embedding-based layer) or the 30%-weight semantic blend in `ats.service.js` — audited, found sound, and out of this phase's scope (enhance the deterministic engine; the semantic layer already exists and works).
+- Did **not** build the "would-fabricate" gap-closing judgment or any Preview/Accept/Edit/Reject UI — that's explicitly Resume Intelligence's job (Phase 6), which needs to generate and vet actual rewritten content; ATS's job is producing accurate evidence tiers for Phase 6 to consume, which is what this phase delivers.
+- Did **not** touch `app/(dashboard)/ats/page.jsx` to surface the 2 new dimensions or the new skill tiers visually — per the standing "preserve UI, don't redesign for intelligence changes" instruction, and because none of the shape changes required it (all backward-compatible). Surfacing these in the UI is left for a future phase that touches ATS UI directly.
+- Did **not** rebalance `DEFAULT_WEIGHTS` to sum to exactly 1.0 — nudged other weights down slightly for admin-panel readability, but the aggregator already self-normalizes by effective-weight sum regardless, so this was never load-bearing.
+
+### TESTS
+- `yarn build` — passes clean, all routes generate successfully (re-verified after every commit).
+- `yarn lint` — clean on `services/ats/` and the new test script (0 errors/warnings); repo-wide lint output unchanged from the pre-existing 64-error/26-warning baseline (nothing new introduced).
+- `yarn test:ats-engine` (new) — 24/24 assertions pass, covering the hint-extraction bug fix/regression, skill tiering (all 4 buckets), both new analyzers, and the industry classifier including its fallback path.
+- `yarn test:ai-routing` — still 8/8 (unaffected, re-run for regression safety).
+
+### GIT COMMITS
+- `9e344eb` fix: JD required/preferred/responsibilities hint extraction only captured the header line
+- `04d6429` feat: tiered skill-gap classification, responsibilities & seniority analyzers, real industry classifier
+- `163b30b` fix: route ATS narrator LLM call through AI_OPERATIONS.ATS_REASONING
+- `53ab624` test: add ATS engine smoke test for Phase 5 scoring changes
 
 ---
 
