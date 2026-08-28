@@ -1,0 +1,32 @@
+node_modules
+.next
+.git
+.env
+.env.local
+.env.*.local
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+test_reports
+testing
+tests
+ops
+docs
+memory
+marketing
+# NOTE: content/ is NOT ignored -- content/*.js (articles, tools, blueprints,
+# comparisons, courses, audiences) is real application data imported by
+# app/blog, app/academy, app/tools, app/guides, app/vs, app/blueprints, and
+# services/seo/taxonomy.js. Excluding it would silently break every one of
+# those pages' build. Verified by grepping actual `@/content/...` imports
+# before writing this file, not assumed.
+backend_test*.py
+*_test.py
+*_test_*.py
+interview_*regression*.py
+phase8_*
+*.md
+!README.md
+jobhunter-ai-latest.zip
+.emergent

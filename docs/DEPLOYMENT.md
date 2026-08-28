@@ -1,6 +1,14 @@
 # Deployment Guide — Not Cooked Jobs
 
-## Emergent (recommended)
+> **Phase 4 update (2026-08-28):** the recommended path going forward is the
+> independent, containerized deployment described in
+> `docs/INDEPENDENT_DEPLOYMENT.md` (a `Dockerfile` now exists at the repo
+> root). The Emergent instructions below are kept as-is and continue to work
+> as the rollback/safety environment until independent hosting is verified
+> end-to-end and cutover happens in Phase 15 — nothing about the section
+> below has changed or should be treated as deprecated yet.
+
+## Emergent (current rollback environment)
 1. Click **Deploy** in the Emergent chat sidebar.
 2. Confirm the domain: `notcookedjobs.com` and `www.notcookedjobs.com`.
 3. Emergent handles SSL, ingress, DNS validation and env injection.
