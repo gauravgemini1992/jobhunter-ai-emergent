@@ -25,6 +25,13 @@ const serverActionsOrigins = allDevOrigins
 
 const nextConfig = {
   output: 'standalone',
+  // Lint is a separate quality gate (`yarn lint`), not a build gate. ESLint
+  // was only wired up (Phase 2, Aug 2026) after this project had already
+  // accumulated ~66 pre-existing lint issues (mostly cosmetic
+  // react/no-unescaped-entities). Keeping builds decoupled from lint avoids
+  // blocking every deploy on a backlog unrelated to the change being shipped;
+  // remove this once that backlog is cleared and lint is enforced in CI instead.
+  eslint: { ignoreDuringBuilds: true },
   // Fixes: "x-forwarded-host does not match origin ... Invalid Server Actions request"
   // when the preview host & cluster host differ (Kubernetes ingress).
   experimental: {

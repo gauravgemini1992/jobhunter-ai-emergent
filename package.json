@@ -7,7 +7,8 @@
         "dev:no-reload": "next dev --hostname 0.0.0.0 --port 3000",
         "dev:webpack": "next dev --hostname 0.0.0.0 --port 3000",
         "build": "next build",
-        "start": "next start"
+        "start": "next start",
+        "lint": "eslint ."
     },
     "dependencies": {
         "@clerk/nextjs": "6.12.7",
@@ -80,9 +81,12 @@
         "zod": "3.25.67"
     },
     "devDependencies": {
+        "@eslint/eslintrc": "^3.3.6",
         "@playwright/test": "^1.62.1",
         "@types/lodash": "4.17.24",
         "autoprefixer": "10.4.19",
+        "eslint": "^9",
+        "eslint-config-next": "15.5.18",
         "globals": "16.2.0",
         "postcss": "8",
         "tailwindcss": "3.4.1"
