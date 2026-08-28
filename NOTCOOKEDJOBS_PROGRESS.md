@@ -4,18 +4,52 @@ Maintained continuously per phase. Most recent phase first.
 
 ---
 
-## CURRENT PHASE: Phase 6 — Resume Intelligence (starting next)
+## CURRENT PHASE: Phase 7 — Universal Role Intelligence (starting next)
 
-Phases 3, 4, and 5 are complete (below).
+Phases 3, 4, 5, and 6 are complete (below).
 
 ### REMAINING (roadmap)
-Phase 6 (resume intelligence + job-specific builder) → Phase 7 (universal role intelligence + interview blueprint) → Phase 8 (audio interview reliability) → Phase 9 (video interview) → Phase 10 (adaptive interviewing + evaluation) → Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
+Phase 7 (universal role intelligence + interview blueprint) → Phase 8 (audio interview reliability) → Phase 9 (video interview) → Phase 10 (adaptive interviewing + evaluation) → Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
 
 ### GITHUB
-Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 5 (`53ab624`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
+Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 6 (`84ed92f`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
 
 ### NEXT
-Phase 6 — Resume Intelligence: transform ATS's "missing X" into "here is how to improve X" via the 6-step evidence framework (already-present / present-but-weak / other-experience-evidence / transferable / genuinely-missing / would-fabricate) with Preview/Accept/Edit/Reject, and a Master Resume + provenance-tracked job-specific variants. Phase 5's skill-tier data (matched_strong/matched_weak/transferable/genuinely_missing) is the foundation this builds on — see Phase 5 section below for exactly what's already there vs. what Phase 6 still needs to add (the "would-fabricate" judgment and the actionable UI).
+Phase 7 — Universal Role Intelligence: build interview role/question intelligence dynamically from Role + Seniority + Industry + JD + Company + Resume, rather than a static hardcoded job-title list — must work for unrecognized/custom titles. Audit the existing interview subsystem (`services/interview*`) first before building, per the established "audit first" discipline from Phases 5 and 6.
+
+---
+
+## Phase 6 — Resume Intelligence
+
+**STATUS**: Complete for the scope defined below. Audited the existing resume/rewrite/versions subsystem in full before building anything — found real, reusable Preview/Accept/Reject machinery already shipped (just missing Edit), and built Phase 6's new pieces on top of it rather than replacing it.
+
+### COMPLETED
+- **Audit first**: read every file under `services/resume/*`, the version/diff services, every resume-related API route, and the `/ats` + `/resume` frontend flows before writing any code. Key findings that shaped the design: a real, wired Preview/Accept/Reject flow already existed on `/ats` (just missing Edit); `resume_versions`' own header comment already said "rewrite / edit / restore" even though edit was never implemented; there was no Master Resume or variant concept anywhere in the schema; anti-fabrication prompt language ("never invent facts") was already pervasive but always a blanket instruction, never a structured per-gap decision.
+- **Resume Gap Intelligence (6-tier evidence classification)** — the central ask: `already_present` / `present_but_weak` / `other_experience_evidence` / `transferable` / `genuinely_missing` / `would_fabricate`. Deterministic first: 4 of the 6 tiers come straight from Phase 5's `analyzeSkills` tiers plus the existing (previously-unused-downstream) embedding-based semantic skill matcher. Only the final honesty judgment (genuinely_missing vs. would_fabricate) goes to the AI, via one batched call grounded in the actual resume text — and it defaults to the safer `genuinely_missing` if the AI is unavailable, never to "safe to fabricate." New route: `POST /resume/gap-intelligence`, gated behind the existing `skill_gap_analysis` feature code (already provisioned on every plan — reused rather than adding a new entitlement).
+- **Master Resume + job-specific variants** — additive-only schema fields (`is_master`, `variant_of`, `provenance`) on the existing `resumes` collection, no migration needed (a lazy `getMaster()` election handles existing users). A variant is a real, independent resume document linked back to its master — never a diff or pointer — so it can be scored/rewritten/exported like any other resume. The master is never mutated by variant creation.
+- **The missing "Edit" step** — `versionsService.edit()` lets a user modify an AI proposal before it's saved (previously: accept verbatim or reject outright were the only options). Wired into the existing ATS Preview modal with a genuinely additive UI change (an Edit button + textarea in the same Dialog, no redesign).
+- **Fabrication guardrail wired into the rewrite engine** — `rewriteBullet`/`rewriteSection`/`applyRecommendation` now accept an optional `gapContext`. A `would_fabricate` tier is refused deterministically *before* the LLM is ever called (the guardrail doesn't depend on the model policing itself); `transferable`/`other_experience_evidence` tiers get their evidence injected so the model frames the gap honestly instead of guessing.
+- Found and fixed a real consumer bug the new `edited` version status would otherwise have silently broken: `services/career/dashboard.service.js`'s accepted-rewrites query only matched `status: 'accepted'` — updated to include `edited` too.
+
+### DELIBERATELY NOT DONE
+- Did **not** wire `gapContext` into the `/ats` page's Preview flow yet (it's plumbed end-to-end in the backend and callable, but the frontend doesn't yet fetch gap-intelligence data and pass it into a Preview request) — the Preview modal itself works exactly as before for every existing recommendation type. Wiring the frontend to actually call `/resume/gap-intelligence` and surface the 6 tiers visually is a real next increment, intentionally left for when Phase 6's UI gets a dedicated pass rather than folding it into this backend-first phase.
+- Did **not** touch the Studio's "Job-Specific Optimization" step or its "tailored resume variant" UI copy to actually use the new variant system — that mismatch (real UI copy, aspirational implementation) is now documented rather than silently left; reconciling it is Studio UI work, not core Resume Intelligence.
+- Did **not** add a distinct `resume_gap_intelligence`/`resume_variants` entitlement — deliberately reused the existing, already-provisioned `skill_gap_analysis` code for gating rather than touching `feature.registry.js`/`plan.registry.js` (marked "user-approved, do not rename without a migration"), since changing entitlements/pricing surface felt like it warranted a narrower, explicit decision than an autonomous phase should make on its own.
+- Did **not** build the full Master-Resume-picker UI (letting a user browse/switch which resume is their master, or trigger variant creation from the UI) — the backend (`getMaster`, `promoteToMaster`, `createVariant`, `listVariants`) is complete and API-callable; the picker UI is left for the same future UI pass as the gap-intelligence frontend wiring above.
+
+### TESTS
+- `yarn build` — passes clean, all routes generate successfully (re-verified after every commit, 6 commits total this phase).
+- `yarn lint` — clean on every touched file; repo-wide lint output unchanged from the pre-existing 64-error/26-warning baseline (nothing new, including the additive ATS-page UI change).
+- `yarn test:gap-intelligence` (new) — 12/12 assertions pass, covering the deterministic tiering merge (the AI-dependent fabrication-risk judgment and the full DB-backed `analyze()` orchestration aren't smoke-testable without live keys/Mongo, same accepted limitation as `narrator.js` and `generateCoverLetter` since Phase 3/5).
+- `yarn test:ats-engine` / `yarn test:ai-routing` — still 24/24 and 8/8 (unaffected, re-run for regression safety).
+
+### GIT COMMITS
+- `186027c` feat: add Resume Gap Intelligence — 6-tier evidence classification
+- `fb83c59` feat: add Master Resume + job-specific variants
+- `10695d5` feat: add the "Edit" step to resume version Preview/Accept/Edit/Reject
+- `74774d1` fix: ground resume rewrites in gap-intelligence evidence, refuse would_fabricate
+- `8c49759` feat: wire the Edit step into the existing ATS Preview modal
+- `84ed92f` test: add gap-intelligence smoke test for Phase 6
 
 ---
 
