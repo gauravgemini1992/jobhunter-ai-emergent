@@ -137,18 +137,59 @@ Maintained continuously per phase. Most recent phase first.
 
 ---
 
-## CURRENT PHASE: Phase 10 — Adaptive Interviewing + Evaluation (starting next)
+## Phase 10 — Adaptive Interviewing + Evaluation
 
-Phases 3 through 9 are complete (above).
+**STATUS**: Complete for the scope the audit identified. Audited `evaluateAnswer`/`completeSession` (System A) and `saveAnswer`/`rubrics.js` (System B) before writing any code, per the standing discipline — the audit found two concrete, previously-unaddressed gaps rather than a vague "make it adaptive" mandate, and this phase closes exactly those two.
+
+### COMPLETED
+- **Audit first**: read System A's `evaluateAnswer`/`completeSession` (LLM-scored, no deterministic rubric) and System B's `saveAnswer` + `services/interview/rubrics.js` (deterministic, zero-LLM scoring — 9 evidence-based criteria: STAR method, communication, technical accuracy, completeness, confidence, structure, business impact, leadership, problem solving). Found: (1) both systems already resolve and persist a `role_profile` (seniority/role family) on every session, courtesy of Phase 7 — and neither evaluation path ever reads it back. A junior candidate and an executive candidate get scored against the identical bar. (2) Both systems generate all N questions upfront in one fixed batch and always ask them in that exact original order — no adaptation to how the candidate is actually performing mid-session.
+- **`services/interview/adaptive-engine.js`** (new, pure, zero-`@/`-import, same discipline as `role-profile.js`) — two independent, deterministic capabilities:
+  - `calibrateRubricWeights(baseWeights, seniorityLevel)` reweights System B's 9 existing rubric criteria by seniority (1 Entry .. 5 Executive) without touching how any individual criterion's evidence-based score is computed — it only changes which signals matter more for the overall score. Junior candidates aren't penalized for thin business-impact/leadership signal they haven't had the career runway to develop; senior/executive candidates are held to a higher bar on exactly those criteria. **Level 3 (Senior) is a deliberate no-op** — the weights come back byte-identical to the unmodified defaults, so there is zero behavior change for the level the original rubric was implicitly tuned for (and for any older session with no `role_profile` at all, which falls back to level 3).
+  - `selectNextQuestionIndex(...)` picks which of the remaining, already-generated questions to ask next based on the last 1-2 answer scores (excelling → escalate to a harder remaining question, struggling → ease off to easier, steady → stay medium). Every generated question is still asked exactly once — only the ORDER adapts. No new AI call, no new question content, always terminates.
+- **Wired into System B** (`intelligence.service.js`'s `saveAnswer`): rubric weights are now calibrated via `calibrateRubricWeights(baseWeights, s.role_profile?.seniority?.level)` before scoring, instead of always using the raw configured defaults.
+- **Wired into System A** (`interview.service.js`'s `evaluateAnswer`): since System A has no deterministic rubric to reweight (its scores come from the LLM), the same intent is applied through prompt content instead — the session's already-resolved seniority/role-family context is now included so the model calibrates its scoring bar rather than applying one generic standard to every candidate. `evaluateAnswer` also now returns an additive `recommended_next_index`, computed purely from the session's own persisted answers/scores (no new client input needed) via `selectNextQuestionIndex`.
+- **Wired into the live UI** (`app/(dashboard)/interview/page.jsx`): tracks `askedIndices` (which questions have been asked, in order) separately from `currentIdx` (which question is showing, which can now jump to any not-yet-asked index). `submitAnswer()` advances via the server's `recommended_next_index` when it is valid and not already asked, falling back to the exact pre-Phase-10 "first not-yet-asked index in original order" otherwise — so a missing/stale/invalid value can never repeat or skip a question. Progress bar and "Question N of M" labels now read the asked-count rather than the raw (no-longer-sequential) index.
+
+### DELIBERATELY NOT DONE
+- Did **not** touch question *generation* content, prompts, or schemas in either system — this phase only changes evaluation weighting/calibration and post-hoc ordering of already-generated questions.
+- Did **not** apply seniority-calibrated weighting to System B's standalone `evaluateAnswer` (Part 3, used without a session context in some callers) — that function doesn't currently load a session object at all, and adding a mid-function fetch for a less-used, session-optional path was judged higher-risk than the value it would add right now. Flagged as a natural, low-cost follow-up whenever that path is revisited.
+- Did **not** implement true real-time question REGENERATION (e.g., asking the AI to write a harder or easier question on the fly) — that would add a new AI call per question and a new cost/latency profile mid-interview. Adaptive ORDERING of the already-generated, already-paid-for batch was the scoped, zero-marginal-cost choice.
+- Did **not** change the follow-up mechanism (asked once, only on a weak/needs-improvement primary verdict) — it is a separate, already-working adaptive behavior from Phase 7/pre-existing code, left untouched.
+- Did **not** restructure System B's cursor-based sequential storage model (`s.cursor`) to support adaptive reordering server-side — System B's flow is architected around a persisted linear cursor rather than a client-driven index, and reworking that storage model was judged a bigger, separately-reviewable change than this phase's scope. System A (the live, most-used flagship, per the same scoping precedent Phase 7/9 used) got the full adaptive-ordering treatment; System B got the seniority-calibration half only.
+
+### TESTS
+- `yarn build` — passes clean, all routes generate successfully, `/interview` compiles without incident.
+- `yarn lint` — zero new errors/warnings in any touched or new file; repo-wide lint output unchanged from the pre-existing 64-error/26-warning baseline (independently confirmed by diffing eslint output against the pre-Phase-10 version of `app/(dashboard)/interview/page.jsx` — identical 7 errors/2 warnings, all pre-existing).
+- `yarn test:adaptive-engine` (new) — 37/37 assertions pass: Senior-level weights matching the unmodified defaults exactly (byte-for-byte no-op), junior/executive weights shifting sensibly in the correct direction and still summing to 1.0, an unrecognized seniority level falling back safely, next-question selection correctly escalating/easing/holding steady under excelling/struggling/steady/recovering score trajectories, never re-asking or inventing an out-of-range index, and terminating cleanly once every question is asked.
+- `yarn test:role-profile` / `test:ats-engine` / `test:gap-intelligence` / `test:ai-routing` / `test:video-session-model` / `test:video-lifecycle` / `test:voice-lifecycle` — all still passing, re-run for regression safety, none touched by this phase.
+
+### KNOWN ISSUES
+- System B's standalone `evaluateAnswer` (session-optional path) still scores with un-calibrated default weights (see DELIBERATELY NOT DONE) — a real but small, clearly-scoped gap for a future pass.
+- Adaptive reordering only exists in System A. System B's sessions still ask questions in original generated order (seniority-calibrated scoring still applies there, only the ordering half is System-A-only).
+- Question difficulty labels (`easy`/`medium`/`hard` vs `beginner`/`intermediate`/`advanced` across the two systems) are handled by `selectNextQuestionIndex`'s internal rank map, but if a future question-generation change introduces a new difficulty label spelling, it will silently be treated as "medium" (rank 2) rather than erroring — a safe default, but worth knowing if question-selection ordering ever looks unexpectedly neutral.
+
+### GIT COMMITS
+- `355f535` feat: adaptive rubric weighting + question sequencing (pure engine + tests)
+- `08f9188` feat: wire adaptive engine into System A + System B
+- `de217e7` feat: adaptive question ordering in the live UI
+
+### BUNDLE UPDATED
+`ncj-repo.bundle` refreshed to include all Phase 10 commits, `git bundle verify`-checked.
+
+---
+
+## CURRENT PHASE: Phase 11 — Career Intelligence Integration / Nova (starting next)
+
+Phases 3 through 10 are complete (above).
 
 ### REMAINING (roadmap)
-Phase 10 (adaptive interviewing + evaluation) → Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
+Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
 
 ### GITHUB
-Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 9 (`e11599d`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
+Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 10 (`de217e7`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
 
 ### NEXT
-Phase 10 — Adaptive Interviewing + Evaluation: per the master roadmap, this is the normalized-data-architecture phase for evaluation itself (as opposed to Phase 7's question-generation intelligence). Will audit `evaluateAnswer`/`completeSession` (System A) and the equivalent in System B before designing anything, per the discipline used in every prior phase — same "audit first, enhance not replace" approach, and the same care to keep video/text/audio sharing one evaluation pipeline (now that Phase 9 exists) rather than forking it.
+Phase 11 — Career Intelligence Integration / Nova: per the master roadmap, this extends the existing sitewide "Nova" system (`packages/ui/nova/NovaAssistant.jsx`, `hooks/useNovaVoice.js`, `services/intelligence/career-intelligence.service.js`) to weave the interview subsystem's now-substantially-enhanced intelligence (role profiles, adaptive evaluation, video presence) into Nova's cross-product career guidance rather than leaving interview intelligence siloed on the `/interview` page. Will audit Nova's existing career-graph/daily-brief plumbing before designing anything, per the discipline used in every prior phase.
 
 ---
 
