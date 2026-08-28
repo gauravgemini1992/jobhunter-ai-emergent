@@ -144,6 +144,40 @@ export const CERTIFICATION_HINTS = [
   'aws certified','azure certified','gcp certified','google cloud certified','cka','ckad','pmp','csm','cissp','cisa','ceh','oscp','comptia','tableau desktop specialist','tableau data analyst','microsoft certified','oracle certified','ccna','ccnp','cka','ckad','scrum master','safe','itil','six sigma','kubernetes administrator',
 ]
 
+// -------- Seniority levels (Phase 5) --------
+// Used to compare a candidate's inferred seniority (from resume title/keyword
+// history + years of experience) against the seniority the JD is written for.
+// Ordered lowest -> highest; `level` is the numeric rung used for distance
+// scoring in analyzeSeniorityAlignment.
+export const SENIORITY_LEVELS = [
+  { level: 1, label: 'Entry / Intern', keywords: ['intern', 'internship', 'trainee', 'entry level', 'entry-level', 'graduate', 'junior'] },
+  { level: 2, label: 'Mid-Level', keywords: ['mid level', 'mid-level', 'associate', 'ii'] },
+  { level: 3, label: 'Senior', keywords: ['senior', 'sr.', 'iii'] },
+  { level: 4, label: 'Staff / Lead / Principal', keywords: ['staff', 'lead', 'principal', 'iv'] },
+  { level: 5, label: 'Manager / Director / Executive', keywords: ['manager', 'director', 'head of', 'vp', 'vice president', 'chief', 'executive', 'cto', 'ceo', 'coo'] },
+]
+
+// -------- Industry signal terms (Phase 5) --------
+// Broad, role-agnostic industry vocabularies used to classify what industry a
+// JD is written for, then check whether the resume speaks that industry's
+// language. Deliberately generic — no single company/role type (e.g. no
+// "Customer Success"-specific bias) drives the classification; these are
+// whole-industry term sets, and a JD/resume pair with no strong match to any
+// of them simply falls back to generic keyword overlap (see
+// analyzeIndustryRelevance).
+export const INDUSTRY_SIGNALS = [
+  { industry: 'Software / SaaS', terms: ['saas', 'api', 'microservices', 'cloud-native', 'subscription', 'multi-tenant', 'uptime', 'sdk', 'developer platform'] },
+  { industry: 'Fintech / Financial Services', terms: ['fintech', 'payments', 'underwriting', 'compliance', 'aml', 'kyc', 'ledger', 'trading', 'risk management', 'banking', 'lending', 'fraud detection'] },
+  { industry: 'Healthcare / Health Tech', terms: ['hipaa', 'ehr', 'emr', 'clinical', 'patient', 'healthcare', 'telehealth', 'fda', 'pharma', 'clinician', 'medical device'] },
+  { industry: 'E-commerce / Retail', terms: ['e-commerce', 'ecommerce', 'checkout', 'merchandising', 'inventory', 'fulfillment', 'marketplace', 'conversion rate', 'cart abandonment', 'retail'] },
+  { industry: 'Gaming', terms: ['gameplay', 'unity', 'unreal engine', 'matchmaking', 'live ops', 'game design', 'player retention', 'monetization'] },
+  { industry: 'Enterprise / B2B SaaS', terms: ['enterprise', 'b2b', 'crm', 'erp', 'sso', 'sla', 'procurement', 'enterprise sales'] },
+  { industry: 'Media / Entertainment', terms: ['streaming', 'content strategy', 'media', 'publishing', 'editorial', 'advertising', 'audience growth'] },
+  { industry: 'Education / EdTech', terms: ['edtech', 'curriculum', 'lms', 'learners', 'pedagogy', 'k-12', 'higher education', 'online learning'] },
+  { industry: 'Logistics / Supply Chain', terms: ['logistics', 'supply chain', 'warehouse', 'shipping', 'freight', 'last mile', 'route optimization', 'fleet'] },
+  { industry: 'Cybersecurity', terms: ['cybersecurity', 'threat detection', 'soc', 'siem', 'penetration testing', 'vulnerability', 'zero trust', 'incident response'] },
+]
+
 // -------- Section headers --------
 export const SECTION_PATTERNS = [
   { key: 'summary',        re: /^(?:professional\s+)?(summary|profile|about|objective|career\s+objective)\b/im },

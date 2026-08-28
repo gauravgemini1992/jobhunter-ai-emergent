@@ -87,7 +87,9 @@ export async function analyzeResume({ userId, resumeId, resumeText, jobDescripti
     overall: composed.overall,
     keyword_match: scoreMap.keyword_match.value,
     skill_match: scoreMap.skill_match.value,
+    responsibilities_match: scoreMap.responsibilities_match.value,
     experience_match: scoreMap.experience_match.value,
+    seniority_alignment: scoreMap.seniority_alignment.value,
     education_match: scoreMap.education_match.value,
     formatting: scoreMap.formatting.value,
     readability: scoreMap.readability.value,
@@ -127,8 +129,17 @@ export async function analyzeResume({ userId, resumeId, resumeText, jobDescripti
       emerging: scoreMap.skill_match.detail?.emerging || [],
       recommended: scoreMap.skill_match.detail?.recommended || [],
       match_pct: scoreMap.skill_match.detail?.match_pct || 0,
+      // Phase 5 additions -- additive only, existing fields above are unchanged
+      // in shape so existing UI/consumers keep working untouched.
+      matched_strong: scoreMap.skill_match.detail?.matched_strong || [],
+      matched_weak: scoreMap.skill_match.detail?.matched_weak || [],
+      transferable_evidence: scoreMap.skill_match.detail?.transferable_evidence || [],
+      genuinely_missing: scoreMap.skill_match.detail?.genuinely_missing || [],
+      required_missing: scoreMap.skill_match.detail?.required_missing || [],
     },
+    responsibilities_analysis: scoreMap.responsibilities_match.detail,
     experience_analysis: scoreMap.experience_match.detail,
+    seniority_analysis: scoreMap.seniority_alignment.detail,
     education_analysis: scoreMap.education_match.detail,
     achievement_analysis: scoreMap.achievements.detail,
     formatting_analysis: scoreMap.formatting.detail,
@@ -150,7 +161,7 @@ export async function analyzeResume({ userId, resumeId, resumeText, jobDescripti
 
   // LLM narrator — recruiter prose only, deterministic fallback baked in.
   const t2 = Date.now()
-  const narrative = await narrateReport({ resumeText: norm, jobDescription, engineOut, timings })
+  const narrative = await narrateReport({ resumeText: norm, jobDescription, engineOut, timings, userId })
   timings.narrate_ms = Date.now() - t2
   engineOut.narrative = narrative
   engineOut.recruiter_insights = {
@@ -177,7 +188,9 @@ export async function analyzeResume({ userId, resumeId, resumeText, jobDescripti
     priority_fixes: engineOut.priority_fixes,
     keyword_intelligence: engineOut.keyword_intelligence,
     skill_intelligence: engineOut.skill_intelligence,
+    responsibilities_analysis: engineOut.responsibilities_analysis,
     experience_analysis: engineOut.experience_analysis,
+    seniority_analysis: engineOut.seniority_analysis,
     education_analysis: engineOut.education_analysis,
     achievement_analysis: engineOut.achievement_analysis,
     formatting_analysis: engineOut.formatting_analysis,

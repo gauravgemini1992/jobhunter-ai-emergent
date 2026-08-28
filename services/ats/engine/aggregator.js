@@ -1,25 +1,27 @@
 // Weighted score aggregator + composite ATS score composer.
 // The overall_ats_score is a weighted average using each analyzer's weight,
 // discounted by its confidence. No hidden magic — the math is visible below.
-import { analyzeKeywords, analyzeSkills, analyzeExperience, analyzeEducation, analyzeFormatting, analyzeGrammar, analyzeReadability, analyzeActionVerbs, analyzeCompleteness, analyzeAchievements, analyzeRoleRelevance, analyzeIndustryRelevance, analyzeRecruiterReadiness } from './analyzers.js'
+import { analyzeKeywords, analyzeSkills, analyzeResponsibilities, analyzeSeniorityAlignment, analyzeExperience, analyzeEducation, analyzeFormatting, analyzeGrammar, analyzeReadability, analyzeActionVerbs, analyzeCompleteness, analyzeAchievements, analyzeRoleRelevance, analyzeIndustryRelevance, analyzeRecruiterReadiness } from './analyzers.js'
 import { getWeights } from './config.js'
 
 export async function runAllAnalyzers(ctx) {
   const weights = await getWeights().catch(() => ({}))
   const w = (obj, code) => ({ ...obj, weight: weights[code] ?? obj.weight })
   const first = {
-    keyword_match:      w(analyzeKeywords(ctx), 'keyword_match'),
-    skill_match:        w(analyzeSkills(ctx), 'skill_match'),
-    experience_match:   w(analyzeExperience(ctx), 'experience_match'),
-    education_match:    w(analyzeEducation(ctx), 'education_match'),
-    formatting:         w(analyzeFormatting(ctx), 'formatting'),
-    grammar:            w(analyzeGrammar(ctx), 'grammar'),
-    readability:        w(analyzeReadability(ctx), 'readability'),
-    action_verbs:       w(analyzeActionVerbs(ctx), 'action_verbs'),
-    completeness:       w(analyzeCompleteness(ctx), 'completeness'),
-    achievements:       w(analyzeAchievements(ctx), 'achievements'),
-    role_relevance:     w(analyzeRoleRelevance(ctx), 'role_relevance'),
-    industry_relevance: w(analyzeIndustryRelevance(ctx), 'industry_relevance'),
+    keyword_match:        w(analyzeKeywords(ctx), 'keyword_match'),
+    skill_match:          w(analyzeSkills(ctx), 'skill_match'),
+    responsibilities_match: w(analyzeResponsibilities(ctx), 'responsibilities_match'),
+    experience_match:     w(analyzeExperience(ctx), 'experience_match'),
+    seniority_alignment:  w(analyzeSeniorityAlignment(ctx), 'seniority_alignment'),
+    education_match:      w(analyzeEducation(ctx), 'education_match'),
+    formatting:           w(analyzeFormatting(ctx), 'formatting'),
+    grammar:              w(analyzeGrammar(ctx), 'grammar'),
+    readability:          w(analyzeReadability(ctx), 'readability'),
+    action_verbs:         w(analyzeActionVerbs(ctx), 'action_verbs'),
+    completeness:         w(analyzeCompleteness(ctx), 'completeness'),
+    achievements:         w(analyzeAchievements(ctx), 'achievements'),
+    role_relevance:       w(analyzeRoleRelevance(ctx), 'role_relevance'),
+    industry_relevance:   w(analyzeIndustryRelevance(ctx), 'industry_relevance'),
   }
   const recruiter = w(analyzeRecruiterReadiness({ scores: first }), 'recruiter_readiness')
   return { ...first, recruiter_readiness: recruiter }

@@ -4,19 +4,21 @@
 import { systemConfigService } from '@/services/config/system.config.service'
 
 export const DEFAULT_WEIGHTS = {
-  keyword_match:      0.16,
-  skill_match:        0.15,
-  experience_match:   0.14,
-  education_match:    0.06,
-  formatting:         0.08,
-  grammar:            0.07,
-  readability:        0.05,
-  action_verbs:       0.06,
-  completeness:       0.06,
-  achievements:       0.08,
-  role_relevance:     0.06,
-  industry_relevance: 0.04,
-  recruiter_readiness: 0.05,
+  keyword_match:          0.15,
+  skill_match:            0.14,
+  responsibilities_match: 0.06, // new in Phase 5 -- was entirely absent as a dimension before
+  experience_match:       0.13,
+  seniority_alignment:    0.05, // new in Phase 5 -- promoted out of being a buried Experience sub-signal
+  education_match:        0.05,
+  formatting:             0.07,
+  grammar:                0.06,
+  readability:            0.04,
+  action_verbs:           0.05,
+  completeness:           0.05,
+  achievements:           0.07,
+  role_relevance:         0.05,
+  industry_relevance:     0.04,
+  recruiter_readiness:    0.04,
 }
 
 const CONFIG_KEY = 'ats_engine_weights'
