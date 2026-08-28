@@ -51,9 +51,22 @@ export default function MockInterviewPage() {
       const r = await fetch('/api/voice/interview/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId, jobDescriptionId: jobDescriptionId || null, interviewType, difficulty, company: company || null, roleFamily: roleFamily || null }) })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Could not start')
-      // Phase 7 will consume `d.ephemeral` and open a WebRTC session.
-      // For Phase 2 we just navigate to the (yet-to-be-built) live room.
-      window.location.href = `/mock-interview/live?sid=${encodeURIComponent(d.session_id)}`
+      // Phase 8 fix: this previously redirected to `/mock-interview/live`,
+      // a route that does not exist anywhere in the app — a genuine
+      // dead-end 404 found during the Phase 8 audio-reliability audit. The
+      // server-side session/ephemeral-token minting here (services/voice/*)
+      // is real and does hit a live OpenAI Realtime endpoint, but no
+      // client-side WebRTC negotiation code (RTCPeerConnection, offer/
+      // answer, audio streaming, live transcript UI) exists yet anywhere in
+      // the repo — building that live room is Phase 9-scale work (it's
+      // meant to share an evaluation engine across Text/Audio/Video per the
+      // roadmap), not a Phase 8 fix. In today's deployment this path is
+      // only reachable once an operator sets VOICE_INTERVIEW_ENABLED=true
+      // with a real OPENAI_API_KEY (the button above stays disabled
+      // otherwise), but it would 404 immediately for whoever tests it once
+      // that happens. Until the live room is built, be honest about it
+      // instead of navigating into a dead end.
+      toast.success('Session created — the live voice room is still being built. Try the free browser-voice mock interview below in the meantime.')
     } catch (e) { toast.error(e.message) } finally { setStarting(false) }
   }
 
@@ -78,7 +91,7 @@ export default function MockInterviewPage() {
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold text-foreground">Voice interviews are currently in staged rollout.</div>
             <p className="text-[12px] text-muted-foreground mt-1 max-w-2xl">
-              The entire orchestration is built — setup wizard, planner, prompt builder, session storage, scoring and PDF report. Live voice turns on the moment an `OPENAI_API_KEY` with Realtime access is added and <code className="text-primary/80">VOICE_INTERVIEW_ENABLED=true</code>.
+              The server-side orchestration is built — setup wizard, planner, prompt builder, session storage, scoring and PDF report. The live voice room itself (the real-time conversation UI) is still being built — starting a session mints a real backend session, but does not yet open a working call.
             </p>
             {flag?.reason ? <div className="text-[11px] text-muted-foreground mt-1">Reason: {flag.reason}</div> : null}
           </div>

@@ -263,7 +263,13 @@ export default function BrowserVoiceInterviewPage() {
               <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-primary mt-1" /> Structure answers with STAR: Situation, Task, Action, Result.</li>
               <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-primary mt-1" /> Lead with the outcome, then how you got there.</li>
               <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-primary mt-1" /> Speak like you would in the actual interview — pace matters.</li>
-              <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-primary mt-1" /> Nova stops listening after 20 seconds of silence. Tap mic to add more.</li>
+              {/* Phase 8 fix: this previously said "after 20 seconds of
+                  silence," which is factually wrong — the mic session has a
+                  flat 20-second wall-clock cap (see packages/voice/browser-
+                  provider.js's maxDurationMs) regardless of continued
+                  speech, so a user still mid-sentence at 20s is cut off. The
+                  corrected copy describes what actually happens. */}
+              <li className="flex gap-2"><Check className="w-3.5 h-3.5 text-primary mt-1" /> Nova listens for up to 20 seconds per tap — tap the mic again to keep going.</li>
             </ul>
           </GlassCard>
         </div>
