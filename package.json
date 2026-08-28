@@ -13,6 +13,8 @@
         "test:ats-engine": "node scripts/smoke-test-ats-engine.mjs",
         "test:gap-intelligence": "node scripts/smoke-test-gap-intelligence.mjs",
         "test:role-profile": "node scripts/smoke-test-role-profile.mjs",
+        "test:video-session-model": "node scripts/smoke-test-video-session-model.mjs",
+        "test:video-lifecycle": "node scripts/verify-video-lifecycle.mjs",
         "test:voice-lifecycle": "node scripts/verify-voice-lifecycle.mjs",
         "test:e2e": "playwright test"
     },
