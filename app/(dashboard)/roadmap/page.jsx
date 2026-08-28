@@ -76,6 +76,7 @@ export default function RoadmapPage() {
         <RoadmapView roadmap={roadmap} onRegenerate={() => generate(true)} generating={generating} targetRole={targetRole} setTargetRole={setTargetRole} targetSalary={targetSalary} setTargetSalary={setTargetSalary} />
       )}
     </div>
+    </Room>
   )
 }
 
