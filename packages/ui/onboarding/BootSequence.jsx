@@ -6,9 +6,10 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Sparkles, Heart, FileText, Shield, Compass, MessageSquare, Send, Star,
-  ArrowRight, X, LayoutDashboard, Rocket, CheckCircle2,
+  ArrowRight, X, LayoutDashboard, Rocket, CheckCircle2, Target,
 } from 'lucide-react'
 import { GoldMandalaLogo, GradientButton } from '@/components/ds'
+import { cn } from '@/packages/utils/cn'
 
 const KEY = 'ncj_boot_completed_v1'
 
@@ -197,6 +198,14 @@ function Visual({ kind }) {
 export function BootSequence() {
   const [open, setOpen] = useState(false)
   const [i, setI] = useState(0)
+  // 'tour' = the existing cinematic walkthrough, unchanged. 'profile' = the new,
+  // short, real data-capture step shown once the tour finishes — same modal
+  // chrome (backdrop/particles/gold tone), not a separate flow or a second UI.
+  const [phase, setPhase] = useState('tour')
+  const [saving, setSaving] = useState(false)
+  const [showMore, setShowMore] = useState(false)
+  const [taxonomy, setTaxonomy] = useState({ industries: [], seniorities: [] })
+  const [profile, setProfile] = useState({ target_role: '', seniority: '', industry: '', career_goal: '', location: '', work_mode: '' })
   const step = STEPS[i]
 
   useEffect(() => {
@@ -204,20 +213,64 @@ export function BootSequence() {
     try { if (!localStorage.getItem(KEY)) setOpen(true) } catch (_) {}
   }, [])
 
+  // Only fetch the real taxonomy (same lists resume templates use) once the
+  // user actually reaches the capture step — no wasted call for returning users.
+  useEffect(() => {
+    if (phase !== 'profile') return
+    let cancelled = false
+    fetch('/api/resume/templates').then(r => r.ok ? r.json() : null).then(d => {
+      if (!cancelled && d) setTaxonomy({ industries: d.industries || [], seniorities: d.seniorities || [] })
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [phase])
+
   const complete = () => {
     try { localStorage.setItem(KEY, '1') } catch (_) {}
     setOpen(false)
   }
 
-  const next = () => (i < STEPS.length - 1 ? setI(i + 1) : complete())
-  const back = () => setI(Math.max(0, i - 1))
+  // Seeds the existing career_profile store — no new profile system. Best-effort:
+  // a failed write never blocks the user from entering the product; they can
+  // always fill this in later from Settings → Career Profile.
+  const saveProfile = async (skip = false) => {
+    if (skip || !profile.target_role.trim()) { complete(); return }
+    setSaving(true)
+    try {
+      await fetch('/api/career-profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target_role: profile.target_role.trim(),
+          ...(profile.seniority ? { seniority: profile.seniority } : {}),
+          ...(profile.industry ? { industries: [profile.industry] } : {}),
+          ...(profile.career_goal.trim() ? { career_goal: profile.career_goal.trim() } : {}),
+          ...(profile.location.trim() ? { location: profile.location.trim() } : {}),
+          ...(profile.work_mode ? { work_mode: profile.work_mode } : {}),
+        }),
+      })
+    } catch (_) {
+      // swallow — see comment above
+    } finally {
+      setSaving(false)
+      complete()
+    }
+  }
+
+  const next = () => {
+    if (i < STEPS.length - 1) { setI(i + 1); return }
+    setPhase('profile') // tour finished — one short real question before entering
+  }
+  const back = () => {
+    if (phase === 'profile') { setPhase('tour'); return }
+    setI(Math.max(0, i - 1))
+  }
 
   const tone = step?.tone || 'gold'
   const toneAccent = tone === 'purple' ? 'text-secondary' : tone === 'cyan' ? 'text-cyan-300' : 'text-primary'
 
   return (
     <AnimatePresence>
-      {open && step && (
+      {open && (phase === 'profile' || step) && (
         <motion.div
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.5 }}
           className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-[#020306]"
@@ -235,11 +288,12 @@ export function BootSequence() {
           </svg>
 
           {/* Skip */}
-          <button onClick={complete} className="absolute top-6 right-6 inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">
-            Skip <X className="h-3 w-3" />
+          <button onClick={() => (phase === 'profile' ? saveProfile(true) : complete())} className="absolute top-6 right-6 inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">
+            {phase === 'profile' ? 'Skip for now' : 'Skip'} <X className="h-3 w-3" />
           </button>
 
           {/* Content */}
+          {phase === 'tour' && step && (
           <div className="relative z-10 w-full max-w-5xl px-4 sm:px-6 grid gap-10 lg:grid-cols-[1.15fr_1fr] lg:items-center">
             <div>
               <AnimatePresence mode="wait">
@@ -267,7 +321,7 @@ export function BootSequence() {
                   <button onClick={back} className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">← Back</button>
                 )}
                 {i === STEPS.length - 1
-                  ? <GradientButton variant="gold" icon={Rocket} onClick={next}>Enter the OS</GradientButton>
+                  ? <GradientButton variant="gold" icon={Rocket} onClick={next}>Continue</GradientButton>
                   : <GradientButton variant="gold" icon={ArrowRight} onClick={next}>Continue</GradientButton>}
                 <span className="ml-auto text-[10px] uppercase tracking-[0.22em] text-muted-foreground">{String(i+1).padStart(2,'0')} / {STEPS.length}</span>
               </div>
@@ -288,6 +342,122 @@ export function BootSequence() {
               </AnimatePresence>
             </div>
           </div>
+          )}
+
+          {/* Real data capture — the one short, functional step, shown once the
+              cinematic tour finishes. Same modal chrome, same gold tone, no
+              second onboarding system. Seeds the existing career_profile store. */}
+          {phase === 'profile' && (
+          <div className="relative z-10 w-full max-w-2xl px-4 sm:px-6">
+            <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
+              <div className="inline-flex items-center gap-3 text-[10px] uppercase tracking-[0.34em] text-primary">
+                <Target className="h-3.5 w-3.5" />
+                <span>09 · Career Profile</span>
+              </div>
+              <h1 className="mt-6 font-display leading-[1.05] text-[clamp(1.5rem,6vw,2.75rem)]">
+                <span className="text-gold-gradient">One last thing</span>{' '}
+                <span className="italic text-foreground/95">before you begin.</span>
+              </h1>
+              <p className="mt-3 text-[13px] text-muted-foreground leading-relaxed max-w-lg">
+                Tell Nova what you&rsquo;re aiming for — it seeds every recommendation across the OS. Takes twenty seconds, and you can change it anytime from Settings.
+              </p>
+
+              <div className="mt-8 max-w-lg space-y-5">
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Target role</label>
+                  <input
+                    type="text" autoFocus
+                    value={profile.target_role}
+                    onChange={(e) => setProfile((p) => ({ ...p, target_role: e.target.value }))}
+                    placeholder="e.g. Product Manager"
+                    className="mt-1.5 w-full rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Career level</label>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {(taxonomy.seniorities.length ? taxonomy.seniorities : ['junior', 'mid', 'senior', 'lead', 'principal', 'executive']).map((s) => (
+                      <button
+                        key={s} type="button"
+                        onClick={() => setProfile((p) => ({ ...p, seniority: p.seniority === s ? '' : s }))}
+                        className={cn('px-3 py-1.5 rounded-full text-xs border capitalize transition', profile.seniority === s ? 'border-primary/60 bg-primary/15 text-foreground' : 'border-white/10 text-muted-foreground hover:border-white/25')}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Industry</label>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {(taxonomy.industries.length ? taxonomy.industries : ['Technology', 'Product', 'Sales', 'Finance', 'Healthcare']).map((ind) => (
+                      <button
+                        key={ind} type="button"
+                        onClick={() => setProfile((p) => ({ ...p, industry: p.industry === ind ? '' : ind }))}
+                        className={cn('px-3 py-1.5 rounded-full text-xs border transition', profile.industry === ind ? 'border-secondary/60 bg-secondary/15 text-foreground' : 'border-white/10 text-muted-foreground hover:border-white/25')}
+                      >
+                        {ind}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Career goal <span className="normal-case text-muted-foreground/60">(optional)</span></label>
+                  <input
+                    type="text"
+                    value={profile.career_goal}
+                    onChange={(e) => setProfile((p) => ({ ...p, career_goal: e.target.value }))}
+                    placeholder="e.g. Move into a Product Manager role within 12 months"
+                    className="mt-1.5 w-full rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary/50"
+                  />
+                </div>
+
+                {!showMore ? (
+                  <button type="button" onClick={() => setShowMore(true)} className="text-[11px] uppercase tracking-[0.2em] text-muted-foreground hover:text-primary transition">
+                    + Add location &amp; work mode (optional)
+                  </button>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Location</label>
+                      <input
+                        type="text"
+                        value={profile.location}
+                        onChange={(e) => setProfile((p) => ({ ...p, location: e.target.value }))}
+                        placeholder="e.g. Bengaluru, India"
+                        className="mt-1.5 w-full rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:border-primary/50"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Work mode</label>
+                      <div className="mt-1.5 flex flex-wrap gap-2">
+                        {['remote', 'hybrid', 'onsite'].map((m) => (
+                          <button
+                            key={m} type="button"
+                            onClick={() => setProfile((p) => ({ ...p, work_mode: p.work_mode === m ? '' : m }))}
+                            className={cn('px-3 py-1.5 rounded-full text-xs border capitalize transition', profile.work_mode === m ? 'border-primary/60 bg-primary/15 text-foreground' : 'border-white/10 text-muted-foreground hover:border-white/25')}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-8 flex items-center gap-3">
+                <button onClick={back} className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">← Back</button>
+                <GradientButton variant="gold" icon={Rocket} onClick={() => saveProfile(false)} disabled={saving}>
+                  {saving ? 'Saving…' : 'Enter the OS'}
+                </GradientButton>
+              </div>
+            </motion.div>
+          </div>
+          )}
         </motion.div>
       )}
     </AnimatePresence>

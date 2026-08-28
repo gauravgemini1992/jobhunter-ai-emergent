@@ -121,6 +121,18 @@ export const contextEngine = {
       page: page || null,
       anonymous: false,
       user: { id: userId, name: cp?.name || null },
+      // Real career-profile fields, verbatim from what onboarding/settings wrote —
+      // no derived or invented values. null/undefined fields mean "not captured yet"
+      // and callers (TodayWithNova, daily-briefing.engine) must treat that as a gap
+      // to surface, not a default to paper over.
+      profile: cp ? {
+        target_role: cp.target_role || null,
+        seniority: cp.seniority || null,
+        industries: cp.industries || cp.preferred_industries || [],
+        career_goal: cp.career_goal || null,
+        location: cp.location || null,
+        work_mode: cp.work_mode || null,
+      } : null,
       resume: resume ? {
         id: resume.id,
         name: resume.file_name || resume.name,

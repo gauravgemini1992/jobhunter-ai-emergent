@@ -1,11 +1,27 @@
 // Zod schemas for type-safe API contracts (JS + Zod acts as runtime-checked types).
 import { z } from 'zod'
+// Relative import (not the `@/` alias) — keeps this file resolvable by plain
+// `node` for smoke tests, matching services/nova/recommendation.engine.js's
+// same zero-alias-import pattern.
+import { SENIORITIES } from '../../services/resume/templates.data.js'
 
 export const CoachMessageSchema = z.object({ role: z.enum(['user', 'assistant', 'system']), content: z.string() })
 export const CoachChatRequestSchema = z.object({
   conversationId: z.string().optional(),
   messages: z.array(CoachMessageSchema).min(1),
   provider: z.enum(['openai', 'gemini']).optional(),
+})
+
+// Career profile onboarding + settings-tab edits both validate against this.
+// Every field optional — onboarding is a short capture (not everything at
+// once) and the settings tab may patch just one field at a time.
+export const CareerProfileUpdateSchema = z.object({
+  target_role: z.string().min(1).max(120).optional(),
+  seniority: z.enum(SENIORITIES).optional(),
+  industries: z.array(z.string().max(60)).max(5).optional(),
+  career_goal: z.string().max(500).optional(),
+  location: z.string().max(120).optional(),
+  work_mode: z.enum(['remote', 'hybrid', 'onsite']).optional(),
 })
 
 export const ResumeAnalysisSchema = z.object({

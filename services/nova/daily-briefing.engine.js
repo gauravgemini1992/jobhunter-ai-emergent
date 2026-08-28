@@ -21,6 +21,9 @@ import crypto from 'node:crypto'
 import { aiService } from '@/services/ai/ai.service.js'
 import { recommendationEngine } from './recommendation.engine.js'
 import { NovaBriefingMongoRepository, NovaRecommendationStateMongoRepository } from '@/repositories/mongo/nova-state.mongo.repo.js'
+import { summarizeReadiness } from './readiness-narrative.js'
+
+export { profileOpening, summarizeReadiness } from './readiness-narrative.js'
 
 const briefingRepo = new NovaBriefingMongoRepository()
 const recStateRepo = new NovaRecommendationStateMongoRepository()
@@ -41,18 +44,11 @@ function ctxSignature(ctx) {
     appsTotal: ctx?.applications?.total ?? 0,
     readiness: ctx?.readiness || null,
     skills: (ctx?.skills?.missing || []).slice(0, 5),
+    // Profile changes (e.g. finishing onboarding) must bust the cache so the
+    // very next dashboard load reflects the new target_role/seniority.
+    profile: ctx?.profile ? { target_role: ctx.profile.target_role, seniority: ctx.profile.seniority } : null,
   })
   return crypto.createHash('sha1').update(s).digest('hex').slice(0, 16)
-}
-
-function summarizeReadiness(ctx) {
-  const r = ctx?.readiness || {}
-  const parts = []
-  if (typeof r.career === 'number') parts.push(`career health ${r.career}%`)
-  if (typeof r.interview === 'number') parts.push(`interview readiness ${r.interview}%`)
-  if (typeof ctx?.ats?.score === 'number') parts.push(`ATS ${ctx.ats.score}`)
-  if (!parts.length) return 'Nova will build a full readiness picture as you upload a resume and run your first ATS check.'
-  return `You are at ${parts.join(' · ')}. Keep compounding small wins — this is how offers happen.`
 }
 
 function templateBriefing(ctx, recs) {

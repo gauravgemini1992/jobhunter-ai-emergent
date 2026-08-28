@@ -17,6 +17,7 @@ import { Sparkles, RefreshCw, ArrowRight, Loader2, Target, Zap } from 'lucide-re
 import { nova } from '@/packages/config/nova.js'
 import { RecommendationCard, RecommendationCardCompact } from './RecommendationCard.jsx'
 import { NovaLoader } from './NovaLoader.jsx'
+import { NovaEmptyState, NOVA_EMPTY_PRESETS } from './NovaEmptyState.jsx'
 
 function greeting() {
   if (typeof window === 'undefined') return 'Welcome'
@@ -88,7 +89,34 @@ export function TodayWithNova({ firstName }) {
     )
   }
 
-  if (!briefing && !recs.hero.primary) return null
+  // Say so clearly, and give the user the action needed — never a blank
+  // screen, never an invented score. Which gap we surface depends on what's
+  // actually missing, most-blocking-first.
+  if (!briefing && !recs.hero.primary) {
+    const noResume = !ctx?.resume
+    const noProfile = !ctx?.profile?.target_role
+    const preset = noResume
+      ? NOVA_EMPTY_PRESETS.no_resume
+      : noProfile
+        ? {
+            title: 'Tell Nova what you’re targeting.',
+            why: 'Nova personalises every recommendation — readiness scores, resume gaps, interview prep — around your target role and level. Nothing has been captured yet.',
+            whatNext: 'Add your target role, seniority, and industry to your career profile and Nova will tailor the whole dashboard to it.',
+            cta: { label: 'Set up career profile', href: '/settings?tab=career-profile' },
+          }
+        : {
+            title: 'Nova needs one more signal to build your briefing.',
+            why: 'You have a resume and a career profile on file, but not enough activity yet — an ATS run, an application, or a mock interview — for Nova to compute a real readiness picture.',
+            whatNext: 'Run an ATS check or log an application. Nova will generate your first personalised briefing right after.',
+            cta: { label: 'Run ATS check', href: '/ats' },
+            tone: 'emerald',
+          }
+    return (
+      <div className="mb-8">
+        <NovaEmptyState {...preset} />
+      </div>
+    )
+  }
 
   const primary = recs.hero.primary
   const secondary = recs.hero.secondary || []
@@ -148,6 +176,24 @@ export function TodayWithNova({ firstName }) {
           </div>
         )}
 
+        {/* Career direction — only rendered once real profile data exists */}
+        {ctx?.profile?.target_role && (
+          <div className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
+            <span className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Career direction</span>
+            <span className="text-[13px] text-foreground/90">
+              Targeting <span className="text-primary">{ctx.profile.target_role}</span>
+              {ctx.profile.seniority ? ` · ${ctx.profile.seniority} level` : ''}
+              {ctx.profile.industries?.length ? ` · ${ctx.profile.industries.slice(0, 2).join(', ')}` : ''}
+            </span>
+            <Link
+              href="/settings?tab=career-profile"
+              className="ml-auto text-[11px] uppercase tracking-[0.2em] text-muted-foreground hover:text-primary transition"
+            >
+              Edit
+            </Link>
+          </div>
+        )}
+
         {/* Progress bar */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 sm:gap-3 mb-6">
           <ProgressStat label="Career Readiness" value={career}    accent="text-gold-gradient" />
@@ -181,7 +227,7 @@ export function TodayWithNova({ firstName }) {
           {[
             { label: 'Improve resume',     href: '/resume',         icon: Zap },
             { label: 'Run ATS',            href: '/ats',            icon: Zap },
-            { label: 'Practice interview', href: '/mock-interview', icon: Zap },
+            { label: 'Practice interview', href: '/interview',      icon: Zap },
             { label: 'Career timeline',    href: '/timeline',       icon: Zap },
           ].map((q) => (
             <Link

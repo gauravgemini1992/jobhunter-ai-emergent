@@ -21,6 +21,7 @@
         "test:sitemap-lastmod": "node scripts/smoke-test-sitemap-lastmod.mjs",
         "test:nova-interview-routing": "node scripts/smoke-test-nova-interview-routing.mjs",
         "test:voice-lifecycle": "node scripts/verify-voice-lifecycle.mjs",
+        "test:career-profile": "node scripts/smoke-test-career-profile.mjs",
         "test:e2e": "playwright test"
     },
     "dependencies": {
@@ -94,6 +95,7 @@
         "zod": "3.25.67"
     },
     "devDependencies": {
+        "@clerk/testing": "^2.2.30",
         "@eslint/eslintrc": "^3.3.6",
         "@playwright/test": "^1.62.1",
         "@types/lodash": "4.17.24",

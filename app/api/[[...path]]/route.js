@@ -41,7 +41,7 @@ import { diag } from '@/services/observability/rc22-log'
 import { getDb } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
 import { repos } from '@/repositories'
-import { CoachChatRequestSchema } from '@/packages/types/schemas'
+import { CoachChatRequestSchema, CareerProfileUpdateSchema } from '@/packages/types/schemas'
 import { rateLimit, LIMITS } from '@/lib/rate-limit'
 import { log } from '@/lib/logger'
 
@@ -312,6 +312,7 @@ async function handler(request, { params }) {
 
     // ---- Career Profile ----
     if (route === '/career-profile' && method === 'GET') return cors(NextResponse.json(await repos.careerProfile.getForUser(userId)))
+    if (route === '/career-profile' && method === 'POST') { const parsed = CareerProfileUpdateSchema.safeParse(await request.json()); if (!parsed.success) return cors(NextResponse.json({ error: 'Invalid request', issues: parsed.error.issues }, { status: 400 })); return cors(NextResponse.json(await repos.careerProfile.upsertForUser(userId, parsed.data))) }
 
     // ---- Resume ----
     if (route === '/resume/upload' && method === 'POST') {
