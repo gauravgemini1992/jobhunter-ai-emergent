@@ -7,6 +7,7 @@
 // endpoint that only orchestrates existing v3.x services.
 //
 import { useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
@@ -434,6 +435,113 @@ function SceneDeliverables({ data }) {
   )
 }
 
+// Phase 11 — closes the Studio ↔ Master Resume gap. Previously this scene
+// only produced a JD-scored ATS report and told the user (in copy alone)
+// that a "tailored variant" would follow — nothing ever created one. This
+// reuses three already-existing, already-tested pieces rather than building
+// a fourth resume-editing surface: the /ats page's Preview/Accept/Edit/Reject
+// flow (linked to, not duplicated), the Gap Intelligence tier summary (same
+// data shape as the /ats tab), and the new finalize-variant endpoint that
+// turns an already-approved version into a real, independent resume.
+function SceneJdVariant({ resumeId, sessionId, data }) {
+  const [versions, setVersions] = useState(null)
+  const [loadingVersions, setLoadingVersions] = useState(false)
+  const [finalizing, setFinalizing] = useState(null) // version id currently being finalized
+  const [finalized, setFinalized] = useState(null) // { variant, rescore } once created
+
+  const jdReportId = data?.jd_report_id
+
+  const loadVersions = async () => {
+    if (!resumeId) return
+    setLoadingVersions(true)
+    try {
+      const r = await fetch(`/api/resume/versions?resumeId=${resumeId}`)
+      const d = await r.json()
+      const items = (d.items || []).filter(v => v.ats_report_id === jdReportId && ['accepted', 'edited'].includes(v.status))
+      setVersions(items)
+    } catch { setVersions([]) }
+    finally { setLoadingVersions(false) }
+  }
+
+  useEffect(() => { if (jdReportId) loadVersions() }, [jdReportId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const finalize = async (versionId) => {
+    setFinalizing(versionId)
+    try {
+      const r = await fetch(`/api/studio/session/${sessionId}/finalize-variant`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ versionId }) })
+      const out = await r.json()
+      if (!r.ok) throw new Error(out.error || 'Could not create job-specific resume')
+      toast.success('Job-specific resume created and re-scored')
+      setFinalized(out)
+    } catch (e) { toast.error(e.message) }
+    finally { setFinalizing(null) }
+  }
+
+  const gaps = data?.gaps
+  const summary = gaps?.summary
+
+  return (
+    <div className="space-y-3">
+      <GlassCard className="p-5">
+        <div className="text-sm text-foreground mb-1">JD-specific score: {data?.score}%</div>
+        <div className="text-[12px] text-muted-foreground mb-3">A dedicated ATS report was generated for this JD.</div>
+        {summary ? (
+          <div className="flex flex-wrap gap-1.5 text-[10px] mb-3">
+            <Badge variant="outline">Already present: {summary.already_present || 0}</Badge>
+            <Badge variant="outline">Weak: {summary.present_but_weak || 0}</Badge>
+            <Badge variant="outline">Transferable: {summary.transferable || 0}</Badge>
+            <Badge variant="outline">Missing: {summary.genuinely_missing || 0}</Badge>
+          </div>
+        ) : gaps?.error ? (
+          <div className="text-[11px] text-muted-foreground mb-3">Gap analysis unavailable this run ({gaps.error}).</div>
+        ) : null}
+        <Link href={`/ats?report=${jdReportId}`}>
+          <Button size="sm" variant="outline" className="rounded-lg gap-1.5"><Wrench className="w-3.5 h-3.5" /> Review &amp; apply fixes on /ats</Button>
+        </Link>
+      </GlassCard>
+
+      <GlassCard className="p-5">
+        <div className="text-sm font-medium text-foreground mb-1">Turn approved fixes into a job-specific resume</div>
+        <div className="text-[12px] text-muted-foreground mb-3">
+          Accept or edit fixes on /ats first — every accepted or edited version for this JD shows up here, ready to become a real, independent resume (your master resume is never changed).
+        </div>
+        {loadingVersions ? (
+          <div className="flex items-center gap-2 text-muted-foreground text-sm"><Loader2 className="w-4 h-4 animate-spin" /> Checking for approved fixes…</div>
+        ) : versions?.length ? (
+          <div className="space-y-2">
+            {versions.map(v => (
+              <div key={v.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-white/[0.02] px-3 py-2">
+                <div className="text-[12px] text-foreground min-w-0">
+                  <span className="capitalize">{v.status}</span>
+                  {v.section_changes ? <span className="text-muted-foreground"> · {Object.keys(v.section_changes).join(', ')}</span> : null}
+                </div>
+                <Button size="sm" onClick={() => finalize(v.id)} disabled={finalizing === v.id} className="rounded-lg gap-1.5 bg-gradient-to-r from-primary to-secondary text-black shrink-0">
+                  {finalizing === v.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Package className="w-3.5 h-3.5" />} Create job-specific resume
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-[12px] text-muted-foreground/70">No approved fixes yet for this JD — accept or edit one on /ats, then come back here.</div>
+        )}
+      </GlassCard>
+
+      {finalized ? (
+        <GlassCard className="p-5 border-emerald-500/30">
+          <div className="flex items-center gap-2 text-emerald-400 text-sm mb-1"><CheckCircle2 className="w-4 h-4" /> Job-specific resume created</div>
+          <div className="text-[12px] text-muted-foreground mb-3">
+            Saved as a new, independent resume linked back to your master — nothing about your master resume changed.
+            {typeof finalized.rescore?.overall_ats_score === 'number' ? ` Re-scored at ${finalized.rescore.overall_ats_score}% against this JD.` : ''}
+          </div>
+          <Link href={`/ats?report=${finalized.rescore?.id || ''}`}>
+            <Button size="sm" variant="outline" className="rounded-lg gap-1.5">View job-specific resume on /ats <ChevronRight className="w-3.5 h-3.5" /></Button>
+          </Link>
+        </GlassCard>
+      ) : null}
+    </div>
+  )
+}
+
 function ScenePlaceholder({ title, description }) {
   return <GlassCard className="p-5"><div className="text-sm text-foreground">{title}</div>{description ? <div className="text-[12px] text-muted-foreground mt-1">{description}</div> : null}</GlassCard>
 }
@@ -759,7 +867,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
                 : <ScenePlaceholder title="Verify your career timeline." description="Confirm every role, date and promotion before recruiters see them." />)}
 
               {current === 'jd' && (stepState?.data?.jd_report_id
-                ? <ScenePlaceholder title={`JD-specific score: ${stepState.data.score}%`} description="A dedicated ATS report has been generated for this JD in your Reports library." />
+                ? <SceneJdVariant resumeId={session?.resumeId} sessionId={session?.id} data={stepState.data} />
                 : <ScenePlaceholder title="Optional: optimise for a specific role." description="Paste the job description above and tap Run scene for a tailored variant." />)}
 
               {current === 'recruiter' && (stepState?.data ? <SceneRecruiter data={stepState.data} /> : <ScenePlaceholder title="See yourself the way a recruiter will." description="Strengths, concerns and hiring confidence — in one tap." />)}
