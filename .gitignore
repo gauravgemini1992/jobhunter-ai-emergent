@@ -46,6 +46,13 @@ jobhunter-ai-latest.tar.gz
 .env
 .env.*
 *.env
+# .env.example is a checked-in template with no real secrets (all values
+# blank/placeholder) -- it must stay tracked so new environments know what
+# to set. The broad .env.* rule above was accidentally hiding it from git
+# entirely (confirmed: it was never committed even in this repo's very
+# first snapshot import).
+!.env.example
+!*.env.example
 .next/cache/webpack/client-development/9.pack.gz
 .next/cache/webpack/client-development/12.pack.gz
 .next/cache/webpack/client-development/31.pack.gz
