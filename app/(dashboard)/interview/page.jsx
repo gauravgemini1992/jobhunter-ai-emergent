@@ -120,7 +120,13 @@ export default function InterviewPage() {
   // Session state
   const [starting, setStarting] = useState(false)
   const [session, setSession] = useState(null)
-  const [currentIdx, setCurrentIdx] = useState(0) // primary-question index
+  const [currentIdx, setCurrentIdx] = useState(0) // primary-question index — into session.questions, NOT a simple counter under adaptive ordering (see Phase 10)
+  // Phase 10 — Adaptive Interviewing: indices into session.questions already
+  // asked, in the order asked. `currentIdx` alone can no longer double as a
+  // "how far through the interview" counter once question ORDER adapts
+  // (askedIndices.length is the counter; currentIdx is which question is
+  // showing right now, which may jump around session.questions).
+  const [askedIndices, setAskedIndices] = useState([])
   const [followUp, setFollowUp] = useState(null)  // string | null — active follow-up question
   const [askedFollowUpFor, setAskedFollowUpFor] = useState({}) // qid -> true
   const [answers, setAnswers] = useState({})      // { qid_or_followupKey: { answer, evaluation, transcript_meta } }
@@ -150,6 +156,7 @@ export default function InterviewPage() {
       if (!r.ok) throw new Error(d.error || 'Failed')
       setSession(d)
       setCurrentIdx(0)
+      setAskedIndices([])
       setFollowUp(null)
       setAnswers({})
       setAskedFollowUpFor({})
@@ -371,11 +378,23 @@ export default function InterviewPage() {
         setFollowUp(d.follow_up_question.trim())
         return
       }
-      // Move to next primary question (or complete)
+      // Move to next primary question (or complete).
+      // Phase 10 — Adaptive Interviewing: prefer the server's
+      // recommended_next_index (computed from this session's actual answer
+      // scores — see interview.service.js's evaluateAnswer). Falls back to
+      // "first not-yet-asked index" — the exact pre-Phase-10 order — if the
+      // field is ever missing, out of range, or already asked, so this can
+      // never regress to a broken or repeated question.
       setFollowUp(null)
-      if (currentIdx + 1 < session.questions.length) {
-        setCurrentIdx((i) => i + 1)
+      const newAsked = askedIndices.includes(currentIdx) ? askedIndices : [...askedIndices, currentIdx]
+      if (newAsked.length < session.questions.length) {
+        setAskedIndices(newAsked)
+        const recommended = d.recommended_next_index
+        const recommendedValid = typeof recommended === 'number' && recommended >= 0 && recommended < session.questions.length && !newAsked.includes(recommended)
+        const nextIdx = recommendedValid ? recommended : session.questions.findIndex((_, i) => !newAsked.includes(i))
+        setCurrentIdx(nextIdx)
       } else {
+        setAskedIndices(newAsked)
         await complete()
       }
     } catch (e) { toast.error(e.message) } finally { setEvaluating(false) }
@@ -416,7 +435,7 @@ export default function InterviewPage() {
     if (voice.isListening) stopMic()
     voice.cancelSpeak()
     if (videoMode) video.stopPreview()
-    setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setCurrentIdx(0); setFollowUp(null); setTranscript(''); setAskedFollowUpFor({}); setNovaSpokenForQid(null); setTextMode(false)
+    setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setCurrentIdx(0); setAskedIndices([]); setFollowUp(null); setTranscript(''); setAskedFollowUpFor({}); setNovaSpokenForQid(null); setTextMode(false)
     setVideoModeRaw(false); setShowCountdown(false); setPaused(false)
   }
 
@@ -474,6 +493,7 @@ export default function InterviewPage() {
               key="live"
               session={session}
               currentIdx={currentIdx}
+              askedCount={askedIndices.length}
               followUp={followUp}
               activeQuestionText={activeQuestionText}
               transcript={transcript}
@@ -798,7 +818,7 @@ function WelcomePhase({
 }
 
 function LivePhase({
-  session, currentIdx, followUp, activeQuestionText,
+  session, currentIdx, askedCount, followUp, activeQuestionText,
   transcript, setTranscript, voice, textMode, setTextMode,
   videoMode, video, paused, onPause, onResume,
   showTranscript, setShowTranscript, editingTranscript, setEditingTranscript,
@@ -915,9 +935,9 @@ function LivePhase({
 
       {/* Slim progress bar */}
       <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-        <span className="text-purple-300">Q {currentIdx + 1} / {total}{followUp ? ' · follow-up' : ''}</span>
+        <span className="text-purple-300">Q {askedCount + 1} / {total}{followUp ? ' · follow-up' : ''}</span>
         <div className="flex-1 h-1 rounded-full bg-white/5 overflow-hidden">
-          <div className="h-full gradient-purple transition-all" style={{ width: `${((currentIdx + (followUp ? 0.5 : 0)) / total) * 100}%` }} />
+          <div className="h-full gradient-purple transition-all" style={{ width: `${((askedCount + (followUp ? 0.5 : 0)) / total) * 100}%` }} />
         </div>
         {videoMode && <span className="tabular-nums normal-case tracking-normal text-foreground/70">{timerLabel}</span>}
         {videoMode && <NetworkStatusChip online={video.online} />}
@@ -1067,7 +1087,7 @@ function LivePhase({
                'Voice not available.'}
             </div>
             <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mt-0.5">
-              {followUp ? 'Follow-up · answers auto-submit on silence' : `Question ${currentIdx + 1} of ${total} · answers auto-submit on silence`}
+              {followUp ? 'Follow-up · answers auto-submit on silence' : `Question ${askedCount + 1} of ${total} · answers auto-submit on silence`}
             </div>
           </div>
 
