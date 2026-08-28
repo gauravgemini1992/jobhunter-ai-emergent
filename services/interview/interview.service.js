@@ -8,6 +8,7 @@ import { repos } from '@/repositories'
 import { careerIntelligenceService } from '@/services/intelligence/career-intelligence.service'
 import { companiesService } from '@/services/companies/companies.service'
 import { resolveRoleProfile, describeRoleProfile } from '@/services/interview/role-profile'
+import { normalizeInterviewMode, buildLivePresenceRecord } from '@/services/interview/video-session-model'
 
 export const QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scenario']
 
@@ -18,7 +19,7 @@ export class InterviewIntelligenceService {
    * Start a mock interview session — personalized to the user's Career Graph.
    * Returns the first N questions targeted at their role/experience.
    */
-  async startSession({ userId, type = 'behavioral', targetRole, targetCompany, jobDescription, questionCount = 5, difficulty = 'medium' }) {
+  async startSession({ userId, type = 'behavioral', targetRole, targetCompany, jobDescription, questionCount = 5, difficulty = 'medium', mode }) {
     if (!QUESTION_TYPES.includes(type)) throw new Error(`Invalid interview type: ${type}`)
     const graph = await careerIntelligenceService.getCareerGraph(userId)
     if (!graph.latest_resume) throw Object.assign(new Error('Upload a resume first'), { code: 'NO_RESUME' })
@@ -120,6 +121,19 @@ Return JSON:
       // phases (adaptive difficulty, audio/video) don't have to re-resolve it.
       role_profile: roleProfile,
       company_brief: companyBrief && !companyBrief._error ? companyBrief : null,
+      // Phase 9, additive: which presentation mode this session was run in
+      // (text / audio / video). Question generation and evaluation below are
+      // IDENTICAL regardless of mode -- this is a label for analytics and
+      // for the client to know whether to offer the video presence layer on
+      // resume, never a branch in the AI prompts above. Older sessions have
+      // no `mode` field at all; normalizeInterviewMode() treats that the
+      // same as 'audio' (this page's long-standing default) everywhere it's
+      // read back.
+      mode: normalizeInterviewMode(mode),
+      // Populated later via recordVideoPresence() once the browser has
+      // actually resolved camera/mic permission -- never guessed at session
+      // creation time, and never blocking question generation on it.
+      video_presence: null,
     })
     try {
       const { notificationsService } = await import('@/services/notifications/notifications.service')
@@ -242,6 +256,27 @@ Return JSON:
 
   async listSessions(userId) { return repos.interview.findByUser(userId, { limit: 20 }) }
   async getSession(id, userId) { return repos.interview.findById(id, userId) }
+
+  /**
+   * Phase 9 — record that the browser actually resolved camera/microphone
+   * permission for a video-mode session, AFTER the fact (never guessed at
+   * session-start time, never blocking question generation on it).
+   *
+   * This persists ONLY a small consent/capability record (see
+   * buildLivePresenceRecord) on the existing session document -- no video
+   * frame, byte, or stream ever reaches this method or this server. It is
+   * the single write path for the "consent" half of the future-proofed
+   * VideoInterviewSession shape described in video-session-model.js; the
+   * rest of that shape (recording metadata, storage reference, retention
+   * policy) has no write path anywhere in this codebase yet, by design.
+   */
+  async recordVideoPresence({ userId, sessionId, cameraGranted, microphoneGranted }) {
+    const session = await repos.interview.findById(sessionId, userId)
+    if (!session) throw new Error('Session not found')
+    const video_presence = buildLivePresenceRecord({ cameraGranted, microphoneGranted })
+    await repos.interview.update(sessionId, userId, { video_presence })
+    return video_presence
+  }
 }
 
 export const interviewIntelligenceService = new InterviewIntelligenceService()
