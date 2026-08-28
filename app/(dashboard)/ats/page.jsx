@@ -15,7 +15,7 @@ import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Target, AlertTriangle, CheckCircle2, Download, Sparkles, Loader2, Lightbulb, FileText, TrendingUp, Eye, Zap, Flame, ChevronRight, Wand2, RotateCcw, XCircle, Info, ArrowUpRight, HelpCircle } from 'lucide-react'
+import { Target, AlertTriangle, CheckCircle2, Download, Sparkles, Loader2, Lightbulb, FileText, TrendingUp, Eye, Zap, Flame, ChevronRight, Wand2, RotateCcw, XCircle, Info, ArrowUpRight, HelpCircle, Pencil } from 'lucide-react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
@@ -74,6 +74,12 @@ export default function AtsWorkspacePage() {
   const [previewData, setPreviewData] = useState(null) // { rec, response, loading }
   const [appliedVersion, setAppliedVersion] = useState({}) // rec.title -> versionId
 
+  // Phase 6: the "Edit" step of Preview/Accept/Edit/Reject — lets the user
+  // modify the AI's proposed text before it's saved, instead of only being
+  // able to accept it verbatim or reject it outright.
+  const [editingPreview, setEditingPreview] = useState(false)
+  const [editedText, setEditedText] = useState('')
+
   useEffect(() => { (async () => {
     const r = await fetch('/api/resume/list'); const d = await r.json()
     setResume(d.items?.[0] || null); setLoadingResume(false)
@@ -119,7 +125,7 @@ export default function AtsWorkspacePage() {
 
   const openPreviewFor = async (rec) => {
     if (!resume || !report) return
-    setPreviewOpen(true); setPreviewData({ rec, response: null, loading: true })
+    setPreviewOpen(true); setPreviewData({ rec, response: null, loading: true }); setEditingPreview(false); setEditedText('')
     try {
       const r = await fetch('/api/resume/rewrite/apply-recommendation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, recommendation: rec, atsReportId: report.id }) })
       const d = await r.json()
@@ -140,11 +146,28 @@ export default function AtsWorkspacePage() {
     setAcceptedRecs(prev => ({ ...prev, [previewData.rec.title]: { versionId, gain, at: new Date().toISOString() } }))
     setAppliedVersion(prev => ({ ...prev, [previewData.rec.title]: versionId }))
     toast.success(`Fix accepted — projected +${gain} ATS points`)
-    setPreviewOpen(false); setPreviewData(null)
+    setPreviewOpen(false); setPreviewData(null); setEditingPreview(false); setEditedText('')
   }
   const rejectCurrentPreview = async () => {
     if (previewData?.response?.version_id) await fetch(`/api/resume/versions/${previewData.response.version_id}/reject`, { method: 'POST' }).catch(() => {})
-    setPreviewOpen(false); setPreviewData(null)
+    setPreviewOpen(false); setPreviewData(null); setEditingPreview(false); setEditedText('')
+  }
+  const startEditingPreview = () => {
+    const current = previewData?.response?.improved || previewData?.response?.improved_section || previewData?.response?.improved_resume || ''
+    setEditedText(current); setEditingPreview(true)
+  }
+  const saveEditedPreview = async () => {
+    if (!previewData?.response?.version_id || !editedText.trim()) return
+    const versionId = previewData.response.version_id
+    const r = await fetch(`/api/resume/versions/${versionId}/edit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: editedText }) })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) return toast.error(d.error || 'Save edit failed')
+    const gain = previewData.response.ats_gain_estimate || previewData.rec.estimated_gain || 3
+    setGainAccrued(g => g + gain)
+    setAcceptedRecs(prev => ({ ...prev, [previewData.rec.title]: { versionId, gain, at: new Date().toISOString(), edited: true } }))
+    setAppliedVersion(prev => ({ ...prev, [previewData.rec.title]: versionId }))
+    toast.success('Your edited version was saved')
+    setPreviewOpen(false); setPreviewData(null); setEditingPreview(false); setEditedText('')
   }
 
   if (loadingResume) return <LoadingSkeleton count={4} height="h-32" />
@@ -408,7 +431,7 @@ export default function AtsWorkspacePage() {
       )}
 
       {/* --------- Preview / Apply modal --------- */}
-      <Dialog open={previewOpen} onOpenChange={(o) => { if (!o) { setPreviewOpen(false); setPreviewData(null) } }}>        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
+      <Dialog open={previewOpen} onOpenChange={(o) => { if (!o) { setPreviewOpen(false); setPreviewData(null); setEditingPreview(false); setEditedText('') } }}>        <DialogContent className="max-w-4xl max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2"><Wand2 className="w-4 h-4" /> {previewData?.rec?.title || 'AI Rewrite Preview'}</DialogTitle>
           </DialogHeader>
@@ -430,19 +453,35 @@ export default function AtsWorkspacePage() {
               )}
               {(previewData.response.improved || previewData.response.improved_section || previewData.response.improved_resume) && (
                 <div>
-                  <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">After</div>
-                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 whitespace-pre-wrap text-sm">{previewData.response.improved || previewData.response.improved_section || previewData.response.improved_resume}</div>
+                  <div className="flex items-center justify-between mb-1">
+                    <div className="text-xs uppercase tracking-wider text-muted-foreground">After{editingPreview ? ' (editing)' : ''}</div>
+                    {!editingPreview && <Button size="sm" variant="ghost" onClick={startEditingPreview} className="h-6 px-2 gap-1 text-xs"><Pencil className="w-3 h-3" /> Edit</Button>}
+                  </div>
+                  {editingPreview ? (
+                    <Textarea rows={8} value={editedText} onChange={e => setEditedText(e.target.value)} className="text-sm" />
+                  ) : (
+                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 whitespace-pre-wrap text-sm">{previewData.response.improved || previewData.response.improved_section || previewData.response.improved_resume}</div>
+                  )}
                 </div>
               )}
-              {previewData.response.changes?.length ? (
+              {!editingPreview && previewData.response.changes?.length ? (
                 <div>
                   <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">Specific changes</div>
                   <ul className="space-y-1 text-xs text-muted-foreground">{previewData.response.changes.slice(0, 6).map((c, i) => <li key={i}>• {typeof c === 'string' ? c : (c.why || `${c.before} → ${c.after}`)}</li>)}</ul>
                 </div>
               ) : null}
               <DialogFooter className="gap-2">
-                <Button variant="outline" onClick={rejectCurrentPreview} className="rounded-xl gap-1"><XCircle className="w-4 h-4" /> Reject</Button>
-                <Button onClick={acceptCurrentPreview} className="rounded-xl bg-emerald-500 hover:bg-emerald-600 gap-1"><CheckCircle2 className="w-4 h-4" /> Accept & Apply</Button>
+                {editingPreview ? (
+                  <>
+                    <Button variant="outline" onClick={() => setEditingPreview(false)} className="rounded-xl gap-1">Cancel Edit</Button>
+                    <Button onClick={saveEditedPreview} className="rounded-xl bg-emerald-500 hover:bg-emerald-600 gap-1"><CheckCircle2 className="w-4 h-4" /> Save Edited Version</Button>
+                  </>
+                ) : (
+                  <>
+                    <Button variant="outline" onClick={rejectCurrentPreview} className="rounded-xl gap-1"><XCircle className="w-4 h-4" /> Reject</Button>
+                    <Button onClick={acceptCurrentPreview} className="rounded-xl bg-emerald-500 hover:bg-emerald-600 gap-1"><CheckCircle2 className="w-4 h-4" /> Accept & Apply</Button>
+                  </>
+                )}
               </DialogFooter>
             </div>
           ) : null}
