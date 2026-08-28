@@ -1,4 +1,13 @@
-// Abstract AI provider. All providers must extend this.
+// Abstract AI provider. Concrete providers (OpenAI, Gemini via its
+// OpenAI-compatible endpoint) both talk to an OpenAI-SDK-shaped client, so
+// the actual HTTP-calling logic — timeout/retry (handled by the SDK client
+// itself, see providers/index.js), usage logging, latency tracking, and
+// malformed-JSON recovery — lives here once instead of being duplicated
+// per provider. Subclasses only need to set `this.client`, `this._defaultModel`,
+// and override `name`/`defaultModel`.
+import { repos } from '@/repositories'
+import { log } from '@/lib/logger'
+
 export class BaseAIProvider {
   get name() { return 'base' }
   get defaultModel() { return null }
@@ -7,17 +16,66 @@ export class BaseAIProvider {
 
   /**
    * Generate a chat completion.
-   * @param {{ messages: Array<{role:string,content:string}>, model?:string, temperature?:number, responseFormat?:'text'|'json' }} params
+   * @param {{ messages: Array<{role:string,content:string}>, model?:string, temperature?:number, responseFormat?:'text'|'json', userId?:string, operation?:string }} params
    * @returns {Promise<string>} raw string content
    */
-  async generate(_params) { throw new Error(`${this.name}.generate not implemented`) }
+  async generate({ messages, model, temperature = 0.3, responseFormat = 'text', userId, operation = 'chat' }) {
+    if (!this.client) throw new Error(`${this.name}.generate: provider has no client configured`)
+    const started = Date.now()
+    const useModel = model || this.defaultModel
+    const prompt_chars = messages.reduce((s, m) => s + (m.content?.length || 0), 0)
+    try {
+      const res = await this.client.chat.completions.create({
+        model: useModel, messages, temperature,
+        ...(responseFormat === 'json' ? { response_format: { type: 'json_object' } } : {}),
+      })
+      const content = res.choices?.[0]?.message?.content || ''
+      const latency = Date.now() - started
+      if (userId) { try { await repos.aiUsage.logCall({ userId, provider: this.name, model: useModel, operation, prompt_chars, response_chars: content.length, latency_ms: latency }) } catch {} }
+      log.ai(`${this.name}.generate`, { userId, operation, latency, prompt_chars, response_chars: content.length })
+      return content
+    } catch (e) {
+      const latency = Date.now() - started
+      if (userId) { try { await repos.aiUsage.logCall({ userId, provider: this.name, model: useModel, operation, prompt_chars, response_chars: 0, latency_ms: latency, error: e.message }) } catch {} }
+      log.error(`${this.name}.generate.failed`, { userId, operation, latency, error: e.message })
+      throw e
+    }
+  }
 
+  /**
+   * Generate and parse a JSON response. Optionally validate against a Zod
+   * schema — pass `schema` in params to opt in (backward compatible: omit
+   * it and behavior is identical to before). On schema failure, throws with
+   * `.zodIssues` and `.rawOutput` attached so callers can log/recover
+   * instead of silently displaying malformed AI output.
+   */
   async generateJSON(params) {
     const raw = await this.generate({ ...params, responseFormat: 'json' })
+    const parsed = this._parseJSON(raw)
+    if (params.schema) return this._validateSchema(parsed, params.schema, raw, params.operation)
+    return parsed
+  }
+
+  _parseJSON(raw) {
     try { return JSON.parse(raw) } catch (e) {
-      // Try to extract JSON block
-      const m = raw.match(/\{[\s\S]*\}/); if (m) return JSON.parse(m[0])
+      // Try to extract JSON block (models occasionally wrap JSON in prose or code fences)
+      const m = raw.match(/\{[\s\S]*\}/)
+      if (m) { try { return JSON.parse(m[0]) } catch { /* fall through */ } }
       throw new Error(`${this.name} returned non-JSON: ${raw.slice(0, 120)}`)
     }
+  }
+
+  _validateSchema(parsed, schema, raw, operation) {
+    const result = schema.safeParse(parsed)
+    if (result.success) return result.data
+    log.error(`${this.name}.generateJSON.schema_invalid`, {
+      operation,
+      issues: (result.error.issues || []).slice(0, 5).map(i => ({ path: i.path.join('.'), message: i.message })),
+      raw_preview: raw.slice(0, 300),
+    })
+    const err = new Error(`${this.name} returned JSON that failed schema validation${operation ? ` for ${operation}` : ''}: ${result.error.issues?.[0]?.message || 'unknown validation error'}`)
+    err.zodIssues = result.error.issues
+    err.rawOutput = parsed
+    throw err
   }
 }

@@ -69,7 +69,7 @@ ${priorSummaries || '(this is your first meaningful chat)'}`
 
     // Trim message history to last 12 turns to keep token cost bounded
     const trimmed = (messages || []).slice(-12)
-    const { reply } = await ai.coachChat({ messages: trimmed, userContext: memory })
+    const { reply } = await ai.coachChat({ messages: trimmed, userContext: memory, userId })
 
     // Persist conversation with running message log
     let doc

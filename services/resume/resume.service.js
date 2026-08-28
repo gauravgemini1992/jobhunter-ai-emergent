@@ -17,7 +17,7 @@ export class ResumeService {
       throw err
     }
 
-    const raw = await this.ai.analyzeResume({ resumeText, jobTitle, jobDescription })
+    const raw = await this.ai.analyzeResume({ resumeText, jobTitle, jobDescription, userId })
 
     const saved = await repos.resume.create({
       userId,

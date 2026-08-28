@@ -5,6 +5,12 @@ import { GeminiProvider } from './gemini.provider.js'
 // Emergent: each provider uses only its own direct env vars (works on any
 // host — Vercel, a container, a VM). There is no Emergent LLM proxy fallback.
 
+// Per-request timeout and automatic retry-on-transient-failure (connection
+// errors, 408/409/429, 5xx) are handled natively by the OpenAI SDK client —
+// configurable here so both providers share one place to tune them.
+const REQUEST_TIMEOUT_MS = Number(process.env.AI_REQUEST_TIMEOUT_MS) || 60_000
+const MAX_RETRIES = process.env.AI_MAX_RETRIES != null ? Number(process.env.AI_MAX_RETRIES) : 2
+
 function buildProvider(name, DirectClass, directEnv) {
   // 1) Direct provider credentials (the only supported path)
   if (process.env[directEnv.apiKey]) {
@@ -12,6 +18,8 @@ function buildProvider(name, DirectClass, directEnv) {
       apiKey: process.env[directEnv.apiKey],
       baseURL: process.env[directEnv.baseURL] || directEnv.defaultBase, // undefined for openai = official API
       defaultModel: process.env[directEnv.model] || directEnv.defaultModel,
+      timeout: REQUEST_TIMEOUT_MS,
+      maxRetries: MAX_RETRIES,
     })
   }
   // 2) No credentials -> lazy-fail at first call (allows UI to still render)
