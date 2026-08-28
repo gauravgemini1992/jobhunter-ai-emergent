@@ -272,7 +272,7 @@ export function getRelatedPages({ category, slug, role, country }) {
     push('Career roadmap',       `/career-roadmap/${s}`)
     push('Salary guide',         `/salary/${s}-in`)
     push('Practice interview',   `/interview`)
-    push('AI Career Coach',      `/coach`)
+    push('AI Career Coach',      `/dashboard`)
   } else if (category === 'career-roadmap') {
     push('Resume example',       `/resume-examples/${s}`)
     push('Interview questions',  `/interview-questions/${s}`)
@@ -287,9 +287,20 @@ export function getRelatedPages({ category, slug, role, country }) {
     push('Live jobs',            `/jobs`)
     push('Interview questions',  `/interview-questions/software-engineer`)
     push('Salary guide',         `/salary/software-engineer-in`)
-    push('AI Career Coach',      `/coach`)
+    push('AI Career Coach',      `/dashboard`)
   }
   return links
+}
+
+// Extract { category, slug } from a sitemap loc for the 5 known
+// programmatic categories (each is a flat /{category}/{slug} route — see
+// enumerateSeoUrls above). Returns null for anything else (static pages,
+// content-array pages) — those simply carry no real lastmod record and the
+// caller must omit <lastmod> rather than invent one for them.
+const CATEGORY_PATH_RE = new RegExp(`/(${CATEGORIES.join('|')})/([a-z0-9-]+)$`)
+export function categoryAndSlugForUrl(loc) {
+  const m = CATEGORY_PATH_RE.exec(String(loc || ''))
+  return m ? { category: m[1], slug: m[2] } : null
 }
 
 export function findCompany(slug) { return COMPANIES.find(c => c.slug === slug) || null }

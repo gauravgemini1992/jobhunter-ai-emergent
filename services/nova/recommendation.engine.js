@@ -136,7 +136,16 @@ const RULES = [
       reason: 'Your resume is ATS-ready. The next lever is delivery under pressure.',
       benefit: 'Turn interview anxiety into repeatable answers before the real conversation.',
       estimated_time: '20 min',
-      cta: { label: 'Practice interview', href: '/mock-interview' },
+      // Fixed this pass: this rule reads its "have they interviewed yet"
+      // signal from `interview_sessions` via repos.interview (see
+      // context.engine.js) — that's System A's data, served at /interview,
+      // the nav-linked, most complete interview experience. The CTA used to
+      // point at /mock-interview (System C), a flag-gated, disconnected
+      // backend with its own separate session collection and no working
+      // client-side voice UI yet — a real user following this
+      // recommendation would land somewhere Nova's own count doesn't even
+      // track. Routing to the system Nova actually reads from.
+      cta: { label: 'Practice interview', href: '/interview' },
       source: 'rule_ready_for_interview',
       sources: ['ats', 'resume'],
     })
@@ -155,8 +164,11 @@ const RULES = [
       reason: `Your average mock-interview score is ${c.avgScore}. Recruiters look for 75+.`,
       benefit: 'Convert more first rounds into on-sites with tighter, benefit-led answers.',
       estimated_time: '25 min',
-      cta: { label: 'Rehearse again', href: '/mock-interview' },
-      secondary_cta: { label: 'Review last session', href: '/interview' },
+      // Same fix as ruleStartInterviewPrep: c.avgScore above comes from
+      // interview_sessions (System A, /interview) — route the primary CTA
+      // there instead of the disconnected, flag-gated /mock-interview.
+      cta: { label: 'Rehearse again', href: '/interview' },
+      secondary_cta: { label: 'Review last session', href: '/interview/history' },
       source: 'rule_interview_low',
       sources: ['interview'],
     })
@@ -232,7 +244,9 @@ const RULES = [
       reason: `Interview readiness is at ${r}%. Consistent practice is the single biggest lever.`,
       benefit: 'Get to 80%+ before your next real interview and turn nerves into muscle memory.',
       estimated_time: '30 min',
-      cta: { label: 'Rehearse now', href: '/mock-interview' },
+      // Same fix: readiness.interview is derived partly from interviews.avgScore
+      // (interview_sessions / System A) — route to /interview, not /mock-interview.
+      cta: { label: 'Rehearse now', href: '/interview' },
       source: 'rule_readiness_low',
       sources: ['interview', 'career'],
     })

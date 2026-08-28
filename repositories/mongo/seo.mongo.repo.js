@@ -36,6 +36,17 @@ export class SeoPageMongoRepository extends BaseMongoRepository {
 
   async count(filter = {}) { return (await this.col()).countDocuments(filter) }
 
+  // Real per-page last-modified data for the sitemap. Cheap, projection-only
+  // scan over the whole collection — fine at this collection's realistic size
+  // (one row per generated programmatic SEO page, not per visitor/request),
+  // and the sitemap route caches the result for an hour (`revalidate = 3600`)
+  // so this only actually runs once per hour at most.
+  async listLastmods() {
+    const col = await this.col()
+    const docs = await col.find({}, { projection: { _id: 0, category: 1, slug: 1, updatedAt: 1, createdAt: 1 } }).toArray()
+    return docs.map(d => ({ category: d.category, slug: d.slug, lastmod: d.updatedAt || d.createdAt || null }))
+  }
+
   async removeByKey(category, slug) {
     const col = await this.col()
     const r = await col.deleteOne({ category, slug })

@@ -77,6 +77,23 @@ class SeoService {
 
   // For sitemap
   urls(baseUrl) { return enumerateSeoUrls(baseUrl) }
+
+  // Real per-page lastmod, keyed as "category::slug" for O(1) lookup by the
+  // sitemap route. Never fabricates a date: a page with no matching row here
+  // (a static marketing page, an unrendered/never-generated programmatic
+  // page) gets no entry, and the caller must omit <lastmod> rather than
+  // invent one. Fails soft (empty map) if Mongo is briefly unreachable —
+  // the sitemap should still render without lastmod data rather than 500.
+  async lastmodMap() {
+    try {
+      const rows = await this.repo.listLastmods()
+      const map = new Map()
+      for (const r of rows) if (r.lastmod) map.set(`${r.category}::${r.slug}`, r.lastmod)
+      return map
+    } catch (_) {
+      return new Map()
+    }
+  }
 }
 
 export const seoService = new SeoService()

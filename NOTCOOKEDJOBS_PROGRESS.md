@@ -613,6 +613,83 @@ detail in four new documents; summary here:
   no DNS change, no MongoDB migration, no Emergent change.** Hard gate
   honored throughout.
 
+### OPERATING-MODEL CHANGE + FIRST PRODUCT PASS (this session)
+
+User explicitly changed the operating model: migration unknowns (MongoDB,
+production secrets, GitHub access, DNS, Hetzner provisioning) block only
+the final production cutover, never product/SEO/design/QA work. Instructed
+parallel workstreams (Product / Infrastructure / SEO / Marketing / Design /
+QA / GitHub-release), and asked first for two product-truth documents, then
+real, safe, code-level improvements — not more migration paperwork.
+
+- **`NOTCOOKEDJOBS_PRODUCT_MASTER_MAP.md`** — the full requested user
+  journey (visitor → homepage → ... → next best action), each stage
+  honestly marked CURRENT/PARTIALLY COMPLETE/MISSING/BROKEN/PLANNED from
+  direct code reading, not from prior claims. Key findings: onboarding
+  (`BootSequence.jsx`) is a narration-only feature tour with zero data
+  capture, not a functional onboarding wizard; there's no dedicated
+  career-profile page; the three parallel interview backends (documented in
+  earlier phases) don't share session state; the interview-outcome →
+  future-recommendation feedback loop isn't confirmed closed.
+- **`NOTCOOKEDJOBS_PRODUCT_STATUS.md`** — the full module-by-module table
+  requested (Homepage through Marketing), each with current state, quality,
+  what's missing, and a next action.
+- **Top improvements identified and actually implemented this pass** (real
+  code, not just findings):
+  1. **Sitemap `<lastmod>` was fabricated for every one of ~800+ URLs**
+     (confirmed live in production this session, and previously flagged in
+     an earlier phase) — every URL got `new Date().toISOString()` computed
+     fresh per request, regardless of real content age. Fixed: `seo_pages`
+     already stores a real `updatedAt` per generated page; added
+     `SeoPageMongoRepository.listLastmods()` + `seoService.lastmodMap()`
+     (fails soft to an empty map if Mongo is briefly unreachable — verified
+     live, see below) and rewrote `app/sitemap.xml/route.js` to use the
+     real timestamp per URL and **omit `<lastmod>` entirely** for any URL
+     with no real record, rather than inventing one. New pure smoke test:
+     `scripts/smoke-test-sitemap-lastmod.mjs` (13/13 passing).
+  2. **Two dead internal SEO links** — `services/seo/taxonomy.js`'s
+     `getRelatedPages()` linked "AI Career Coach" to `/coach` on both the
+     interview-questions and company page templates, but no `/coach` page
+     route exists anywhere in the app (confirmed by a full route-tree
+     listing) — a real 404 baked into ~200+ generated pages. Fixed: both
+     now point at `/dashboard`, where the Nova/Coach chat widget
+     (`NovaAssistant.jsx`) actually renders, confirmed via
+     `packages/ui/layout/Shell.jsx`.
+  3. **Nova was recommending the wrong interview system** — `services/nova/
+     recommendation.engine.js`'s three interview-practice CTAs
+     ("Practice interview," "Rehearse again," "Rehearse now") all pointed
+     at `/mock-interview` (System C: flag-gated off by default, no
+     client-side voice UI at all, per the page's own code comment), while
+     the exact signal that decides whether these rules fire —
+     `ctx.interviews` — comes from `repos.interview.findByUser()`, which
+     reads `interview_sessions`, i.e. **System A's data, served at
+     `/interview`**. A user following Nova's own advice would land on the
+     one system Nova wasn't even measuring. Fixed all three CTAs to point
+     at `/interview`, and the "Review last session" secondary CTA to the
+     real `/interview/history` page. New pure smoke test:
+     `scripts/smoke-test-nova-interview-routing.mjs` (8/8 passing),
+     including a global sweep confirming no recommendation anywhere in the
+     engine still routes to `/mock-interview`.
+- **Verification actually performed, not just claimed**: all 10 existing +
+  new smoke-test suites pass; `yarn build` succeeds end-to-end twice (clean
+  after the fixes, and again after the full second edit pass) — 30+ routes,
+  zero errors, ~86-89s each time. Attempted a real visual screenshot pass
+  (build → run → Playwright) per the user's explicit item 5 requirement:
+  the server boots and serves real content (raw SSR HTML of the homepage
+  confirmed to contain the actual production copy), but full pixel
+  screenshots hit a real, honestly-reported limitation — this checkout has
+  no live Clerk keys, and Clerk's client SDK rejects even a syntactically-
+  valid placeholder key at runtime (`host_invalid`), which currently
+  replaces the whole page with a raw JSON error rather than degrading
+  gracefully. Also live-verified the sitemap's "never fabricate, fail soft"
+  behavior directly: with no Mongo reachable in this sandbox, `curl`
+  against a running local build returned HTTP 200 with 1413 real `<url>`
+  entries and correctly **zero** `<lastmod>` tags — not a crash, not a
+  fabricated date.
+- **No account created, no payment method, no server, no DNS change, no
+  MongoDB touched, no Emergent change** — none of this pass's work needed
+  any of that, consistent with the new operating model.
+
 ### BUNDLE
 `ncj-repo.bundle` refreshed to include every commit above, `git bundle
 verify`-checked. See the delivery note accompanying this file.
