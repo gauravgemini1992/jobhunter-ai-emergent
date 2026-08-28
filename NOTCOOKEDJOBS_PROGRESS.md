@@ -178,18 +178,244 @@ Maintained continuously per phase. Most recent phase first.
 
 ---
 
-## CURRENT PHASE: Phase 11 — Career Intelligence Integration / Nova (starting next)
+## Phase 11 — Career Intelligence Integration / Nova (in progress)
 
-Phases 3 through 10 are complete (above).
+This is the first phase under the expanded five-workstream mandate
+(Product / Engineering / Design / Production / Growth-SEO) and the new
+three-tier environment model (Development / Preview-Staging / Production).
+Per that mandate's explicit instruction, this phase began with a 6-step
+audit (Nova, GitHub, production hosting, preview mechanism, live site +
+SEO, Figma/design system) before any Phase 11 implementation, and reports
+in the new expanded format below. **This phase is not complete** — the
+audit is done and one real, tested slice of "connect existing intelligence"
+is shipped; full Nova/readiness unification is still ahead (see REMAINING).
 
-### REMAINING (roadmap)
-Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
+```
+PHASE: 11 — Career Intelligence Integration / Nova
+STATUS: IN PROGRESS — audit complete, one real slice shipped and tested
+```
+
+### PRODUCT
+- Nova's recommendation engine (`services/nova/recommendation.engine.js`,
+  `context.engine.js`) already does most of what §6-§11 of the mandate ask
+  for: 12 deterministic, evidence-attributed rules (each `rec` carries a
+  `sources: []` array naming the exact signals — resume/ats/interview/
+  skills/activity — that produced it) over a single `contextEngine.gather()`
+  that already unifies resume, ATS, applications, interview count/avg
+  score, Studio sessions, skill gaps, preferences, and two composite
+  `readiness.career` / `readiness.interview` scores. This is real,
+  reusable machinery — Phase 11 built on it rather than starting a second
+  recommendation system, per §6/§9.
+- Closed the specific, named Phase 6 gap from §12 (item 1 of 2 — see
+  KNOWN ISSUES for item 2): `/ats` had zero UI path to the Phase 6
+  Resume Gap Intelligence service (`services/resume/gap-intelligence.service.js`)
+  even though its API route (`POST /resume/gap-intelligence`) has existed
+  and worked since Phase 6. Added a "Gap Intelligence" tab to the ATS
+  workspace exposing the real 6-tier evidence classification
+  (already_present / present_but_weak / other_experience_evidence /
+  transferable / genuinely_missing / would_fabricate) with per-gap
+  evidence and coaching notes, linking only to real existing actions
+  (`/roadmap`, `/resume`) per §9 — no invented CTAs.
+- Found (audit, not yet fixed) that Nova's `context.engine.js` only reads
+  the `interview_sessions` collection (Systems A + B) via
+  `repos.interview.findByUser` — System C's `mock_interview_sessions`
+  collection has no registered repository in `repositories/index.js` at
+  all, so any activity there is invisible to Nova. Deliberately **not**
+  wired this phase: System C's sessions never receive a real score (the
+  session-start code in `services/voice/realtime.service.js` always
+  persists `score: null` and there is no client-side WebRTC to ever
+  complete one), so folding raw System-C attempt counts into Nova's
+  interview readiness score right now would inflate "practice" signal
+  with sessions nobody actually completed. Documented as a Known Issue
+  rather than papered over.
+
+### ENGINEERING
+- **STEP 1 — Nova/Career Intelligence audit** (read in full this phase,
+  not assumed from prior sessions): `packages/ui/nova/*` (12 components:
+  `NovaAssistant`, `TodayWithNova`, `RecommendationCard`+`RecommendationSource`,
+  `CareerTimeline`, `GuidedTour`, `NovaVoiceControls`, `NovaVideoPresence`,
+  `NovaEmptyState`/`NovaError`/`NovaErrorBoundary`/`NovaLoader`);
+  `services/nova/*` (8 files: `recommendation.engine.js` 334 lines/12 rules,
+  `context.engine.js` 163 lines, `daily-briefing.engine.js`,
+  `coaching.engine.js`, `coach.service.js`, `timeline.engine.js`,
+  `tone.engine.js`, `sanitize.js`); plus the adjacent
+  `services/intelligence/*` (career-intelligence, career-roadmap,
+  momentum, opportunity, success-probability, resume-review,
+  cover-letter services) and `services/career/*`. Confirmed: Nova's
+  architecture already matches the mandate's target shape (Candidate +
+  Job + Resume + ATS + Interview + Application signals → one context →
+  ranked, evidence-cited, action-linked recommendations) — this is
+  refinement and gap-closing work, not new-system-building.
+- **STEP 2 — GitHub sync**: re-verified fresh (not assumed from Phase 2):
+  `git remote -v` is empty, no `.github/workflows` directory exists.
+  Unchanged from Phase 2's finding — GitHub egress is blocked at the
+  infrastructure level for this environment. No new information; the
+  git-bundle backup protocol (§5/§39) continues.
+- **STEP 3 — Production hosting**: `.emergent/emergent.yml` confirms this
+  codebase's origin is the Emergent platform
+  (`env_image_name: nextjs_mongo_shadcn_base_image_cloud_arm:release-07082026-2`).
+  The live site at https://notcookedjobs.com is real and serving current
+  content (verified by fetch — see SEO/MARKETING below), so **production
+  hosting exists today, on Emergent's platform** — it is not hypothetical.
+  Phase 4's independent `Dockerfile`/`docker-compose.yml` remain a
+  documented, never-live-tested *alternative* path for a future
+  Emergent-free migration; they are not what is currently serving
+  production traffic. No hosting or DNS changes were made or needed.
+- Added `app/(dashboard)/ats/page.jsx`'s Gap Intelligence tab (see
+  PRODUCT above) — full detail in TESTS below.
+
+### DESIGN
+- **STEP 6 — Figma / design system audit**: `SearchMcpRegistry` confirms a
+  Figma MCP connector exists in the directory but is **not installed** for
+  this account (`installState: not_installed`) — per §27, no Figma file
+  was created or claimed. Produced `DESIGN_SYSTEM_AUDIT.md` instead: a
+  foundations-level inventory (color tokens — full light+dark HSL table,
+  radius scale, the `.glass`/`.glass-strong` glassmorphism recipe verbatim
+  from `app/globals.css`, gradient-text utilities, font stack, custom
+  breakpoints) sourced directly from `tailwind.config.js` and
+  `app/globals.css`, never guessed. Explicitly scoped: this pass is
+  foundations only — component inventory, page inventory, animation
+  inventory, and asset inventory are named next steps, not silently
+  skipped (see REMAINING).
+
+### PRODUCTION
+No production deployment made or changed this phase (no code was released
+outside this local repo — see §0/§1: only a stable, preview-validated
+milestone should reach production, and no Preview/Staging environment
+exists yet to validate through — see next section). Production hosting
+reality documented above (STEP 3) rather than assumed.
+
+### SEO / MARKETING
+- **STEP 5 — live site audit**: fetched https://notcookedjobs.com directly.
+  Confirmed live and serving a coherent, on-brand homepage: title "Not
+  Cooked Jobs — Your AI Career OS, powered by JobHunter AI", meta
+  description present, "Enter the OS" CTAs to `/sign-up`, no pricing shown
+  on the homepage itself. This directly satisfies the mandate's "never
+  claim production is healthy without actually checking" requirement —
+  it was checked, not assumed.
+- Audited the SEO *architecture* from source rather than by scraping
+  (direct fetches to `/robots.txt` and `/sitemap.xml` on the live domain
+  were blocked by an unresolved fetch-permission gate in this environment
+  after repeated attempts — documented as a tooling limitation, not a
+  site problem, per the "don't rabbit-hole" discipline). Reading the
+  actual server code instead: `app/robots.txt/route.js` is a real,
+  carefully-commented dynamic handler using explicit `Allow` overrides
+  for public SEO sections (`/resume-examples/`, `/interview-questions/`,
+  `/career-roadmap/`, `/company/`, `/salary/`) against a broad dashboard
+  `Disallow` list — correct use of Google's longest-prefix-wins rule.
+  `app/sitemap.xml/route.js` dynamically enumerates URLs via
+  `services/seo/seo.service.js`. A real self-audit already exists at
+  `services/seo/audit.js` (18 checks, rendered at `/admin/seo`) — reused
+  as evidence rather than re-invented, though several of its checks are
+  code-intent assertions ("Canonical URLs on SEO pages: PASS") rather than
+  live-measured facts; flagged below rather than repeated uncritically.
+- **Two real findings, not yet fixed this phase**:
+  1. `app/sitemap.xml/route.js` sets every URL's `<lastmod>` to
+     `new Date().toISOString()` at request time — i.e. every page always
+     reports "modified right now," regardless of whether it actually
+     changed. This is a real, fixable freshness-signal inaccuracy that can
+     reduce a search engine's trust in the sitemap's recrawl hints.
+  2. `NEXT_PUBLIC_GSC_VERIFICATION` and (implied by `services/seo/audit.js`'s
+     GA4 check) `NEXT_PUBLIC_GA_ID` are **not set** in `.env`. A second,
+     independent Search Console verification path does exist regardless
+     (`app/gsc-verify/route.js` serves a hardcoded verification file,
+     specifically built to survive a missing `/public/` folder in
+     `output: 'standalone'` deploys) — but no Search Console *property*
+     has actually been claimed/verified from this environment, and no
+     Analytics is wired up. Per §21: documented, not faked, and not
+     re-asked about repeatedly.
+- A `WebSearch` for `site:notcookedjobs.com` returned **zero results from
+  the actual domain** (only unrelated Wikipedia pages about similarly-named
+  sites). This is a signal worth recording as a rough, non-authoritative
+  baseline data point for §24 — it is not Search Console data and should
+  not be over-read, but it is consistent with a site that either has very
+  limited current Google index coverage or is new enough not to be
+  well-indexed yet. Real measurement requires an actual Search Console
+  property, which is the STEP 4/STEP 5 blocker below.
+- **STEP 4 — preview/staging mechanism**: no GitHub connection exists, so
+  the preferred architecture (§3: `main` → production, `feature/*` /
+  PRs → automatic preview URLs) cannot be provisioned from this
+  environment today. Documented rather than worked around: the moment
+  GitHub sync exists, the recommended path is a Git-integrated host
+  (e.g. Vercel or Netlify — both have MCP connectors already present in
+  the registry, `not_installed`) wired to branch/PR previews, with `main`
+  gated to the current Emergent-hosted production. No new recurring paid
+  infrastructure has been introduced or provisioned (§32) — this is a
+  documented recommendation, not a purchase or a config change.
+
+### FIGMA / DESIGN
+See DESIGN above — `DESIGN_SYSTEM_AUDIT.md` delivered this phase,
+foundations-level only.
 
 ### GITHUB
-Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 10 (`de217e7`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
+Unchanged from Phase 2 (re-verified fresh this phase — see ENGINEERING
+STEP 2). Git bundle remains the sole backup mechanism; refreshed and
+`git bundle verify`-checked with this phase's commits (see BUNDLE below).
+
+### KNOWN ISSUES
+- Phase 6's second named gap (§12 item 2 — Studio's Job-Specific
+  Optimization integration with Master Resume/variants) is **not** closed
+  this phase. Only item 1 (ATS ↔ Gap Intelligence) was addressed. Carried
+  forward explicitly rather than dropped from this list.
+- System C (`mock_interview_sessions`) has no registered repository and is
+  invisible to Nova's context engine (see PRODUCT above) — deliberately
+  not wired this phase because System C sessions carry no real completion
+  signal yet (score always null, no working client). Real fix requires
+  either completing System C's WebRTC client first, or explicitly
+  surfacing "attempted but not completed" as its own signal rather than
+  conflating it with real practice — a design decision, not just a wiring
+  one, and out of scope for this pass.
+- Sitemap `<lastmod>` is always "now" rather than a real per-page
+  modification date (SEO/MARKETING above) — not fixed this phase.
+- `NEXT_PUBLIC_GSC_VERIFICATION` / `NEXT_PUBLIC_GA_ID` unset — Search
+  Console property and Analytics are not actually connected, independent
+  of the code paths that exist for them (SEO/MARKETING above).
+- `services/seo/audit.js`'s self-audit mixes live checks (URL counts,
+  env-var presence) with hardcoded "PASS" assertions about code intent
+  (e.g. canonical tags) that are not actually re-verified against live
+  HTML. Worth tightening in a future pass so the audit can't silently
+  drift from reality if the underlying code changes.
+- All 7 known issues carried since Phase 1/2 remain open and are not
+  reproduced again here for length — see the Phase 2 section below for
+  the authoritative list; none were touched this phase.
+- Direct `WebFetch` to `https://notcookedjobs.com/robots.txt` and
+  `/sitemap.xml` failed repeatedly with an unresolved fetch-permission gate
+  in this environment (homepage fetch succeeded; these two did not). Worked
+  around by auditing the equivalent server-side source directly instead —
+  arguably more rigorous (ground truth vs. rendered output) but the live
+  *served* bytes were not independently confirmed byte-for-byte this phase.
+
+### GIT COMMITS
+- `e288ac7` Phase 11: add regression proof for Gap Intelligence UI contract
+- `bc64c09` Phase 11: wire Resume Gap Intelligence into the ATS workspace
+
+### BUNDLE
+`ncj-repo.bundle` refreshed to include both Phase 11 commits above (through
+`bc64c09`), `git bundle verify`-checked. See the delivery note accompanying
+this file.
+
+### REMAINING (this phase, to close Phase 11 fully)
+- Unify `readiness.career` / `readiness.interview` (currently in
+  `context.engine.js`) with the ATS/interview/resume-specific readiness
+  language already shown elsewhere in the product, per §10 — an
+  explainability pass (show the *inputs* to each composite score, not just
+  the number), not a rescoring.
+- Close Phase 6 gap item 2 (Studio ↔ Master Resume/variants), per §12.
+- Decide and implement how (or whether) System C's attempts should surface
+  in Nova without misrepresenting completion (see KNOWN ISSUES).
+- Component/page/animation/asset inventory for `DESIGN_SYSTEM_AUDIT.md`
+  (currently foundations-only).
+- Fix sitemap `<lastmod>` to reflect real per-page modification times.
 
 ### NEXT
-Phase 11 — Career Intelligence Integration / Nova: per the master roadmap, this extends the existing sitewide "Nova" system (`packages/ui/nova/NovaAssistant.jsx`, `hooks/useNovaVoice.js`, `services/intelligence/career-intelligence.service.js`) to weave the interview subsystem's now-substantially-enhanced intelligence (role profiles, adaptive evaluation, video presence) into Nova's cross-product career guidance rather than leaving interview intelligence siloed on the `/interview` page. Will audit Nova's existing career-graph/daily-brief plumbing before designing anything, per the discipline used in every prior phase.
+Continue Phase 11 with the REMAINING items above, then proceed to Phase 12
+(Application Intelligence) per the master roadmap: Phase 11 → 12 → 13
+(Performance/Security/Accessibility/SEO) → 14 (Full Regression/E2E/
+Production Hardening) → 15 (Independent Production Deployment/Domain
+Cutover) — while continuing the standing cross-cutting workstreams (GitHub
+sync attempts, Preview deployment establishment, SEO/Marketing, Figma/
+Design, Performance, Security, Analytics) rather than deferring them to a
+later phase block.
 
 ---
 
