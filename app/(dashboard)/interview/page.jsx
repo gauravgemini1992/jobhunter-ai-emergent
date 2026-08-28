@@ -30,7 +30,7 @@ import {
   Sparkles, Loader2, Mic, MicOff, StopCircle, RotateCcw,
   MessageSquare, Brain, Users, Lightbulb, ArrowRight, Target,
   History, Volume2, VolumeX, PenSquare, Keyboard, CheckCircle2, AlertTriangle,
-  Timer, Type, Zap,
+  Timer, Type, Zap, Video, VideoOff,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
@@ -44,6 +44,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { cn } from '@/packages/utils/cn'
 import { useNovaVoice } from '@/hooks/useNovaVoice'
+import { useNovaVideo } from '@/hooks/useNovaVideo'
+import {
+  VideoConsentGate, CameraPreviewTile, VideoControlsBar, NetworkStatusChip,
+  VideoCountdown, PauseResumeButton, VideoDiagnosticsNote,
+} from '@/packages/ui/nova/NovaVideoPresence'
 import { nova } from '@/packages/config/nova.js'
 
 const TYPES = [
@@ -81,6 +86,11 @@ function computePaceWPM(text, durationMs) {
 
 export default function InterviewPage() {
   const voice = useNovaVoice()
+  // Phase 9 — Video Interview (presence-only, zero storage). This hook is
+  // ADDITIVE: text and voice mode never call it, and the existing
+  // useNovaVoice-driven speech-to-text/text-to-speech flow below is
+  // completely unchanged by its presence. See hooks/useNovaVideo.js.
+  const video = useNovaVideo()
 
   // Phases: setup → welcome → live → completed
   const [phase, setPhase] = useState('setup')
@@ -92,6 +102,20 @@ export default function InterviewPage() {
   const [difficulty, setDifficulty] = useState('medium')
   const [questionCount, setQuestionCount] = useState(5)
   const [textMode, setTextMode] = useState(false)
+  // Phase 9: mutually exclusive with textMode. Video mode still answers by
+  // VOICE (same useNovaVoice pipeline as audio mode) — it only adds the
+  // camera presence layer on top, so enabling it just needs to turn text
+  // mode off; the reverse is handled by the effect below so every existing
+  // "Use text instead" toggle (unchanged) also exits video mode correctly.
+  const [videoMode, setVideoModeRaw] = useState(false)
+  const setVideoMode = useCallback((v) => {
+    setVideoModeRaw(v)
+    if (v) setTextMode(false)
+  }, [])
+  useEffect(() => { if (textMode && videoMode) setVideoModeRaw(false) }, [textMode, videoMode])
+  const [showCountdown, setShowCountdown] = useState(false)
+  const [paused, setPaused] = useState(false)
+  const cameraWasOnBeforePauseRef = useRef(true)
 
   // Session state
   const [starting, setStarting] = useState(false)
@@ -120,7 +144,7 @@ export default function InterviewPage() {
     try {
       const r = await fetch('/api/interview/start', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type, targetRole, targetCompany, difficulty, questionCount: Number(questionCount) || 5 }),
+        body: JSON.stringify({ type, targetRole, targetCompany, difficulty, questionCount: Number(questionCount) || 5, mode: videoMode ? 'video' : (textMode ? 'text' : 'audio') }),
       })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Failed')
@@ -179,6 +203,60 @@ export default function InterviewPage() {
     setPhase('live')
     setTranscript('')
     durationRef.current = { start: null, elapsed: 0 }
+  }
+
+  // Phase 9 — video presence: request camera/mic access (a genuine user
+  // gesture, same iOS-Safari-safe pattern as the mic-only grant above), then
+  // best-effort record consent on the session. Never blocks the interview —
+  // any failure here just leaves the candidate on the consent gate with an
+  // error state; "Use audio only instead" always remains available.
+  const handleEnableVideo = async () => {
+    try {
+      await video.requestAccess({ video: true, audio: true })
+      if (session?.id) {
+        fetch(`/api/interview/${session.id}/video-presence`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cameraGranted: true, microphoneGranted: true }),
+        }).catch(() => {})
+      }
+    } catch (e) {
+      toast.error(e?.userMessage || 'Could not access your camera or microphone.')
+    }
+  }
+
+  const handleUseAudioInstead = () => {
+    video.stopPreview()
+    setVideoMode(false)
+  }
+
+  // "I'm ready — begin": video mode plays a short countdown first (matches
+  // the Phase 9 spec's "interview countdown" requirement) so the candidate
+  // has a moment to settle before the camera-visible live phase starts.
+  // Non-video flow is completely unchanged (calls beginQuestioning directly,
+  // exactly as before this phase).
+  const handleReadyClick = () => {
+    if (videoMode && video.stream) { setShowCountdown(true); return }
+    beginQuestioning()
+  }
+  const handleCountdownDone = () => {
+    setShowCountdown(false)
+    beginQuestioning()
+  }
+
+  // Pause/continue — scoped to video mode, where "stepping away from camera"
+  // is a real, expected need. Pausing stops any active mic capture and turns
+  // the camera off (privacy default); resuming restores the camera to
+  // whatever state it was in before pausing and lets the existing
+  // auto-start-mic effect resume normally (it already checks `paused` below).
+  const pauseInterview = () => {
+    setPaused(true)
+    cameraWasOnBeforePauseRef.current = video.cameraOn
+    if (video.cameraOn) video.toggleCamera()
+    if (voice.isListening) stopMic()
+  }
+  const resumeInterview = () => {
+    setPaused(false)
+    if (cameraWasOnBeforePauseRef.current && !video.cameraOn) video.toggleCamera()
   }
 
   // ---- Live Phase — question orchestration ---------------------------------
@@ -316,6 +394,9 @@ export default function InterviewPage() {
       const filler = countFillers(allTranscript)
       setFinalReport({ ...d, _client: { wpm, filler_count: filler.count, filler_breakdown: filler.breakdown, total_words: wordCount(allTranscript), total_duration_ms: totalMs } })
       setPhase('completed')
+      // Privacy default: the camera has no reason to stay on once the
+      // interview is over. Stops every track (see useNovaVideo.stopPreview).
+      if (videoMode) video.stopPreview()
       if (voice.canSpeak && !voice.isMuted) {
         voice.speak(`That is a wrap. Your interview readiness is ${d.readiness_score} percent. Let us review together.`).catch(() => {})
       }
@@ -334,7 +415,9 @@ export default function InterviewPage() {
   const restart = () => {
     if (voice.isListening) stopMic()
     voice.cancelSpeak()
+    if (videoMode) video.stopPreview()
     setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setCurrentIdx(0); setFollowUp(null); setTranscript(''); setAskedFollowUpFor({}); setNovaSpokenForQid(null); setTextMode(false)
+    setVideoModeRaw(false); setShowCountdown(false); setPaused(false)
   }
 
   return (
@@ -366,6 +449,7 @@ export default function InterviewPage() {
               start={start} starting={starting}
               voice={voice}
               textMode={textMode} setTextMode={setTextMode}
+              videoMode={videoMode} setVideoMode={setVideoMode} video={video}
             />
           )}
 
@@ -375,7 +459,12 @@ export default function InterviewPage() {
               session={session}
               voice={voice}
               textMode={textMode} setTextMode={setTextMode}
-              onReady={beginQuestioning}
+              videoMode={videoMode} video={video}
+              showCountdown={showCountdown}
+              onEnableVideo={handleEnableVideo}
+              onUseAudioInstead={handleUseAudioInstead}
+              onCountdownDone={handleCountdownDone}
+              onReady={handleReadyClick}
               onCancel={restart}
             />
           )}
@@ -391,6 +480,8 @@ export default function InterviewPage() {
               setTranscript={setTranscript}
               voice={voice}
               textMode={textMode} setTextMode={setTextMode}
+              videoMode={videoMode} video={video}
+              paused={paused} onPause={pauseInterview} onResume={resumeInterview}
               showTranscript={showTranscript} setShowTranscript={setShowTranscript}
               editingTranscript={editingTranscript} setEditingTranscript={setEditingTranscript}
               startMic={startMic}
@@ -420,6 +511,7 @@ function SetupPhase({
   type, setType, targetRole, setTargetRole, targetCompany, setTargetCompany,
   difficulty, setDifficulty, questionCount, setQuestionCount,
   start, starting, voice, textMode, setTextMode,
+  videoMode, setVideoMode, video,
 }) {
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
@@ -509,12 +601,35 @@ function SetupPhase({
             <Keyboard className="w-3.5 h-3.5" />
             {textMode ? 'Voice mode' : 'Use text instead'}
           </button>
+          {/* Phase 9 — Video presence toggle. Mutually exclusive with text
+              mode (enforced in the parent); answers are still captured by
+              voice exactly as audio mode does. */}
+          <button
+            type="button"
+            onClick={() => setVideoMode(!videoMode)}
+            className={cn(
+              'text-[12px] uppercase tracking-widest transition inline-flex items-center gap-1.5',
+              videoMode ? 'text-purple-300' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {videoMode ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
+            {videoMode ? 'Video presence on' : 'Turn on camera'}
+          </button>
           {!voice.supported && (
             <span className="text-[11px] text-yellow-300 inline-flex items-center gap-1.5">
               <AlertTriangle className="w-3 h-3" /> Voice not detected in this browser — text mode will be used.
             </span>
           )}
         </div>
+
+        {videoMode && (
+          <div className="mt-4 flex items-center gap-3 flex-wrap">
+            <VideoDiagnosticsNote video={video} />
+            <span className="text-[11px] text-muted-foreground max-w-md">
+              You will be asked to allow camera + microphone access on the next screen. Nothing is recorded or uploaded — it is a live self-view only.
+            </span>
+          </div>
+        )}
 
         {/* Phase 8 · Inline voice diagnostics (Bug F) */}
         <VoiceDiagnosticsPanel voice={voice} />
@@ -595,17 +710,27 @@ function DiagRow({ label, value, good, warn }) {
   )
 }
 
-function WelcomePhase({ session, voice, textMode, setTextMode, onReady, onCancel }) {
+function WelcomePhase({
+  session, voice, textMode, setTextMode, onReady, onCancel,
+  videoMode, video, showCountdown, onEnableVideo, onUseAudioInstead, onCountdownDone,
+}) {
   const durationEst = (session.questions?.length || 5) * 3
+  // Video mode needs the camera preview stream resolved before "I'm ready"
+  // can meaningfully start the countdown -- the consent gate handles that.
+  const videoNeedsConsent = videoMode && !video.stream
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
       <GlassCard strong className="p-5 md:p-8 relative overflow-hidden">
         <div className="absolute -top-24 -right-24 w-64 h-64 rounded-full opacity-40"
              style={{ background: 'radial-gradient(closest-side, rgba(168,139,250,0.35), transparent 70%)' }} />
+
+        {showCountdown ? (
+          <VideoCountdown seconds={3} onDone={onCountdownDone} />
+        ) : (
         <div className="relative flex flex-col md:flex-row items-start gap-6">
-          {/* Nova avatar with waveform */}
+          {/* Nova avatar with waveform, or the candidate's own camera preview once granted */}
           <div className="relative flex-shrink-0 mx-auto md:mx-0">
-            <NovaAvatar speaking={voice.isSpeaking} size="lg" />
+            {videoMode && video.stream ? <CameraPreviewTile video={video} size="md" /> : <NovaAvatar speaking={voice.isSpeaking} size="lg" />}
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-[10px] uppercase tracking-[0.32em] text-primary/80">{nova.name} · Interview brief</div>
@@ -625,35 +750,48 @@ function WelcomePhase({ session, voice, textMode, setTextMode, onReady, onCancel
               <BriefStat label="Duration"      value={`~${durationEst} min`} />
             </div>
 
-            <div className="mt-6 flex items-center gap-2 flex-wrap">
-              <Button onClick={onReady} className="bg-purple-500 hover:bg-purple-600 rounded-2xl h-11 px-6 gap-2 purple-glow">
-                <Mic className="w-4 h-4" /> I'm ready — begin
-              </Button>
-              <button
-                type="button"
-                onClick={() => setTextMode((v) => !v)}
-                className="text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition inline-flex items-center gap-1.5"
-              >
-                <Keyboard className="w-3.5 h-3.5" /> {textMode ? 'Voice mode' : 'Use text instead'}
-              </button>
-              <button
-                type="button"
-                onClick={voice.toggleMute}
-                className="text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition inline-flex items-center gap-1.5"
-              >
-                {voice.isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                {voice.isMuted ? 'Unmute Nova' : 'Mute Nova'}
-              </button>
-              <button
-                type="button"
-                onClick={onCancel}
-                className="ml-auto text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition"
-              >
-                Cancel
-              </button>
-            </div>
+            {videoMode && video.stream && (
+              <div className="mt-4">
+                <VideoControlsBar video={video} />
+              </div>
+            )}
+
+            {videoNeedsConsent ? (
+              <div className="mt-6">
+                <VideoConsentGate video={video} onEnable={onEnableVideo} onUseAudioInstead={onUseAudioInstead} />
+              </div>
+            ) : (
+              <div className="mt-6 flex items-center gap-2 flex-wrap">
+                <Button onClick={onReady} className="bg-purple-500 hover:bg-purple-600 rounded-2xl h-11 px-6 gap-2 purple-glow">
+                  <Mic className="w-4 h-4" /> I'm ready — begin
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setTextMode((v) => !v)}
+                  className="text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition inline-flex items-center gap-1.5"
+                >
+                  <Keyboard className="w-3.5 h-3.5" /> {textMode ? 'Voice mode' : 'Use text instead'}
+                </button>
+                <button
+                  type="button"
+                  onClick={voice.toggleMute}
+                  className="text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition inline-flex items-center gap-1.5"
+                >
+                  {voice.isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                  {voice.isMuted ? 'Unmute Nova' : 'Mute Nova'}
+                </button>
+                <button
+                  type="button"
+                  onClick={onCancel}
+                  className="ml-auto text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         </div>
+        )}
       </GlassCard>
     </motion.div>
   )
@@ -662,12 +800,27 @@ function WelcomePhase({ session, voice, textMode, setTextMode, onReady, onCancel
 function LivePhase({
   session, currentIdx, followUp, activeQuestionText,
   transcript, setTranscript, voice, textMode, setTextMode,
+  videoMode, video, paused, onPause, onResume,
   showTranscript, setShowTranscript, editingTranscript, setEditingTranscript,
   startMic, stopMic, replayQuestion,
   submitAnswer, evaluating, endEarly, completing,
 }) {
   const total = session.questions.length
   const canListen = voice.canListen && !textMode
+
+  // Phase 9 — lightweight, display-only answer timer for the video presence
+  // experience. Purely presentational: the parent's durationRef (used for
+  // the real WPM/pace calculation sent to evaluation) is completely
+  // unaffected by this. Resets per question, ticks once/second while
+  // actively answering, and freezes while paused/evaluating/completing.
+  const [elapsedSec, setElapsedSec] = useState(0)
+  useEffect(() => { setElapsedSec(0) }, [activeQuestionText])
+  useEffect(() => {
+    if (!videoMode || paused || evaluating || completing || !voice.isListening) return
+    const t = setInterval(() => setElapsedSec((s) => s + 1), 1000)
+    return () => clearInterval(t)
+  }, [videoMode, paused, evaluating, completing, voice.isListening])
+  const timerLabel = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`
 
   // Silence-based auto-submit: after ~2.5s of no new partial transcript AND
   // we've captured at least a few words, we stop the mic and submit.
@@ -681,7 +834,7 @@ function LivePhase({
     lastPartialRef.current = ''
   }, [activeQuestionText])
   useEffect(() => {
-    if (textMode || !voice.isListening) {
+    if (textMode || !voice.isListening || paused) {
       if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null }
       return
     }
@@ -703,7 +856,7 @@ function LivePhase({
     return () => {
       if (silenceTimerRef.current) { clearTimeout(silenceTimerRef.current); silenceTimerRef.current = null }
     }
-  }, [voice.partial, voice.isListening, textMode, transcript, submitAnswer, stopMic, evaluating, completing])
+  }, [voice.partial, voice.isListening, textMode, paused, transcript, submitAnswer, stopMic, evaluating, completing])
 
   // Auto-start mic when Nova finishes speaking the question (voice mode only).
   // Phase 8 (Bug B fix): We used to require wasSpeakingRef=true (i.e. TTS
@@ -716,6 +869,7 @@ function LivePhase({
   const wasSpeakingRef = useRef(false)
   useEffect(() => {
     if (textMode) return
+    if (paused) return
     if (!canListen) return
     if (evaluating || completing) return
     if (voice.isListening) return
@@ -733,7 +887,7 @@ function LivePhase({
       startMic()
     }, delay)
     return () => clearTimeout(t)
-  }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, textMode, activeQuestionText, startMic, evaluating, completing])
+  }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, textMode, paused, activeQuestionText, startMic, evaluating, completing])
 
   // Record that Nova started speaking for this question.
   useEffect(() => {
@@ -765,6 +919,8 @@ function LivePhase({
         <div className="flex-1 h-1 rounded-full bg-white/5 overflow-hidden">
           <div className="h-full gradient-purple transition-all" style={{ width: `${((currentIdx + (followUp ? 0.5 : 0)) / total) * 100}%` }} />
         </div>
+        {videoMode && <span className="tabular-nums normal-case tracking-normal text-foreground/70">{timerLabel}</span>}
+        {videoMode && <NetworkStatusChip online={video.online} />}
         <button
           type="button"
           onClick={voice.toggleMute}
@@ -782,6 +938,28 @@ function LivePhase({
           <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[380px] h-[380px] md:w-[520px] md:h-[520px] rounded-full opacity-30"
                style={{ background: 'radial-gradient(closest-side, rgba(168,139,250,0.35), transparent 70%)' }} />
         </div>
+
+        {/* Phase 9 — floating self-view, a natural extension of the existing
+            layout (a corner PiP tile) rather than a full video-call layout. */}
+        {videoMode && (
+          <div className="absolute top-0 right-0 z-20">
+            <CameraPreviewTile video={video} size="sm" />
+          </div>
+        )}
+
+        {/* Paused overlay — camera/mic auto-start are suppressed while true. */}
+        {videoMode && paused && (
+          <motion.div
+            initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+            className="absolute inset-0 z-30 grid place-items-center rounded-3xl bg-background/70 backdrop-blur-sm"
+          >
+            <div className="text-center">
+              <div className="font-display text-xl text-foreground/90">Interview paused</div>
+              <p className="mt-1 text-xs text-muted-foreground">Your camera and mic are paused. Resume when ready.</p>
+              <div className="mt-4"><PauseResumeButton paused onPause={onPause} onResume={onResume} /></div>
+            </div>
+          </motion.div>
+        )}
 
         {/* Nova avatar — the hero */}
         <div className="relative z-10">
@@ -859,7 +1037,7 @@ function LivePhase({
               <button
                 type="button"
                 onClick={startMic}
-                disabled={evaluating || completing || voice.isSpeaking}
+                disabled={evaluating || completing || voice.isSpeaking || paused}
                 className="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-primary hover:brightness-110 text-white grid place-items-center shadow-[0_0_50px_rgba(168,139,250,0.5)] disabled:opacity-40 transition"
                 aria-label="Start listening"
               >
@@ -895,6 +1073,10 @@ function LivePhase({
 
           {/* Compact actions — no big submit button; auto-submit handles it */}
           <div className="flex items-center gap-1">
+            {videoMode && <VideoControlsBar video={video} />}
+            {videoMode && (
+              <PauseResumeButton paused={paused} onPause={onPause} onResume={onResume} disabled={completing} />
+            )}
             <IconGhostBtn onClick={replayQuestion} disabled={!voice.canSpeak || voice.isMuted || voice.isSpeaking} label="Replay question" title="Replay question">
               <RotateCcw className="w-4 h-4" />
             </IconGhostBtn>
