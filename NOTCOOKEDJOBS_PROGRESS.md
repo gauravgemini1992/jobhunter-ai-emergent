@@ -87,18 +87,68 @@ Maintained continuously per phase. Most recent phase first.
 
 ---
 
-## CURRENT PHASE: Phase 9 — Video Interview (starting next)
+## Phase 9 — Video Interview (zero-cost presence mode)
 
-Phases 3 through 8 are complete (below).
+**STATUS**: Complete for the scope explicitly chosen by the user (Option 1 — Zero-cost video presence mode, with the detailed production-quality spec given in full: presence UI, shared-engine architecture, anti-bias evaluation constraints, consent/privacy UX, future data-model shape, matching design language, and a testing checklist). No video is recorded, uploaded, or stored anywhere; zero new recurring infrastructure cost introduced.
+
+### COMPLETED
+- **Audit first**: confirmed via repo-wide search (`MediaRecorder|getDisplayMedia|video.*interview|webcam|face.*detection|appearance.*scor`) that zero video-capture/webcam/face-analysis code existed anywhere in `app/`, `packages/`, or `services/` before this phase — genuinely greenfield, unlike Phases 5-8. Re-read `app/(dashboard)/interview/page.jsx`'s full phase/state machine and `hooks/useNovaVoice.js` / `packages/voice/*` / `packages/ui/nova/NovaVoiceControls.jsx`'s provider-abstraction pattern (already deeply understood from Phase 8) to determine the additive, non-duplicating way to layer a camera/presence capability on top.
+- **Shared-engine architecture, not a fourth system**: `services/interview/video-session-model.js` (new, pure, zero-`@/`-import, same discipline as `role-profile.js`) defines `INTERVIEW_MODES` (text/audio/video). `interview.service.js`'s `startSession()` accepts an optional `mode`, persists it as a plain additive label, and question generation / `evaluateAnswer` / `completeSession` are **completely unmodified** — video-mode sessions run through the exact same blueprint, question engine, and evaluation pipeline as text/audio, per the mandated `Text/Audio/Video → Common Evaluation` architecture diagram.
+- **Zero-cost browser video provider**: `packages/video/{browser-video-provider,provider-factory,index}.js` mirror `packages/voice`'s established contract shape (`capabilities`/`isSupported`/`requestAccess`/`listDevices`/`stopStream`) plus `attachLevelMeter()` (a Web Audio `AnalyserNode` tap for the live mic-level indicator). **No `MediaRecorder` call exists anywhere in this package** — deliberately, since Phase 9 is presence-only.
+- **`hooks/useNovaVideo.js`** — the React hook wrapping it, applying the exact memoization discipline Phase 8 established for `useNovaVoice` (return value memoized against its own state/callbacks) so consumers listing the whole object as a dependency don't see spurious churn. Tracks permission state (Permissions API where available, honestly `'unknown'` where not — never a fabricated guess), enumerated devices, the live preview stream, camera/mic on-off toggles, a 0-100 mic level, and `navigator.onLine` network status. Always stops every track on unmount/navigation/tab-close. This hook is **additive to, not a replacement for**, `useNovaVoice` — video-mode interviews still use `useNovaVoice` for speech-to-text/text-to-speech exactly as audio mode does; it only owns the camera/presence layer.
+- **`packages/ui/nova/NovaVideoPresence.jsx`** — `VideoConsentGate` (explicit "Camera" + "Microphone" disclosure, states plainly nothing is recorded/uploaded/stored, with a "use audio only instead" fallback), `CameraPreviewTile` (mirrored self-view + mic-level bar + camera-off placeholder), `VideoControlsBar` (camera/mic toggles + device selects, reusing the existing `Select` components), `NetworkStatusChip`, `VideoCountdown`, `PauseResumeButton`, `VideoDiagnosticsNote` — styled entirely in the existing purple glass/rounded-2xl "interview room" language, not a generic video-call UI.
+- **Wired into `app/(dashboard)/interview/page.jsx`** as a third, mutually-exclusive mode (`videoMode`) alongside the existing voice (default) and text modes: Setup gains a "Turn on camera" toggle + inline diagnostics; Welcome shows the consent gate before requesting access, then the live preview + device controls, then a 3-2-1 countdown before the live phase begins; Live shows a floating self-view tile, camera/mic toggle controls, a presentational answer timer, a network-status chip, and pause/continue (pausing stops mic capture, turns the camera off as a privacy default, and suppresses the existing auto-start-mic/auto-submit effects via a new `paused` guard added to both). Camera is stopped on complete/end-early/restart. Text and voice mode behavior is unchanged except for the added `paused` guard clauses — confirmed via a direct `eslint` diff against the pre-Phase-9 file (identical pre-existing 7 errors/2 warnings, zero new) and a full `yarn build` pass.
+- **Video presence consent recorded, not guessed**: `POST /api/interview/:id/video-presence` (new route) calls `interviewIntelligenceService.recordVideoPresence()`, which persists only a small consent/capability record (`buildLivePresenceRecord()` — booleans + an ISO timestamp) on the existing session document, **after** the browser actually resolves permission — never at session-start time, never touching any media.
+- **Future data model, documented not built**: `describeFutureVideoInterviewSessionShape()` returns the fully-fielded (but entirely null/false/`'not_applicable'`) shape a future phase would populate for real recording — consent, recording metadata, storage reference, retention policy, transcript, evaluation, deletion status — exactly the fields the user asked to future-proof, with `storage_reference.provider` left explicitly unset to make the "no paid storage" boundary asserted, not just implied.
+- **Anti-bias guardrail made explicit in code, not just in a comment**: `FORBIDDEN_EVALUATION_SIGNALS` enumerates facial_analysis/appearance/attractiveness/race/ethnicity/gender/age/disability/religion/accent_penalty as a documented guard list. No evaluation code path was touched by this phase (evaluation still reads only transcript/answer text, exactly as before Phase 9), so there was nothing to retrofit — but the constant exists so any future caller has a single source of truth to check against.
+- **Testing, run not just written**: `scripts/smoke-test-video-session-model.mjs` (18 assertions, pure data-model checks) and `scripts/verify-video-lifecycle.mjs` (19 assertions) — the latter mounts the REAL, unmodified `useNovaVideo` hook in jsdom with a controllable fake `navigator.mediaDevices`/`AudioContext`, exercising camera+mic granted, camera denied, both denied, camera/mic toggle (must not tear down the stream), device switching (must re-request with the new deviceId), network online→offline→online, and — the privacy-critical one — unmount stops every live track. **Proved this last assertion is genuinely discriminating**, not trivially passing: temporarily neutered the hook's unmount cleanup, confirmed the test failed, reverted, confirmed it passes again — the same rigor bar Phase 8 set. A real Playwright spec (`tests/e2e/video-presence.spec.js`) using Chromium's native `--use-fake-device-for-media-stream` flag is checked in for a normal CI/dev environment; it self-skips here (and anywhere without a Clerk testing token, since `/interview` is auth-protected and this repo has no test-auth bypass) rather than failing noisily or silently no-op'ing.
+
+### DELIBERATELY NOT DONE
+- **No recording, upload, or storage of any kind.** No `MediaRecorder`, no cloud video infrastructure, no third-party video platform, no media server — confirmed by code review and asserted at the browser-API level in the checked-in Playwright spec (`window.__mediaRecorderCalls` must stay `0`).
+- **No facial/appearance/protected-characteristic analysis of any kind.** Evaluation was not touched — it still runs entirely on transcript/answer content through the exact same pipeline hardened in Phase 8. Nothing new reads video frames for scoring purposes; the camera feed only ever reaches a local `<video>` preview element and a `Web Audio` level meter, both of which discard their input continuously and store nothing.
+- Did **not** touch System C (`services/interview-ai/*`/`services/voice/*`) — still feature-flagged off, still out of scope; video presence was added to System A (the live, most-used flagship) per the same scoping logic Phase 7 used.
+- Did **not** implement `navigator.permissions.query`-based camera/mic status on browsers that don't support it (Safari/Firefox in some versions) — the hook honestly reports `'unknown'` there rather than guessing, consistent with never fabricating a permission state.
+- Did **not** attempt to make the answer timer authoritative for scoring — it is presentational only (video mode UI), reusing the exact same `durationRef`-based WPM/pace calculation that already feeds evaluation, unchanged.
+- Did **not** build a persisted `VideoInterviewSession` collection, storage provider, or recording pipeline — explicitly deferred to a future "Phase 9.5" per the user's own roadmap note, pending real usage/storage/privacy/retention/cost/security decisions.
+
+### TESTS
+- `yarn build` — passes clean, all routes generate successfully, `/interview` compiles at 24.3 kB.
+- `yarn lint` — zero new errors/warnings in any touched or new file; repo-wide lint output unchanged from the pre-existing 64-error/26-warning baseline (independently confirmed by diffing eslint output against the pre-Phase-9 version of `app/(dashboard)/interview/page.jsx` — identical 7 errors/2 warnings, all pre-existing).
+- `yarn test:video-session-model` (new) — 18/18 assertions pass.
+- `yarn test:video-lifecycle` (new) — 19/19 assertions pass against the real `useNovaVideo` hook; the cleanup/privacy assertion independently confirmed discriminating via a deliberate temporary regression (see COMPLETED above).
+- `yarn test:e2e` (Playwright, `video-presence.spec.js`) — checked in and correct, but self-skips in this sandbox (no Clerk testing token configured for the protected `/interview` route) and will run normally in a CI/dev environment with one configured.
+- `yarn test:role-profile` / `test:ats-engine` / `test:gap-intelligence` / `test:ai-routing` / `test:voice-lifecycle` — all still passing (21/21, 24/24, 12/12, 8/8, 3/3; re-run for regression safety, none touched by this phase).
+
+### KNOWN ISSUES
+- `tests/e2e/video-presence.spec.js` cannot be run inside this cloud session or without a Clerk testing token — same class of environment/auth-scaffolding limitation as Phase 8's Playwright spec, not a test-authoring gap. `scripts/verify-video-lifecycle.mjs` is the evidence produced for this phase instead.
+- Camera/mic permission state reads as `'unknown'` (rather than `'granted'`/`'denied'`) on browsers without Permissions API support for `'camera'`/`'microphone'` queries (some Safari/Firefox versions) until the user actually attempts `requestAccess()` — an honest limitation of the underlying browser API, not a bug to paper over.
+- The future `VideoInterviewSession` shape is documented and unit-tested but has zero live callers by design — it exists purely so a future recording phase has a fixed target shape rather than an improvised one.
+
+### GIT COMMITS
+- `b26c948` feat: future-proof video interview data model
+- `1613570` feat: wire mode + video presence consent into System A
+- `38d97ad` feat: browser video presence provider + useNovaVideo hook
+- `1cc3967` feat: NovaVideoPresence UI components
+- `704d981` feat: wire video presence into the interview studio
+- `e11599d` test: video lifecycle verification (real hook, faked hardware)
+
+### BUNDLE UPDATED
+`ncj-repo.bundle` refreshed to include all Phase 9 commits, `git bundle verify`-checked.
+
+---
+
+## CURRENT PHASE: Phase 10 — Adaptive Interviewing + Evaluation (starting next)
+
+Phases 3 through 9 are complete (above).
 
 ### REMAINING (roadmap)
-Phase 9 (video interview) → Phase 10 (adaptive interviewing + evaluation) → Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
+Phase 10 (adaptive interviewing + evaluation) → Phase 11 (career intelligence integration / Nova) → Phase 12 (application intelligence) → Phase 13 (performance/security/a11y/SEO) → Phase 14 (full regression/E2E) → Phase 15 (independent production deployment + domain cutover).
 
 ### GITHUB
-Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 8 (`6f6a2c0`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
+Still not connected — status unchanged from Phase 2 (see that section's BLOCKED note). The git bundle (`ncj-repo.bundle`) now contains all commits through Phase 9 (`e11599d`), refreshed and delivered with this report. Apply instructions unchanged (see Phase 2 section's GITHUB note).
 
 ### NEXT
-Phase 9 — Video Interview: per the master mandate, this must be built as an extension of the interview engine sharing a common evaluation engine across Text/Audio/Video, with no scoring based on appearance or protected characteristics. Given Phase 8's finding that System C's live voice room is genuinely unbuilt client-side, and that video interview is explicitly meant to share infrastructure with audio, will audit what (if anything) can be shared between the two before designing the video path — same discipline as every prior phase.
+Phase 10 — Adaptive Interviewing + Evaluation: per the master roadmap, this is the normalized-data-architecture phase for evaluation itself (as opposed to Phase 7's question-generation intelligence). Will audit `evaluateAnswer`/`completeSession` (System A) and the equivalent in System B before designing anything, per the discipline used in every prior phase — same "audit first, enhance not replace" approach, and the same care to keep video/text/audio sharing one evaluation pipeline (now that Phase 9 exists) rather than forking it.
 
 ---
 
