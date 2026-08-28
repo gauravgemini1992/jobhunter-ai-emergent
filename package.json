@@ -9,7 +9,8 @@
         "build": "next build",
         "start": "next start",
         "lint": "eslint .",
-        "test:ai-routing": "node scripts/smoke-test-ai-routing.mjs"
+        "test:ai-routing": "node scripts/smoke-test-ai-routing.mjs",
+        "test:ats-engine": "node scripts/smoke-test-ats-engine.mjs"
     },
     "dependencies": {
         "@clerk/nextjs": "6.12.7",
