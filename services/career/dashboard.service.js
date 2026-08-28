@@ -9,7 +9,10 @@ export const careerDashboardService = {
     const [resumes, ats, versions, activity] = await Promise.all([
       repos.resume.findByUser(userId, { limit: 3 }).catch(() => []),
       repos.ats.findByUser(userId, { limit: 5 }).catch(() => []),
-      repos.resumeVersion.col().then(c => c.find({ userId, status: 'accepted' }).sort({ created_at: -1 }).limit(20).project({ _id: 0 }).toArray()).catch(() => []),
+      // Phase 6 added an 'edited' status (Preview/Accept/Edit/Reject's Edit
+      // step) alongside 'accepted' -- both represent a version the user kept,
+      // so both count here.
+      repos.resumeVersion.col().then(c => c.find({ userId, status: { $in: ['accepted', 'edited'] } }).sort({ created_at: -1 }).limit(20).project({ _id: 0 }).toArray()).catch(() => []),
       repos.activity.findByUser?.(userId, { limit: 10 }).catch(() => []),
     ])
     const latestResume = resumes?.[0] || null

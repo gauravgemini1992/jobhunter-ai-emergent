@@ -38,4 +38,24 @@ export const versionsService = {
     if (!v) { const e = new Error('Version not found'); e.code = 'VERSION_NOT_FOUND'; throw e }
     return this.record({ userId, resumeId: v.resumeId, kind: 'restore', source: 'user', resume_text: v.resume_text, parent_version_id: v.id, status: 'accepted', notes: `Restored from version ${v.id}` })
   },
+  // Phase 6: the "Edit" step of Preview/Accept/Edit/Reject -- previously
+  // absent entirely (a user could only accept an AI proposal verbatim or
+  // reject it outright; this repo's own header comment already anticipated
+  // "rewrite / edit / restore" but only rewrite/restore existed). Only a
+  // still-`proposed` version can be edited -- once accepted/rejected/edited,
+  // further changes go through a new proposal instead, keeping every version
+  // row an honest, immutable record of what it actually was at each state.
+  async edit(id, userId, editedText, { by = null } = {}) {
+    if (!editedText?.trim()) { const e = new Error('editedText required'); e.code = 'EDITED_TEXT_REQUIRED'; throw e }
+    const v = await this.get(id, userId)
+    if (!v) { const e = new Error('Version not found'); e.code = 'VERSION_NOT_FOUND'; throw e }
+    if (v.status !== 'proposed') { const e = new Error(`Version is '${v.status}', not 'proposed' -- only a proposed version can be edited`); e.code = 'VERSION_NOT_EDITABLE'; throw e }
+    const c = await repos.resumeVersion.col()
+    const r = await c.findOneAndUpdate(
+      { id, userId },
+      { $set: { status: 'edited', ai_proposed_text: v.resume_text, resume_text: editedText, edited_at: now(), edited_by: by || userId, accepted_at: now(), accepted_by: by || userId, updated_at: now() } },
+      { returnDocument: 'after', projection: { _id: 0 } },
+    )
+    return r?.value || r || null
+  },
 }
