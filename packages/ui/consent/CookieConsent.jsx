@@ -35,19 +35,28 @@ export function CookieConsent() {
   return (
     <>
       {visible && (
-        <div className="fixed bottom-4 left-4 right-4 md:left-6 md:right-auto md:max-w-md z-[100] p-4 rounded-2xl bg-background/95 backdrop-blur-xl border border-purple-500/30 shadow-2xl">
+        <div
+          className="fixed bottom-4 left-4 right-4 md:left-6 md:right-auto md:max-w-md z-[100] p-4 rounded-2xl bg-background/95 backdrop-blur-xl border border-purple-500/30 shadow-2xl"
+          style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+        >
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-purple-500/15 grid place-items-center shrink-0"><Cookie className="w-5 h-5 text-purple-400" /></div>
             <div className="flex-1 min-w-0">
               <div className="font-semibold text-sm mb-1">We use cookies</div>
               <p className="text-xs text-muted-foreground leading-relaxed">Essential cookies keep the site running. Analytics cookies help us understand what to improve. You can change your mind any time.</p>
-              <div className="flex flex-wrap gap-2 mt-3">
+              {/* Two-up grid instead of flex-wrap: on narrow phones (<=375px) three
+                  wrapped buttons stacked one-per-line pushed "Manage" close to the
+                  bottom edge / device home-indicator area, worsened by Next's dev-only
+                  route indicator sharing the same corner. Accept + Reject now pair up
+                  in one row (label shortened so it fits without wrapping inside the
+                  button), Manage spans full width below -- one row shorter overall. */}
+              <div className="grid grid-cols-2 gap-2 mt-3">
                 <Button size="sm" onClick={acceptAll} className="bg-purple-500 hover:bg-purple-600 rounded-xl h-8 text-[11px] gap-1"><Check className="w-3 h-3" /> Accept all</Button>
-                <Button size="sm" variant="outline" onClick={rejectAll} className="rounded-xl h-8 text-[11px]">Reject non-essential</Button>
-                <Button size="sm" variant="ghost" onClick={() => setShowManage(true)} className="rounded-xl h-8 text-[11px] gap-1"><Settings className="w-3 h-3" /> Manage</Button>
+                <Button size="sm" variant="outline" onClick={rejectAll} className="rounded-xl h-8 text-[11px]">Reject</Button>
+                <Button size="sm" variant="ghost" onClick={() => setShowManage(true)} className="rounded-xl h-8 text-[11px] gap-1 col-span-2"><Settings className="w-3 h-3" /> Manage preferences</Button>
               </div>
             </div>
-            <button onClick={rejectAll} className="w-6 h-6 rounded-lg hover:bg-white/5 grid place-items-center" aria-label="Dismiss"><X className="w-3.5 h-3.5" /></button>
+            <button onClick={rejectAll} className="w-6 h-6 rounded-lg hover:bg-white/5 grid place-items-center shrink-0" aria-label="Dismiss"><X className="w-3.5 h-3.5" /></button>
           </div>
         </div>
       )}
