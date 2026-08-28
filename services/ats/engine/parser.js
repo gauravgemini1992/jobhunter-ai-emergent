@@ -129,21 +129,64 @@ export function topKeywords(text, { limit = 30, minLen = 3 } = {}) {
   return scored.slice(0, limit).map(([w, c]) => ({ term: w, count: c }))
 }
 
+// Extract the block of text following a section-like header (e.g. "Required
+// Qualifications:", "Responsibilities:") up through the next blank line.
+//
+// NOTE: prior to Phase 5 this used `[^\n]{0,600}` after the header match,
+// which only ever captured the remainder of the *same line* as the header --
+// for the extremely common JD shape where the header is its own line and the
+// actual list follows on subsequent lines (e.g. "Required Qualifications:\n-
+// 5+ years Python\n- AWS experience"), that pattern captured an empty or
+// near-empty string every time. Fixed here to walk forward from the header to
+// the next blank line (or a length cap), which actually captures the list.
+function extractHintBlock(text, headerRe, { maxLen = 2000 } = {}) {
+  const m = text.match(headerRe)
+  if (!m) return ''
+  const start = m.index + m[0].length
+  const rest = text.slice(start, start + maxLen)
+  const blankLine = rest.match(/\n[ \t]*\n/)
+  const block = blankLine ? rest.slice(0, blankLine.index) : rest
+  return block.trim()
+}
+
+// Split an extracted hint block into individual line-level statements
+// (bullets or plain lines), stripping bullet markers.
+export function splitHintLines(block) {
+  return String(block || '')
+    .split('\n')
+    .map(l => l.replace(/^[•\-\*⁃]\s*/, '').trim())
+    .filter(l => l.length > 3)
+}
+
 // Detect JD-required skills using both dictionary + top-keywords fallback.
 export function parseJobDescription(jdText) {
   const norm = normalize(jdText || '')
   const dictSkills = extractSkills(norm)
   const kws = topKeywords(norm, { limit: 40 })
-  const priority = norm.match(/(?:required|must have|must-have|essential):?([^\n]{0,600})/i)?.[1] || ''
-  const preferred = norm.match(/(?:nice to have|preferred|bonus|plus):?([^\n]{0,600})/i)?.[1] || ''
+  const priority = extractHintBlock(norm, /(?:required|must[- ]have|essential)(?:\s+qualifications|\s+skills)?\s*:?/i)
+  const preferred = extractHintBlock(norm, /(?:nice[- ]to[- ]have|preferred(?:\s+qualifications)?|bonus|plus)\s*:?/i)
+  const responsibilities = extractHintBlock(norm, /(?:responsibilities|what you.?ll do|key duties|day.?to.?day|role overview)\s*:?/i, { maxLen: 2500 })
   const yearsMatch = norm.match(/(\d+)\s*\+?\s*(?:years|yrs)\b/i)
   const yearsRequired = yearsMatch ? Number(yearsMatch[1]) : null
+
+  // Tier each dictionary skill as required / preferred / unspecified using the
+  // hint blocks above -- previously this data was extracted (required_hint /
+  // preferred_hint) but never actually consumed by any analyzer, so every JD
+  // skill was implicitly treated as equally "required."
+  const requiredCanon = new Set(extractSkills(priority).map(s => s.canon))
+  const preferredCanon = new Set(extractSkills(preferred).map(s => s.canon))
+  const dictSkillsTiered = dictSkills.map(s => ({
+    ...s,
+    tier: requiredCanon.has(s.canon) ? 'required' : (preferredCanon.has(s.canon) ? 'preferred' : 'unspecified'),
+  }))
+
   return {
     normalized: norm,
-    dict_skills: dictSkills,
+    dict_skills: dictSkillsTiered,
     top_keywords: kws,
     required_hint: priority.trim(),
     preferred_hint: preferred.trim(),
+    responsibilities_hint: responsibilities.trim(),
     years_required: yearsRequired,
   }
 }
