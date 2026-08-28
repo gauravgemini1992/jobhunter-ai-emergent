@@ -15,7 +15,7 @@ import { Progress } from '@/components/ui/progress'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Target, AlertTriangle, CheckCircle2, Download, Sparkles, Loader2, Lightbulb, FileText, TrendingUp, Eye, Zap, Flame, ChevronRight, Wand2, RotateCcw, XCircle, Info, ArrowUpRight, HelpCircle, Pencil } from 'lucide-react'
+import { Target, AlertTriangle, CheckCircle2, Download, Sparkles, Loader2, Lightbulb, FileText, TrendingUp, Eye, Zap, Flame, ChevronRight, Wand2, RotateCcw, XCircle, Info, ArrowUpRight, HelpCircle, Pencil, Layers, ShieldAlert, ShieldCheck } from 'lucide-react'
 import Link from 'next/link'
 import { toast } from 'sonner'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
@@ -25,6 +25,18 @@ const scoreTone = (v) => v >= 80 ? 'text-emerald-400' : v >= 65 ? 'text-lime-400
 const priBg = { high: 'bg-red-500/15 text-red-300 border-red-500/30', critical: 'bg-red-500/25 text-red-200 border-red-500/40', medium: 'bg-amber-500/15 text-amber-300 border-amber-500/30', low: 'bg-blue-500/15 text-blue-300 border-blue-500/30' }
 const priIcon = { high: Flame, critical: Flame, medium: TrendingUp, low: Info }
 const groupOrder = ['critical', 'high', 'medium', 'low']
+
+// Phase 11 — Gap Intelligence tier metadata (services/resume/gap-intelligence.service.js's
+// 6-tier evidence classification). Purely presentational; the tiers themselves are computed
+// server-side and never re-derived here.
+const GAP_TIERS = [
+  { key: 'already_present', label: 'Already present', tone: 'text-emerald-400', badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30', icon: ShieldCheck, blurb: 'Clearly on your resume — nothing to do.' },
+  { key: 'present_but_weak', label: 'Present but weak', tone: 'text-lime-400', badge: 'bg-lime-500/15 text-lime-300 border-lime-500/30', icon: TrendingUp, blurb: 'Mentioned once — worth strengthening with a concrete example.' },
+  { key: 'other_experience_evidence', label: 'Evidence elsewhere', tone: 'text-blue-300', badge: 'bg-blue-500/15 text-blue-300 border-blue-500/30', icon: Eye, blurb: 'Not named directly, but your resume shows related, real experience.' },
+  { key: 'transferable', label: 'Transferable', tone: 'text-purple-300', badge: 'bg-purple-500/15 text-purple-300 border-purple-500/30', icon: Layers, blurb: 'Not named, but you have adjacent skills in the same category.' },
+  { key: 'genuinely_missing', label: 'Genuinely missing', tone: 'text-amber-400', badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30', icon: AlertTriangle, blurb: 'No evidence on your resume — closing this honestly means gaining real experience.' },
+  { key: 'would_fabricate', label: 'Do not claim this', tone: 'text-rose-400', badge: 'bg-rose-500/15 text-rose-300 border-rose-500/30', icon: ShieldAlert, blurb: 'No honest way to phrase this without misrepresenting you. Nova will never suggest fabricating it.' },
+]
 
 function ScoreRing({ label, value, size = 96, sub }) {
   return (
@@ -80,6 +92,15 @@ export default function AtsWorkspacePage() {
   const [editingPreview, setEditingPreview] = useState(false)
   const [editedText, setEditedText] = useState('')
 
+  // Phase 11 — Gap Intelligence (Phase 6 debt, closed): the /resume/gap-intelligence
+  // service has existed since Phase 6 but was never reachable from any page. It requires
+  // a JD (unlike the resume-only ATS analysis above), so it gets its own JD field that
+  // defaults to whatever JD the user already ran ATS analysis with.
+  const [gapJd, setGapJd] = useState('')
+  const [gapReport, setGapReport] = useState(null)
+  const [gapLoading, setGapLoading] = useState(false)
+  const [gapError, setGapError] = useState(null)
+
   useEffect(() => { (async () => {
     const r = await fetch('/api/resume/list'); const d = await r.json()
     setResume(d.items?.[0] || null); setLoadingResume(false)
@@ -91,6 +112,23 @@ export default function AtsWorkspacePage() {
     const ar = await fetch('/api/ats/list'); const ad = await ar.json()
     if (ar.ok && ad.items?.length) setReport(ad.items[0])
   })() }, [requestedReportId])
+
+  // Prefill the Gap Intelligence JD field from whatever JD the ATS analysis used,
+  // the first time one becomes available. Never overwrites a JD the user typed here.
+  useEffect(() => { if (!gapJd && jd) setGapJd(jd) }, [jd]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const runGapAnalysis = async () => {
+    if (!resume || !gapJd.trim()) return
+    setGapLoading(true); setGapError(null)
+    try {
+      const r = await fetch('/api/resume/gap-intelligence', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, jobDescription: gapJd }) })
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || 'Gap analysis failed')
+      setGapReport(d)
+    } catch (e) {
+      setGapError(e.message); toast.error(e.message)
+    } finally { setGapLoading(false) }
+  }
 
   const runAnalysis = async () => {
     if (!resume) return
@@ -249,6 +287,7 @@ export default function AtsWorkspacePage() {
               <TabsTrigger value="sections">Sections</TabsTrigger>
               <TabsTrigger value="keywords">Keywords</TabsTrigger>
               <TabsTrigger value="skills">Skills</TabsTrigger>
+              <TabsTrigger value="gap-intel">Gap Intelligence {gapReport ? <Badge className="ml-2 h-5" variant="secondary">{gapReport.gaps?.length || 0}</Badge> : null}</TabsTrigger>
               <TabsTrigger value="recruiter">Recruiter</TabsTrigger>
             </TabsList>
 
@@ -399,6 +438,65 @@ export default function AtsWorkspacePage() {
                   </div>
                 ) : null}
               </GlassCard>
+            </TabsContent>
+
+            {/* Gap Intelligence — Phase 11: connects the Phase 6 gap-intelligence service, */}
+            {/* which was built but never reachable from any page until now. */}
+            <TabsContent value="gap-intel" className="space-y-4">
+              <GlassCard className="p-5 space-y-3">
+                <div className="flex items-center gap-2 text-muted-foreground text-sm"><Layers className="w-4 h-4" /> Evidence-based skill gap analysis against a target job description — six tiers, from &ldquo;already present&rdquo; to &ldquo;do not claim this.&rdquo;</div>
+                <Textarea rows={5} placeholder="Paste the target job description to run 6-tier gap analysis" value={gapJd} onChange={e => setGapJd(e.target.value)} />
+                <Button onClick={runGapAnalysis} disabled={gapLoading || !gapJd.trim()} className="rounded-xl bg-purple-500 hover:bg-purple-600 gap-2">
+                  {gapLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} {gapReport ? 'Re-run Gap Analysis' : 'Run Gap Analysis'}
+                </Button>
+                {gapError && <div className="text-xs text-rose-400">{gapError}</div>}
+              </GlassCard>
+
+              {gapReport && (
+                <>
+                  <GlassCard className="p-5">
+                    <div className="flex flex-wrap gap-2">
+                      {GAP_TIERS.map(t => (
+                        <Badge key={t.key} className={t.badge}>{t.label}: {gapReport.summary?.[t.key] || 0}</Badge>
+                      ))}
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-2">{gapReport.total_jd_skills || 0} skills detected in the job description · analysed {gapReport.generated_at ? new Date(gapReport.generated_at).toLocaleString() : ''}</div>
+                  </GlassCard>
+
+                  {GAP_TIERS.map(t => {
+                    const items = gapReport.by_tier?.[t.key] || []
+                    if (!items.length) return null
+                    const Icon = t.icon
+                    return (
+                      <GlassCard key={t.key} className="p-5">
+                        <div className="flex items-center gap-2 mb-1">
+                          <Icon className={`w-4 h-4 ${t.tone}`} />
+                          <h3 className={`font-medium ${t.tone}`}>{t.label}</h3>
+                          <Badge variant="outline">{items.length}</Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground mb-3">{t.blurb}</p>
+                        <div className="space-y-2">
+                          {items.map((g, i) => (
+                            <div key={i} className="rounded-xl border border-white/5 bg-white/2 p-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium text-sm">{g.skill}</span>
+                                {(t.key === 'genuinely_missing' || t.key === 'transferable') && (
+                                  <Link href="/roadmap"><Button size="sm" variant="outline" className="rounded-lg h-7 text-xs gap-1">View learning plan <ArrowUpRight className="w-3 h-3" /></Button></Link>
+                                )}
+                                {(t.key === 'present_but_weak' || t.key === 'other_experience_evidence') && (
+                                  <Link href="/resume"><Button size="sm" variant="outline" className="rounded-lg h-7 text-xs gap-1">Strengthen in Resume <ArrowUpRight className="w-3 h-3" /></Button></Link>
+                                )}
+                              </div>
+                              {g.evidence?.length ? <p className="text-xs text-muted-foreground mt-1">{g.evidence[0]}</p> : null}
+                              {g.coaching_note ? <p className="text-xs text-muted-foreground/70 mt-1">💡 {g.coaching_note}</p> : null}
+                            </div>
+                          ))}
+                        </div>
+                      </GlassCard>
+                    )
+                  })}
+                </>
+              )}
             </TabsContent>
 
             {/* Recruiter */}
