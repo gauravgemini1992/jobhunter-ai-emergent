@@ -331,7 +331,41 @@ async function handler(request, { params }) {
     const tm = route.match(/^\/resume\/templates\/([^/]+)$/)
     if (tm && method === 'GET') { const d = getTemplate(tm[1]); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Template not found' }, { status: 404 })) }
 
-    const rm = route.match(/^\/resume\/([^/]+)(?:\/(rewrite|compare|optimize))?$/)
+    // ---- Phase 6: Gap Intelligence (6-tier evidence classification) ----
+    if (route === '/resume/gap-intelligence' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'skill_gap_analysis'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try {
+        const { gapIntelligenceService } = await import('@/services/resume/gap-intelligence.service')
+        const r = await gapIntelligenceService.analyze({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription })
+        await consume(userId, 'skill_gap_analysis', { resumeId: b.resumeId })
+        return cors(NextResponse.json(r))
+      } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'GAP_INTELLIGENCE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+
+    // ---- Phase 6: Master Resume + job-specific variants ----
+    if (route === '/resume/variants' && method === 'GET') {
+      const u = new URL(request.url); const masterResumeId = u.searchParams.get('masterResumeId')
+      if (!masterResumeId) return cors(NextResponse.json({ error: 'masterResumeId required' }, { status: 400 }))
+      const { variantService } = await import('@/services/resume/variant.service')
+      return cors(NextResponse.json({ items: await variantService.listVariants(masterResumeId, userId) }))
+    }
+    if (route === '/resume/variants' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const b = await request.json().catch(() => ({}))
+      try {
+        const { variantService } = await import('@/services/resume/variant.service')
+        return cors(NextResponse.json(await variantService.createVariant({ userId, masterResumeId: b.masterResumeId, jobDescription: b.jobDescription, jobTitle: b.jobTitle, resumeText: b.resumeText, provenance: b.provenance || [] })))
+      } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'VARIANT_CREATE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/master' && method === 'GET') {
+      const { variantService } = await import('@/services/resume/variant.service')
+      const m = await variantService.getMaster(userId)
+      return cors(m ? NextResponse.json(m) : NextResponse.json({ error: 'No resumes found' }, { status: 404 }))
+    }
+
+    const rm = route.match(/^\/resume\/([^/]+)(?:\/(rewrite|compare|optimize|promote-master))?$/)
     if (rm) {
       const [, id, sub] = rm
       if (!sub && method === 'GET') { const d = await resumeService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
@@ -339,6 +373,10 @@ async function handler(request, { params }) {
       if (sub === 'rewrite' && method === 'POST') { const b = await request.json(); if (!b?.original) return cors(NextResponse.json({ error: 'original required' }, { status: 400 })); return cors(NextResponse.json(await resumeService.rewriteBullet({ userId, resumeId: id, original: b.original, tone: b.tone }))) }
       if (sub === 'optimize' && method === 'POST') { const b = await request.json(); return cors(NextResponse.json(await resumeService.optimizeFull({ userId, resumeId: id, target: b.target, geo: b.geo }))) }
       if (sub === 'compare' && method === 'POST') { const b = await request.json(); const other = await resumeService.get(b.otherId, userId); const self = await resumeService.get(id, userId); if (!other || !self) return cors(NextResponse.json({ error: 'One or both resumes not found' }, { status: 404 })); return cors(NextResponse.json({ a: self, b: other })) }
+      if (sub === 'promote-master' && method === 'POST') {
+        try { const { variantService } = await import('@/services/resume/variant.service'); return cors(NextResponse.json(await variantService.promoteToMaster(id, userId))) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'PROMOTE_MASTER_FAILED' }, { status: e.code ? 404 : 500 })) }
+      }
     }
 
     // ---- ATS Intelligence ----
@@ -397,10 +435,19 @@ async function handler(request, { params }) {
       const { versionsService } = await import('@/services/resume/versions.service')
       return cors(NextResponse.json({ items: await versionsService.list(userId, resumeId) }))
     }
-    const vm = route.match(/^\/resume\/versions\/([^/]+)(?:\/(accept|reject|restore))?$/)
+    const vm = route.match(/^\/resume\/versions\/([^/]+)(?:\/(accept|reject|restore|edit))?$/)
     if (vm && method === 'GET' && !vm[2]) {
       const { versionsService } = await import('@/services/resume/versions.service')
       const v = await versionsService.get(vm[1], userId); return cors(v ? NextResponse.json(v) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
+    // Phase 6: the "Edit" step of Preview/Accept/Edit/Reject -- needs a body
+    // (the user's edited text), unlike accept/reject/restore, so it's handled
+    // separately from the generic no-arg dispatcher below.
+    if (vm && method === 'POST' && vm[2] === 'edit') {
+      const b = await request.json().catch(() => ({}))
+      const { versionsService } = await import('@/services/resume/versions.service')
+      const r = await versionsService.edit(vm[1], userId, b.text).catch(e => ({ error: e.message, code: e.code }))
+      return cors(NextResponse.json(r, { status: r?.error ? 400 : 200 }))
     }
     if (vm && method === 'POST' && vm[2]) {
       const { versionsService } = await import('@/services/resume/versions.service')
