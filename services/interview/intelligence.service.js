@@ -18,14 +18,17 @@
 //      so improvement plans are grounded in real platform intelligence.
 //   4. All persistence hits the `interview_sessions` collection with UUID ids.
 import { aiService } from '@/services/ai/ai.service'
+import { AI_OPERATIONS } from '@/services/ai/task-routing'
 import { repos } from '@/repositories'
 import { getDb } from '@/repositories/mongo/mongo.client'
 import { careerGapService } from '@/services/career/career.service'
 import { ENGINE_VERSION } from '@/services/ats/engine/version'
+import { companiesService } from '@/services/companies/companies.service'
 import { v4 as uuidv4 } from 'uuid'
 import { interviewConfig, READINESS_DIMENSIONS } from './config'
 import { bankQuery, bankCatalog } from './question-bank'
 import { evaluateAnswerRubric } from './rubrics'
+import { resolveRoleProfile, describeRoleProfile } from './role-profile'
 
 export const INTERVIEW_ENGINE_VERSION = 'v3.1.6'
 
@@ -40,11 +43,19 @@ async function _loadResume(userId, resumeId) {
 async function _optionalAts(userId, id) { try { return id ? await repos.ats.findById(id, userId) : null } catch { return null } }
 
 // LLM narrative helper \u2014 STRICT JSON, tolerant of failure.
-async function _llmJSON(system, user, { timeoutMs = 30000, temperature = 0.35 } = {}) {
+// `operation`/`userId` are optional (Phase 7 addition, additive): when
+// omitted, behavior is byte-for-byte unchanged from before (plain
+// aiService.provider(), no cost-tracking tag) -- this keeps every existing
+// evaluation/coaching call site (saveAnswer, evaluateAnswer's coaching call,
+// companyResearch) untouched, since evaluation scoring is Phase 10's scope,
+// not this phase's. Only the question-generation call sites (prepare,
+// mockStart) opt in by passing operation: AI_OPERATIONS.INTERVIEW_BLUEPRINT.
+async function _llmJSON(system, user, { timeoutMs = 30000, temperature = 0.35, operation = null, userId = null } = {}) {
   try {
-    const p = aiService.provider(); const started = Date.now()
+    const { provider: p, model } = operation ? aiService.providerFor(operation) : { provider: aiService.provider(), model: undefined }
+    const started = Date.now()
     const out = await Promise.race([
-      p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature }),
+      p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature, model, userId, operation: operation || undefined }),
       new Promise((_, rj) => setTimeout(() => rj(new Error('llm_timeout')), timeoutMs)),
     ])
     return { ...out, _ai_ms: Date.now() - started, _ai_provider: p.name }
@@ -85,18 +96,25 @@ async function _priority(score) {
 export const interviewIntelService = {
 
   // ------------ PART 1: Interview Preparation Bundle ------------
-  async prepare({ userId, resumeId, targetRole = null, targetJd = null, atsReportId = null, difficulty = 'intermediate', num_per_category = 3, categories = null }) {
+  async prepare({ userId, resumeId, targetRole = null, targetJd = null, targetCompany = null, atsReportId = null, difficulty = 'intermediate', num_per_category = 3, categories = null }) {
     const cfgDiffs = await interviewConfig.difficulties()
     if (!cfgDiffs.includes(difficulty)) { const e = new Error('bad difficulty'); e.code = 'BAD_DIFFICULTY'; throw e }
     const cfgCats = await interviewConfig.categories()
     const useCats = Array.isArray(categories) && categories.length ? categories.filter(c => cfgCats.includes(c)) : cfgCats
 
     const ctx = await _buildContext({ userId, resumeId, atsReportId, targetRole, targetJd })
+    // Phase 7 — Universal Role Intelligence: this engine had ZERO reuse of
+    // Phase 5's seniority/industry classifiers and no company handling at
+    // all (per the Phase 7 audit). Resolved here, additively, without
+    // touching _buildContext (readinessScore/improvementPlan/
+    // applicationProgress also call it and are out of scope for this phase).
+    const roleProfile = resolveRoleProfile({ role: ctx.target_role, company: targetCompany, jobDescription: targetJd, resumeText: ctx.resume_text })
+    const companyBrief = targetCompany ? await companiesService.summarize({ userId, name: targetCompany }).catch(() => null) : null
 
     const out = await _llmJSON(
       "You are an expert interviewer. Generate interview questions PERSONALISED to the candidate's resume, ATS gaps and career gaps. Each question MUST include reason_asked, related_skill, difficulty, expected_competency, expected_topics, followups. Never fabricate employer-internal info. Return STRICT JSON.",
-      `TARGET ROLE: ${ctx.target_role}\nDIFFICULTY: ${difficulty}\nCATEGORIES: ${useCats.join(', ')}\nCONTEXT: ${JSON.stringify({ resume_text: ctx.resume_text.slice(0, 2500), ats_summary: ctx.ats_summary, gap_summary: ctx.gap_summary, jd_excerpt: ctx.jd_excerpt }).slice(0, 5500)}\n\nReturn JSON: { "questions": { ${useCats.map(c => `"${c}": [{ "q": string, "reason_asked": string, "related_skill": string, "difficulty": "beginner|intermediate|advanced", "expected_competency": string, "expected_topics": [strings], "followups": [strings] }]`).join(', ')} }, "focus_areas": [strings] }`,
-      { timeoutMs: 35000 },
+      `TARGET ROLE: ${ctx.target_role}\n${targetCompany ? `TARGET COMPANY: ${targetCompany}\n` : ''}DIFFICULTY: ${difficulty}\nCATEGORIES: ${useCats.join(', ')}\nRESOLVED ROLE PROFILE (dynamically classified from role/JD/resume — use to calibrate difficulty, vocabulary and question mix; do not contradict it):\n${describeRoleProfile(roleProfile)}\n${companyBrief && !companyBrief._error ? `COMPANY CONTEXT (best-effort, verify before relying on it): interview style: ${companyBrief.interview_style || 'unknown'}; culture pillars: ${(companyBrief.culture_pillars || []).join(', ') || 'unknown'}\n` : ''}CONTEXT: ${JSON.stringify({ resume_text: ctx.resume_text.slice(0, 2500), ats_summary: ctx.ats_summary, gap_summary: ctx.gap_summary, jd_excerpt: ctx.jd_excerpt }).slice(0, 5500)}\n\nReturn JSON: { "questions": { ${useCats.map(c => `"${c}": [{ "q": string, "reason_asked": string, "related_skill": string, "difficulty": "beginner|intermediate|advanced", "expected_competency": string, "expected_topics": [strings], "followups": [strings] }]`).join(', ')} }, "focus_areas": [strings] }`,
+      { timeoutMs: 35000, operation: AI_OPERATIONS.INTERVIEW_BLUEPRINT, userId },
     )
 
     const bank = bankQuery({ limit: 200, difficulty })
@@ -117,13 +135,15 @@ export const interviewIntelService = {
       engine_version: INTERVIEW_ENGINE_VERSION,
       ats_engine_version: ENGINE_VERSION,
       target_role: ctx.target_role,
+      target_company: targetCompany,
       difficulty,
       categories: useCats,
       questions,
       total_questions: total,
       focus_areas: out.focus_areas || (ctx.gap_summary?.critical || []).slice(0, 5),
       suggested_prep_hours: prepHoursMap[difficulty] || 8,
-      context_summary: { has_ats: !!ctx.ats_summary, has_gap: !!ctx.gap_summary, has_jd: !!ctx.jd_excerpt },
+      context_summary: { has_ats: !!ctx.ats_summary, has_gap: !!ctx.gap_summary, has_jd: !!ctx.jd_excerpt, has_company: !!companyBrief },
+      role_profile: roleProfile,
       llm_used: !out._error,
       ai_ms: out._ai_ms || null,
       generated_at: new Date().toISOString(),
@@ -131,18 +151,21 @@ export const interviewIntelService = {
   },
 
   // ------------ PART 2: Mock Interview Engine \u2014 lifecycle ------------
-  async mockStart({ userId, resumeId, category = 'technical', targetRole = null, targetJd = null, atsReportId = null, difficulty = 'intermediate', num_questions = 5 }) {
+  async mockStart({ userId, resumeId, category = 'technical', targetRole = null, targetJd = null, targetCompany = null, atsReportId = null, difficulty = 'intermediate', num_questions = 5 }) {
     const cfgCats = await interviewConfig.categories()
     if (!cfgCats.includes(category)) { const e = new Error('bad category'); e.code = 'BAD_CATEGORY'; throw e }
     const cfgDiffs = await interviewConfig.difficulties()
     if (!cfgDiffs.includes(difficulty)) { const e = new Error('bad difficulty'); e.code = 'BAD_DIFFICULTY'; throw e }
 
     const ctx = await _buildContext({ userId, resumeId, atsReportId, targetRole, targetJd })
+    // Phase 7, same reasoning as prepare() above.
+    const roleProfile = resolveRoleProfile({ role: ctx.target_role, company: targetCompany, jobDescription: targetJd, resumeText: ctx.resume_text })
+    const companyBrief = targetCompany ? await companiesService.summarize({ userId, name: targetCompany }).catch(() => null) : null
 
     const out = await _llmJSON(
       "You are an experienced interviewer. Generate a structured mock interview grounded in the candidate context. Return STRICT JSON.",
-      `CATEGORY: ${category}\nDIFFICULTY: ${difficulty}\nQUESTIONS: ${num_questions}\nCONTEXT: ${JSON.stringify({ resume_text: ctx.resume_text.slice(0, 2500), ats_summary: ctx.ats_summary, gap_summary: ctx.gap_summary, jd_excerpt: ctx.jd_excerpt }).slice(0, 5000)}\n\nReturn JSON: { "questions": [{ "q": string, "reason_asked": string, "related_skill": string, "expected_competency": string, "expected_topics": [strings], "followups": [strings], "sample_answer_outline": string, "expected_duration_sec": number }] }`,
-      { timeoutMs: 30000 },
+      `CATEGORY: ${category}\n${targetCompany ? `TARGET COMPANY: ${targetCompany}\n` : ''}DIFFICULTY: ${difficulty}\nQUESTIONS: ${num_questions}\nRESOLVED ROLE PROFILE (dynamically classified \u2014 use to calibrate difficulty, vocabulary and question mix; do not contradict it):\n${describeRoleProfile(roleProfile)}\n${companyBrief && !companyBrief._error ? `COMPANY CONTEXT (best-effort, verify before relying on it): interview style: ${companyBrief.interview_style || 'unknown'}; culture pillars: ${(companyBrief.culture_pillars || []).join(', ') || 'unknown'}\n` : ''}CONTEXT: ${JSON.stringify({ resume_text: ctx.resume_text.slice(0, 2500), ats_summary: ctx.ats_summary, gap_summary: ctx.gap_summary, jd_excerpt: ctx.jd_excerpt }).slice(0, 5000)}\n\nReturn JSON: { "questions": [{ "q": string, "reason_asked": string, "related_skill": string, "expected_competency": string, "expected_topics": [strings], "followups": [strings], "sample_answer_outline": string, "expected_duration_sec": number }] }`,
+      { timeoutMs: 30000, operation: AI_OPERATIONS.INTERVIEW_BLUEPRINT, userId },
     )
 
     let qs = Array.isArray(out.questions) ? out.questions : []
@@ -155,8 +178,12 @@ export const interviewIntelService = {
     const now = new Date().toISOString()
     const doc = {
       id: uuidv4(), userId, resumeId, kind: 'mock',
-      category, difficulty, target_role: ctx.target_role, target_jd: !!ctx.jd_excerpt,
+      category, difficulty, target_role: ctx.target_role, target_company: targetCompany, target_jd: !!ctx.jd_excerpt,
       ats_report_id: atsReportId || null,
+      // Phase 7, additive: kept for transparency and so later phases
+      // (adaptive difficulty, audio/video) don't have to re-resolve it.
+      role_profile: roleProfile,
+      company_brief: companyBrief && !companyBrief._error ? companyBrief : null,
       questions: qs, answers: [], skipped: [], events: [{ type: 'created', at: now }, { type: 'started', at: now }],
       state: 'in_progress',
       cursor: 0,
@@ -165,7 +192,7 @@ export const interviewIntelService = {
       engine_version: INTERVIEW_ENGINE_VERSION,
     }
     try { await (await _col()).insertOne(doc) } catch {}
-    return { session_id: doc.id, state: doc.state, category, difficulty, target_role: ctx.target_role, total_questions: qs.length, current_question: qs[0] || null, llm_used: !out._error }
+    return { session_id: doc.id, state: doc.state, category, difficulty, target_role: ctx.target_role, target_company: targetCompany, role_profile: roleProfile, total_questions: qs.length, current_question: qs[0] || null, llm_used: !out._error }
   },
 
   async _mustLoad(sessionId, userId) {
