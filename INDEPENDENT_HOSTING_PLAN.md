@@ -488,21 +488,49 @@ Platform pointed at the Dockerfile). Neither was priced or region-compared
 in depth this pass — if Hetzner or Render both become unworkable for a
 reason not yet known, these are the next things to look at, not before.
 
-### 11. Preview without a second expensive server
+### 11. Preview — revised toward production isolation first
 
-Cheapest practical option, given the single-VPS architecture above: run a
-second container from the same Docker Compose project on the same CX33 box,
-bound to a different internal port (e.g. `3001`) and a Caddy block for a
-subdomain (`preview.notcookedjobs.com { reverse_proxy localhost:3001 }`).
-Zero new servers, zero new monthly cost, and Caddy's automatic HTTPS covers
-the subdomain the same way it covers the main domain. This is option (A)
-from your list and it's the one I'd start with — it directly satisfies
-"production must never be overwritten by experimental code" because the
-preview container is a completely separate Docker container/image tag from
-the production one. If load ever becomes a concern (preview traffic
-competing with production for the same 8 GB), the fallback is Render's free
-tier for preview only (option C) — never a second paid Hetzner VPS unless
-proven necessary.
+**This section supersedes the prior version of this recommendation.** On
+reflection, and per your instruction to prefer production isolation
+initially and not let experimental builds consume production resources
+unless there's no practical alternative, the priority order is inverted
+from what was proposed in the prior pass:
+
+1. **Render's free tier, used only for preview** (not production) is now
+   the first choice, not the last resort. It costs nothing, runs on
+   entirely separate infrastructure from the CX33 production box (so a
+   runaway preview build — a memory leak, an infinite loop, heavy retry
+   traffic from a bad AI prompt — cannot touch production's CPU/RAM at
+   all, which a same-box container fundamentally cannot guarantee), and it
+   deploys straight from the same Dockerfile with no re-architecture. The
+   free tier's known limitation (spins down after 15 minutes idle) is a
+   non-issue for preview use — a preview asleep between review sessions
+   costs nothing and wakes on the next request.
+2. **A separate small, temporary Hetzner instance** (e.g. CX13, ~€3.79/mo,
+   destroyed when not actively needed) is the second choice if Render's
+   free tier proves too limiting for a specific review session (e.g. it
+   needs to stay warm for a live walkthrough). Still fully isolated from
+   production — a different server entirely — at a trivial, non-recurring
+   cost if only spun up for the duration of a review.
+3. **GitHub/host-native preview-per-PR** — not available yet. GitHub
+   connectivity has actually changed since the last check: `api.github.com`
+   is now reachable at the network level (previously fully blocked), but
+   this session's actual repository access is still not enabled (see
+   `EMERGENT_DEPENDENCY_AUDIT.md`'s GitHub note) — worth revisiting if that
+   changes.
+4. **Same-VPS second container** (the prior pass's proposal — a second
+   container on the same CX33 box, a different internal port, its own
+   Caddy subdomain block) is now the last resort, not the default — kept
+   only if 1-3 are ever genuinely impractical (e.g. a feature that only
+   behaves correctly behind the eventual production domain's exact DNS/TLS
+   setup). It's still a fully separate Docker container/image tag from
+   production, but it shares the box's CPU/RAM with production rather than
+   being isolated from it — exactly the risk this revision avoids by
+   putting it last.
+
+Options 1-3 make "production must never be overwritten by experimental
+code" a hardware-level guarantee (a different machine entirely), which is
+stronger than the same-box container isolation the prior version relied on.
 
 ### 12. This pass's other changes
 

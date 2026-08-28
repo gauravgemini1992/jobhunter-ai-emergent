@@ -538,6 +538,81 @@ recommendation" section; summary here:
   no DNS change, no production deployment.** Per the hard gate, this pass
   ends with the report delivered to the user and stops for approval.
 
+### MIGRATION-PREP PASS (this session, continuing the hosting-decision pass)
+
+User approved the direction toward Hetzner CX33/Frankfurt but explicitly
+withheld approval to create any account, spend money, change DNS, migrate
+MongoDB, or touch Emergent — and asked for a controlled-stages migration
+prep instead: resolve MongoDB provenance, map every Emergent dependency
+(not just AI), inventory every production env var, audit the live site
+read-only as a migration reference, and produce a cutover checklist. Full
+detail in four new documents; summary here:
+
+- **`EMERGENT_DEPENDENCY_AUDIT.md`** — MongoDB provenance investigated
+  against every legitimate source available (dev `.env`/compose, `.emergent/
+  emergent.yml`, `ops/runbook.md`, `docs/DEPLOYMENT.md`, `docs/launch/
+  LAUNCH_CHECKLIST.md`, the earlier `NOTCOOKEDJOBS_MIGRATION_BASELINE.md`
+  audit); result is honestly **UNKNOWN** — every "Atlas" reference found is
+  a recommendation for whoever deploys, not a confirmed statement about
+  what's actually live. Also built a full Emergent-service dependency
+  table covering hosting, MongoDB, file storage, scheduled jobs, email,
+  auth, secrets, proxy, and DNS — found two things not previously flagged:
+  (1) **production secrets currently live inside Emergent's own auto-
+  injection mechanism** (`docs/ENV_VARIABLES.md`: "On Emergent deployment,
+  `.env` is injected automatically") — a real, current Emergent dependency
+  independent of MongoDB, and (2) a live DNS lookup (name resolution only,
+  not a content fetch) shows `notcookedjobs.com` currently resolving to
+  Cloudflare anycast IPs, meaning Cloudflare proxies the edge today and the
+  true origin behind it can't be confirmed from outside.
+- **`PRODUCTION_ENVIRONMENT_REQUIREMENTS.md`** — a code-verified (not
+  docs-copied) inventory of every `process.env.X`/`process.env[X]`
+  reference across the app, including two vars accessed via computed
+  property lookup that a naive grep would miss (`GEMINI_API_KEY` et al.).
+  Found that `RESEND_API_KEY`/`RESEND_FROM_EMAIL` and the Turnstile keys
+  are documented as required but have **no working implementation in code
+  at all** (Resend: one health-check flag, no `resend` package, no send
+  path anywhere; Turnstile: zero references) — flagged to the user as a
+  product gap, not a migration blocker either way.
+- **`PRODUCTION_LIVE_SITE_AUDIT.md`** — read-only check of the actual live
+  `notcookedjobs.com`: homepage, robots.txt (cross-checked byte-for-byte
+  against `middleware.js`'s protected-route list — matches exactly),
+  sitemap.xml (confirms the `<lastmod>` bug is still live in production,
+  ~800+ URLs, all identical timestamps), and the pricing page (confirms all
+  paid tiers are "Coming Soon" — Razorpay is very likely not processing
+  live transactions today, which lowers that item's real cutover risk).
+  Explicitly did **not** test signup/login/logout or any authenticated
+  product surface — creating a real account without the user's permission
+  isn't something this session will do unilaterally, and that gap is
+  reported as the single biggest open item in migration readiness, bigger
+  than the hosting choice itself.
+- **`PRODUCTION_CUTOVER_CHECKLIST.md`** — the full INFRASTRUCTURE/DATA/
+  AUTH/SECRETS/AI/PRODUCT/BUSINESS/SEO/QUALITY checklist requested, plus a
+  concrete (not just documented) rollback design: a new image is built and
+  health-checked/smoke-tested on an internal port *before* traffic is ever
+  switched to it, so a failed deploy is discarded without production ever
+  serving it, and rollback after a bad switch is `docker compose up -d`
+  against the previous (still-on-disk) image tag.
+- **`INDEPENDENT_HOSTING_PLAN.md`** §11 (Preview) revised per the user's
+  explicit reprioritization: Render's free tier (fully separate
+  infrastructure) is now the first choice for previews, a temporary small
+  Hetzner instance is second, GitHub-native preview is third (still
+  blocked), and the same-VPS second-container approach from the prior pass
+  is now the last resort rather than the default.
+- **GitHub re-checked**: the situation has changed since the last check —
+  `api.github.com` is now reachable at the network level (previously a
+  hard block), but this session's actual repository access is gated by a
+  connector/permission mechanism (`add_repo`) that isn't exposed as a
+  callable tool in this session type. Not re-attempted repeatedly per the
+  standing "don't waste repeated attempts" guidance; local git + bundle
+  remains the source of truth.
+- Per item 17's explicit scope ("do this exact sequence... then STOP"),
+  SEO/Marketing/Figma work was **not** touched this pass beyond what the
+  live-site audit incidentally confirmed (the still-live sitemap bug) —
+  those continue as standing workstreams, unchanged.
+- **No Hetzner account, no Render account, no payment method, no server,
+  no DNS change, no MongoDB migration, no Emergent change.** Hard gate
+  honored throughout.
+
 ### BUNDLE
 `ncj-repo.bundle` refreshed to include every commit above, `git bundle
 verify`-checked. See the delivery note accompanying this file.

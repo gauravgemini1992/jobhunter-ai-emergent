@@ -1,0 +1,99 @@
+# Emergent Dependency Audit — MongoDB Provenance + Full Service Inventory
+
+**Status: investigation only. No production system touched, no data read/
+written/moved, no credentials exposed.** This document answers the two
+most important open questions blocking a real migration plan: where does
+the live production MongoDB actually live, and what — beyond the AI
+provider (already removed) — does Emergent currently provide.
+
+---
+
+## 1. MongoDB — provenance investigation
+
+Every legitimate source available in this environment was checked. None of
+them conclusively answers the question; the honest result is **UNKNOWN**,
+not a guess dressed up as an answer.
+
+| Source checked | What it shows | Conclusive? |
+|---|---|---|
+| This checkout's `.env` | `MONGO_URL` uses the `mongodb://` scheme (not `mongodb+srv://`, the scheme Atlas hands out by default) and resolves in this dev environment to a local/co-located Mongo. `DB_NAME=jobhunter_ai`. | No — this is the **dev** checkout's config. It tells us nothing about what value is actually set in the live production environment; a production `.env` could easily use a different `MONGO_URL` than this repo's own `.env`/`.env.example`, and almost certainly does (this one points at `localhost`). |
+| `.env.example` | Same local-default pattern, explicitly a template (`mongodb://localhost:27017`). | No — it's a template by definition. |
+| `docker-compose.yml` (Phase 4, this session) | Defines a co-located `mongo:7` service for local/CI use only, explicitly **not** presented as a production recommendation. | No — confirms it isn't claiming to describe production. |
+| `.emergent/emergent.yml` | Contains only `env_image_name` and a `job_id` — no database host, connection info, or service list of any kind. | No — this file doesn't cover databases at all. |
+| `ops/runbook.md` | References MongoDB Atlas as part of an aspirational Vercel+Atlas+Cloudflare+PostHog+Plausible architecture. | No — this same document also lists `EMERGENT_LLM_KEY` as a required production env var, which is independently confirmed **wrong** (see §2 below: it's deprecated and has zero live code references). A document proven wrong about one load-bearing fact cannot be trusted as evidence for another. |
+| `docs/DEPLOYMENT.md`, `docs/launch/LAUNCH_CHECKLIST.md` | Both say "MongoDB Atlas SRV recommended for production" / "`MONGO_URL` (Atlas SRV recommended)". | No — read carefully, both are **recommendations written for whoever deploys**, not a statement that the live environment is actually configured that way. Neither document says "production currently runs on Atlas"; both say what *should* be used. This is guidance, not a fact about the current live system. |
+| `NOTCOOKEDJOBS_MIGRATION_BASELINE.md` (an earlier phase's own audit) | Explicitly lists this as unresolved: *"MongoDB | Primary datastore | Connection string only, no host specified in repo — must confirm current provider (Atlas? self-hosted? Emergent-provisioned?) before migration."* | No — this is the same open question, already flagged before, still open now. Not new evidence either way, but confirms this isn't a new gap introduced this pass — it has been correctly flagged as unresolved since the very first audit. |
+| Emergent dashboard / project configuration | Not accessible from this session — no Emergent login, API token, or dashboard access exists in this environment. | Not checked — no legitimate access path available. |
+| Cloud/provider configuration (e.g. an Atlas console) | Not accessible — no Atlas credentials or API access in this environment. | Not checked — no legitimate access path available. |
+| Environment metadata on the live production host | Not accessible — this session has no shell on the actual production server (only this dev checkout and, separately, the sandbox used for Docker verification). | Not checked — no legitimate access path available. |
+
+### Result
+
+```
+PRODUCTION MONGODB PROVIDER: UNKNOWN
+PRODUCTION HOST: UNKNOWN
+DATABASE NAME: jobhunter_ai (confirmed as the DB_NAME used in every checked config — dev and template alike; whether production uses the same name is very likely but not independently confirmed against a live production connection)
+CURRENTLY INDEPENDENT OF EMERGENT: UNKNOWN
+MIGRATION REQUIRED: UNKNOWN
+```
+
+This is not a dead end — it's a specific, narrow question only the user can
+answer from outside this session: **the actual value of the production
+`MONGO_URL` (host/provider only — never the credentials)**, or access to
+wherever it's recorded (the Emergent dashboard's env-vars panel, an Atlas
+console, a password manager, a teammate). Once that one fact is supplied:
+- If the host is `*.mongodb.net` (Atlas) or any host **not** owned/operated
+  by Emergent: MongoDB is already independent. No migration needed — the
+  new Hetzner VPS just needs its IP added to that database's allowlist/VPC
+  peering rules, and the same connection string (with the same `DB_NAME`)
+  copied into its env vars.
+- If the host resolves inside Emergent's own infrastructure (e.g. an
+  internal hostname only reachable from within Emergent's network, or a
+  Mongo instance Emergent itself provisioned and manages): migration is
+  required, and a real export → verify → import → cutover plan must be
+  written before touching it. **That plan is not written in this document**
+  — writing one now, before knowing which case applies, would risk
+  designing the wrong procedure. It will be the immediate next step once
+  the user answers this one question.
+
+**No production data has been read, modified, or moved to reach this
+conclusion.** No connection was attempted to any production database from
+this session.
+
+---
+
+## 2. Emergent — full service dependency table
+
+Beyond the AI proxy (already confirmed removed from the code path — see
+below), every other category the user asked about was checked directly
+against code and existing documentation, distinguishing **confirmed by
+code** from **documented but unverified** from **not found at all**.
+
+| SERVICE | CURRENT PROVIDER | EMERGENT DEPENDENCY | MIGRATION REQUIRED |
+|---|---|---|---|
+| Application hosting (the running Next.js process serving notcookedjobs.com) | Emergent (per `docs/DEPLOYMENT.md`'s own current "Emergent (current rollback environment)" section — this is the live, current production host) | **YES — this is the entire point of the migration** | YES — this is what the Hetzner/Docker plan replaces |
+| AI (LLM calls) | OpenAI / Gemini, direct API keys | **NO** — confirmed by fresh grep this pass: `EMERGENT_LLM_KEY`/`EMERGENT_LLM_BASE_URL` have zero references in `services/` or `app/`; `.env.example` marks them explicitly deprecated | NO — already independent, nothing to do |
+| MongoDB | UNKNOWN (see §1) | **UNKNOWN** | UNKNOWN — pending the user's answer |
+| File storage | None — no object-storage/S3/blob-storage code exists anywhere in `services/`; resume files are parsed in-request (`unpdf`/`mammoth`) and only the extracted text (optionally AES-256-GCM encrypted) is persisted to MongoDB, not the original file bytes | NO — there is no file-storage dependency on Emergent because there is no file-storage service in use at all, on any provider | NO |
+| Scheduled jobs | The app defines its own `POST /api/cron/warm-jobs-cache`, protected by a `CRON_SECRET` bearer token, designed to be *called* by an external trigger. `docs/DOMAIN_MIGRATION.md` recommends cron-job.org or GitHub Actions as that external trigger over Emergent's own scheduler | **UNKNOWN which trigger is actually wired up in production today** — the code doesn't depend on Emergent, but nothing in this session confirms whether the *current* production trigger calling that endpoint is Emergent's built-in scheduler, cron-job.org, GitHub Actions, or nothing at all | If Emergent's own scheduler is what's currently calling it: yes, needs an external scheduler (free options already identified) pointed at the new host's URL instead. If it's already external: no code change, just re-point the URL at cutover. |
+| Email | Resend is documented (`RESEND_API_KEY`, `RESEND_FROM_EMAIL` in `docs/ENV_VARIABLES.md`) and referenced in exactly one place in the actual codebase: `services/intelligence/momentum.service.js` line 211, which only checks whether `RESEND_API_KEY` is *set* for an admin health/readiness indicator ("Daily briefs and receipts cannot be emailed" if missing). **No `resend` package is in `package.json`, and no code anywhere actually calls a Resend API to send an email.** | NO — not an Emergent dependency, but also **not a working integration on any provider today** | This is a product gap, not a migration item: outbound email (daily briefs, receipts, interview reminders — all referenced in docs as intended use cases) does not appear to be implemented yet. Worth flagging to the user directly rather than silently assuming email works today. |
+| Authentication | Clerk (`@clerk/nextjs`), `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`/`CLERK_SECRET_KEY` | NO — fully independent, confirmed by code (`middleware.js`) and docs | NO |
+| Secrets (env var storage/injection) | **Emergent, currently** — `docs/ENV_VARIABLES.md` line 4, stated as current fact, not a recommendation: *"On Emergent deployment, `.env` is injected automatically."* | **YES — this is a real, current, easy-to-miss dependency.** Whatever env vars production actually has set today live inside Emergent's own secret-injection mechanism, not in a file the user necessarily has an independent copy of. | YES — every production env var (per §3's inventory) needs to be re-collected from wherever it's actually recorded today (most likely the Emergent dashboard's own env-vars panel) and placed into a `.env` file on the new server (or a secrets manager) before cutover. **This is the second-most-important open item after MongoDB** — if the user doesn't have an independent copy of the current production values for things like `CLERK_SECRET_KEY`, `RESUME_ENCRYPTION_KEY`, and the job-provider keys, they need to be retrieved from the Emergent dashboard before Emergent can be removed. |
+| Proxy | None found beyond the already-removed AI proxy | NO | NO |
+| DNS (zone/registrar) | External — `docs/DOMAIN_MIGRATION.md` describes the DNS zone as living at "your registrar" (GoDaddy/Namecheap/Cloudflare/etc.), not at Emergent | NO — the DNS zone itself is not Emergent's | N/A for the zone itself |
+| DNS (current routing target) / TLS edge | Per docs, the zone's A/CNAME record currently points at "the Emergent load balancer," and Emergent is documented as handling SSL/ingress. **A live DNS resolution performed this pass** (`socket.gethostbyname_ex`, not a content fetch) shows `notcookedjobs.com` currently resolving to `172.66.2.113` and `162.159.142.117` — both **Cloudflare anycast IP ranges**, not a distinguishable "Emergent" IP. This means Cloudflare is proxying the edge today; the true origin behind Cloudflare (very possibly still Emergent, per the written docs, but not independently provable from a DNS lookup alone) is hidden from outside observation. | Likely YES (per documentation) but **not independently provable from outside** | This needs one factual check at cutover time: whoever controls the Cloudflare zone (if it is Cloudflare — the docs never mention Cloudflare by name, so this may itself be worth asking the user about directly) needs to point the proxied hostname at the new Hetzner server's IP instead of Emergent's origin. This is a DNS-adjacent config change, not a DNS zone transfer — the zone itself doesn't need to move providers. |
+| Other (release/rollback control) | Emergent's own deployment panel ("click previous release in deployments panel") is documented as the current rollback mechanism | YES, currently | Replaced by the Hetzner cutover checklist's own rollback design (`PRODUCTION_CUTOVER_CHECKLIST.md`) — an equivalent, self-owned mechanism, not something that needs "migrating" so much as replacing with the new design already specified in `INDEPENDENT_HOSTING_PLAN.md`. |
+| Payments | Razorpay, with a real, code-confirmed webhook route (`POST /api/webhooks/razorpay`, signature-verified) — independent of Emergent. Per the live pricing page (checked this pass, read-only), all paid tiers are currently marked "Coming Soon" — no live paid transactions appear to be happening in production yet. | NO | NO — but worth noting this lowers the real-world urgency/risk of this particular integration during cutover, since it does not appear to be processing live transactions today |
+| Job-board integrations | 9 direct provider adapters (Adzuna, Arbeitnow, Jobicy, Jooble, Reed, RemoteOK, Remotive, TheMuse, USAJobs), each with its own API key or public/no-key access | NO | NO |
+
+### What this table changes about the plan
+
+The single biggest correction to the prior pass's hosting report: **it's
+not just MongoDB that's unresolved — production secrets themselves live
+inside Emergent's auto-injection mechanism.** Before any cutover, the user
+needs to pull the actual current values of every variable in §3 below out
+of wherever Emergent stores them today (most likely its dashboard), not
+just decide on a new host. This doesn't block continuing to prepare the
+migration, but it does mean "confirm MongoDB" and "confirm/retrieve
+production secrets" are now two related, both-necessary pre-cutover steps,
+not one.
