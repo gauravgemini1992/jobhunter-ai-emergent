@@ -11,7 +11,6 @@ import { MicButton, MuteToggle, VoiceStatusChip, LiveTranscript, VoiceRouteClean
 import { replayNovaTour } from './GuidedTour.jsx'
 
 const NOVA_NAME = 'Nova'
-const LS_FIRST_VISIT = 'nova.first_visit.v1'
 
 const TONE_TAG = {
   celebration:   { label: 'Milestone',   className: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
@@ -43,13 +42,13 @@ export function NovaAssistant({ variant = 'auto' }) {
 
   useEffect(() => {
     fetch('/api/voice/interview/status').then(r => r.json()).then(setFlag).catch(() => setFlag({ enabled: false }))
-    // Auto-open on first visit (marketing pages only).
-    try {
-      if (variant !== 'compact' && !localStorage.getItem(LS_FIRST_VISIT)) {
-        setTimeout(() => setOpen(true), 1200)
-        localStorage.setItem(LS_FIRST_VISIT, String(Date.now()))
-      }
-    } catch {}
+    // NOTE: this used to auto-open on first visit ("marketing pages only" per
+    // the old comment), but NovaAssistant is only ever mounted in the
+    // dashboard Shell now — so that check (variant !== 'compact', which is
+    // always true here) fired on every first-time user's first dashboard
+    // page load, stacking a third drawer on top of BootSequence's onboarding
+    // overlay and NovaGuidedTour (confirmed during Milestone 1.1 QA). Removed;
+    // BootSequence + NovaGuidedTour are the current, sole first-visit flow.
   }, [])
 
   useEffect(() => { if (open && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight }, [history, open])

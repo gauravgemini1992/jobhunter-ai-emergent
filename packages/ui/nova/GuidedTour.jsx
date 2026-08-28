@@ -168,10 +168,35 @@ export function NovaGuidedTour({ tourId = 'dashboard-v3', steps = [], autoStart 
     const prior = window.localStorage.getItem(storageKey(tourId))
     if (prior === 'done') { setState('done'); return }
     if (prior === 'paused') { setState('paused'); return }
-    if (autoStart && !bootedRef.current) {
+    if (!autoStart || bootedRef.current) return
+
+    // For a brand-new user, packages/ui/onboarding/BootSequence.jsx's
+    // full-screen overlay is (or is about to be) open. Starting this tour
+    // underneath it used to silently drive router.push() route changes and
+    // voice narration the user never saw, then surface mid-tour the moment
+    // BootSequence closed (confirmed during Milestone 1.1 QA). Wait for
+    // BootSequence's completion signal instead — with a fallback timer in
+    // case BootSequence never mounts on this route.
+    const BOOT_KEY = 'ncj_boot_completed_v1'
+    let startTimer = null
+    let fallbackTimer = null
+    const start = () => {
+      if (bootedRef.current) return
       bootedRef.current = true
-      const t = setTimeout(() => setState('running'), 900)
-      return () => clearTimeout(t)
+      startTimer = setTimeout(() => setState('running'), 900)
+    }
+
+    if (window.localStorage.getItem(BOOT_KEY)) {
+      start()
+    } else {
+      window.addEventListener('ncj:boot-completed', start, { once: true })
+      fallbackTimer = setTimeout(start, 15000)
+    }
+
+    return () => {
+      window.removeEventListener('ncj:boot-completed', start)
+      if (startTimer) clearTimeout(startTimer)
+      if (fallbackTimer) clearTimeout(fallbackTimer)
     }
   }, [tourId, autoStart])
 

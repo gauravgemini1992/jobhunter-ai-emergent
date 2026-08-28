@@ -5,7 +5,6 @@ import { Providers } from './providers'
 import { Toaster } from 'sonner'
 import { AnalyticsProviders } from '@/packages/ui/analytics/AnalyticsProviders'
 import { CookieConsent } from '@/packages/ui/consent/CookieConsent'
-import { WelcomeWizard } from '@/packages/ui/onboarding/WelcomeWizard'
 import { OrganizationJsonLd, WebsiteJsonLd } from '@/packages/seo/JsonLd'
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
@@ -54,7 +53,7 @@ export default function RootLayout({ children }) {
           Escape hatch: physically hardcode the Google Search Console verification
           meta tag into the initial HTML shell <head>. Next.js 15's `metadata`
           export streams tags into <body> when the tree contains client-component
-          descendants (Clerk, Analytics, CookieConsent, WelcomeWizard). GSC's
+          descendants (Clerk, Analytics, CookieConsent). GSC's
           strict fetcher requires the tag in <head> at first byte — so we hardcode
           it here to guarantee position. Merged with (not replaced by) Next's
           streamed metadata. Value is public-by-design; kept env-overridable for
@@ -91,7 +90,6 @@ export default function RootLayout({ children }) {
           <Toaster position="top-right" richColors />
           <AnalyticsProviders />
           <CookieConsent />
-          <WelcomeWizard />
         </ClerkProvider>
       </body>
     </html>

@@ -226,6 +226,10 @@ export function BootSequence() {
 
   const complete = () => {
     try { localStorage.setItem(KEY, '1') } catch (_) {}
+    // Lets the dashboard's NovaGuidedTour (packages/ui/nova/GuidedTour.jsx)
+    // know it's safe to start — it waits for this so it doesn't silently
+    // drive route changes/voice narration underneath this full-screen overlay.
+    try { window.dispatchEvent(new CustomEvent('ncj:boot-completed')) } catch (_) {}
     setOpen(false)
   }
 
