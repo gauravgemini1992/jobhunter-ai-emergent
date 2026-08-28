@@ -10,7 +10,8 @@
         "start": "next start",
         "lint": "eslint .",
         "test:ai-routing": "node scripts/smoke-test-ai-routing.mjs",
-        "test:ats-engine": "node scripts/smoke-test-ats-engine.mjs"
+        "test:ats-engine": "node scripts/smoke-test-ats-engine.mjs",
+        "test:gap-intelligence": "node scripts/smoke-test-gap-intelligence.mjs"
     },
     "dependencies": {
         "@clerk/nextjs": "6.12.7",
