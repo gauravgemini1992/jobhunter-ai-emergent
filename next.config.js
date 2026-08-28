@@ -50,6 +50,22 @@ const nextConfig = {
     ],
   },
   serverExternalPackages: ['mongodb'],
+  // Phase 11 — discovered by actually running `output: 'standalone'` in a
+  // real Docker container for the first time (the Phase 4 Dockerfile had
+  // never been build- or run-tested against a live daemon until now, per
+  // the independent-hosting migration audit). Next's file-tracer prunes
+  // `pdfkit`'s standard-font asset files (a transitive dependency of
+  // @react-pdf/renderer's font metrics subsystem, used by every PDF export
+  // in services/pdf/pdf.service.jsx) because it loads them via a computed
+  // require() path it cannot statically see. Without this, every standalone
+  // deployment boots fine and serves normal pages, but silently spams
+  // `MODULE_NOT_FOUND` unhandled rejections and would fail any real PDF
+  // export (ATS report, resume, Career Intelligence Studio bundle) — this
+  // never surfaced on Emergent because that platform does not build via
+  // `output: 'standalone'`.
+  outputFileTracingIncludes: {
+    '/**': ['./node_modules/pdfkit/js/standard-fonts/**'],
+  },
   webpack(config, { dev }) {
     if (dev) {
       config.watchOptions = {
