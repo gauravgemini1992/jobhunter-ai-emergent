@@ -4,6 +4,7 @@
 // engine. If the LLM fails, we fall back to a deterministic template so the
 // endpoint stays production-stable.
 import { aiService } from '@/services/ai/ai.service'
+import { AI_OPERATIONS } from '@/services/ai/task-routing'
 
 function fallbackNarrate(engineOut) {
   const overall = engineOut.scores?.overall ?? 0
@@ -27,7 +28,7 @@ function fallbackNarrate(engineOut) {
   }
 }
 
-export async function narrateReport({ resumeText, jobDescription, engineOut, timings }) {
+export async function narrateReport({ resumeText, jobDescription, engineOut, timings, userId }) {
   // Trim the payload aggressively to keep the LLM prompt tight and fast.
   const scoreCard = Object.fromEntries(Object.entries(engineOut.score_map || {}).map(([k, v]) => [k, { name: v.name, value: v.value, weight: v.weight, confidence: v.confidence, evidence: (v.evidence || []).slice(0, 5) }]))
   const priorityBrief = (engineOut.priority_fixes || []).slice(0, 8).map(r => ({ title: r.title, reason: r.reason, impact: r.impact, priority: r.priority, estimated_gain: r.estimated_gain, section: r.section || null, source: r.source, fix: r.fix || null }))
@@ -60,9 +61,15 @@ Return JSON EXACTLY:
 
   const started = Date.now()
   try {
-    const p = aiService.provider()
+    // Phase 5: previously called aiService.provider() directly with no
+    // `operation`/`userId` -- meaning this call silently used the cheap
+    // default model instead of the heavier model AI_OPERATIONS.ATS_REASONING
+    // was already designated for (services/ai/task-routing.js), and was
+    // invisible to AI usage/cost tracking since logging is gated on userId.
+    // Routed through the same operation-based path every other AI call uses.
+    const { provider: p, model } = aiService.providerFor(AI_OPERATIONS.ATS_REASONING)
     const out = await Promise.race([
-      p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3 }),
+      p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3, model, userId, operation: AI_OPERATIONS.ATS_REASONING }),
       new Promise((_, rej) => setTimeout(() => rej(new Error('narrator_timeout')), 22000)),
     ])
     if (timings) timings.llm_ms = Date.now() - started
