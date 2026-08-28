@@ -207,7 +207,7 @@ export function analyzeResponsibilities({ resumeText, jd }) {
 // compares the candidate's highest attained title-level (or a years-based
 // estimate when no title keywords are found) against the seniority level the
 // JD itself appears to be written for.
-function highestSeniorityLevel(text) {
+export function highestSeniorityLevel(text) {
   let best = null
   for (const lvl of SENIORITY_LEVELS) {
     for (const kw of lvl.keywords) {
@@ -226,7 +226,22 @@ function yearsToLevelEstimate(years) {
   if (years < 12) return 4
   return 5
 }
-function levelLabel(level) { return SENIORITY_LEVELS.find(l => l.level === level)?.label || 'Unknown' }
+export function levelLabel(level) { return SENIORITY_LEVELS.find(l => l.level === level)?.label || 'Unknown' }
+
+// Exported (Phase 7) so non-ATS callers (e.g. services/interview/role-profile.js)
+// can classify freeform text against the same generic industry vocabularies
+// analyzeIndustryRelevance uses, without duplicating the hit-counting logic.
+// Behavior-preserving extraction: analyzeIndustryRelevance below now calls
+// this instead of inlining the same computation.
+export function classifyIndustry(text) {
+  const t = normalize(text || '').toLowerCase()
+  if (!t) return null
+  const industryHits = INDUSTRY_SIGNALS.map(ind => ({ industry: ind.industry, hits: ind.terms.filter(term => t.includes(term)).length, terms: ind.terms }))
+    .sort((a, b) => b.hits - a.hits)
+  const best = industryHits[0]
+  if (!best || best.hits === 0) return null
+  return { industry: best.industry, hits: best.hits, matched_terms: best.terms.filter(term => t.includes(term)), candidates: industryHits.slice(0, 3).map(({ industry, hits }) => ({ industry, hits })) }
+}
 
 export function analyzeSeniorityAlignment({ resumeText, jd, sectionsIdx }) {
   const lower = resumeText.toLowerCase()
@@ -568,9 +583,9 @@ export function analyzeIndustryRelevance({ resumeText, jd }) {
   const resumeLower = normalize(resumeText).toLowerCase()
   if (!jdText) return { code: 'industry_relevance', name: 'Industry Relevance', value: 60, weight: 0.04, confidence: 0.3, signals: { jd_provided: false }, evidence: ['No JD provided — industry score is neutral.'], recommendations: [], detail: {} }
 
-  const industryHits = INDUSTRY_SIGNALS.map(ind => ({ industry: ind.industry, hits: ind.terms.filter(t => jdText.includes(t)).length, terms: ind.terms }))
-    .sort((a, b) => b.hits - a.hits)
-  const best = industryHits[0]
+  const classified = classifyIndustry(jdText)
+  const best = classified ? { industry: classified.industry, hits: classified.hits, terms: INDUSTRY_SIGNALS.find(i => i.industry === classified.industry)?.terms || [] } : null
+  const industryHits = classified?.candidates?.map(c => ({ industry: c.industry, hits: c.hits })) || []
 
   if (!best || best.hits < 2) {
     // JD doesn't clearly read as any specific industry — fall back to the
