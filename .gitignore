@@ -1,0 +1,52 @@
+node_modules/
+.next/
+out/
+build/
+dist/
+
+# env & secrets (managed by Emergent platform — do not gitignore .env)
+# .env — MUST be committed for Emergent deployment
+
+
+# logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# testing
+coverage/
+.nyc_output/
+
+# temp
+tmp/
+temp/
+*.tmp
+
+# emergent test result (keep template)
+# test_result.md  -- keep in repo per protocol
+node_modules/@next/swc-linux-arm64-musl/next-swc.linux-arm64-musl.node
+node_modules/@next/swc-linux-arm64-gnu/next-swc.linux-arm64-gnu.node
+# .env.* and *.env — intentionally NOT ignored (Emergent needs to deploy .env)
+credentials.json
+*.pem
+*.key
+.credentials
+.next/cache/webpack/server-production/0.pack
+jobhunter-ai-latest.tar.gz
+.env
+.env.*
+*.env
+.next/cache/webpack/client-development/9.pack.gz
+.next/cache/webpack/client-development/12.pack.gz
+.next/cache/webpack/client-development/31.pack.gz
+.next/cache/webpack/client-development/3.pack.gz

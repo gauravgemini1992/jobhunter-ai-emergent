@@ -1,0 +1,301 @@
+{
+  "timestamp": "2026-08-15T16:25:41.550967",
+  "tests": [
+    {
+      "step": "STEP 1: Start Interview",
+      "status": "PASS",
+      "timestamp": "2026-08-15T16:25:54.572649",
+      "details": {
+        "http_code": 200,
+        "latency_ms": 12675,
+        "session_id": "dac9256f-b726-42e6-a5cd-c322a0ee85f4",
+        "question_count": 3
+      }
+    },
+    {
+      "step": "STEP 2: Q1 Weak Answer",
+      "status": "PASS",
+      "timestamp": "2026-08-15T16:25:59.724610",
+      "details": {
+        "http_code": 200,
+        "latency_ms": 5151,
+        "verdict": "weak",
+        "score": 10,
+        "follow_up_triggered": true
+      }
+    },
+    {
+      "step": "STEP 3: Q1 Follow-up Strong",
+      "status": "PASS",
+      "timestamp": "2026-08-15T16:26:10.571257",
+      "details": {
+        "http_code": 200,
+        "latency_ms": 10846,
+        "verdict": "strong",
+        "score": 90
+      }
+    },
+    {
+      "step": "STEP 4: Q2 Strong STAR",
+      "status": "FAIL",
+      "timestamp": "2026-08-15T16:26:16.912580",
+      "details": {
+        "http_code": 200,
+        "latency_ms": 6340,
+        "errors": [
+          "Expected verdict 'strong' or 'excellent', got 'needs_improvement'"
+        ],
+        "verdict": "needs_improvement"
+      }
+    },
+    {
+      "step": "STEP 5: Q3 Strong",
+      "status": "FAIL",
+      "timestamp": "2026-08-15T16:26:23.450838",
+      "details": {
+        "http_code": 200,
+        "latency_ms": 6537,
+        "errors": [
+          "Expected verdict 'strong' or 'excellent', got 'weak'"
+        ],
+        "verdict": "weak"
+      }
+    },
+    {
+      "step": "STEP 6: Complete Session",
+      "status": "PASS",
+      "timestamp": "2026-08-15T16:26:30.982216",
+      "details": {
+        "http_code": 200,
+        "latency_ms": 7530,
+        "readiness_score": 63,
+        "dimensions_validated": true,
+        "all_fields_present": true
+      }
+    },
+    {
+      "step": "STEP 7: Session History",
+      "status": "PASS",
+      "timestamp": "2026-08-15T16:26:31.231641",
+      "details": {
+        "http_code": 200,
+        "latency_ms": 248,
+        "session_count": 3
+      }
+    }
+  ],
+  "session_data": {
+    "session_id": "dac9256f-b726-42e6-a5cd-c322a0ee85f4",
+    "complete_report": {
+      "session_id": "dac9256f-b726-42e6-a5cd-c322a0ee85f4",
+      "readiness_score": 63,
+      "readiness_tier": "good",
+      "verdict": "The candidate demonstrated solid leadership and communication skills but needs to enhance their responses with more specific examples and details.",
+      "dimensions": {
+        "communication": {
+          "score": 70,
+          "comment": "The candidate communicated effectively but could improve clarity in providing examples."
+        },
+        "vocabulary": {
+          "score": 65,
+          "comment": "Vocabulary was appropriate, but more varied language could enhance engagement."
+        },
+        "response_structure": {
+          "score": 60,
+          "comment": "Responses were structured but lacked depth in supporting details."
+        },
+        "star": {
+          "score": 70,
+          "comment": "Used the STAR method adequately but needs to elaborate on specific actions."
+        },
+        "leadership": {
+          "score": 75,
+          "comment": "Showed strong leadership qualities but could better illustrate team support."
+        },
+        "business_impact": {
+          "score": 65,
+          "comment": "Quantifiable results were presented, but more context on customer impact is needed."
+        },
+        "confidence": {
+          "score": 60,
+          "comment": "The candidate appeared somewhat confident but could benefit from more practice."
+        }
+      },
+      "estimated_practice_minutes": 120,
+      "top_strengths": [
+        "Demonstrated strong leadership in a challenging situation.",
+        "Provided quantifiable results that highlight success.",
+        "Showed effective communication and structured problem-solving."
+      ],
+      "top_gaps": [
+        "Could include more details on how team members were supported during the process.",
+        "Needs to provide an example related to customer communication.",
+        "Must relate actions and results to customer success."
+      ],
+      "coaching_plan": [
+        {
+          "area": "Detailing team support",
+          "why": "Enhancing responses with specifics about team support will show collaborative leadership.",
+          "action": "Practice providing examples of how you supported team members in challenging situations.",
+          "resource_hint": "Consider using the STAR method to structure these examples."
+        },
+        {
+          "area": "Customer communication",
+          "why": "Demonstrating effective customer communication is critical for a Customer Success Manager.",
+          "action": "Prepare examples of successful customer interactions and feedback.",
+          "resource_hint": "Review case studies of successful customer engagement."
+        },
+        {
+          "area": "Mentoring style",
+          "why": "Explaining your mentoring style will showcase your adaptability and leadership.",
+          "action": "Reflect on your mentoring experiences and prepare to discuss them in detail.",
+          "resource_hint": "Look into leadership development resources for insights on mentoring."
+        }
+      ],
+      "next_session_recommendation": {
+        "type": "behavioral",
+        "focus_areas": [
+          "Team support strategies",
+          "Customer communication examples",
+          "Mentoring interactions"
+        ],
+        "difficulty": "medium"
+      },
+      "confidence_booster": "With focused practice on your strengths and addressing gaps, you'll be well-prepared for your next interview!"
+    }
+  },
+  "questions": [
+    {
+      "id": "q1",
+      "question": "Can you describe a time when you had to lead a team through a challenging customer issue? What steps did you take to ensure the customer's needs were met while also supporting your team?",
+      "why_asked": "This question assesses the candidate's leadership skills and their ability to balance team dynamics with customer satisfaction, which is crucial for a Customer Success Manager at Slack.",
+      "what_theyre_evaluating": "Leadership, problem-solving, and customer focus",
+      "answer_framework": "STAR",
+      "hints": [
+        "Focus on the specific challenge faced and the team's initial reaction.",
+        "Highlight communication strategies used with both the team and the customer.",
+        "Include measurable outcomes that resulted from your actions."
+      ],
+      "green_flags": [
+        "Demonstrates clear leadership and effective communication.",
+        "Shows empathy towards the customer while supporting team members.",
+        "Provides specific metrics or feedback that indicate success."
+      ],
+      "red_flags": [
+        "Blames team members for challenges without taking responsibility.",
+        "Fails to provide a structured approach to resolving the issue.",
+        "Does not mention customer satisfaction as a priority."
+      ],
+      "sample_strong_answer_outline": [
+        "Situation: Describe the customer issue and team dynamics.",
+        "Task: Explain your role in addressing the challenge.",
+        "Action: Detail the steps taken to resolve the issue and support the team.",
+        "Result: Share the positive outcome for the customer and any feedback received."
+      ],
+      "difficulty": "medium",
+      "expected_duration_sec": 180
+    },
+    {
+      "id": "q2",
+      "question": "Tell me about a time when you had to mentor a less experienced team member. How did you approach this situation, and what was the outcome?",
+      "why_asked": "This question evaluates the candidate's mentoring skills and their ability to foster growth within a team, which is essential for a Customer Success Manager who may need to guide junior staff.",
+      "what_theyre_evaluating": "Mentoring ability, communication, and team development",
+      "answer_framework": "CARL",
+      "hints": [
+        "Discuss the specific skills or knowledge you were mentoring on.",
+        "Mention the methods you used to teach or guide the team member.",
+        "Reflect on the long-term impact of your mentorship."
+      ],
+      "green_flags": [
+        "Shows a commitment to team member development.",
+        "Uses specific examples of teaching moments or feedback.",
+        "Demonstrates patience and adaptability in their mentoring style."
+      ],
+      "red_flags": [
+        "Mentions mentoring without specific examples or outcomes.",
+        "Indicates a lack of interest in developing others.",
+        "Fails to recognize the value of collaboration in mentoring."
+      ],
+      "sample_strong_answer_outline": [
+        "Context: Describe the team member's situation and needs.",
+        "Action: Explain your mentoring approach and techniques used.",
+        "Result: Detail the improvements seen in the team member's performance."
+      ],
+      "difficulty": "medium",
+      "expected_duration_sec": 180
+    },
+    {
+      "id": "q3",
+      "question": "Describe a situation where you had to adapt your communication style to meet the needs of a diverse customer base. What strategies did you employ?",
+      "why_asked": "This question is relevant for assessing the candidate's adaptability in communication, which is vital for effectively managing diverse customer relationships at Slack.",
+      "what_theyre_evaluating": "Adaptability, communication skills, and customer engagement",
+      "answer_framework": "STAR",
+      "hints": [
+        "Identify the different customer segments you were addressing.",
+        "Explain how you tailored your communication for each group.",
+        "Share feedback received from customers on your approach."
+      ],
+      "green_flags": [
+        "Demonstrates an understanding of different customer needs.",
+        "Shows flexibility in adjusting communication methods.",
+        "Includes specific examples of successful engagement with diverse customers."
+      ],
+      "red_flags": [
+        "Provides vague or generic responses without specific examples.",
+        "Indicates a one-size-fits-all approach to communication.",
+        "Fails to acknowledge the importance of diversity in customer interactions."
+      ],
+      "sample_strong_answer_outline": [
+        "Situation: Outline the diverse customer scenarios faced.",
+        "Task: Describe the need to adapt communication.",
+        "Action: Detail the strategies used for different customer segments.",
+        "Result: Share positive outcomes and customer feedback."
+      ],
+      "difficulty": "medium",
+      "expected_duration_sec": 180
+    }
+  ],
+  "evaluations": [
+    {
+      "question_num": 1,
+      "attempt": "weak",
+      "verdict": "weak",
+      "score": 10,
+      "follow_up": "Can you provide more details on the specific actions you took to support your team during this challenging situation?"
+    },
+    {
+      "question_num": 1,
+      "attempt": "strong",
+      "verdict": "strong",
+      "score": 90,
+      "star_breakdown": {
+        "situation": {
+          "score": 85,
+          "comment": "The candidate effectively sets the context by mentioning a Fortune 500 client facing churn signals, which is a relevant and significant situation."
+        },
+        "task": {
+          "score": 90,
+          "comment": "The task of rebuilding the onboarding flow and ensuring client retention is clearly articulated and demonstrates leadership."
+        },
+        "action": {
+          "score": 95,
+          "comment": "The candidate outlines specific actions taken, including running executive briefings and mapping internal communications, showcasing a structured approach."
+        },
+        "result": {
+          "score": 95,
+          "comment": "The results are quantifiable, with metrics on Net Retention Revenue and a public case study, indicating a successful outcome."
+        }
+      }
+    },
+    {
+      "question_num": 2,
+      "verdict": "needs_improvement",
+      "score": 65
+    },
+    {
+      "question_num": 3,
+      "verdict": "weak",
+      "score": 35
+    }
+  ]
+}

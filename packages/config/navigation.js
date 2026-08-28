@@ -1,0 +1,72 @@
+import { LayoutDashboard, User, Search, GraduationCap, TrendingUp, Sparkles, Shield, Settings, FileText, MessageSquare, Compass, Milestone, Trophy } from 'lucide-react'
+
+// Career OS metaphor: Profile / Opportunities / Preparation / Growth / Insights
+export const NAV_GROUPS = [
+  {
+    label: 'Command Center',
+    items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard, href: '/dashboard' }],
+  },
+  {
+    label: 'Profile',
+    items: [
+      { key: 'resume',   label: 'Resume Intelligence', icon: FileText, href: '/resume' },
+      { key: 'ats',      label: 'ATS Intelligence',    icon: Shield,   href: '/ats' },
+    ],
+  },
+  {
+    label: 'Opportunities',
+    items: [
+      { key: 'jobs',      label: 'Smart Job Search', icon: Search,      href: '/jobs' },
+      { key: 'companies', label: 'Companies',        icon: TrendingUp,  href: '/companies' },
+      { key: 'applications', label: 'Applications',  icon: User,        href: '/applications' },
+    ],
+  },
+  {
+    label: 'Preparation',
+    items: [
+      { key: 'interview', label: 'Interview Prep', icon: MessageSquare, href: '/interview' },
+    ],
+  },
+  {
+    label: 'Growth',
+    items: [
+      { key: 'roadmap', label: 'Career Roadmap', icon: Compass, href: '/roadmap' },
+      { key: 'timeline', label: 'Success Timeline', icon: Milestone, href: '/timeline' },
+      { key: 'achievements', label: 'Milestones', icon: Trophy, href: '/achievements' },
+    ],
+  },
+  {
+    label: 'Insights',
+    items: [
+      { key: 'reports',   label: 'Reports',   icon: FileText,   href: '/reports' },
+      { key: 'analytics', label: 'Analytics', icon: TrendingUp, href: '/analytics' },
+    ],
+  },
+  {
+    label: 'Account',
+    items: [
+      { key: 'settings', label: 'Settings', icon: Settings, href: '/settings' },
+      { key: 'admin',    label: 'Admin',    icon: Shield,   href: '/admin' },
+    ],
+  },
+]
+
+// Flat list kept for backward compat where used
+export const NAV_ITEMS = NAV_GROUPS.flatMap(g => g.items.map(i => ({ ...i, group: g.label })))
+
+// Brand hierarchy:
+//   Company / Platform: Not Cooked Jobs
+//   AI Engine:          JobHunter AI
+//   Product concept:    Career OS
+// The company name is what people see in nav; the AI engine is the machinery
+// under the hood; Career OS is the product metaphor for the whole experience.
+export const BRAND = {
+  company:  'Not Cooked Jobs',
+  engine:   'JobHunter AI',
+  product:  'Career OS',
+  tagline:  'Your career, un-cooked.',
+  long_tagline: 'The Career Operating System, powered by JobHunter AI.',
+  version:  '2.3.0',
+  // Kept for backward compat with any code still reading BRAND.name
+  name:     'Not Cooked Jobs',
+}

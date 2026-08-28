@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0A0A0F"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="pink" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#A855F7"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#bg)"/>
+  <circle cx="1000" cy="120" r="180" fill="#A855F7" opacity="0.15"/>
+  <circle cx="200" cy="520" r="220" fill="#EC4899" opacity="0.12"/>
+  <polygon points="140,60 220,60 260,110 220,160 140,160 100,110" fill="url(#pink)"/>
+  <text x="180" y="128" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="48" fill="#FFFFFF">NCJ</text>
+  <text x="290" y="110" font-family="Inter, system-ui, sans-serif" font-weight="700" font-size="46" fill="#E5E7EB">Not Cooked Jobs</text>
+  <text x="290" y="152" font-family="Inter, system-ui, sans-serif" font-weight="500" font-size="18" fill="#A855F7" letter-spacing="4">CAREER OS · JOBHUNTER AI</text>
+  <text x="100" y="340" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="84" fill="#FFFFFF">Land more interviews.</text>
+  <text x="100" y="430" font-family="Inter, system-ui, sans-serif" font-weight="800" font-size="84" fill="url(#pink)">Faster.</text>
+  <text x="100" y="510" font-family="Inter, system-ui, sans-serif" font-weight="500" font-size="24" fill="#9CA3AF">Resume · ATS · Jobs · Interviews · Coach · Roadmap</text>
+  <text x="100" y="580" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="22" fill="#E5E7EB">notcookedjobs.com</text>
+</svg>

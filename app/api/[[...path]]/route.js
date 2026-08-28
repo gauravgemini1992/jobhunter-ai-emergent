@@ -1,0 +1,1720 @@
+// Thin API controller — delegates to services. NO business logic here.
+import { NextResponse } from 'next/server'
+import { auth, currentUser } from '@clerk/nextjs/server'
+import { aiService, AIService } from '@/services/ai/ai.service'
+import { resumeService } from '@/services/resume/resume.service'
+import { atsService } from '@/services/ats/ats.service'
+import { jobsService } from '@/services/jobs/jobs.service'
+import { applicationsService } from '@/services/applications/applications.service'
+import { companiesService } from '@/services/companies/companies.service'
+import { coachService } from '@/services/coach/coach.service'
+import { analyticsService } from '@/services/analytics/analytics.service'
+import { reportsService } from '@/services/reports/reports.service'
+import { pricingService, subscriptionService, isAdmin } from '@/services/billing/pricing.service'
+import { isAdminUser, adminUsersService } from '@/services/admin/admin-users.service'
+import { renderAtsReportPdf, renderCareerReportPdf, renderCoverLetterPdf, renderResumePdf } from '@/services/pdf/pdf.service.jsx'
+import { successProbabilityService } from '@/services/intelligence/success-probability.service'
+import { coverLetterService } from '@/services/intelligence/cover-letter.service'
+import { resumeReviewService } from '@/services/intelligence/resume-review.service'
+import { careerIntelligenceService } from '@/services/intelligence/career-intelligence.service'
+import { interviewIntelligenceService } from '@/services/interview/interview.service'
+import { careerRoadmapService } from '@/services/intelligence/career-roadmap.service'
+import { opportunityIntelligenceService } from '@/services/intelligence/opportunity.service'
+import { feedbackService } from '@/services/feedback/feedback.service'
+import { clientErrorsService } from '@/services/log/client-errors.service'
+import { notificationsService } from '@/services/notifications/notifications.service'
+import { visitsService } from '@/services/analytics/visits.service'
+import { aiFeedbackService } from '@/services/feedback/ai-feedback.service'
+import { companyMatchService } from '@/services/company/company-match.service'
+import { rateLimit as securityRateLimit, clientIp, rateLimitHeaders, auditLog } from '@/services/security/rate-limit'
+import { adminService } from '@/services/admin/admin.service'
+import { entitlementEngine } from '@/services/entitlements/entitlement.engine'
+import { featureGate, consume } from '@/services/gating/feature-gate'
+import { listFeatures } from '@/services/entitlements/feature.registry'
+import { getActivePlans, getPlanByCode } from '@/services/entitlements/plan.registry'
+import { systemConfigService } from '@/services/config/system.config.service'
+import { bootstrapEntitlements } from '@/services/entitlements/bootstrap'
+import { getPaymentProvider, currentProviderName } from '@/services/payments/provider.factory'
+import { verifyEnv as verifyRazorpayEnv, razorpayMode, razorpayConfigured } from '@/services/payments/providers/razorpay/client'
+import { syncPlans as razorpaySyncPlans, detectDrift as razorpayDetectDrift } from '@/services/payments/providers/razorpay/sync-plans'
+import { diag } from '@/services/observability/rc22-log'
+import { getDb } from '@/repositories/mongo/mongo.client'
+import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
+import { repos } from '@/repositories'
+import { CoachChatRequestSchema } from '@/packages/types/schemas'
+import { rateLimit, LIMITS } from '@/lib/rate-limit'
+import { log } from '@/lib/logger'
+
+function checkLimit(userId, bucket) {
+  const cfg = LIMITS[bucket] || LIMITS.ai_light
+  const res = rateLimit({ key: `${userId}:${bucket}`, ...cfg })
+  if (!res.ok) return NextResponse.json({ error: 'Rate limit exceeded', retry_after_ms: res.retryAfterMs }, { status: 429 })
+  return null
+}
+
+export const runtime = 'nodejs'
+export const maxDuration = 60
+
+function cors(res) {
+  res.headers.set('Access-Control-Allow-Origin', process.env.CORS_ORIGINS || '*')
+  res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+  res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+  return res
+}
+export async function OPTIONS() { return cors(new NextResponse(null, { status: 200 })) }
+
+async function handler(request, { params }) {
+  const { path = [] } = await params
+  const route = `/${path.join('/')}`
+  const method = request.method
+
+  try {
+    // ---- Public ----
+    if (route === '/root' || route === '/health') return cors(NextResponse.json({ service: 'Not Cooked Jobs', engine: 'JobHunter AI', product: 'Career OS', version: '2.3.0-brand', status: 'online', default_ai_provider: process.env.DEFAULT_AI_PROVIDER || 'openai' }))
+    if (route === '/pricing/plans' && method === 'GET') return cors(NextResponse.json({ items: await pricingService.list({ activeOnly: true }) }))
+    // Public error sink — needs to work even when the user isn't authed
+    // (e.g. crash on public pages or after sign-out). Rate-limited server-side.
+    if (route === '/log/client-error' && method === 'POST') {
+      try {
+        const body = await request.json()
+        // Best-effort read of userId; may be null on public pages
+        let uid = null
+        try { const a = await auth(); uid = a?.userId || null } catch {}
+        const res = await clientErrorsService.record({ ...body, userId: uid })
+        return cors(NextResponse.json(res))
+      } catch (e) { return cors(NextResponse.json({ ok: false }, { status: 200 })) }
+    }
+    // ---- Cron: cache warmup ----
+    // Public endpoint protected by bearer token so any external scheduler can hit it.
+    if (route === '/cron/warm-jobs-cache' && method === 'POST') {
+      const secret = process.env.CRON_SECRET
+      const auth = request.headers.get('authorization') || ''
+      if (!secret || auth !== `Bearer ${secret}`) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const { cacheWarmupService } = await import('@/services/cron/cache-warmup.service')
+      const result = await cacheWarmupService.warmJobs()
+      return cors(NextResponse.json(result))
+    }
+
+    // Public AI feedback beacon — signed-in only (userId required)
+    if (route === '/log/ai-feedback' && method === 'POST') {
+      try {
+        let uid = null; try { const a = await auth(); uid = a?.userId || null } catch {}
+        if (!uid) return cors(NextResponse.json({ ok: false, reason: 'auth_required' }, { status: 200 }))
+        const body = await request.json().catch(() => ({}))
+        const result = await aiFeedbackService.record({ ...body, userId: uid, userAgent: request.headers.get('user-agent') || '' })
+        return cors(NextResponse.json(result))
+      } catch { return cors(NextResponse.json({ ok: false })) }
+    }
+
+    // Public perf beacon (client posts Web Vitals). Rate-limited by IP+route.
+    if (route === '/log/perf' && method === 'POST') {
+      try {
+        const body = await request.json()
+        const routeName = String(body.route || '').slice(0, 120)
+        if (!routeName) return cors(NextResponse.json({ ok: false, reason: 'no_route' }))
+        const doc = {
+          route: routeName,
+          ttfb: Number.isFinite(body.ttfb) ? Number(body.ttfb) : null,
+          lcp:  Number.isFinite(body.lcp)  ? Number(body.lcp)  : null,
+          cls:  Number.isFinite(body.cls)  ? Number(body.cls)  : null,
+          fid:  Number.isFinite(body.fid)  ? Number(body.fid)  : null,
+          load: Number.isFinite(body.load) ? Number(body.load) : null,
+          nav_type: String(body.nav_type || '').slice(0, 24),
+          ua: String(body.ua || '').slice(0, 200),
+          createdAt: new Date().toISOString(),
+        }
+        try { const db = await getDb(); await db.collection('perf_samples').insertOne(doc) } catch {}
+        return cors(NextResponse.json({ ok: true }))
+      } catch { return cors(NextResponse.json({ ok: false })) }
+    }
+
+    // Public visitor beacon — records anonymous pageviews for admin analytics.
+    if (route === '/log/visit' && method === 'POST') {
+      const ip0 = clientIp(request)
+      const rl = securityRateLimit(`visit:${ip0}`, { limit: 120, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      try {
+        const body = await request.json().catch(() => ({}))
+        let uid = null
+        try { const a = await auth(); uid = a?.userId || null } catch {}
+        const result = await visitsService.record({ ...body, userId: uid, ip: ip0 })
+        return cors(NextResponse.json(result))
+      } catch { return cors(NextResponse.json({ ok: false })) }
+    }
+
+    // Public roadmap \u2014 served to /product-roadmap
+    if (route === '/public/roadmap' && method === 'GET') {
+      const items = await repos.publicRoadmap.listPublic()
+      return cors(NextResponse.json({ items }))
+    }
+
+    // Public beta waitlist \u2014 anonymous sign-up
+    if (route === '/beta/waitlist' && method === 'POST') {
+      const ip = clientIp(request)
+      const rl = securityRateLimit(`beta:${ip}`, { limit: 5, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const body = await request.json().catch(() => ({}))
+      const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
+      const result = await betaWaitlistService.create(body, { ip, userAgent: request.headers.get('user-agent') || '' })
+      return cors(NextResponse.json(result))
+    }
+
+    // ---- Razorpay Webhook (PUBLIC \u2014 signature-verified) ----
+    // Server-to-server callback from Razorpay. MUST read raw body BEFORE any JSON parse
+    // so HMAC verification succeeds. Rate-limited by source IP to blunt abuse.
+    if (route === '/webhooks/razorpay' && method === 'POST') {
+      const ip = clientIp(request)
+      const rl = securityRateLimit(`rzp-webhook:${ip}`, { limit: 300, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const rawBuf = Buffer.from(await request.arrayBuffer())
+      const provider = getPaymentProvider()
+      // If PAYMENT_PROVIDER != razorpay, still verify Razorpay signature for the
+      // webhook endpoint specifically (safer than switching payload types).
+      const rzpModule = await import('@/services/payments/providers/razorpay/razorpay.provider')
+      const rzp = provider?.name === 'razorpay' ? provider : new rzpModule.RazorpayPaymentProvider()
+      const verified = await rzp.verifyWebhook({ headers: request.headers, rawBody: rawBuf })
+      if (!verified.valid) {
+        // Fail fast, no body echo, do not leak reason.
+        return cors(NextResponse.json({ ok: false }, { status: 400 }))
+      }
+      const payload = verified.payload
+      const eventId = request.headers.get('x-razorpay-event-id') || payload.id
+      if (!eventId) return cors(NextResponse.json({ ok: false, reason: 'missing_event_id' }, { status: 400 }))
+      // Replay protection: reject events older than 5 minutes.
+      const createdSec = Number(payload.created_at || 0)
+      if (createdSec && Math.abs(Date.now() / 1000 - createdSec) > 300) {
+        // Still 200 so Razorpay stops retrying, but ignore.
+        return cors(NextResponse.json({ ok: true, stale: true }))
+      }
+      // Atomic idempotency guard using unique index on payment_events.eventId.
+      const db = await getDb()
+      try {
+        await db.collection('payment_events').insertOne({
+          eventId,
+          event: payload.event,
+          provider: 'razorpay',
+          received_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+          processed: false,
+        })
+      } catch (e) {
+        if (e?.code === 11000) return cors(NextResponse.json({ ok: true, duplicate: true }))
+        throw e
+      }
+      // Dispatch to event handler.
+      try {
+        const { razorpayEventHandler } = await import('@/services/payments/providers/razorpay/event-handler')
+        const r = await razorpayEventHandler.handle(payload.event, payload)
+        await db.collection('payment_events').updateOne({ eventId }, { $set: { processed: true, processed_at: new Date().toISOString(), result: r } })
+        return cors(NextResponse.json({ ok: true, event: payload.event }))
+      } catch (e) {
+        await db.collection('payment_events').updateOne({ eventId }, { $set: { processed: false, error: e?.message, error_at: new Date().toISOString() } })
+        // Return 500 so Razorpay retries.
+        return cors(NextResponse.json({ ok: false, error: 'processing_failed' }, { status: 500 }))
+      }
+    }
+
+    // ---- Nova (public — works for both anon and authed users) ----
+    if (route === '/nova/coach' && method === 'POST') {
+      let uid = null; try { const a = await auth(); uid = a?.userId || null } catch {}
+      // v4.1 Phase 5 — Anonymous protection. Per-IP rate limit for unauth traffic
+      // shields the LLM budget from marketing-page abuse.
+      if (!uid) {
+        const ip = clientIp(request)
+        const rl = securityRateLimit(`nova-anon:${ip}`, { limit: 12, windowMs: 60_000 })
+        if (!rl.ok) return cors(NextResponse.json({ error: 'Too many requests. Please slow down.', code: 'RATE_LIMITED', retry_after: rl.retryAfter }, { status: 429, headers: rateLimitHeaders(rl) }))
+        const rlDaily = securityRateLimit(`nova-anon-daily:${ip}`, { limit: 120, windowMs: 24 * 60 * 60_000 })
+        if (!rlDaily.ok) return cors(NextResponse.json({ error: 'Daily limit reached. Please sign in to keep chatting with Nova.', code: 'DAILY_LIMIT', retry_after: rlDaily.retryAfter }, { status: 429, headers: rateLimitHeaders(rlDaily) }))
+      } else {
+        // v4.1 Phase 7 Sprint 7.2 (SEC-001) — per-user rate limit for authed chat
+        // to protect LLM budget from cost-abuse by legitimate accounts.
+        const rl = checkLimit(uid, 'ai_light'); if (rl) return cors(rl)
+      }
+      // v4.1 Phase 7 — hard request-size limit (32KB) as first line of defence.
+      const raw = await request.text()
+      if (raw && raw.length > 32_000) return cors(NextResponse.json({ error: 'Payload too large', code: 'PAYLOAD_TOO_LARGE' }, { status: 413 }))
+      const { novaCoach } = await import('@/services/nova/coach.service.js')
+      try {
+        const body = raw ? JSON.parse(raw) : {}
+        const out = await novaCoach.chat({ userId: uid, message: String(body?.message || '').slice(0, 4000), page: body?.page || null, history: Array.isArray(body?.history) ? body.history.slice(-8) : [] })
+        return cors(NextResponse.json({ ...out, authed: !!uid }))
+      } catch (e) {
+        console.error('[nova/coach]', e?.stack || e)
+        // Do not leak stack trace to the client.
+        return cors(NextResponse.json({ error: 'Nova is temporarily unavailable. Please try again.', code: 'NOVA_UNAVAILABLE' }, { status: 500 }))
+      }
+    }
+    if (route === '/nova/quick-actions' && method === 'GET') {
+      const { novaCoach } = await import('@/services/nova/coach.service.js')
+      return cors(NextResponse.json({ items: novaCoach.quickActions() }))
+    }
+    // Public anonymous analytics beacon — captures marketing-page interactions.
+    // Signed-in analytics take a different path below (userId is preserved).
+    if (route === '/nova/events' && method === 'POST') {
+      let uid = null; try { const a = await auth(); uid = a?.userId || null } catch {}
+      const ip = clientIp(request)
+      const rl = securityRateLimit(`nova-ev:${ip}`, { limit: 60, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      try {
+        // v4.1 Phase 7 — hard size cap on beacon payloads (defence against abuse).
+        const raw = await request.text()
+        if (!raw || raw.length > 8000) return cors(NextResponse.json({ ok: false, reason: 'payload_too_large' }, { status: 413 }))
+        const body = JSON.parse(raw)
+        const event = String(body?.event || '').slice(0, 64).replace(/[^a-z0-9_.-]/gi, '')
+        if (!event) return cors(NextResponse.json({ ok: false, reason: 'no_event' }, { status: 400 }))
+        const { NovaAnalyticsMongoRepository } = await import('@/repositories/mongo/nova-state.mongo.repo.js')
+        const r = await new NovaAnalyticsMongoRepository().track(uid || null, { event, meta: body?.meta || {} })
+        return cors(NextResponse.json(r || { ok: true }))
+      } catch { return cors(NextResponse.json({ ok: false })) }
+    }
+
+    // ---- Auth gate ----
+    const { userId } = await auth()
+    if (!userId) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+
+    // ---- Dashboard ----
+    if (route === '/dashboard/summary' && method === 'GET') {
+      const [latestResume, funnel, savedCount, activity, cp, subStatus, latestAts] = await Promise.all([
+        repos.resume.findByUser(userId, { limit: 1 }),
+        applicationsService.byStatus(userId),
+        repos.job.count(userId, { saved: true }),
+        repos.activity.findByUser(userId, { limit: 8 }),
+        repos.careerProfile.getForUser(userId),
+        subscriptionService.status(userId),
+        repos.ats.findByUser(userId, { limit: 1 }),
+      ])
+      const latest = latestResume[0]; const a = latest?.analysis || {}
+      const ats = latestAts[0]
+      // Composite Career Health = weighted avg of ATS + resume health + engagement
+      const engagement = Math.min(100, Object.values(funnel).reduce((s, arr) => s + arr.length, 0) * 5)
+      const careerHealth = Math.round(((ats?.overall_ats_score || a.ats_score || 0) * 0.4 + (a.resume_health_score || 0) * 0.3 + engagement * 0.3))
+      // Interview readiness = weighted (ats>=70 + has resume + has applications in interview)
+      const interviewStage = (funnel.interview_r1 || []).length + (funnel.interview_r2 || []).length + (funnel.manager || []).length + (funnel.hr || []).length + (funnel.interview || []).length
+      const interviewReady = Math.min(100, (ats?.overall_ats_score || a.ats_score || 0) * 0.5 + (interviewStage > 0 ? 30 : 0) + (cp ? 20 : 0))
+      return cors(NextResponse.json({
+        career_health_score: careerHealth,
+        interview_readiness: Math.round(interviewReady),
+        profile_strength: cp ? 90 : (latest ? 60 : 20),
+        has_resume: !!latest, latest_resume_id: latest?.id || null,
+        ats_score: ats?.overall_ats_score ?? a.ats_score ?? null,
+        resume_health_score: a.resume_health_score ?? null,
+        job_match_score: a.job_match_score ?? null,
+        saved_jobs: savedCount,
+        applications_by_status: Object.fromEntries(Object.entries(funnel).map(([k, v]) => [k, v.length])),
+        applications_total: Object.values(funnel).reduce((s, v) => s + v.length, 0),
+        recommended_roles: a.recommended_roles || [],
+        missing_skills: a.missing_skills || [],
+        daily_brief: a.daily_brief || null,
+        activity, has_career_profile: !!cp,
+        subscription: subStatus,
+      }))
+    }
+
+    // ---- Career Profile ----
+    if (route === '/career-profile' && method === 'GET') return cors(NextResponse.json(await repos.careerProfile.getForUser(userId)))
+
+    // ---- Resume ----
+    if (route === '/resume/upload' && method === 'POST') {
+      const rl = checkLimit(userId, 'upload'); if (rl) return cors(rl)
+      const form = await request.formData(); const file = form.get('file')
+      if (!file || typeof file === 'string') return cors(NextResponse.json({ error: 'file required' }, { status: 400 }))
+      try { return cors(NextResponse.json(await resumeService.uploadAndAnalyze({ userId, file, jobTitle: form.get('jobTitle') || null, jobDescription: form.get('jobDescription') || null }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: ['PDF_TEXT_TOO_SHORT', 'UNSUPPORTED_FORMAT', 'DOC_UNSUPPORTED', 'FILE_TOO_LARGE'].includes(e.code) ? 400 : 500 })) }
+    }
+    if (route === '/resume/list' && method === 'GET') return cors(NextResponse.json({ items: await resumeService.list(userId, { limit: 30 }) }))
+    // ---- Resume Templates (marketplace) ----
+    if (route === '/resume/templates' && method === 'GET') {
+      const u = new URL(request.url)
+      const items = listTemplates({ industry: u.searchParams.get('industry') || undefined, seniority: u.searchParams.get('seniority') || undefined })
+      return cors(NextResponse.json({ items, industries: INDUSTRIES, seniorities: SENIORITIES }))
+    }
+    const tm = route.match(/^\/resume\/templates\/([^/]+)$/)
+    if (tm && method === 'GET') { const d = getTemplate(tm[1]); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Template not found' }, { status: 404 })) }
+
+    const rm = route.match(/^\/resume\/([^/]+)(?:\/(rewrite|compare|optimize))?$/)
+    if (rm) {
+      const [, id, sub] = rm
+      if (!sub && method === 'GET') { const d = await resumeService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+      if (!sub && method === 'DELETE') return cors(NextResponse.json({ ok: await resumeService.remove(id, userId) }))
+      if (sub === 'rewrite' && method === 'POST') { const b = await request.json(); if (!b?.original) return cors(NextResponse.json({ error: 'original required' }, { status: 400 })); return cors(NextResponse.json(await resumeService.rewriteBullet({ userId, resumeId: id, original: b.original, tone: b.tone }))) }
+      if (sub === 'optimize' && method === 'POST') { const b = await request.json(); return cors(NextResponse.json(await resumeService.optimizeFull({ userId, resumeId: id, target: b.target, geo: b.geo }))) }
+      if (sub === 'compare' && method === 'POST') { const b = await request.json(); const other = await resumeService.get(b.otherId, userId); const self = await resumeService.get(id, userId); if (!other || !self) return cors(NextResponse.json({ error: 'One or both resumes not found' }, { status: 404 })); return cors(NextResponse.json({ a: self, b: other })) }
+    }
+
+    // ---- ATS Intelligence ----
+    if (route === '/ats/analyze' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      // v3.1.1a \u2014 centralised entitlement gate. All premium endpoints follow this pattern.
+      const gate = await featureGate(userId, 'ats_analysis')
+      if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json()
+      try {
+        const result = await atsService.analyze({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription })
+        await consume(userId, 'ats_analysis', { resource_id: result?.id, resumeId: b.resumeId })
+        return cors(NextResponse.json({ ...result, _entitlement: { plan: gate.plan, remaining: (gate.remaining ?? null) !== null ? Math.max(0, gate.remaining - 1) : gate.remaining, limit: gate.limit, unlimited: gate.unlimited || false } }))
+      } catch (e) {
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'ATS_ANALYZE_FAILED' }, { status: 500 }))
+      }
+    }
+    if (route === '/ats/semantic/role-match' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); return cors(NextResponse.json(await atsService.semanticRoleMatch({ candidateTitle: b.candidateTitle, targetTitle: b.targetTitle }))) }
+    if (route === '/ats/semantic/skill-diff' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await atsService.semanticSkillDiff({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
+    if (route === '/ats/list' && method === 'GET') return cors(NextResponse.json({ items: await atsService.list(userId) }))
+    if (route === '/ats/engine/info' && method === 'GET') return cors(NextResponse.json(atsService.info()))
+
+    // ---- v3.1.3 Resume Rewrite Suite ----
+    // Every rewrite is anchored to an ATS-derived intent (recommendation, style, or ATS report).
+    if (route === '/resume/rewrite/bullet' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'resume_rewrite'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.rewriteBullet({ userId, ...b }); await consume(userId, 'resume_rewrite', { resource_id: r.version_id, kind: 'bullet' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REWRITE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/rewrite/section' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'resume_rewrite'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.rewriteSection({ userId, ...b }); await consume(userId, 'resume_rewrite', { resource_id: r.version_id, kind: 'section', section: b.section }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REWRITE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/rewrite/full' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'resume_rewrite'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.rewriteFull({ userId, ...b }); await consume(userId, 'resume_rewrite', { resource_id: r.version_id, kind: 'full', style: b.style }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REWRITE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/rewrite/apply-recommendation' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'resume_rewrite'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.applyRecommendation({ userId, ...b }); await consume(userId, 'resume_rewrite', { resource_id: r.version_id, kind: 'apply_rec', recommendation: b.recommendation?.title }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REWRITE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/versions' && method === 'GET') {
+      const u = new URL(request.url); const resumeId = u.searchParams.get('resumeId')
+      if (!resumeId) return cors(NextResponse.json({ error: 'resumeId required' }, { status: 400 }))
+      const { versionsService } = await import('@/services/resume/versions.service')
+      return cors(NextResponse.json({ items: await versionsService.list(userId, resumeId) }))
+    }
+    const vm = route.match(/^\/resume\/versions\/([^/]+)(?:\/(accept|reject|restore))?$/)
+    if (vm && method === 'GET' && !vm[2]) {
+      const { versionsService } = await import('@/services/resume/versions.service')
+      const v = await versionsService.get(vm[1], userId); return cors(v ? NextResponse.json(v) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
+    if (vm && method === 'POST' && vm[2]) {
+      const { versionsService } = await import('@/services/resume/versions.service')
+      const r = await versionsService[vm[2]](vm[1], userId).catch(e => ({ error: e.message, code: e.code }))
+      return cors(NextResponse.json(r, { status: r?.error ? 400 : 200 }))
+    }
+    if (route === '/resume/diff' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const { diffText, diffResumes } = await import('@/services/resume/diff.service')
+      const { versionsService } = await import('@/services/resume/versions.service')
+      let A = b.text_a, B = b.text_b
+      if (b.from_version_id && b.to_version_id) {
+        const [va, vb] = await Promise.all([versionsService.get(b.from_version_id, userId), versionsService.get(b.to_version_id, userId)])
+        if (!va || !vb) return cors(NextResponse.json({ error: 'version(s) not found' }, { status: 404 }))
+        A = va.resume_text; B = vb.resume_text
+      }
+      if (A == null || B == null) return cors(NextResponse.json({ error: 'text_a + text_b OR from_version_id + to_version_id required' }, { status: 400 }))
+      if (b.mode === 'sections') return cors(NextResponse.json(await diffResumes(A, B)))
+      return cors(NextResponse.json(diffText(A, B, { granularity: b.granularity || 'line' })))
+    }
+    if (route === '/resume/cover-letter' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'cover_letter_generation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { rewriteService } = await import('@/services/resume/rewrite.service'); const r = await rewriteService.generateCoverLetter({ userId, ...b }); await consume(userId, 'cover_letter_generation', { tone: b.tone }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'COVER_LETTER_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/resume/export/docx' && method === 'POST') {
+      const gate = await featureGate(userId, 'pdf_export'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      let text = b.resume_text
+      if (b.version_id) { const { versionsService } = await import('@/services/resume/versions.service'); const v = await versionsService.get(b.version_id, userId); if (!v) return cors(NextResponse.json({ error: 'version not found' }, { status: 404 })); text = v.resume_text }
+      if (!text) return cors(NextResponse.json({ error: 'version_id or resume_text required' }, { status: 400 }))
+      const { renderResumeDocx } = await import('@/services/exports/docx.service')
+      const buf = await renderResumeDocx({ resumeText: text, headerLine: b.headerLine || null })
+      await consume(userId, 'pdf_export', { format: 'docx' })
+      return new Response(buf, { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': `attachment; filename="resume_${(b.version_id || 'current').slice(0,8)}.docx"` } })
+    }
+    if (route === '/resume/cover-letter/export/docx' && method === 'POST') {
+      const gate = await featureGate(userId, 'pdf_export'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      if (!b?.text) return cors(NextResponse.json({ error: 'text required' }, { status: 400 }))
+      const { renderCoverLetterDocx } = await import('@/services/exports/docx.service')
+      const buf = await renderCoverLetterDocx({ text: b.text, senderName: b.senderName, company: b.company, date: b.date })
+      await consume(userId, 'pdf_export', { format: 'docx_cover' })
+      return new Response(buf, { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': 'attachment; filename="cover_letter.docx"' } })
+    }
+
+    // ---- v3.1.5 Career Intelligence Platform ----
+    if (route === '/career/linkedin/analyze' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'linkedin_analysis'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { linkedinService } = await import('@/services/career/linkedin.service'); const r = await linkedinService.analyze({ userId, ...b }); await consume(userId, 'linkedin_analysis', {}); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'LINKEDIN_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/gap' && method === 'POST') {
+      const gate = await featureGate(userId, 'skill_gap_analysis'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { careerGapService } = await import('@/services/career/career.service'); const r = await careerGapService.analyze({ userId, ...b }); await consume(userId, 'skill_gap_analysis', {}); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'GAP_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/roadmap' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'career_coach'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { roadmapService } = await import('@/services/career/career.service'); const r = await roadmapService.generate({ userId, ...b }); await consume(userId, 'career_coach', { kind: 'roadmap' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'ROADMAP_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/salary' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { salaryService } = await import('@/services/career/career.service'); return cors(NextResponse.json(await salaryService.estimate({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'SALARY_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/certifications' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'career_coach'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { certificationsService } = await import('@/services/career/career.service'); const r = await certificationsService.recommend({ userId, ...b }); await consume(userId, 'career_coach', { kind: 'certifications' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'CERTS_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/learning' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'career_coach'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { learningService } = await import('@/services/career/career.service'); const r = await learningService.plan({ userId, ...b }); await consume(userId, 'career_coach', { kind: 'learning' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'LEARNING_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/career/dashboard' && method === 'GET') {
+      const { careerDashboardService } = await import('@/services/career/dashboard.service')
+      return cors(NextResponse.json(await careerDashboardService.summary(userId)))
+    }
+
+    // ---- v3.1.6 Interview Intelligence Platform ----
+    if (route === '/interview/prepare' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'interview_preparation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); const r = await interviewIntelService.prepare({ userId, ...b }); await consume(userId, 'interview_preparation', { kind: 'prepare' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'PREPARE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/start' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'interview_preparation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); const r = await interviewIntelService.mockStart({ userId, ...b }); await consume(userId, 'interview_preparation', { kind: 'mock' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'MOCK_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/evaluate' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'interview_preparation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); const r = await interviewIntelService.evaluateAnswer({ userId, ...b }); await consume(userId, 'interview_preparation', { kind: 'evaluate' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'EVAL_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/readiness' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.readinessScore({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'READINESS_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/company-research' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const gate = await featureGate(userId, 'interview_preparation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); const r = await interviewIntelService.companyResearch({ userId, ...b }); await consume(userId, 'interview_preparation', { kind: 'company' }); return cors(NextResponse.json(r)) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'COMPANY_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/application-progress' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.applicationProgress({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'APP_PROGRESS_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/dashboard' && method === 'GET') {
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.dashboard(userId)))
+    }
+    // v3.1.6 \u2014 Mock interview lifecycle.
+    if (route === '/interview/mock/next-question' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.nextQuestion({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'NEXT_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/save-answer' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.saveAnswer({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'SAVE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/skip' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.skipQuestion({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'SKIP_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/pause' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.pauseSession({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'PAUSE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/resume' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.resumeSession({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'RESUME_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/mock/finish' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.finishSession({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'FINISH_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    {
+      const m = route.match(/^\/interview\/mock\/([^/]+)\/review$/)
+      if (m && method === 'GET') {
+        try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.reviewSession({ userId, session_id: m[1] }))) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REVIEW_FAILED' }, { status: e.code === 'SESSION_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+      }
+    }
+    // v3.1.6 \u2014 Improvement Plan, Question Bank, Analytics, Config.
+    if (route === '/interview/improvement-plan' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try { const { interviewIntelService } = await import('@/services/interview/intelligence.service'); return cors(NextResponse.json(await interviewIntelService.improvementPlan({ userId, ...b }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'IMPROVEMENT_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/interview/question-bank' && method === 'GET') {
+      const u = new URL(request.url)
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.questionBank({
+        category: u.searchParams.get('category'),
+        difficulty: u.searchParams.get('difficulty'),
+        related_skill: u.searchParams.get('related_skill'),
+        limit: Math.min(100, Math.max(1, Number(u.searchParams.get('limit') || 20))),
+      })))
+    }
+    if (route === '/interview/question-bank/catalog' && method === 'GET') {
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.questionBankCatalog()))
+    }
+    if (route === '/interview/session-history' && method === 'GET') {
+      const u = new URL(request.url)
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.sessionHistory(userId, { limit: Math.min(50, Math.max(1, Number(u.searchParams.get('limit') || 20))) })))
+    }
+    if (route === '/interview/analytics' && method === 'GET') {
+      const u = new URL(request.url)
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.analytics(userId, { window: Math.min(50, Math.max(1, Number(u.searchParams.get('window') || 10))) })))
+    }
+    if (route === '/interview/config' && method === 'GET') {
+      const { interviewIntelService } = await import('@/services/interview/intelligence.service')
+      return cors(NextResponse.json(await interviewIntelService.config()))
+    }
+    // Sub-reports \u2014 all reuse the SAME cached analysis (no recomputation).
+    const subReport = route.match(/^\/ats\/([^/]+)\/(keyword|skill|recruiter|formatting|detailed)$/)
+    if (subReport && method === 'GET') {
+      const [, id, kind] = subReport
+      const fn = { keyword: 'keywordReport', skill: 'skillReport', recruiter: 'recruiterReport', formatting: 'formattingReport', detailed: 'detailedReport' }[kind]
+      const data = await atsService[fn](id, userId)
+      return cors(data ? NextResponse.json(data) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
+    const am2 = route.match(/^\/ats\/([^/]+)(?:\/(pdf))?$/)
+    if (am2) {
+      const [, id, sub] = am2
+      if (!sub && method === 'GET') { const d = await atsService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+      if (sub === 'pdf' && method === 'GET') {
+        const report = await atsService.get(id, userId); if (!report) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+        const resume = await repos.resume.findById(report.resumeId, userId)
+        try {
+          const buffer = await renderAtsReportPdf({ report, resume })
+          const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+          return new Response(bytes, { status: 200, headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': `attachment; filename="ATS_Report_${id}.pdf"`,
+            'Content-Length': String(bytes.length),
+            'Cache-Control': 'no-store',
+          }})
+        } catch (e) {
+          console.error('[ats/pdf] renderAtsReportPdf failed:', e?.stack || e)
+          return cors(NextResponse.json({ error: 'PDF generation failed', detail: String(e?.message || e) }, { status: 500 }))
+        }
+      }
+    }
+
+    // ---- Career Intelligence Studio (v4.0.0) ----
+    // Pure orchestration. Every endpoint reuses existing v3.x services.
+    if (route === '/studio/session' && method === 'POST') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const body = await request.json()
+      try {
+        const out = await studioService.openSession(userId, body?.resumeId)
+        return cors(NextResponse.json(out))
+      } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'RESUME_NOT_FOUND' ? 404 : 400 })) }
+    }
+    if (route === '/studio/sessions' && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      return cors(NextResponse.json({ items: await studioService.list(userId) }))
+    }
+    const sesMatch = route.match(/^\/studio\/session\/([^/]+)$/)
+    if (sesMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const s = await studioService.get(userId, sesMatch[1])
+      return cors(s ? NextResponse.json(s) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
+    const runMatch = route.match(/^\/studio\/session\/([^/]+)\/step\/([^/]+)\/run$/)
+    if (runMatch && method === 'POST') {
+      const [, sid, stepKey] = runMatch
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      try {
+        const body = await request.json().catch(() => ({}))
+        const out = await studioService.runStep(userId, sid, stepKey, body || {})
+        return cors(NextResponse.json(out))
+      } catch (e) {
+        console.error('[studio/run]', stepKey, e?.stack || e)
+        // v4.1 Post-Beta Fix — return 409 Conflict for locked scenes so the client can render a helpful message.
+        const status = e.code === 'NOT_FOUND' ? 404 : e.code === 'SCENE_LOCKED' ? 409 : 400
+        return cors(NextResponse.json({ error: e.message, code: e.code, locked: e.locked || null }, { status }))
+      }
+    }
+    const acceptMatch = route.match(/^\/studio\/session\/([^/]+)\/accept$/)
+    if (acceptMatch && method === 'POST') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const body = await request.json()
+      const s = await studioService.acceptImprovement(userId, acceptMatch[1], body)
+      return cors(NextResponse.json(s))
+    }
+    const confMatch = route.match(/^\/studio\/session\/([^/]+)\/confidence$/)
+    if (confMatch && method === 'POST') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const body = await request.json()
+      const s = await studioService.logConfidence(userId, confMatch[1], body)
+      return cors(NextResponse.json(s))
+    }
+    const exportMatch = route.match(/^\/studio\/session\/([^/]+)\/export$/)
+    if (exportMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const out = await studioService.exportBundle(userId, exportMatch[1])
+      return cors(NextResponse.json(out))
+    }
+    // Individual PDF exports for the bundle (all use the ONE unified export engine).
+    const careerPdfMatch = route.match(/^\/studio\/session\/([^/]+)\/export\/career\.pdf$/)
+    if (careerPdfMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const s = await studioService.get(userId, careerPdfMatch[1])
+      if (!s) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const [resume, atsReport] = await Promise.all([
+        repos.resume.findById(s.resumeId, userId),
+        s.atsReportId ? repos.ats.findById(s.atsReportId, userId) : null,
+      ])
+      try {
+        const buffer = await renderCareerReportPdf({
+          profile: { name: resume?.name || 'Candidate', target_role: resume?.job_title || 'Next role' },
+          careerHealth: s.steps?.health?.data || {},
+          atsReport: atsReport || {},
+          recruiter: s.steps?.recruiter?.data || {},
+          roadmap: s.steps?.recruiter?.data?.roadmap || {},
+          learning: s.steps?.learning?.data || {},
+          linkedin: s.steps?.linkedin?.data || {},
+          meta: { generatedAt: new Date().toISOString() },
+        })
+        const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+        return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Career_Intelligence_Report.pdf"`, 'Content-Length': String(bytes.length), 'Cache-Control': 'no-store' } })
+      } catch (e) { console.error('[studio/career.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
+    }
+    const coverPdfMatch = route.match(/^\/studio\/session\/([^/]+)\/export\/cover\.pdf$/)
+    if (coverPdfMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const s = await studioService.get(userId, coverPdfMatch[1])
+      if (!s) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const letters = s.steps?.cover?.data?.letters || []
+      const primary = letters[0] || { body: '(no cover letter generated)', tone: 'professional', title: 'Cover Letter' }
+      try {
+        const buffer = await renderCoverLetterPdf({ letter: { title: primary.title || 'Cover Letter', body: primary.body || primary.content || '', tone: primary.tone, company: primary.company, role: primary.role }, meta: { generatedAt: new Date().toISOString() } })
+        const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+        return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Cover_Letter.pdf"`, 'Content-Length': String(bytes.length), 'Cache-Control': 'no-store' } })
+      } catch (e) { console.error('[studio/cover.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
+    }
+    const resumePdfMatch = route.match(/^\/studio\/session\/([^/]+)\/export\/resume\.pdf$/)
+    if (resumePdfMatch && method === 'GET') {
+      const { studioService } = await import('@/services/studio/studio.service.js')
+      const s = await studioService.get(userId, resumePdfMatch[1])
+      if (!s) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      const resume = await repos.resume.findById(s.resumeId, userId)
+      try {
+        const buffer = await renderResumePdf({ resume: { name: resume?.name || resume?.file_name || 'Resume', headline: resume?.job_title || '', resume_text: resume?.resume_text || '' }, meta: { generatedAt: new Date().toISOString() } })
+        const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+        return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Resume.pdf"`, 'Content-Length': String(bytes.length), 'Cache-Control': 'no-store' } })
+      } catch (e) { console.error('[studio/resume.pdf]', e?.stack || e); return cors(NextResponse.json({ error: 'PDF generation failed', detail: e.message }, { status: 500 })) }
+    }
+
+    if (route === '/nova/memory' && method === 'GET') {
+      const { novaCoach } = await import('@/services/nova/coach.service.js')
+      return cors(NextResponse.json({ items: await novaCoach.recentMemory(userId) }))
+    }
+
+    // ---- v4.1 Phase 5 · Nova Intelligence (authed) ----
+    // Daily briefing — cached per (user, day, context signature).
+    if (route === '/nova/briefing' && method === 'GET') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { dailyBriefingEngine } = await import('@/services/nova/daily-briefing.engine.js')
+        const ctx = await contextEngine.gather(userId, { page: 'dashboard' })
+        const briefing = await dailyBriefingEngine.forUser(userId, ctx)
+        return cors(NextResponse.json({ briefing, context_summary: contextEngine.summarize(ctx) }))
+      } catch (e) {
+        console.error('[nova/briefing]', e?.stack || e)
+        return cors(NextResponse.json({ error: 'Nova could not compose today\'s briefing. Please try again.', code: 'NOVA_BRIEFING_FAILED' }, { status: 500 }))
+      }
+    }
+    if (route === '/nova/briefing/refresh' && method === 'POST') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { dailyBriefingEngine } = await import('@/services/nova/daily-briefing.engine.js')
+        const ctx = await contextEngine.gather(userId, { page: 'dashboard' })
+        const briefing = await dailyBriefingEngine.refreshForUser(userId, ctx)
+        return cors(NextResponse.json({ briefing }))
+      } catch (e) {
+        console.error('[nova/briefing/refresh]', e?.stack || e)
+        return cors(NextResponse.json({ error: 'Refresh failed. Please try again.', code: 'NOVA_BRIEFING_REFRESH_FAILED' }, { status: 500 }))
+      }
+    }
+    // Ranked recommendations for the current user (uses recommendation engine).
+    if (route === '/nova/recommendations' && method === 'GET') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { recommendationEngine } = await import('@/services/nova/recommendation.engine.js')
+        const { NovaRecommendationStateMongoRepository } = await import('@/repositories/mongo/nova-state.mongo.repo.js')
+        const ctx = await contextEngine.gather(userId, { page: null })
+        const dismissed = await new NovaRecommendationStateMongoRepository().listDismissed(userId).catch(() => [])
+        const items = recommendationEngine.rank(ctx, { dismissed, limit: 8 })
+        const hero = recommendationEngine.hero(ctx, { dismissed })
+        return cors(NextResponse.json({ items, hero }))
+      } catch (e) {
+        console.error('[nova/recommendations]', e?.stack || e)
+        return cors(NextResponse.json({ error: 'Nova could not load your recommendations. Please try again.', code: 'NOVA_RECS_FAILED' }, { status: 500 }))
+      }
+    }
+    // Dismiss / complete / snooze a recommendation.
+    const recActionMatch = route.match(/^\/nova\/recommendations\/([^/]+)\/(dismiss|complete|snooze)$/)
+    if (recActionMatch && method === 'POST') {
+      const [, recId, action] = recActionMatch
+      const { NovaRecommendationStateMongoRepository, NovaBriefingMongoRepository } = await import('@/repositories/mongo/nova-state.mongo.repo.js')
+      const body = await request.json().catch(() => ({}))
+      const until = action === 'snooze'
+        ? new Date(Date.now() + (Number(body.hours || 24) * 60 * 60 * 1000)).toISOString()
+        : (action === 'dismiss' ? new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString() : null)
+      const r = await new NovaRecommendationStateMongoRepository().record(userId, { recId, action, until, meta: body.meta || {} })
+      // Invalidate briefing cache so next call reflects the change.
+      try { await new NovaBriefingMongoRepository().invalidate(userId) } catch {}
+      return cors(NextResponse.json({ ok: true, ...r }))
+    }
+    // Career journey timeline (derived from context — no separate collection).
+    if (route === '/nova/timeline' && method === 'GET') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { timelineEngine } = await import('@/services/nova/timeline.engine.js')
+        const ctx = await contextEngine.gather(userId, { page: 'timeline' })
+        return cors(NextResponse.json(timelineEngine.build(ctx)))
+      } catch (e) {
+        console.error('[nova/timeline]', e?.stack || e)
+        return cors(NextResponse.json({ error: 'Nova could not load your journey. Please try again.', code: 'NOVA_TIMELINE_FAILED' }, { status: 500 }))
+      }
+    }
+    // Full context snapshot — used by Nova UI to show expanded memory.
+    if (route === '/nova/context' && method === 'GET') {
+      try {
+        const { contextEngine } = await import('@/services/nova/context.engine.js')
+        const { coachingEngine } = await import('@/services/nova/coaching.engine.js')
+        const ctx = await contextEngine.gather(userId, { page: null })
+        const coaching = coachingEngine.pick(ctx, { atsGain: ctx?.atsGain })
+        return cors(NextResponse.json({ context: ctx, summary: contextEngine.summarize(ctx), coaching }))
+      } catch (e) {
+        console.error('[nova/context]', e?.stack || e)
+        return cors(NextResponse.json({ error: 'Nova could not load your context. Please try again.', code: 'NOVA_CONTEXT_FAILED' }, { status: 500 }))
+      }
+    }
+
+    // ---- Voice Mock Interview (v4.1.0) ----
+    // ALL routes gated by the feature flag. If disabled they return 200 with `{ enabled: false }`
+    // or 503 depending on route so the UI can gracefully hide the feature.
+    if (route === '/voice/interview/status' && method === 'GET') {
+      const { voiceService } = await import('@/services/voice/voice.service.js')
+      return cors(NextResponse.json(voiceService.featureFlag()))
+    }
+    if (route === '/voice/interview/start' && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const { voiceService } = await import('@/services/voice/voice.service.js')
+      if (!voiceService.isEnabled()) return cors(NextResponse.json({ error: 'Voice interviews are not enabled yet.', code: 'VOICE_DISABLED' }, { status: 503 }))
+      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
+      try {
+        const body = await request.json()
+        const out = await realtimeInterviewService.start({ userId, ...body })
+        return cors(NextResponse.json(out))
+      } catch (e) {
+        console.error('[voice/interview/start]', e?.stack || e)
+        return cors(NextResponse.json({ error: e.message, code: e.code }, { status: ['ONE_ACTIVE_ONLY', 'RATE_LIMIT'].includes(e.code) ? 429 : 400 }))
+      }
+    }
+    const viMatch = route.match(/^\/voice\/interview\/session\/([^/]+)$/)
+    if (viMatch && method === 'GET') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const s = await realtimeInterviewService.get(userId, viMatch[1])
+      return cors(s ? NextResponse.json(s) : NextResponse.json({ error: 'Not found' }, { status: 404 }))
+    }
+    const viLiveMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/live$/)
+    if (viLiveMatch && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      return cors(NextResponse.json(await realtimeInterviewService.markLive(userId, viLiveMatch[1])))
+    }
+    const viTrMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/transcript$/)
+    if (viTrMatch && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const body = await request.json()
+      return cors(NextResponse.json(await realtimeInterviewService.appendTranscript(userId, viTrMatch[1], body || {})))
+    }
+    const viEndMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/end$/)
+    if (viEndMatch && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const body = await request.json().catch(() => ({}))
+      return cors(NextResponse.json(await realtimeInterviewService.end(userId, viEndMatch[1], body || {})))
+    }
+    const viFinMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/finalize$/)
+    if (viFinMatch && method === 'POST') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const { scoringService } = await import('@/services/interview/scoring.service.js')
+      const sess = await realtimeInterviewService.get(userId, viFinMatch[1])
+      if (!sess) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      let score = sess.score
+      try { if (!score) score = await scoringService.score({ userId, session: sess }) } catch (e) { console.error('[voice/interview/finalize/score]', e) }
+      const updated = await realtimeInterviewService.get(userId, viFinMatch[1])
+      const patched = { ...updated, score, endedAt: updated.endedAt || new Date().toISOString(), status: 'ended' }
+      // persist score
+      const { MockInterviewMongoRepository } = await import('@/repositories/mongo/mock-interview.mongo.repo.js')
+      await new MockInterviewMongoRepository().update(sess.id, userId, { score, status: 'ended', endedAt: patched.endedAt })
+      return cors(NextResponse.json(patched))
+    }
+    const viPdfMatch = route.match(/^\/voice\/interview\/session\/([^/]+)\/report\.pdf$/)
+    if (viPdfMatch && method === 'GET') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      const { interviewReportService } = await import('@/services/reports/interview-report.service.js')
+      const sess = await realtimeInterviewService.get(userId, viPdfMatch[1])
+      if (!sess) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+      try {
+        const buffer = await interviewReportService.renderPdf({ session: sess, score: sess.score || {} })
+        const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+        return new Response(bytes, { status: 200, headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Interview_Report.pdf"`, 'Content-Length': String(bytes.length), 'Cache-Control': 'no-store' } })
+      } catch (e) { console.error('[voice/interview/pdf]', e); return cors(NextResponse.json({ error: 'PDF failed', detail: e.message }, { status: 500 })) }
+    }
+    if (route === '/voice/interview/sessions' && method === 'GET') {
+      const { realtimeInterviewService } = await import('@/services/voice/realtime.service.js')
+      return cors(NextResponse.json({ items: await realtimeInterviewService.list(userId) }))
+    }
+    if (route === '/voice/interview/companies' && method === 'GET') {
+      const { companyService } = await import('@/services/interview-ai/company.service.js')
+      return cors(NextResponse.json({ companies: companyService.listCompanies() }))
+    }
+
+    // ---- Jobs ----
+    if (route === '/jobs/search' && method === 'GET') {
+      const u = new URL(request.url)
+      const q = u.searchParams.get('q') || ''
+      const location = u.searchParams.get('location') || ''
+      const country = u.searchParams.get('country') || 'in'
+      const page = Number(u.searchParams.get('page') || 1)
+      const pageSize = Number(u.searchParams.get('page_size') || u.searchParams.get('pageSize') || 20)
+      const sort = u.searchParams.get('sort') || 'best_match'
+      const forceRefresh = u.searchParams.get('refresh') === '1'
+      // Filters (only real-provider-backed dimensions)
+      const filters = {}
+      for (const k of ['company', 'location', 'remote', 'hybrid', 'job_type', 'posted_within_days', 'min_salary']) {
+        const v = u.searchParams.get(k); if (v) filters[k] = v
+      }
+      const t = diag.start('jobs.search', { userId, q, location, page, pageSize, sort, filters, forceRefresh })
+      try {
+        const result = await jobsService.search({ userId, query: q, location, country, page, pageSize, sort, filters, forceRefresh })
+        t.ok({ items: result.items?.length || 0, pagination: result.pagination, providers: (result.providers || []).map(p => `${p.name}:${p.status || p.count}`), meta: result._meta })
+        return cors(NextResponse.json(result))
+      } catch (e) {
+        t.fail(e)
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'JOBS_SEARCH_FAILED' }, { status: 500 }))
+      }
+    }
+    if (route === '/jobs/similar' && method === 'GET') {
+      const u = new URL(request.url)
+      const externalId = u.searchParams.get('external_id')
+      if (!externalId) return cors(NextResponse.json({ error: 'external_id required' }, { status: 400 }))
+      return cors(NextResponse.json(await jobsService.similar({ userId, externalId })))
+    }
+    if (route === '/jobs/deep-links' && method === 'GET') {
+      const { generateDeepLinks } = await import('@/services/jobs/deeplinks')
+      const u = new URL(request.url)
+      return cors(NextResponse.json({ items: generateDeepLinks({ query: u.searchParams.get('q') || '', location: u.searchParams.get('location') || '', country: u.searchParams.get('country') || 'in' }) }))
+    }
+    if (route === '/jobs/providers/status' && method === 'GET') {
+      const { providerRegistry } = await import('@/services/jobs/providers/registry')
+      return cors(NextResponse.json({ items: providerRegistry.list() }))
+    }
+    if (route === '/jobs/saved' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.savedList(userId) }))
+    if (route === '/jobs/save' && method === 'POST') return cors(NextResponse.json(await jobsService.save(userId, await request.json())))
+    if (route === '/jobs/unsave' && method === 'POST') { const { external_id } = await request.json(); return cors(NextResponse.json(await jobsService.unsave(userId, external_id))) }
+    // Favorites (new)
+    if (route === '/jobs/favorites' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.favoritesList(userId) }))
+    if (route === '/jobs/favorites/toggle' && method === 'POST') return cors(NextResponse.json(await jobsService.favoriteToggle(userId, await request.json())))
+    // Saved searches
+    if (route === '/jobs/saved-searches' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.savedSearchesList(userId) }))
+    if (route === '/jobs/saved-searches' && method === 'POST') return cors(NextResponse.json(await jobsService.saveSearch(userId, await request.json())))
+    const ssm = route.match(/^\/jobs\/saved-searches\/([^/]+)$/)
+    if (ssm && method === 'DELETE') { await jobsService.deleteSavedSearch(userId, ssm[1]); return cors(NextResponse.json({ ok: true })) }
+    // Recently viewed
+    if (route === '/jobs/recently-viewed' && method === 'GET') return cors(NextResponse.json({ items: await jobsService.recentlyViewed(userId) }))
+    if (route === '/jobs/recently-viewed' && method === 'POST') return cors(NextResponse.json(await jobsService.recordView(userId, await request.json())))
+
+    // ---- Applications (v3.1.7 Application Intelligence Platform) ----
+    if (route === '/applications' && method === 'GET') return cors(NextResponse.json({ items: await applicationsService.list(userId) }))
+    if (route === '/applications' && method === 'POST') return cors(NextResponse.json(await applicationsService.create(userId, await request.json())))
+    if (route === '/applications/config' && method === 'GET') {
+      const { appConfig } = await import('@/services/applications/config')
+      return cors(NextResponse.json(await appConfig.snapshot()))
+    }
+    if (route === '/applications/analytics' && method === 'GET') {
+      const { applicationAnalyticsService } = await import('@/services/applications/analytics.service')
+      return cors(NextResponse.json(await applicationAnalyticsService.summary(userId)))
+    }
+    if (route === '/applications/analytics/timeline' && method === 'GET') {
+      const u = new URL(request.url)
+      const days = Math.min(180, Math.max(1, Number(u.searchParams.get('days') || 30)))
+      const { applicationAnalyticsService } = await import('@/services/applications/analytics.service')
+      return cors(NextResponse.json(await applicationAnalyticsService.timelineDigest(userId, { days })))
+    }
+    if (route === '/applications/by-stage' && method === 'GET') {
+      return cors(NextResponse.json(await applicationsService.byStage(userId)))
+    }
+    if (route === '/applications/reminders/due' && method === 'GET') {
+      const u = new URL(request.url)
+      const { remindersService } = await import('@/services/applications/reminders.service')
+      return cors(NextResponse.json({ items: await remindersService.due({ userId, before: u.searchParams.get('before'), limit: Math.min(100, Math.max(1, Number(u.searchParams.get('limit') || 50))) }) }))
+    }
+    {
+      const m = route.match(/^\/applications\/([^/]+)\/(stage|link|unlink|notes|reminders|documents|timeline|intelligence|interviews|events|snapshot)(?:\/([^/]+))?$/)
+      if (m) {
+        const [, id, sub, subId] = m
+        const bodyOrEmpty = async () => { try { return await request.json() } catch { return {} } }
+        if (sub === 'stage' && (method === 'PATCH' || method === 'POST')) {
+          const b = await bodyOrEmpty()
+          try { return cors(NextResponse.json(await applicationsService.changeStage({ id, userId, stage: b.stage, note: b.note, force: !!b.force }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'STAGE_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        if (sub === 'link' && method === 'POST') {
+          const b = await bodyOrEmpty()
+          try { return cors(NextResponse.json(await applicationsService.link({ id, userId, links: b.links || b }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'LINK_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        if (sub === 'unlink' && method === 'POST') {
+          const b = await bodyOrEmpty()
+          try { return cors(NextResponse.json(await applicationsService.unlink({ id, userId, keys: b.keys || [] }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'UNLINK_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        if (sub === 'notes' && method === 'POST') {
+          const b = await bodyOrEmpty()
+          try { return cors(NextResponse.json(await applicationsService.addNote({ id, userId, note: b.note }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'NOTE_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        if (sub === 'timeline' && method === 'GET') {
+          const { timelineService } = await import('@/services/applications/timeline.service')
+          return cors(NextResponse.json({ items: await timelineService.list({ applicationId: id, userId, limit: 200 }) }))
+        }
+        if (sub === 'events' && method === 'POST') {
+          const { timelineService } = await import('@/services/applications/timeline.service')
+          const b = await bodyOrEmpty()
+          return cors(NextResponse.json(await timelineService.record({ applicationId: id, userId, type: b.type || 'custom', actor: b.actor || 'user', source: b.source || 'api', detail: b.detail || null, meta: b.meta || null, correlation_id: b.correlation_id || null })))
+        }
+        if (sub === 'intelligence' && method === 'GET') {
+          const { applicationIntelligenceService } = await import('@/services/applications/intelligence.service')
+          const app = await applicationsService.get(id, userId)
+          if (!app) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+          return cors(NextResponse.json(await applicationIntelligenceService.summary({ userId, application: app })))
+        }
+        if (sub === 'snapshot' && method === 'POST') {
+          const { applicationIntelligenceService } = await import('@/services/applications/intelligence.service')
+          const app = await applicationsService.get(id, userId)
+          if (!app) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+          const snap = await applicationIntelligenceService.buildSnapshot({ userId, application: app })
+          await (await import('@/repositories')).repos.application.update(id, userId, { snapshot: snap })
+          return cors(NextResponse.json({ ok: true, snapshot: snap }))
+        }
+        if (sub === 'interviews' && method === 'GET') {
+          const { getDb } = await import('@/repositories/mongo/mongo.client')
+          const db = await getDb()
+          const items = await db.collection('interview_sessions').find({ userId, applicationId: id }).sort({ updated_at: -1 }).limit(50).project({ _id: 0 }).toArray()
+          return cors(NextResponse.json({ items }))
+        }
+        if (sub === 'reminders') {
+          const { remindersService } = await import('@/services/applications/reminders.service')
+          if (method === 'GET') return cors(NextResponse.json({ items: await remindersService.list({ applicationId: id, userId, limit: 100 }) }))
+          if (method === 'POST') {
+            const b = await bodyOrEmpty()
+            try { return cors(NextResponse.json(await remindersService.create({ applicationId: id, userId, type: b.type, due_at: b.due_at, message: b.message, meta: b.meta }))) }
+            catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REM_FAILED' }, { status: e.code ? 400 : 500 })) }
+          }
+          if (subId && (method === 'PATCH' || method === 'PUT')) {
+            const b = await bodyOrEmpty()
+            try { const r = await remindersService.update({ id: subId, userId, patch: b }); return cors(r ? NextResponse.json(r) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+            catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'REM_UPDATE_FAILED' }, { status: e.code ? 400 : 500 })) }
+          }
+          if (subId && method === 'DELETE') return cors(NextResponse.json({ ok: await remindersService.remove({ id: subId, userId }) }))
+        }
+        if (sub === 'documents') {
+          const { documentsService } = await import('@/services/applications/documents.service')
+          if (method === 'GET') return cors(NextResponse.json({ items: await documentsService.list({ applicationId: id, userId, limit: 100 }) }))
+          if (method === 'POST') {
+            const b = await bodyOrEmpty()
+            try {
+              const doc = await documentsService.attach({ applicationId: id, userId, kind: b.kind, ref: b.ref, label: b.label, meta: b.meta })
+              const { timelineService } = await import('@/services/applications/timeline.service')
+              await timelineService.record({ applicationId: id, userId, type: 'document_added', actor: 'user', source: 'api', detail: `${b.kind}: ${b.label || b.ref}` })
+              return cors(NextResponse.json(doc))
+            } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'DOC_FAILED' }, { status: e.code ? 400 : 500 })) }
+          }
+          if (subId && method === 'DELETE') {
+            const ok = await documentsService.remove({ id: subId, userId })
+            const { timelineService } = await import('@/services/applications/timeline.service')
+            if (ok) await timelineService.record({ applicationId: id, userId, type: 'document_removed', actor: 'user', source: 'api', detail: `document_id=${subId}` })
+            return cors(NextResponse.json({ ok }))
+          }
+        }
+      }
+    }
+    // GET /applications/:id \u2014 full detail view (kept after sub-routes).
+    const appDetail = route.match(/^\/applications\/([^/]+)$/)
+    if (appDetail) {
+      const [, id] = appDetail
+      if (method === 'GET') { const d = await applicationsService.detail({ id, userId }); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+      if (method === 'PATCH' || method === 'PUT') return cors(NextResponse.json(await applicationsService.update(id, userId, await request.json())))
+      if (method === 'DELETE') return cors(NextResponse.json({ ok: await applicationsService.remove(id, userId) }))
+    }
+
+    // ---- v3.1.8 Offer Intelligence & Negotiation Platform ----
+    if (route === '/offers/config' && method === 'GET') {
+      const { offerConfig } = await import('@/services/offers/config')
+      return cors(NextResponse.json(await offerConfig.snapshot()))
+    }
+    if (route === '/offers' && method === 'GET') {
+      const u = new URL(request.url)
+      const { offersService } = await import('@/services/offers/offers.service')
+      return cors(NextResponse.json({ items: await offersService.list({ userId, applicationId: u.searchParams.get('applicationId'), status: u.searchParams.get('status'), limit: Math.min(200, Math.max(1, Number(u.searchParams.get('limit') || 100))) }) }))
+    }
+    if (route === '/offers' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const { offersService } = await import('@/services/offers/offers.service')
+      try { return cors(NextResponse.json(await offersService.create(userId, b))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'CREATE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    if (route === '/offers/compare' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      const { offersService } = await import('@/services/offers/offers.service')
+      try { return cors(NextResponse.json(await offersService.compare({ userId, offerIds: b.offerIds || [], targetCompensationAnnual: b.targetCompensationAnnual || null, weights: b.weights || null }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'COMPARE_FAILED' }, { status: e.code ? 400 : 500 })) }
+    }
+    {
+      const m = route.match(/^\/offers\/by-application\/([^/]+)$/)
+      if (m && method === 'GET') {
+        const { offersService } = await import('@/services/offers/offers.service')
+        return cors(NextResponse.json({ items: await offersService.byApplication({ applicationId: m[1], userId }) }))
+      }
+    }
+    {
+      const m = route.match(/^\/offers\/([^/]+)\/(compensation|readiness|negotiation|decision|link|notes)$/)
+      if (m) {
+        const [, id, sub] = m
+        const bodyOrEmpty = async () => { try { return await request.json() } catch { return {} } }
+        const { offersService } = await import('@/services/offers/offers.service')
+        try {
+          if (sub === 'compensation' && method === 'POST') return cors(NextResponse.json(await offersService.compensationAnalysis({ id, userId })))
+          if (sub === 'readiness'   && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.readiness({ id, userId, targetCompensationAnnual: b.targetCompensationAnnual || null }))) }
+          if (sub === 'negotiation' && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.negotiation({ id, userId, competingOfferIds: b.competingOfferIds || [], targetCompensationAnnual: b.targetCompensationAnnual || null, tone: b.tone || 'professional' }))) }
+          if (sub === 'decision'    && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.decision({ id, userId, currentSalaryAnnual: b.currentSalaryAnnual || null, targetCompensationAnnual: b.targetCompensationAnnual || null }))) }
+          if (sub === 'link'        && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.link({ id, userId, links: b.links || b }))) }
+          if (sub === 'notes'       && method === 'POST') { const b = await bodyOrEmpty(); return cors(NextResponse.json(await offersService.addNote({ id, userId, note: b.note }))) }
+        } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'OFFER_OP_FAILED' }, { status: e.code === 'NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+      }
+    }
+    {
+      const m = route.match(/^\/offers\/([^/]+)$/)
+      if (m) {
+        const [, id] = m
+        const { offersService } = await import('@/services/offers/offers.service')
+        if (method === 'GET') { const d = await offersService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+        if (method === 'PATCH' || method === 'PUT') return cors(NextResponse.json(await offersService.update(id, userId, await request.json().catch(() => ({})))))
+        if (method === 'DELETE') return cors(NextResponse.json({ ok: await offersService.remove(id, userId) }))
+      }
+    }
+
+    // ---- Intelligence: Career Intelligence Layer (unified) ----
+    if (route === '/intelligence/career-score' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await careerIntelligenceService.computeScore({ userId, targetRole: b.targetRole, jobDescription: b.jobDescription }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/intelligence/copilot' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); return cors(NextResponse.json(await careerIntelligenceService.copilotRecommendations(userId))) }
+    if (route === '/intelligence/job-strategy' && method === 'GET') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await careerIntelligenceService.jobStrategy(userId))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/intelligence/weekly-report' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); return cors(NextResponse.json(await careerIntelligenceService.weeklyReport(userId))) }
+    if (route === '/intelligence/daily-brief' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const u = new URL(request.url); try { return cors(NextResponse.json(await careerIntelligenceService.dailyBrief(userId, { firstName: u.searchParams.get('firstName') || undefined }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/intelligence/career-graph' && method === 'GET') { return cors(NextResponse.json(await careerIntelligenceService.getCareerGraph(userId))) }
+
+    // ---- Interview Intelligence ----
+    if (route === '/interview/start' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.startSession({ userId, ...b }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/interview/sessions' && method === 'GET') return cors(NextResponse.json({ items: await interviewIntelligenceService.listSessions(userId) }))
+    const im = route.match(/^\/interview\/([^/]+)(?:\/(evaluate|complete))?$/)
+    if (im) {
+      const [, id, sub] = im
+      if (!sub && method === 'GET') { const d = await interviewIntelligenceService.getSession(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+      if (sub === 'evaluate' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.evaluateAnswer({ userId, sessionId: id, questionId: b.questionId, answer: b.answer }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
+      if (sub === 'complete' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.completeSession({ userId, sessionId: id }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
+    }
+
+    // ---- Career Roadmap ----
+    if (route === '/roadmap/generate' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await careerRoadmapService.generate({ userId, targetRole: b.targetRole, targetSalaryLpa: b.targetSalaryLpa, geography: b.geography, regenerate: b.regenerate }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/roadmap/latest' && method === 'GET') return cors(NextResponse.json((await careerRoadmapService.latest(userId)) || { empty: true }))
+    if (route === '/roadmap/list' && method === 'GET') return cors(NextResponse.json({ items: await careerRoadmapService.list(userId) }))
+    const rm2 = route.match(/^\/roadmap\/([^/]+)(?:\/(milestone))?$/)
+    if (rm2) {
+      const [, id, sub] = rm2
+      if (!sub && method === 'GET') { const d = await careerRoadmapService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+      if (sub === 'milestone' && (method === 'PATCH' || method === 'POST')) {
+        const b = await request.json()
+        try { return cors(NextResponse.json(await careerRoadmapService.setMilestoneStatus({ userId, roadmapId: id, phase: b.phase, milestoneKey: b.milestoneKey, status: b.status, note: b.note }))) }
+        catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) }
+      }
+    }
+
+    // ---- Opportunity Intelligence (per-job analysis) ----
+    if (route === '/opportunity/analyze' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      const t = diag.start('opportunity.analyze', {
+        userId,
+        job_title: b.job?.title,
+        job_company: b.job?.company,
+        job_has_description: !!(b.job?.description && b.job.description.length > 20),
+        job_desc_len: b.job?.description?.length || 0,
+      })
+      try {
+        const result = await opportunityIntelligenceService.analyze({ userId, job: b.job })
+        t.ok({
+          provider: result?._meta?.provider,
+          model: result?._meta?.model,
+          overall_match: result?.overall_match?.value,
+          missing_skills_count: (result?.missing_skills || []).length,
+          suggested_action: result?.suggested_next_action?.action,
+        })
+        return cors(NextResponse.json(result))
+      } catch (e) {
+        t.fail(e, { job_title: b.job?.title, code: e.code })
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'OPPORTUNITY_ANALYZE_FAILED' }, { status: e.code === 'NO_RESUME' ? 400 : 500 }))
+      }
+    }
+
+    // ---- Feedback & Ratings ----
+    if (route === '/feedback' && method === 'POST') {
+      const b = await request.json()
+      try { return cors(NextResponse.json(await feedbackService.submit({ userId, feature: b.feature, rating: b.rating, ref_id: b.ref_id, note: b.note }))) }
+      catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) }
+    }
+    if (route === '/feedback/mine' && method === 'GET') return cors(NextResponse.json({ items: await feedbackService.listForUser(userId, { limit: 100 }) }))
+
+    // ---- Intelligence: Success Probability Engine (legacy alias) ----
+    if (route === '/intelligence/success-probability' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      return cors(NextResponse.json(await successProbabilityService.compute({ userId, resumeId: b.resumeId, targetRole: b.targetRole, jobDescription: b.jobDescription })))
+    }
+
+    // ---- Intelligence: Cover Letter ----
+    if (route === '/intelligence/cover-letter' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      return cors(NextResponse.json(await coverLetterService.generate({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription, company: b.company, geography: b.geography, industry: b.industry, tone: b.tone })))
+    }
+
+    // ---- Intelligence: Full Resume Review (12-dimension) ----
+    if (route === '/intelligence/resume-review' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      const resume = await repos.resume.findById(b.resumeId, userId); if (!resume) return cors(NextResponse.json({ error: 'Resume not found' }, { status: 404 }))
+      return cors(NextResponse.json(await resumeReviewService.fullReview({ userId, resumeText: resume.resume_text, jobTitle: resume.job_title })))
+    }
+
+    // ---- Companies ----
+    if (route === '/companies/summarize' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const { name } = await request.json(); return cors(NextResponse.json(await companiesService.summarize({ userId, name }))) }
+
+    // ---- Coach ----
+    if (route === '/coach/chat' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const parsed = CoachChatRequestSchema.safeParse(await request.json()); if (!parsed.success) return cors(NextResponse.json({ error: 'Invalid request', issues: parsed.error.issues }, { status: 400 })); return cors(NextResponse.json(await coachService.chat({ userId, ...parsed.data }))) }
+    if (route === '/coach/conversations' && method === 'GET') return cors(NextResponse.json({ items: await coachService.listConversations(userId) }))
+    const cm2 = route.match(/^\/coach\/conversations\/([^/]+)$/)
+    if (cm2 && method === 'GET') { const d = await coachService.getConversation(cm2[1], userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+
+    // ---- Analytics / Reports ----
+    if (route === '/analytics/summary' && method === 'GET') return cors(NextResponse.json(await analyticsService.summary(userId)))
+    if (route === '/reports/list' && method === 'GET') return cors(NextResponse.json({ items: await reportsService.list(userId) }))
+    const rp2 = route.match(/^\/reports\/([^/]+)$/)
+    if (rp2 && method === 'GET') { const d = await reportsService.detail(userId, rp2[1]); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
+
+    // ---- Settings ----
+    if (route === '/settings/preferences' && method === 'GET') return cors(NextResponse.json((await repos.preferences.getForUser(userId)) || { theme: 'dark', default_provider: 'openai', notifications: { email: true, product: true } }))
+    if (route === '/settings/preferences' && ['POST', 'PUT', 'PATCH'].includes(method)) return cors(NextResponse.json(await repos.preferences.upsert(userId, await request.json())))
+
+    // ---- Subscription ----
+    if (route === '/subscription/status' && method === 'GET') return cors(NextResponse.json(await subscriptionService.status(userId)))
+    if (route === '/subscription/checkout' && method === 'POST') { const { planCode } = await request.json(); const result = await subscriptionService.initiateCheckout(userId, planCode); return cors(NextResponse.json({ ...result, note: 'Razorpay integration pending API keys. Draft subscription saved.' })) }
+
+    // ---- Admin (pricing + usage) ----
+    if (route.startsWith('/admin/')) {
+      const user = await currentUser()
+      const email = user?.emailAddresses?.[0]?.emailAddress
+      const allowed = await isAdminUser({ userId, email }) || isAdmin({ userId, email })
+      if (!allowed) return cors(NextResponse.json({ error: 'Forbidden' }, { status: 403 }))
+      // ---- Admin users management (super_admin only) ----
+      if (route === '/admin/users/list' && method === 'GET') return cors(NextResponse.json({ items: await adminUsersService.list() }))
+      if (route === '/admin/users/add' && method === 'POST') { const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
+      const admatch = route.match(/^\/admin\/users\/([^/]+)$/)
+      if (admatch && method === 'DELETE') { await auditLog({ userId, action: 'admin.remove', resource: admatch[1], ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.remove(admatch[1], userId))) }
+      if (admatch && method === 'PATCH') { const b = await request.json(); await auditLog({ userId, action: 'admin.role_change', resource: admatch[1], details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.setRole(admatch[1], b.role, userId))) }
+      if (route === '/admin/pricing' && method === 'GET') return cors(NextResponse.json({ items: await pricingService.list({ activeOnly: false }) }))
+      if (route === '/admin/pricing' && method === 'POST') return cors(NextResponse.json(await pricingService.upsert(await request.json())))
+      const rmp = route.match(/^\/admin\/pricing\/([^/]+)$/)
+      if (rmp && method === 'DELETE') return cors(NextResponse.json({ ok: await pricingService.remove(rmp[1]) }))
+      if (route === '/admin/usage' && method === 'GET') {
+        const since = new Date(Date.now() - 7 * 24 * 3600e3)
+        return cors(NextResponse.json({ items: await repos.aiUsage.aggregate({ since }) }))
+      }
+      if (route === '/admin/feedback' && method === 'GET') {
+        const since = new Date(Date.now() - 30 * 24 * 3600e3)
+        return cors(NextResponse.json({ items: await feedbackService.summary({ since }) }))
+      }
+      if (route === '/admin/errors/recent' && method === 'GET') return cors(NextResponse.json({ items: await clientErrorsService.recent({ limit: 200 }) }))
+      if (route === '/admin/errors/summary' && method === 'GET') return cors(NextResponse.json({ items: await clientErrorsService.summary({ hours: 24 }) }))
+      // ---- Operations Center endpoints ----
+      if (route === '/admin/overview' && method === 'GET') return cors(NextResponse.json(await adminService.overview()))
+      if (route === '/admin/users' && method === 'GET') {
+        const u = new URL(request.url)
+        return cors(NextResponse.json(await adminService.users({
+          q: u.searchParams.get('q') || '',
+          limit: Math.min(Number(u.searchParams.get('limit') || 50), 200),
+          offset: Math.max(Number(u.searchParams.get('offset') || 0), 0),
+        })))
+      }
+      if (route === '/admin/system/health' && method === 'GET') return cors(NextResponse.json(await adminService.systemHealth()))
+      if (route === '/admin/providers' && method === 'GET') return cors(NextResponse.json(await adminService.providers()))
+      if (route === '/admin/logs' && method === 'GET') {
+        const u = new URL(request.url)
+        return cors(NextResponse.json(await adminService.logs({ limit: Math.min(Number(u.searchParams.get('limit') || 150), 500) })))
+      }
+      if (route === '/admin/performance' && method === 'GET') return cors(NextResponse.json(await adminService.performance()))
+      // Visitor analytics (admin)
+      if (route === '/admin/analytics/visits' && method === 'GET') {
+        const u = new URL(request.url)
+        const days = Math.max(1, Math.min(90, Number(u.searchParams.get('days') || 7)))
+        return cors(NextResponse.json(await visitsService.summary({ days })))
+      }
+      // Admin broadcast notification
+      if (route === '/admin/notifications/broadcast' && method === 'POST') {
+        const b = await request.json()
+        const n = await notificationsService.broadcast({ type: b.type || 'announcement', title: b.title, body: b.body, url: b.url })
+        return cors(NextResponse.json(n || { ok: false }))
+      }
+
+      // ---- Admin: Public roadmap CMS ----
+      if (route === '/admin/roadmap' && method === 'GET') {
+        return cors(NextResponse.json({ items: await repos.publicRoadmap.listAll() }))
+      }
+      if (route === '/admin/roadmap' && method === 'POST') {
+        const b = await request.json()
+        return cors(NextResponse.json(await repos.publicRoadmap.createItem(b)))
+      }
+      const rmadm = route.match(/^\/admin\/roadmap\/([^/]+)$/)
+      if (rmadm && (method === 'PATCH' || method === 'PUT')) {
+        const b = await request.json()
+        return cors(NextResponse.json(await repos.publicRoadmap.updateItem(rmadm[1], b)))
+      }
+      if (rmadm && method === 'DELETE') {
+        return cors(NextResponse.json({ ok: await repos.publicRoadmap.removeItem(rmadm[1]) }))
+      }
+
+      // ---- Admin: SEO Content CMS ----
+      if (route === '/admin/seo' && method === 'GET') {
+        const { seoService } = await import('@/services/seo/seo.service')
+        const u = new URL(request.url)
+        const items = await seoService.list({ category: u.searchParams.get('category') || undefined, limit: Math.min(Number(u.searchParams.get('limit') || 100), 500), offset: Math.max(Number(u.searchParams.get('offset') || 0), 0) })
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/seo' && method === 'DELETE') {
+        const { seoService } = await import('@/services/seo/seo.service')
+        const u = new URL(request.url)
+        return cors(NextResponse.json({ ok: await seoService.remove(u.searchParams.get('category'), u.searchParams.get('slug')) }))
+      }
+      if (route === '/admin/seo/regenerate' && method === 'POST') {
+        const { seoService } = await import('@/services/seo/seo.service')
+        const b = await request.json()
+        return cors(NextResponse.json(await seoService.getOrGenerate(b.category, b.slug, { regenerate: true })))
+      }
+      if (route === '/admin/seo/publish' && method === 'POST') {
+        const { seoService } = await import('@/services/seo/seo.service')
+        const b = await request.json()
+        return cors(NextResponse.json(await seoService.setPublished(b.category, b.slug, !!b.published)))
+      }
+      if (route === '/admin/seo/audit' && method === 'GET') {
+        const { seoAudit } = await import('@/services/seo/audit')
+        return cors(NextResponse.json(await seoAudit()))
+      }
+      // ---- Admin: AI Feedback dashboard ----
+      if (route === '/admin/ai-feedback' && method === 'GET') {
+        const u = new URL(request.url)
+        const filter = {}
+        const feat = u.searchParams.get('feature'); if (feat) filter.feature = feat
+        const rat = u.searchParams.get('rating'); if (rat) filter.rating = rat
+        const prov = u.searchParams.get('provider'); if (prov) filter.provider = prov
+        const days = Number(u.searchParams.get('days') || 30)
+        if (days > 0) filter.createdAt = { $gte: new Date(Date.now() - days * 24 * 3600e3).toISOString() }
+        const items = await aiFeedbackService.list({ limit: Math.min(Number(u.searchParams.get('limit') || 200), 500), filter })
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/ai-feedback/summary' && method === 'GET') {
+        const u = new URL(request.url)
+        const days = Number(u.searchParams.get('days') || 30)
+        const since = days > 0 ? new Date(Date.now() - days * 24 * 3600e3).toISOString() : undefined
+        return cors(NextResponse.json(await aiFeedbackService.summary({ since })))
+      }
+      // ---- Admin: Launch Audit + Business Intelligence ----
+      if (route === '/admin/launch-audit' && method === 'GET') {
+        const { computeLaunchAudit } = await import('@/services/intelligence/momentum.service')
+        return cors(NextResponse.json(await computeLaunchAudit()))
+      }
+      if (route === '/admin/business' && method === 'GET') {
+        const { computeBusinessIntelligence } = await import('@/services/intelligence/momentum.service')
+        const u = new URL(request.url)
+        return cors(NextResponse.json(await computeBusinessIntelligence({ days: Math.max(1, Math.min(90, Number(u.searchParams.get('days') || 30))) })))
+      }
+      // ---- Admin: Security + Performance + Beta Readiness ----
+      if (route === '/admin/security-audit' && method === 'GET') {
+        const { securityAudit } = await import('@/services/security/audit')
+        await auditLog({ userId, action: 'view.security_audit', resource: 'admin', ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(await securityAudit()))
+      }
+      if (route === '/admin/performance' && method === 'GET') {
+        // Overrides the earlier stub \u2014 richer web-vitals summary.
+        const { performanceStats } = await import('@/services/security/audit')
+        const u = new URL(request.url)
+        return cors(NextResponse.json(await performanceStats({ days: Math.max(1, Math.min(30, Number(u.searchParams.get('days') || 7))) })))
+      }
+      if (route === '/admin/beta-readiness' && method === 'GET') {
+        const { betaReadiness } = await import('@/services/security/audit')
+        return cors(NextResponse.json(await betaReadiness()))
+      }
+      if (route === '/admin/audit-log' && method === 'GET') {
+        const { getDb } = await import('@/repositories/mongo/mongo.client')
+        const db = await getDb()
+        const u = new URL(request.url)
+        const items = await db.collection('admin_audit_log').find({}).sort({ createdAt: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 200), 500)).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
+
+      // ---- Admin: Entitlements + System Config (v3.1.1a) ----
+      if (route === '/admin/entitlements/features' && method === 'GET') {
+        return cors(NextResponse.json({ items: await listFeatures({ includeHidden: true }) }))
+      }
+      if (route === '/admin/entitlements/plans' && method === 'GET') {
+        return cors(NextResponse.json({ items: await repos.pricing.listAll() }))
+      }
+      if (route === '/admin/entitlements/reseed' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        const result = await bootstrapEntitlements({ force: !!b.force })
+        await auditLog({ userId, action: 'entitlements.reseed', resource: 'system', details: { force: !!b.force }, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(result))
+      }
+      if (route === '/admin/entitlements/decisions' && method === 'GET') {
+        const db = await getDb()
+        const u = new URL(request.url)
+        const limit = Math.min(Number(u.searchParams.get('limit') || 100), 500)
+        const items = await db.collection('audit_logs').find({ event: 'entitlement.decision' }).sort({ created_at: -1 }).limit(limit).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/config' && method === 'GET') {
+        return cors(NextResponse.json({ items: await systemConfigService.list() }))
+      }
+      if (route === '/admin/config' && method === 'POST') {
+        const b = await request.json()
+        if (!b?.key) return cors(NextResponse.json({ error: 'key required' }, { status: 400 }))
+        const r = await systemConfigService.set(b.key, b.value, { by: userId, note: b.note })
+        await auditLog({ userId, action: 'config.set', resource: b.key, details: { value: b.value }, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(r))
+      }
+
+      // ---- Admin: Razorpay (v3.1.1b) ----
+      if (route === '/admin/razorpay/env' && method === 'GET') {
+        return cors(NextResponse.json({ provider: currentProviderName(), ...verifyRazorpayEnv() }))
+      }
+      if (route === '/admin/razorpay/drift' && method === 'GET') {
+        if (!razorpayConfigured()) return cors(NextResponse.json({ error: 'RZP_NOT_CONFIGURED', configured: false }, { status: 503 }))
+        try {
+          const report = await razorpayDetectDrift()
+          return cors(NextResponse.json({ mode: razorpayMode(), items: report }))
+        } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 500 })) }
+      }
+      if (route === '/admin/razorpay/sync-plans' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        const dryRun = !!b?.dry_run
+        if (!razorpayConfigured() && !dryRun) return cors(NextResponse.json({ error: 'RZP_NOT_CONFIGURED', configured: false }, { status: 503 }))
+        try {
+          const result = await razorpaySyncPlans({ dryRun, actor: userId })
+          await auditLog({ userId, action: 'razorpay.sync_plans', resource: 'pricing_plans', details: { dry_run: dryRun, created: result.created.length, skipped: result.skipped.length, failed: result.failed.length, drifted: result.drifted.length }, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+          return cors(NextResponse.json(result))
+        } catch (e) {
+          return cors(NextResponse.json({ error: e.message }, { status: 500 }))
+        }
+      }
+      // Manual reconciliation \u2014 pull latest subscription state from Razorpay.
+      if (route === '/admin/razorpay/sync-subscription' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        if (!b?.provider_subscription_id) return cors(NextResponse.json({ error: 'provider_subscription_id required' }, { status: 400 }))
+        if (!razorpayConfigured()) return cors(NextResponse.json({ error: 'RZP_NOT_CONFIGURED' }, { status: 503 }))
+        try {
+          const provider = getPaymentProvider()
+          const r = await provider.syncSubscriptionStatus(b.provider_subscription_id)
+          return cors(NextResponse.json({ ok: true, status: r.status, current_end: r.current_end }))
+        } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 500 })) }
+      }
+      // Read-only inspection endpoints for support.
+      if (route === '/admin/payments/events' && method === 'GET') {
+        const db = await getDb()
+        const u = new URL(request.url)
+        const items = await db.collection('payment_events').find({}).sort({ received_at: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 100), 500)).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/payments/list' && method === 'GET') {
+        const db = await getDb()
+        const u = new URL(request.url)
+        const items = await db.collection('payments').find({}).sort({ created_at: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 100), 500)).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
+      if (route === '/admin/subscriptions/logs' && method === 'GET') {
+        const db = await getDb()
+        const u = new URL(request.url)
+        const q = {}
+        if (u.searchParams.get('subscription_id')) q.subscription_id = u.searchParams.get('subscription_id')
+        const items = await db.collection('subscription_logs').find(q).sort({ created_at: -1 }).limit(Math.min(Number(u.searchParams.get('limit') || 100), 500)).project({ _id: 0 }).toArray()
+        return cors(NextResponse.json({ items }))
+      }
+
+      // ---- Admin: ATS Engine (v3.1.2) ----
+      // Debug endpoint \u2014 run the engine on inline text WITHOUT persisting.
+      // Admin-only so we can smoke-test without needing a real user resume.
+      if (route === '/admin/ats/engine/analyze' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        if (!b?.resume_text) return cors(NextResponse.json({ error: 'resume_text required' }, { status: 400 }))
+        const { analyzeResume } = await import('@/services/ats/engine/engine')
+        try {
+          const r = await analyzeResume({ userId: `admin_debug_${userId}`, resumeId: 'debug', resumeText: b.resume_text, jobDescription: b.job_description || null, resumeMeta: { job_title: b.job_title || null }, useCache: b.use_cache !== false })
+          return cors(NextResponse.json(r))
+        } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'ENGINE_FAILED' }, { status: 500 })) }
+      }
+      if (route === '/admin/ats/engine/info' && method === 'GET') {
+        const { ENGINE_VERSION, ENGINE_NAME, ENGINE_CHANGELOG } = await import('@/services/ats/engine/version')
+        return cors(NextResponse.json({ engine_version: ENGINE_VERSION, engine_name: ENGINE_NAME, changelog: ENGINE_CHANGELOG }))
+      }
+      if (route === '/admin/ats/engine/cache/purge' && method === 'POST') {
+        const { purgeCache } = await import('@/services/ats/engine/cache')
+        const r = await purgeCache({ olderThanEngineVersion: (await import('@/services/ats/engine/version')).ENGINE_VERSION })
+        await auditLog({ userId, action: 'ats.cache.purge', resource: 'ats_report_cache', details: r, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json({ ok: true, ...r }))
+      }
+      // v3.1.3 \u2014 Configurable ATS scoring weights (admin editable)
+      if (route === '/admin/ats/engine/weights' && method === 'GET') {
+        const { getWeights, DEFAULT_WEIGHTS } = await import('@/services/ats/engine/config')
+        return cors(NextResponse.json({ current: await getWeights(), defaults: DEFAULT_WEIGHTS }))
+      }
+      if (route === '/admin/ats/engine/weights' && method === 'POST') {
+        const { setWeights } = await import('@/services/ats/engine/config')
+        const b = await request.json().catch(() => ({}))
+        try { const r = await setWeights(b, { by: userId }); await auditLog({ userId, action: 'ats.weights.set', resource: 'ats_engine_weights', details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json({ ok: true, weights: r })) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'INVALID_WEIGHTS' }, { status: 400 })) }
+      }
+      if (route === '/admin/ats/engine/weights/reset' && method === 'POST') {
+        const { resetWeights } = await import('@/services/ats/engine/config')
+        const r = await resetWeights({ by: userId })
+        await auditLog({ userId, action: 'ats.weights.reset', resource: 'ats_engine_weights', ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json({ ok: true, weights: r }))
+      }
+      // v3.1.5 \u2014 Salary market dataset (admin editable, never fabricated)
+      if (route === '/admin/career/salary-dataset' && method === 'GET') {
+        const data = await systemConfigService.get('salary_market_dataset', [])
+        return cors(NextResponse.json({ items: Array.isArray(data) ? data : [] }))
+      }
+      if (route === '/admin/career/salary-dataset' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        try { const { salaryService } = await import('@/services/career/career.service'); const r = await salaryService.setDataset(b?.dataset || [], { by: userId }); await auditLog({ userId, action: 'salary_dataset.set', resource: 'salary_market_dataset', details: { count: r.count }, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(r)) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'INVALID_DATASET' }, { status: 400 })) }
+      }
+      // ---- Admin: Beta Waitlist ----
+      if (route === '/admin/beta/waitlist' && method === 'GET') {
+        const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
+        const u = new URL(request.url)
+        return cors(NextResponse.json({ items: await betaWaitlistService.list({ status: u.searchParams.get('status') || undefined }) }))
+      }
+      if (route === '/admin/beta/waitlist/summary' && method === 'GET') {
+        const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
+        return cors(NextResponse.json(await betaWaitlistService.summary()))
+      }
+      const bwm = route.match(/^\/admin\/beta\/waitlist\/([^/]+)$/)
+      if (bwm && method === 'PATCH') {
+        const { betaWaitlistService } = await import('@/services/beta/beta-waitlist.service')
+        const body = await request.json()
+        await auditLog({ userId, action: 'waitlist.update', resource: bwm[1], details: body, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(await betaWaitlistService.updateStatus(bwm[1], body.status, body.notes)))
+      }
+    }
+
+    // ---- Notifications ----
+    if (route === '/notifications' && method === 'GET') return cors(NextResponse.json(await notificationsService.list(userId, { limit: 30 })))
+    if (route === '/notifications/unread-count' && method === 'GET') return cors(NextResponse.json({ count: await notificationsService.unreadCount(userId) }))
+    if (route === '/notifications/mark-all-read' && method === 'POST') { await notificationsService.markAllRead(userId); return cors(NextResponse.json({ ok: true })) }
+    const nm = route.match(/^\/notifications\/([^/]+)\/read$/)
+    if (nm && method === 'POST') { await notificationsService.markRead(nm[1], userId); return cors(NextResponse.json({ ok: true })) }
+
+    // ---- Career Momentum + Achievements + Recruiter Readiness + Hero Brief ----
+    if (route === '/momentum' && method === 'GET') { const { computeCareerMomentum } = await import('@/services/intelligence/momentum.service'); return cors(NextResponse.json(await computeCareerMomentum(userId))) }
+    if (route === '/readiness' && method === 'GET') { const { computeRecruiterReadiness } = await import('@/services/intelligence/momentum.service'); return cors(NextResponse.json(await computeRecruiterReadiness(userId))) }
+    if (route === '/achievements' && method === 'GET') { const { computeAchievements } = await import('@/services/intelligence/momentum.service'); return cors(NextResponse.json(await computeAchievements(userId))) }
+    if (route === '/hero-brief' && method === 'GET') { const { computeHeroBrief } = await import('@/services/intelligence/momentum.service'); const u = new URL(request.url); return cors(NextResponse.json(await computeHeroBrief(userId, { firstName: u.searchParams.get('firstName') || undefined }))) }
+
+    // ---- Company Match (flagship) ----
+    const cmm = route.match(/^\/company\/([^/]+)\/match$/)
+    if (cmm && method === 'GET') {
+      const u = new URL(request.url)
+      const force = u.searchParams.get('force') === '1'
+      const result = await companyMatchService.getOrCompute({ userId, companySlug: cmm[1], force })
+      if (!result) return cors(NextResponse.json({ error: 'Company not found' }, { status: 404 }))
+      return cors(NextResponse.json(result))
+    }
+
+    // ---- Career Success Timeline (public per-user) ----
+    if (route === '/timeline' && method === 'GET') {
+      const u = new URL(request.url)
+      const limit = Math.max(1, Math.min(100, Number(u.searchParams.get('limit') || 30)))
+      const items = await repos.activity.findByUser(userId, { limit })
+      return cors(NextResponse.json({ items }))
+    }
+
+    // ---- Me ----
+    if (route === '/me/is-admin' && method === 'GET') {
+      const user = await currentUser()
+      const email = user?.emailAddresses?.[0]?.emailAddress
+      const dbAdmin = await isAdminUser({ userId, email })
+      return cors(NextResponse.json({ is_admin: dbAdmin || isAdmin({ userId, email }) }))
+    }
+
+    // ---- Entitlements (v3.1.1a) ----
+    // Everything the frontend needs to render the current user's plan, quotas
+    // and remaining usage. Uses the central Entitlement Engine \u2014 no plan checks
+    // anywhere else in the app should ever bypass this.
+    if (route === '/entitlements/me' && method === 'GET') {
+      return cors(NextResponse.json(await entitlementEngine.snapshot(userId)))
+    }
+    if (route === '/entitlements/features' && method === 'GET') {
+      return cors(NextResponse.json({ items: await listFeatures() }))
+    }
+    if (route === '/entitlements/plans' && method === 'GET') {
+      return cors(NextResponse.json({ items: await getActivePlans() }))
+    }
+    // Per-feature dry-run \u2014 useful for the frontend to preflight before starting a long AI task.
+    const efm = route.match(/^\/entitlements\/can\/([^/]+)$/)
+    if (efm && method === 'GET') {
+      const feature = efm[1]
+      return cors(NextResponse.json(await entitlementEngine.canUseFeature(userId, feature)))
+    }
+
+    // ---- Payments / Checkout (v3.1.1b) ----
+    // Provider-agnostic. Business code ONLY touches getPaymentProvider().
+    // For one-time plans (trial_pass), returns an order. For recurring plans,
+    // returns a subscription. The frontend opens Razorpay Checkout with the
+    // right ID from the response.
+    if (route === '/payments/checkout' && method === 'POST') {
+      const rl = securityRateLimit(`checkout:${userId}`, { limit: 10, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const b = await request.json().catch(() => ({}))
+      const planCode = String(b.planCode || '').trim()
+      if (!planCode) return cors(NextResponse.json({ error: 'planCode required' }, { status: 400 }))
+      const plan = await getPlanByCode(planCode)
+      if (!plan || plan.active === false) return cors(NextResponse.json({ error: 'unknown_or_inactive_plan' }, { status: 400 }))
+      if (plan.code === 'free') return cors(NextResponse.json({ error: 'free_plan_no_checkout' }, { status: 400 }))
+      const provider = getPaymentProvider()
+      try {
+        if (plan.duration_days && plan.renewable !== false && !plan.trial) {
+          // Recurring plan \u2192 subscription flow
+          const sub = await provider.createSubscription({ userId, planCode, metadata: { source: 'checkout', ip: clientIp(request) } })
+          return cors(NextResponse.json({ kind: 'subscription', subscription_id: sub.id, status: sub.status, short_url: sub.short_url || null, key_id: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null, plan: { code: plan.code, name: plan.name, price_paise: plan.price_paise, currency: plan.currency || 'INR', duration_days: plan.duration_days } }))
+        } else {
+          // One-time (trial_pass) \u2192 order flow. Amount is looked up SERVER-SIDE.
+          const order = await provider.createOrder({ userId, planCode, amountPaise: plan.price_paise, currency: plan.currency || 'INR', metadata: { source: 'checkout', ip: clientIp(request) } })
+          return cors(NextResponse.json({ kind: 'order', order_id: order.id, amount: order.amount, currency: order.currency, receipt: order.receipt, key_id: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null, plan: { code: plan.code, name: plan.name, price_paise: plan.price_paise, currency: plan.currency || 'INR', duration_days: plan.duration_days } }))
+        }
+      } catch (e) {
+        const status = e.code === 'RZP_NOT_CONFIGURED' ? 503 : (e.code === 'RZP_PLAN_NOT_SYNCED' ? 409 : 500)
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'CHECKOUT_FAILED' }, { status }))
+      }
+    }
+
+    // Signature verification for Razorpay browser callback. Recording only \u2014
+    // does NOT grant entitlement (webhook is the source of truth).
+    if (route === '/payments/verify' && method === 'POST') {
+      const rl = securityRateLimit(`verify:${userId}`, { limit: 30, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const b = await request.json().catch(() => ({}))
+      const orderId = b.razorpay_order_id || b.razorpay_subscription_id
+      const paymentId = b.razorpay_payment_id
+      const signature = b.razorpay_signature
+      if (!orderId || !paymentId || !signature) return cors(NextResponse.json({ verified: false, reason: 'missing_fields' }, { status: 400 }))
+      const provider = getPaymentProvider()
+      const r = await provider.verifyPayment({ orderId, paymentId, signature })
+      // Persist a light-weight signature-verified marker so admins can trace client callbacks.
+      try {
+        await (await getDb()).collection('payments').updateOne(
+          { $or: [{ provider_order_id: orderId }, { provider_subscription_id: orderId }, { provider_payment_id: paymentId }] },
+          { $set: { userId, verify_signature_valid: !!r.valid, verify_signature_at: new Date().toISOString() } },
+          { upsert: false }
+        )
+      } catch {}
+      return cors(NextResponse.json({ verified: !!r.valid, note: 'entitlement activation happens via webhook' }))
+    }
+
+    // User self-service: cancel their own subscription (Razorpay).
+    if (route === '/payments/subscription/cancel' && method === 'POST') {
+      const rl = securityRateLimit(`sub-cancel:${userId}`, { limit: 5, windowMs: 60_000 })
+      if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
+      const b = await request.json().catch(() => ({}))
+      const providerSubscriptionId = b.provider_subscription_id
+      if (!providerSubscriptionId) return cors(NextResponse.json({ error: 'provider_subscription_id required' }, { status: 400 }))
+      // Verify the subscription belongs to this user.
+      const sub = await (await repos.subscription.col()).findOne({ provider_subscription_id: providerSubscriptionId })
+      if (!sub || sub.userId !== userId) return cors(NextResponse.json({ error: 'not_found' }, { status: 404 }))
+      const provider = getPaymentProvider()
+      try {
+        const r = await provider.cancelSubscription({ providerSubscriptionId, cancel_at_cycle_end: !!b.cancel_at_cycle_end })
+        return cors(NextResponse.json({ ok: true, status: r.status || 'cancelling' }))
+      } catch (e) {
+        return cors(NextResponse.json({ ok: false, error: e.message }, { status: 500 }))
+      }
+    }
+
+    return cors(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))
+  } catch (error) {
+    console.error('[API]', route, error)
+    // SEC-003: never leak internal error messages/DB internals to clients.
+    // Log server-side; return a generic message with a correlation id for support.
+    const correlationId = Math.random().toString(36).slice(2, 10)
+    log.error('api.unhandled', { route, method, error: error?.message, stack: error?.stack, correlationId })
+    return cors(NextResponse.json({ error: 'Internal server error', correlation_id: correlationId }, { status: 500 }))
+  }
+}
+
+export const GET = handler
+export const POST = handler
+export const PUT = handler
+export const DELETE = handler
+export const PATCH = handler
