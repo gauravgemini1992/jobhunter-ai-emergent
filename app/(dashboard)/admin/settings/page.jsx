@@ -8,8 +8,8 @@ import { Badge } from '@/components/ui/badge'
 const SETTINGS = [
   { key: 'ADMIN_USER_IDS', purpose: 'Clerk user IDs allowed into /admin (comma-separated).' },
   { key: 'ADMIN_EMAILS', purpose: 'Emails allowed into /admin (comma-separated).' },
-  { key: 'OPENAI_API_KEY', purpose: 'OpenAI direct key. Falls back to Emergent LLM key.' },
-  { key: 'EMERGENT_LLM_KEY', purpose: 'Emergent universal LLM proxy key.' },
+  { key: 'OPENAI_API_KEY', purpose: 'OpenAI direct key.' },
+  { key: 'GEMINI_API_KEY', purpose: 'Gemini direct key.' },
   { key: 'EMBEDDING_MODEL', purpose: 'Embedding model used by Semantic ATS (default text-embedding-3-small).' },
   { key: 'ADZUNA_APP_ID', purpose: 'Adzuna API app id for job fetching.' },
   { key: 'ADZUNA_APP_KEY', purpose: 'Adzuna API app key.' },

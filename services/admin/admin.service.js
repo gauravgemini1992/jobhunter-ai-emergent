@@ -119,8 +119,8 @@ export class AdminService {
     catch (e) { results.push({ component: 'MongoDB', status: 'down', latency_ms: null, detail: e.message }) }
     // AI providers
     const providers = [
-      { name: 'openai', envKeys: ['OPENAI_API_KEY', 'EMERGENT_LLM_KEY'] },
-      { name: 'gemini', envKeys: ['GEMINI_API_KEY', 'EMERGENT_LLM_KEY'] },
+      { name: 'openai', envKeys: ['OPENAI_API_KEY'] },
+      { name: 'gemini', envKeys: ['GEMINI_API_KEY'] },
     ]
     for (const p of providers) {
       const hasKey = p.envKeys.some(k => !!process.env[k])

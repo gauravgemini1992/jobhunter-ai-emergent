@@ -10,12 +10,9 @@ const MODEL = process.env.EMBEDDING_MODEL || 'text-embedding-3-small'
 const CACHE_COLLECTION = 'embeddings_cache'
 
 function getClient() {
-  const emergentKey = process.env.EMERGENT_LLM_KEY
-  const emergentBase = process.env.EMERGENT_LLM_BASE_URL || 'https://integrations.emergentagent.com/llm'
   if (process.env.OPENAI_API_KEY) {
     return new OpenAI({ apiKey: process.env.OPENAI_API_KEY, baseURL: process.env.OPENAI_BASE_URL })
   }
-  if (emergentKey) return new OpenAI({ apiKey: emergentKey, baseURL: emergentBase })
   return new OpenAI({ apiKey: '__missing__' })
 }
 
