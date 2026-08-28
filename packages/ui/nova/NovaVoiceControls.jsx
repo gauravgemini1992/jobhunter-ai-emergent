@@ -3,12 +3,12 @@
 // Reusable voice UI: mic button, mute toggle, live status chip, partial
 // transcript overlay. Drop this into any page that uses <useNovaVoice/>.
 
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Mic, MicOff, Volume2, VolumeX, Loader2, StopCircle, AlertTriangle } from 'lucide-react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { nova } from '@/packages/config/nova.js'
 
-export function MicButton({ voice, onFinal, disabled, size = 'md', title }) {
+export function MicButton({ voice, onFinal, onError, continuous, disabled, size = 'md', title }) {
   const isMd = size === 'md'
   const active = voice.isListening
   const busy   = voice.isSpeaking
@@ -17,7 +17,13 @@ export function MicButton({ voice, onFinal, disabled, size = 'md', title }) {
   const onClick = () => {
     if (unsupported || disabled) return
     if (active) { voice.stopListen(); return }
-    voice.startListen({ onFinal })
+    // Phase 8: pass through onError (previously always omitted here, so
+    // every caller of this shared button -- the sitewide Nova widget and
+    // the mock-interview/browser page -- had failures surface ONLY via
+    // voice.error/VoiceStatusChip below, with no way to react (e.g. a toast
+    // or an automatic text-mode fallback) the way app/(dashboard)/interview
+    // does. Both are still optional so existing callers are unaffected.
+    voice.startListen({ onFinal, onError, continuous })
   }
 
   return (
@@ -93,7 +99,13 @@ export function VoiceStatusChip({ voice }) {
     ready:       { label: 'Voice ready',   className: 'border-emerald-300/40 bg-emerald-400/10 text-emerald-300' },
     muted:       { label: 'Muted',         className: 'border-white/[0.12] bg-white/[0.02] text-muted-foreground' },
     unsupported: { label: 'Voice not supported — text mode active', className: 'border-white/[0.12] bg-white/[0.02] text-muted-foreground' },
-    error:       { label: `Voice error — ${voice.error?.message || 'try again'}`, className: 'border-red-500/40 bg-red-500/10 text-red-300' },
+    // Phase 8: prefer the human-readable userMessage (e.g. "Microphone
+    // permission denied. Click the mic icon...") over the raw error code
+    // (e.g. "not-allowed") that voice.error.message carries. Every consumer
+    // of this shared chip -- the sitewide Nova widget and mock-interview/
+    // browser -- was showing the raw code with no remediation guidance,
+    // unlike app/(dashboard)/interview which already toasts userMessage.
+    error:       { label: `Voice error — ${voice.error?.userMessage || voice.error?.message || 'try again'}`, className: 'border-red-500/40 bg-red-500/10 text-red-300' },
   }
   const s = map[state]
   return (
@@ -135,9 +147,22 @@ export function NovaVoiceRow({ voice, onFinal, className = '' }) {
 }
 
 // Auto-cancel speech when route changes.
+//
+// Phase 8 fix: this must run its cleanup ONLY on unmount, never mid-lifetime.
+// The previous implementation used `[voice]` as the effect dependency, which
+// is wrong even if `voice`'s identity is now memoized upstream (see
+// useNovaVoice.js) -- ANY genuine state change on `voice` (isListening
+// flipping true right after startListen(), isSpeaking flipping true/false,
+// an error being set) still produces a new memoized object and would still
+// re-trigger this effect, running its "stop everything" cleanup in the
+// middle of an active session rather than only at true unmount. A ref keeps
+// the latest voice handlers available to the cleanup without making the
+// cleanup effect itself dependent on voice's identity.
 export function VoiceRouteCleanup({ voice }) {
+  const voiceRef = useRef(voice)
+  useEffect(() => { voiceRef.current = voice })
   useEffect(() => {
-    return () => { try { voice.cancelSpeak(); voice.stopListen() } catch {} }
-  }, [voice])
+    return () => { try { voiceRef.current.cancelSpeak(); voiceRef.current.stopListen() } catch {} }
+  }, [])
   return null
 }

@@ -213,7 +213,26 @@ export function useNovaVoice() {
   }, [])
   const toggleMute = useCallback(() => { readMuted() ? unmute() : mute() }, [mute, unmute])
 
-  return {
+  // Phase 8 — Audio Interview Reliability.
+  // Previously this returned a brand-new object literal on every render, so
+  // ANY consumer that lists the whole `voice` object (rather than individual
+  // fields) as a useEffect/useCallback dependency saw a "changed" dependency
+  // on every render of the component that calls useNovaVoice() -- including
+  // renders unrelated to voice at all. That is the root mechanism behind a
+  // confirmed, severe bug: packages/ui/nova/NovaVoiceControls.jsx's
+  // VoiceRouteCleanup runs its cleanup (stopListen/cancelSpeak) whenever its
+  // `[voice]` dependency changes, not only on unmount -- so on sites that use
+  // it (the sitewide Nova widget, and the mock-interview/browser page), the
+  // very first re-render after startListen()'s onStart fires (which calls
+  // setIsListening(true) and therefore re-renders the host component with a
+  // new `voice` object) tears down the microphone session that had just
+  // started, typically before the user has said more than a syllable.
+  // Memoizing this return value against its actual state/callbacks (all of
+  // which are already individually stable via useCallback/useMemo above)
+  // means `voice`'s identity now only changes when something about it
+  // actually changed -- fixing that class of bug at the source, for every
+  // current and future consumer, not just the one call site.
+  return useMemo(() => ({
     supported, canListen, canSpeak,
     isListening, isSpeaking, isMuted,
     partial, transcript, error,
@@ -221,5 +240,13 @@ export function useNovaVoice() {
     speak, cancelSpeak, pauseSpeak, resumeSpeak,
     mute, unmute, toggleMute,
     provider_name: provider.name,
-  }
+  }), [
+    supported, canListen, canSpeak,
+    isListening, isSpeaking, isMuted,
+    partial, transcript, error,
+    startListen, stopListen,
+    speak, cancelSpeak, pauseSpeak, resumeSpeak,
+    mute, unmute, toggleMute,
+    provider,
+  ])
 }
