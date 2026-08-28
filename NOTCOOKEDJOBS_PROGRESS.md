@@ -178,21 +178,22 @@ Maintained continuously per phase. Most recent phase first.
 
 ---
 
-## Phase 11 — Career Intelligence Integration / Nova (in progress)
+## Phase 11 — Career Intelligence Integration / Nova (in progress, continued)
 
-This is the first phase under the expanded five-workstream mandate
-(Product / Engineering / Design / Production / Growth-SEO) and the new
-three-tier environment model (Development / Preview-Staging / Production).
-Per that mandate's explicit instruction, this phase began with a 6-step
-audit (Nova, GitHub, production hosting, preview mechanism, live site +
-SEO, Figma/design system) before any Phase 11 implementation, and reports
-in the new expanded format below. **This phase is not complete** — the
-audit is done and one real, tested slice of "connect existing intelligence"
-is shipped; full Nova/readiness unification is still ahead (see REMAINING).
+**Strategic change mid-phase**: the user has redefined the end state —
+NotCookedJobs is leaving Emergent completely (target architecture:
+`notcookedjobs.com` → independent hosting → the app → MongoDB/Clerk/OpenAI/
+Gemini/Resend/Razorpay/job integrations directly, Emergent removed
+entirely). This is now a strategic priority alongside Phase 11's Nova work,
+not deferred to Phase 15. Emergent stays as the production fallback until
+the independent system is built, tested, deployed, and proven — no DNS
+change, no Emergent shutdown, until then. This section covers both the
+original Phase 11 audit/Nova work and the new independent-hosting track,
+reported in the newly-expanded format (now including an EMERGENT section).
 
 ```
-PHASE: 11 — Career Intelligence Integration / Nova
-STATUS: IN PROGRESS — audit complete, one real slice shipped and tested
+PHASE: 11 — Career Intelligence Integration / Nova + Independent Hosting groundwork
+STATUS: IN PROGRESS — Nova audit + 2 real gap closures shipped; hosting Dockerfile now proven; Emergent NOT touched
 ```
 
 ### PRODUCT
@@ -228,6 +229,48 @@ STATUS: IN PROGRESS — audit complete, one real slice shipped and tested
   interview readiness score right now would inflate "practice" signal
   with sessions nobody actually completed. Documented as a Known Issue
   rather than papered over.
+- **Closed Phase 6's second named gap (§12/§15 of the newest mandate) —
+  Studio ↔ Master Resume/variant integration.** Audited
+  `services/studio/studio.service.js`'s "Job-Specific Optimization" scene
+  first: it only ever produced a JD-scored ATS report; its own UI copy
+  already promised "a tailored variant" that no code ever created. Also
+  found, by reading `services/resume/versions.service.js` closely, that
+  "Accept"/"Edit" on `/ats` only ever change a `resume_versions` row's
+  *status* — they never write back into `resumes.resume_text` — but every
+  version row already stores a complete, standalone resume text (confirmed
+  in `rewrite.service.js`'s three write paths), which is exactly what made
+  a safe variant-creation flow possible without inventing new merge logic.
+  Implemented the flow's last two steps end-to-end, reusing only existing
+  services (no new AI prompt, no new resume-editing surface):
+  `runJd` now also runs the same Gap Intelligence service the `/ats` tab
+  uses (Job Intelligence), the existing `/ats` Preview/Accept/Edit/Reject
+  flow is linked to rather than duplicated (Tailoring), and a new
+  `StudioService.finalizeJobSpecificVariant()` takes a
+  user-already-approved (`accepted`/`edited`, never a bare `proposed` AI
+  draft) version and calls the existing Phase 6 `variantService.createVariant()`
+  to persist it as a real, independent, provenance-tracked resume — then
+  automatically re-scores it against the same JD via the existing ATS
+  engine. The master resume is never touched; a variant always traces to
+  its true master, never to another variant. New route:
+  `POST /studio/session/:id/finalize-variant`.
+- **Audited System C** (`services/interview-ai/*`, `services/voice/realtime.service.js`,
+  `mock_interview_sessions`, `/mock-interview`), per the mandate's item 16.
+  Findings: **visibility** — not linked from the main navigation
+  (`packages/config/navigation.js` only lists `/interview`, i.e. System A);
+  reachable only by direct URL. **Feature flag** — gated behind
+  `VOICE_INTERVIEW_ENABLED` (defaults to `false` in `services/voice/voice.service.js`)
+  plus a live `OPENAI_API_KEY`; disabled by default, not a live duplicate
+  confusing real users. **Duplication** — yes, a fully disjoint third
+  implementation (own collection, own services, own page), consistent with
+  the standing Phase 7 finding of three uncoordinated interview systems.
+  **Migration path** — no repository registered for `mock_interview_sessions`
+  at all (see PRODUCT's Nova finding above); the long-term target remains
+  the mandate's one-engine architecture (§19 prior mandate / §16 this one:
+  Text/Audio/Video → one interview engine → one evaluation engine → Career
+  Intelligence → Nova), but System C has zero working client today (no
+  WebRTC implementation), so consolidating it now would mean building the
+  missing client first — correctly out of scope for "no risky consolidation
+  now." No code changed for System C this phase; audit only.
 
 ### ENGINEERING
 - **STEP 1 — Nova/Career Intelligence audit** (read in full this phase,
@@ -257,12 +300,34 @@ STATUS: IN PROGRESS — audit complete, one real slice shipped and tested
   The live site at https://notcookedjobs.com is real and serving current
   content (verified by fetch — see SEO/MARKETING below), so **production
   hosting exists today, on Emergent's platform** — it is not hypothetical.
-  Phase 4's independent `Dockerfile`/`docker-compose.yml` remain a
-  documented, never-live-tested *alternative* path for a future
-  Emergent-free migration; they are not what is currently serving
-  production traffic. No hosting or DNS changes were made or needed.
+  **This session had a live Docker daemon for the first time**, so the
+  Phase 4 independent `Dockerfile` was finally build- and run-tested
+  end-to-end rather than left as documented-but-unverified. Full results in
+  `INDEPENDENT_HOSTING_PLAN.md` (delivered with this report); summary: it
+  builds and runs successfully after fixing one real bug this pass found —
+  `output: 'standalone'`'s file tracer was silently dropping `pdfkit`'s
+  font-metrics assets (used by every PDF export), which would have failed
+  PDF exports in production without ever failing the build or the boot.
+  Fixed in `next.config.js` (`outputFileTracingIncludes`), re-verified by
+  rebuilding and re-running the container with zero errors. A second real
+  finding (not a bug, a requirement): `next build` needs a syntactically
+  valid Clerk publishable key, not an arbitrary placeholder, or the build
+  fails during static prerendering — worth carrying into whatever CI
+  pipeline gets built next.
 - Added `app/(dashboard)/ats/page.jsx`'s Gap Intelligence tab (see
   PRODUCT above) — full detail in TESTS below.
+- **STEP 4 (independent hosting, this message's priority) — evaluated
+  hosting options** against the app's actual technical requirements
+  (long-running Node process, ~45s AI-call timeouts already in the code,
+  MongoDB/Clerk/OpenAI/Gemini/Resend/Razorpay over outbound HTTPS, the
+  `canvas` native module's system-library needs). Recommendation
+  documented in `INDEPENDENT_HOSTING_PLAN.md`: a small VPS or Render, both
+  of which run the now-verified Dockerfile with zero re-architecture and no
+  request-timeout risk; Vercel is not recommended as the primary path
+  without either accepting a timeout risk on the longest AI calls or new
+  work to move them to a queue. **No account created, no money spent, no
+  provider chosen — this is a recommendation awaiting your approval**, per
+  the cost-approval gate.
 
 ### DESIGN
 - **STEP 6 — Figma / design system audit**: `SearchMcpRegistry` confirms a
@@ -352,11 +417,28 @@ Unchanged from Phase 2 (re-verified fresh this phase — see ENGINEERING
 STEP 2). Git bundle remains the sole backup mechanism; refreshed and
 `git bundle verify`-checked with this phase's commits (see BUNDLE below).
 
+### EMERGENT
+**Not touched. Still the live, functioning production fallback — exactly
+as required before an independent replacement is built and proven.**
+Current, honestly-stated status against the new migration sequence:
+```
+CURRENT EMERGENT PRODUCTION           ✓ (confirmed live this phase, unchanged)
+BUILD INDEPENDENT SYSTEM              ~ (Dockerfile now proven — builds + boots + serves pages; not yet deployed anywhere)
+TEST                                  ~ (container smoke-tested locally this phase; no MongoDB/Clerk/AI integration test run against it yet)
+DEPLOY INDEPENDENT PRODUCTION         ✗ (no hosting account exists — awaiting your choice, see STEP 4 above)
+CONNECT notcookedjobs.com             ✗ (no DNS change made or proposed)
+FULL PRODUCTION ACCEPTANCE TEST       ✗
+CONFIRM STABLE                        ✗
+REMOVE EMERGENT                       ✗ (not eligible until every step above is ✓, per the Emergent Final Removal Gate)
+```
+No Emergent-specific code was touched, removed, or flagged for removal
+this phase (§12's cleanup step only applies after cutover, per the
+mandate). `.emergent/emergent.yml` remains present and untouched.
+
 ### KNOWN ISSUES
-- Phase 6's second named gap (§12 item 2 — Studio's Job-Specific
-  Optimization integration with Master Resume/variants) is **not** closed
-  this phase. Only item 1 (ATS ↔ Gap Intelligence) was addressed. Carried
-  forward explicitly rather than dropped from this list.
+- Phase 6's second named gap (Studio's Job-Specific Optimization
+  integration with Master Resume/variants) is now **closed** this phase
+  (see PRODUCT above) — removed from this list.
 - System C (`mock_interview_sessions`) has no registered repository and is
   invisible to Nova's context engine (see PRODUCT above) — deliberately
   not wired this phase because System C sessions carry no real completion
@@ -378,44 +460,57 @@ STEP 2). Git bundle remains the sole backup mechanism; refreshed and
 - All 7 known issues carried since Phase 1/2 remain open and are not
   reproduced again here for length — see the Phase 2 section below for
   the authoritative list; none were touched this phase.
-- Direct `WebFetch` to `https://notcookedjobs.com/robots.txt` and
-  `/sitemap.xml` failed repeatedly with an unresolved fetch-permission gate
-  in this environment (homepage fetch succeeded; these two did not). Worked
-  around by auditing the equivalent server-side source directly instead —
-  arguably more rigorous (ground truth vs. rendered output) but the live
-  *served* bytes were not independently confirmed byte-for-byte this phase.
+- Direct `WebFetch` to `https://notcookedjobs.com/robots.txt`, `/sitemap.xml`,
+  and `/pricing` failed repeatedly with an unresolved fetch-permission gate
+  in this environment (homepage fetch succeeded; these did not). Worked
+  around for robots/sitemap by auditing the equivalent server-side source
+  directly instead — arguably more rigorous (ground truth vs. rendered
+  output) but the live *served* bytes were not independently confirmed
+  byte-for-byte this phase, and `/pricing` was not audited at all.
+- The independent Docker image was smoke-tested with placeholder Clerk keys
+  and no real MongoDB — it boots and serves pages, but no test yet exercises
+  a real database connection, a real Clerk session, or a real AI call
+  against the independent image. That is the next, more meaningful test
+  before any deployment.
 
 ### GIT COMMITS
-- `e288ac7` Phase 11: add regression proof for Gap Intelligence UI contract
-- `bc64c09` Phase 11: wire Resume Gap Intelligence into the ATS workspace
+- `c206def` fix(hosting): include pdfkit standard-fonts in standalone build output
+- `68ab82c` Phase 11: add variant-eligibility gate + regression test for Studio finalize-variant
+- `d198644` Phase 11: close Studio ↔ Master Resume gap — job-specific resume + ATS re-score
+- `5dc8dee` Phase 11: wire job-specific resume creation into the Studio JD scene
+- (earlier this phase) `e288ac7`, `bc64c09` — Gap Intelligence UI contract + `/ats` wiring
 
 ### BUNDLE
-`ncj-repo.bundle` refreshed to include both Phase 11 commits above (through
-`bc64c09`), `git bundle verify`-checked. See the delivery note accompanying
-this file.
+`ncj-repo.bundle` refreshed to include every commit above, `git bundle
+verify`-checked. See the delivery note accompanying this file.
 
 ### REMAINING (this phase, to close Phase 11 fully)
 - Unify `readiness.career` / `readiness.interview` (currently in
   `context.engine.js`) with the ATS/interview/resume-specific readiness
-  language already shown elsewhere in the product, per §10 — an
-  explainability pass (show the *inputs* to each composite score, not just
-  the number), not a rescoring.
-- Close Phase 6 gap item 2 (Studio ↔ Master Resume/variants), per §12.
+  language already shown elsewhere in the product, per §14 of the newest
+  mandate — an explainability pass (show the *inputs* to each composite
+  score, not just the number), not a rescoring.
 - Decide and implement how (or whether) System C's attempts should surface
   in Nova without misrepresenting completion (see KNOWN ISSUES).
 - Component/page/animation/asset inventory for `DESIGN_SYSTEM_AUDIT.md`
   (currently foundations-only).
 - Fix sitemap `<lastmod>` to reflect real per-page modification times.
+- Decide on an independent hosting provider (`INDEPENDENT_HOSTING_PLAN.md`
+  has a recommendation awaiting approval) and, once chosen, run the
+  Docker image against a real MongoDB + real Clerk test instance before
+  considering any deployment.
 
 ### NEXT
-Continue Phase 11 with the REMAINING items above, then proceed to Phase 12
-(Application Intelligence) per the master roadmap: Phase 11 → 12 → 13
-(Performance/Security/Accessibility/SEO) → 14 (Full Regression/E2E/
-Production Hardening) → 15 (Independent Production Deployment/Domain
-Cutover) — while continuing the standing cross-cutting workstreams (GitHub
-sync attempts, Preview deployment establishment, SEO/Marketing, Figma/
-Design, Performance, Security, Analytics) rather than deferring them to a
-later phase block.
+Continue Phase 11's remaining Nova/readiness work while advancing the
+independent-hosting track in parallel (per the new mandate, these are no
+longer sequential): once a hosting provider is approved, deploy the
+verified image there as a non-public preview first, connect it to a real
+(non-production) MongoDB and Clerk test instance, and run it through real
+traffic before it is anywhere near `notcookedjobs.com` or Emergent removal.
+Then proceed toward Phase 12 (Application Intelligence) per the master
+roadmap, continuing the standing cross-cutting workstreams (GitHub sync
+attempts, SEO/Marketing, Figma/Design, Performance, Security, Analytics)
+rather than deferring them to a later phase block.
 
 ---
 
