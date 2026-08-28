@@ -204,9 +204,15 @@ export function createBrowserVoiceProvider() {
       }
       rec.onerror = (e) => {
         const code = e?.error || 'unknown'
-        // These are transient / expected — do NOT surface to the user.
-        if (code === 'aborted' || code === 'no-speech') {
-          // No-speech in continuous mode: let onend restart. Otherwise ignore.
+        // Phase 8 fix: 'aborted'/'no-speech' were previously swallowed
+        // UNCONDITIONALLY, including for non-continuous (single-shot)
+        // sessions. For continuous mode this is correct -- onend restarts
+        // transparently (see below) -- but a single-shot caller (e.g.
+        // NovaVoiceControls' MicButton, used by the sitewide Nova widget and
+        // mock-interview/browser) got NO error at all: the session just
+        // ended via onend with an empty transcript and no explanation. Only
+        // suppress these for continuous sessions now.
+        if (continuous && (code === 'aborted' || code === 'no-speech')) {
           return
         }
         const err = new Error(code)
@@ -219,9 +225,33 @@ export function createBrowserVoiceProvider() {
         // utterance even when continuous:true. If the caller wanted a
         // continuous session AND hasn't explicitly stopped AND we're still
         // within the max-duration window, restart it transparently.
-        if (continuous && !sessionEnded && (Date.now() - sessionStartedAt) < maxDurationMs && restartCount < 30) {
-          restartCount += 1
-          try { rec.start(); return } catch { /* fall through to end */ }
+        if (continuous && !sessionEnded && (Date.now() - sessionStartedAt) < maxDurationMs) {
+          if (restartCount < 30) {
+            restartCount += 1
+            // Phase 8 fix: clear the outgoing watchdog BEFORE restarting.
+            // Previously this returned without clearing it, so `onstart`
+            // firing again on the restart scheduled a SECOND watchdog while
+            // the first (set at the ORIGINAL start time, for the ORIGINAL
+            // maxDurationMs) was still pending -- across enough restarts
+            // this stacked orphaned timers, the earliest of which could
+            // call rec.stop() well before the session's real time budget
+            // was exhausted, silently truncating a long continuous answer.
+            if (watchdog) { clearTimeout(watchdog); watchdog = null }
+            try { rec.start(); return } catch { /* fall through to end */ }
+          }
+          // Phase 8 fix: hitting the restart-loop safety cap while the user
+          // was still actively mid-session (not manually stopped, still
+          // within maxDurationMs) is an involuntary stop, not a normal
+          // completion -- iOS/Android end continuous recognition after
+          // every utterance, so a long answer with many natural pauses can
+          // genuinely exhaust 30 restarts. Previously this fell straight
+          // through to onEnd with no error at all, leaving the mic button
+          // silently revert to idle as if the user had stopped it
+          // themselves. Now it's surfaced so the UI's error banner fires.
+          const err = new Error('recognition-restart-limit')
+          err.code = 'restart-limit'
+          err.userMessage = 'Voice recognition had to restart too many times and stopped automatically. Tap the mic to continue.'
+          onError?.(err)
         }
         if (watchdog) clearTimeout(watchdog)
         currentRecognition = null
