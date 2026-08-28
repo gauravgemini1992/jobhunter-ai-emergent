@@ -480,6 +480,64 @@ mandate). `.emergent/emergent.yml` remains present and untouched.
 - `5dc8dee` Phase 11: wire job-specific resume creation into the Studio JD scene
 - (earlier this phase) `e288ac7`, `bc64c09` — Gap Intelligence UI contract + `/ats` wiring
 
+### HOSTING DECISION PASS (this session, no code changes)
+
+The user asked for the independent-hosting recommendation to be revised
+using an actual external price/reliability comparison, with a specific new
+priority order (cost first, no Emergent dependency, Docker, resources,
+long-running process, no serverless timeouts, HTTPS, restart/recovery,
+scaling, minimal recurring cost, no unnecessary managed services), Hetzner
+Cloud as the primary candidate, and an explicit hard gate: no account, no
+payment method, no server, no DNS change, no deployment until a fully
+specified report is presented and approved. Full detail lives in
+`INDEPENDENT_HOSTING_PLAN.md`'s new "REVISED — Hetzner-primary
+recommendation" section; summary here:
+
+- Re-confirmed (fresh grep, not reused) that `EMERGENT_LLM_KEY` has zero
+  references in `services/`/`app/` — AI-provider independence from
+  Emergent is real, current code, not aspirational documentation.
+- Gathered real, sourced Hetzner pricing/specs, including a materially
+  important recent change: Hetzner raised CPX-line prices ~145-250% and
+  CX-line prices ~30-38% on 15 June 2026. Post-adjustment, the
+  Singapore-capable CPX line now costs roughly 3.5-4x the equivalent
+  Europe-only CX line, which sharpens the cost-vs-India-latency tradeoff
+  considerably versus a few months ago.
+- Recommendation: **CX33 (4 vCPU / 8 GB / 80 GB NVMe, €8.49/mo,
+  Falkenstein/Nuremberg, Germany)** as the primary server — cheap, but with
+  enough RAM headroom to not be crash-prone under the app's real workload
+  (native `canvas` PDF parsing, `@react-pdf/renderer` PDF generation, AI
+  calls with timeouts up to 45s). CPX22/CPX32 (Singapore) documented as the
+  lower-latency, ~4x-costlier alternative if India latency is prioritized
+  over the stated cost-first ordering.
+- India latency: presented real, cited Zenlayer figures (Mumbai↔Singapore
+  ≈55ms, Mumbai↔Frankfurt ≈154ms) and explicitly stated that no latency
+  could be measured from this sandboxed session itself (its network path
+  doesn't originate in India and runs through Anthropic's own proxy) rather
+  than inventing a number.
+- MongoDB provenance: **not resolved, and explicitly not guessed.** The dev
+  checkout's `.env`/`docker-compose.yml` point at a local Mongo, telling us
+  nothing about production; `ops/runbook.md` references Atlas but is
+  independently proven wrong about at least one other load-bearing fact
+  (`EMERGENT_LLM_KEY`), so it isn't treated as reliable evidence. This is
+  now the primary blocking question for the user before any migration step.
+- Confirmed at the code level (`middleware.js` + `app/api/[[...path]]/
+  route.js`) that `GET /api/health` is already reachable without Clerk
+  auth and performs no DB/AI calls — satisfies the health-check requirement
+  with zero new code.
+- Docker re-verification against a real local MongoDB was attempted but
+  blocked by a transient sandbox proxy issue reaching `registry.yarnpkg.com`
+  (unrelated to any code change — Dockerfile/next.config.js/package.json/
+  yarn.lock are unchanged since the prior pass's fully successful build);
+  documented honestly as incomplete rather than re-asserted without
+  evidence.
+- Wrote the security/HTTPS(Caddy)/process-recovery/backup/deployment-
+  script/rollback/preview design (all design only, nothing applied to a
+  real server, because no server exists yet) and a Hetzner-vs-Render
+  comparison table.
+- **No Hetzner account, no Render account, no payment method, no server,
+  no DNS change, no production deployment.** Per the hard gate, this pass
+  ends with the report delivered to the user and stops for approval.
+
 ### BUNDLE
 `ncj-repo.bundle` refreshed to include every commit above, `git bundle
 verify`-checked. See the delivery note accompanying this file.
