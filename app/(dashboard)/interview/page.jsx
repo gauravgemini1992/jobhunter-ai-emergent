@@ -187,17 +187,37 @@ export default function InterviewPage() {
   const activeQid = followUp ? `${currentPrimary?.id}::followup` : currentPrimary?.id
 
   // Speak the active question once per qid change.
+  //
+  // Phase 8 fix: this previously marked `novaSpokenForQid = activeQid`
+  // UNCONDITIONALLY before checking voice.canSpeak, and `voice.canSpeak`/
+  // `voice.isMuted` were not in the dependency array at all. voice.canSpeak
+  // starts false and is only set true after a post-mount hydration effect
+  // in useNovaVoice.js -- so if this effect ran for a given qid before that
+  // hydration completed, the "already spoken" guard was permanently set for
+  // that question, and since canSpeak/isMuted weren't dependencies, the
+  // effect never re-ran once canSpeak flipped true: Nova would silently
+  // never speak that question, with nothing telling the user why. Now the
+  // guard is only set once we've actually resolved whether we can/should
+  // speak (spoken, or genuinely can't/shouldn't), so a still-hydrating
+  // canSpeak leaves the guard unset and the effect correctly re-fires when
+  // canSpeak/isMuted settle (now real dependencies).
   useEffect(() => {
     if (phase !== 'live' || !activeQuestionText || textMode) return
     if (novaSpokenForQid === activeQid) return
-    setNovaSpokenForQid(activeQid)
     setTranscript('')
     durationRef.current = { start: null, elapsed: 0 }
     if (voice.canSpeak && !voice.isMuted) {
+      setNovaSpokenForQid(activeQid)
       voice.speak(activeQuestionText).catch(() => {})
+    } else if (!voice.supported || voice.isMuted) {
+      // Genuinely can't/shouldn't speak (unsupported browser, or muted) —
+      // consume the guard so we don't keep re-running for this qid forever.
+      setNovaSpokenForQid(activeQid)
     }
+    // else: voice.canSpeak is still hydrating — leave the guard unset so
+    // this effect re-fires once it (or isMuted) settles.
     return () => { try { voice.cancelSpeak() } catch {} }
-  }, [phase, activeQid, activeQuestionText, textMode])
+  }, [phase, activeQid, activeQuestionText, textMode, voice.canSpeak, voice.isMuted, voice.supported])
 
   // Mic control. The browser provider passes CUMULATIVE final buffer each
   // time — so we OVERWRITE transcript with `f`, never append. Interim results
