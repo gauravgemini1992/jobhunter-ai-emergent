@@ -3,8 +3,11 @@
 // Supports Technical / Behavioral / HR / Scenario question types.
 // STAR framework evaluation for behavioral answers.
 import { aiService, AIService } from '@/services/ai/ai.service'
+import { AI_OPERATIONS } from '@/services/ai/task-routing'
 import { repos } from '@/repositories'
 import { careerIntelligenceService } from '@/services/intelligence/career-intelligence.service'
+import { companiesService } from '@/services/companies/companies.service'
+import { resolveRoleProfile, describeRoleProfile } from '@/services/interview/role-profile'
 
 export const QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scenario']
 
@@ -24,7 +27,33 @@ export class InterviewIntelligenceService {
     const cp = graph.career_profile || {}
     const role = targetRole || graph.latest_resume.job_title || cp.target_role || 'the target role'
 
-    const p = this.ai.provider()
+    // Phase 7 — Universal Role Intelligence: resolve seniority/industry/role
+    // family dynamically from whatever role/JD/resume signal is available,
+    // rather than relying on the raw freeform strings interpolated below.
+    // Works for any title, including ones never seen before (see
+    // services/interview/role-profile.js). cp.seniority/cp.industries (when
+    // the user has stated them explicitly elsewhere in the product) are
+    // honored as explicit hints and win over inference.
+    const roleProfile = resolveRoleProfile({
+      role,
+      company: targetCompany,
+      jobDescription,
+      resumeText: graph.latest_resume.resume_text || '',
+      seniorityHint: cp.seniority || null,
+      industryHint: Array.isArray(cp.industries) ? cp.industries[0] : (cp.industries || null),
+    })
+    // Company Intelligence (services/companies/companies.service.js) already
+    // exists but, per the Phase 7 audit, was wired into zero interview
+    // paths. Reused here best-effort: a failure (unknown company, AI
+    // unavailable) degrades to no company brief rather than blocking
+    // question generation, matching this codebase's established pattern for
+    // optional-enrichment calls (e.g. semantic.service.js in gap-intelligence).
+    let companyBrief = null
+    if (targetCompany) {
+      try { companyBrief = await companiesService.summarize({ userId, name: targetCompany }) } catch { /* best-effort */ }
+    }
+
+    const { provider: p, model } = this.ai.providerFor(AI_OPERATIONS.INTERVIEW_BLUEPRINT)
     const system = `You are JobHunter AI's Interview Intelligence Engine. Generate PERSONALIZED interview questions for a specific candidate based on their real resume, target role, and target company. Output STRICT JSON. Never generic. Always tailor to their skills, experience level, and industry.`
     const user = `CANDIDATE CONTEXT:
 Target Role: ${role}
@@ -35,6 +64,10 @@ Key Skills: ${(analysis.skills || analysis.top_skills || []).slice(0, 15).join('
 Top Strengths: ${(analysis.top_strengths || []).slice(0, 3).join('; ')}
 Industries: ${(cp.industries || []).join(', ') || 'general'}
 ${jobDescription ? `\nJob Description (excerpt): ${jobDescription.slice(0, 1500)}` : ''}
+
+RESOLVED ROLE PROFILE (dynamically classified — use this to calibrate difficulty, vocabulary, and question mix; do not contradict it):
+${describeRoleProfile(roleProfile)}
+${companyBrief && !companyBrief._error ? `\nCOMPANY CONTEXT (${companyBrief._disclaimer || 'best-effort, verify before relying on it'}):\nInterview style: ${companyBrief.interview_style || 'unknown'}\nCulture pillars: ${(companyBrief.culture_pillars || []).join(', ') || 'unknown'}\nWhat they likely value: ${(companyBrief.strengths_for_candidate || []).join(', ') || 'unknown'}` : ''}
 
 TASK: Generate ${questionCount} ${type} interview questions at ${difficulty} difficulty for this specific candidate applying for ${role}${targetCompany ? ` at ${targetCompany}` : ''}.
 
@@ -68,7 +101,7 @@ Return JSON:
     }
   ]
 }`
-    const raw = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.55, userId, operation: 'interview_questions' })
+    const raw = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.55, model, userId, operation: AI_OPERATIONS.INTERVIEW_BLUEPRINT })
 
     // Persist session
     const session = await repos.interview.create({
@@ -82,6 +115,11 @@ Return JSON:
       answers: [],
       status: 'in_progress',
       readiness_score: null,
+      // Phase 7, additive: the resolved dynamic profile this session's
+      // questions were generated from, kept for transparency and so later
+      // phases (adaptive difficulty, audio/video) don't have to re-resolve it.
+      role_profile: roleProfile,
+      company_brief: companyBrief && !companyBrief._error ? companyBrief : null,
     })
     try {
       const { notificationsService } = await import('@/services/notifications/notifications.service')
