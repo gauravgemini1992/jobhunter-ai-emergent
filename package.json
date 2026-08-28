@@ -17,6 +17,7 @@
         "test:video-session-model": "node scripts/smoke-test-video-session-model.mjs",
         "test:video-lifecycle": "node scripts/verify-video-lifecycle.mjs",
         "test:gap-intelligence-ui-contract": "node scripts/verify-gap-intelligence-ui-contract.mjs",
+        "test:studio-variant-eligibility": "node scripts/smoke-test-studio-variant-eligibility.mjs",
         "test:voice-lifecycle": "node scripts/verify-voice-lifecycle.mjs",
         "test:e2e": "playwright test"
     },
