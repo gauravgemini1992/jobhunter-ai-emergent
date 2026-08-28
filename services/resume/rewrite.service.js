@@ -36,10 +36,33 @@ async function optionalAtsContext(atsReportId, userId) {
   try { return await repos.ats.findById(atsReportId, userId) } catch { return null }
 }
 
+// Phase 6: gap-intelligence-aware guardrail, shared by rewriteBullet and
+// rewriteSection. `gapContext` (optional) is one entry from
+// gap-intelligence.service.js's `gaps[]` -- { skill, tier, evidence, ... }.
+// A `would_fabricate` tier is refused deterministically (never sent to the
+// LLM at all -- the guardrail must not depend on the model policing itself);
+// `transferable`/`other_experience_evidence` tiers get their evidence
+// injected so the model frames the gap honestly instead of guessing.
+function applyGapGuardrail(gapContext) {
+  if (!gapContext) return { blocked: false, promptAddendum: '' }
+  if (gapContext.tier === 'would_fabricate') {
+    return { blocked: true, reason: gapContext.evidence?.[0] || 'No honest way to reference this on the resume was found.' }
+  }
+  if (gapContext.tier === 'transferable' || gapContext.tier === 'other_experience_evidence') {
+    return { blocked: false, promptAddendum: `\nGAP-CLOSING CONTEXT: the candidate does not directly have "${gapContext.skill}", but has related evidence: ${(gapContext.evidence || []).join(' ')} If you reference "${gapContext.skill}" at all, frame it explicitly as transferable/related experience (e.g. "${gapContext.skill} — transferable from ..."). NEVER state or imply direct hands-on experience with it.` }
+  }
+  if (gapContext.tier === 'genuinely_missing') {
+    return { blocked: false, promptAddendum: `\nGAP-CLOSING CONTEXT: the candidate has no evidence at all for "${gapContext.skill}". Do NOT add it to the resume. If relevant, your "reason" field may note this is a real gap to close through actual experience, not through wording.` }
+  }
+  return { blocked: false, promptAddendum: '' }
+}
+
 export const rewriteService = {
   // ---------- Bullet rewrite ----------
-  async rewriteBullet({ userId, resumeId, original, recommendation = null, style = 'impact', target = null, atsReportId = null }) {
+  async rewriteBullet({ userId, resumeId, original, recommendation = null, style = 'impact', target = null, atsReportId = null, gapContext = null }) {
     if (!original?.trim()) { const e = new Error('bullet required'); e.code = 'BULLET_REQUIRED'; throw e }
+    const guard = applyGapGuardrail(gapContext)
+    if (guard.blocked) { const e = new Error(`Cannot honestly close this gap: ${guard.reason}`); e.code = 'WOULD_FABRICATE'; throw e }
     const resume = await loadResume(userId, resumeId)
     const ats = await optionalAtsContext(atsReportId, userId)
     const system = `You rewrite resume BULLET POINTS for maximum ATS + recruiter impact. Follow the given ATS recommendation (if provided). Return STRICT JSON. Never invent facts.`
@@ -48,6 +71,7 @@ STYLE: ${style}
 ORIGINAL BULLET: ${original.slice(0, 500)}
 ${recommendation ? `ATS RECOMMENDATION TO APPLY:\n${JSON.stringify(recommendation).slice(0, 800)}` : ''}
 ${ats?.priority_fixes ? `SUPPORTING ATS PRIORITY FIXES (first 3):\n${JSON.stringify((ats.priority_fixes || []).slice(0, 3))}` : ''}
+${guard.promptAddendum}
 
 Return JSON EXACTLY:
 { "improved": string, "changes": [strings], "reason": string, "ats_gain_estimate": number, "kept_facts": boolean }`
@@ -63,9 +87,11 @@ Return JSON EXACTLY:
   },
 
   // ---------- Section rewrite ----------
-  async rewriteSection({ userId, resumeId, section, style = 'ats', target = null, atsReportId = null, recommendation = null }) {
+  async rewriteSection({ userId, resumeId, section, style = 'ats', target = null, atsReportId = null, recommendation = null, gapContext = null }) {
     if (!SUPPORTED_SECTIONS.has(section)) { const e = new Error(`Unsupported section: ${section}`); e.code = 'BAD_SECTION'; throw e }
     if (!SUPPORTED_STYLES.has(style))     { const e = new Error(`Unsupported style: ${style}`);     e.code = 'BAD_STYLE';   throw e }
+    const guard = applyGapGuardrail(gapContext)
+    if (guard.blocked) { const e = new Error(`Cannot honestly close this gap: ${guard.reason}`); e.code = 'WOULD_FABRICATE'; throw e }
     const resume = await loadResume(userId, resumeId)
     const ats = await optionalAtsContext(atsReportId, userId)
     const sections = detectSections(resume.resume_text)
@@ -79,6 +105,7 @@ ORIGINAL SECTION:
 ${sectionText.slice(0, 3500)}
 ${ats ? `ATS FINDINGS FOR THIS SECTION:\n${JSON.stringify(ats.sections?.[section] || {}).slice(0, 800)}\nATS TOP PRIORITY FIXES:\n${JSON.stringify((ats.priority_fixes || []).slice(0, 5))}` : 'No ATS report attached; optimize per common ATS best practices.'}
 ${recommendation ? `EXPLICIT RECOMMENDATION TO APPLY:\n${JSON.stringify(recommendation).slice(0, 800)}` : ''}
+${guard.promptAddendum}
 
 Return JSON EXACTLY:
 { "improved_section": string, "changes": [{"before":string,"after":string,"why":string}], "reason": string, "ats_gain_estimate": number }`
@@ -125,11 +152,11 @@ Return JSON EXACTLY:
   },
 
   // ---------- Apply a specific ATS recommendation ----------
-  async applyRecommendation({ userId, resumeId, recommendation, atsReportId = null }) {
+  async applyRecommendation({ userId, resumeId, recommendation, atsReportId = null, gapContext = null }) {
     if (!recommendation?.title) { const e = new Error('recommendation.title required'); e.code = 'REC_REQUIRED'; throw e }
     const section = recommendation.section && String(recommendation.section).split('|')[0]
     if (SUPPORTED_SECTIONS.has(section)) {
-      return this.rewriteSection({ userId, resumeId, section, style: 'ats', atsReportId, recommendation })
+      return this.rewriteSection({ userId, resumeId, section, style: 'ats', atsReportId, recommendation, gapContext })
     }
     // Fallback: general full-resume rewrite scoped to this rec.
     return this.rewriteFull({ userId, resumeId, style: 'ats', atsReportId })
