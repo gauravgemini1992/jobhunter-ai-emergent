@@ -4,6 +4,38 @@ Maintained continuously per phase. Most recent phase first.
 
 ---
 
+## Milestone 1.1 — Real Visual Validation + Preview Infrastructure (in progress)
+
+**STATUS**: Visual validation/bugfix portion complete and committed. Live-preview portion is handed off pending two free account creations (Render, MongoDB Atlas) that the assistant is not able to perform itself — see PREVIEW below.
+
+### COMPLETED — visual validation + bugfixes (commits `5527808`, `c9cc52c`)
+- **Dev-artifact classification** (empirically confirmed, not asserted): Clerk's dev badge is Category A (Clerk-controlled, key-prefix-driven — disappears with a real `pk_live_`/`sk_live_` key, nothing to fix in this codebase); the cookie consent banner is Category B (real app UI — its mobile button-overlap layout bug was fixed, commit `5527808`); Next.js's red "1 Issue" dev indicator is Category C (framework dev-mode only, confirmed absent from a real `node .next/standalone/server.js` production build).
+- **Fixed a genuine, previously-undetected "triple onboarding overlay" bug** (commit `c9cc52c`) affecting every new user: `BootSequence` (the real onboarding tour + career-profile capture), `NovaGuidedTour` (the dashboard product tour), and a stale, dead `WelcomeWizard` component (old "JobHunter AI" branding, referenced a `/coach` route that no longer exists) were all auto-triggering simultaneously on first dashboard visit. `NovaGuidedTour` was silently driving `router.push()` navigation and voice narration underneath `BootSequence`'s full-screen overlay before the user ever saw it, then surfacing mid-tour the instant `BootSequence` closed. Fixed via a `CustomEvent('ncj:boot-completed')` signal from `BootSequence` that `NovaGuidedTour` now waits for (with a 15s fallback in case `BootSequence` never mounts on a given route), and outright deletion of `WelcomeWizard` (confirmed zero remaining references before removal).
+- **Found and fixed a fourth related auto-trigger** during mobile breakpoint testing: `NovaAssistant.jsx` had a dead "auto-open on first visit (marketing pages only)" effect whose guard no longer matched reality (the component is now only ever mounted, without `variant='compact'`, in the dashboard `Shell`) — meaning it fired on every new user's first dashboard visit too, opening a full-screen Nova chat drawer that blocked the Settings page on mobile. Removed.
+- **Deterministic candidate journey verified** end-to-end (`scripts/visual-qa/candidate-journey.mjs`, committed): signup (via Clerk Backend API, never the CAPTCHA-gated public form) → onboarding tour → career profile capture (Product Manager / mid / Technology) → dashboard → real browser refresh (persistence check) → Settings edit → dashboard re-check. Confirms data persists correctly and flows into Nova's briefing.
+- **Nova personalization confirmed genuinely differentiated, not templated**: `scripts/visual-qa/nova-comparison.mjs` (committed) compares a Product Manager/mid candidate against a Senior Software Engineer candidate — confirmed different "Today with Nova" text between the two, not a shared generic string.
+- **Breakpoint sweep captured** (`scripts/visual-qa/breakpoint-sweep.mjs`, committed): Desktop 1440/1280/1024 and Mobile 390/375 screenshots of dashboard/settings/homepage, single reused browser context so localStorage onboarding state persists across resizes like a real returning visit.
+- **Live tunnel investigated and ruled out as a sandbox-level limitation, not a code problem**: Cloudflare Quick Tunnel's own diagnostic output confirmed this cloud sandbox's network egress allows only proxied HTTP(S) — the raw TCP/QUIC socket any tunnel agent (Cloudflare, and by the same root cause likely ngrok/localtunnel) needs for its control connection is blocked. No `ssh` binary is available either, ruling out `ssh -R` tunnels. Reported honestly rather than continuing to retry variations of the same doomed approach.
+
+### PREVIEW — live hosting (handed off, in progress)
+Per the user's explicit direction, prioritized a genuinely free, no-rearchitecture preview stack over any paid option:
+- **Render** (free Hobby Web Service, Docker runtime) — confirmed no credit card required, deploys the existing, already-proven `Dockerfile` unmodified.
+- **MongoDB Atlas M0** (free tier) — confirmed no credit card required, used as a fully separate preview-only database (`jobhunter_ai_preview`), never production data.
+- Fly.io ruled out (requires a card outright). Railway ruled out (ambiguous post-trial card requirement).
+- **`render.yaml`** (committed) — a Render Blueprint defining the preview Web Service: free plan, Docker runtime pointed at the existing `Dockerfile`, health check at `/api/health`, every secret-bearing var marked `sync: false` so nothing secret is ever committed to git.
+- **`PREVIEW_ENVIRONMENT.md`** (committed) — full preview-vs-production separation statement, the complete environment-variable audit (REQUIRED FOR PREVIEW / OPTIONAL / PRODUCTION ONLY / UNUSED-DEPRECATED / UNKNOWN, cross-referenced against every `process.env.*` actually read in `app/`, `packages/`, `services/`, `scripts/`), and the exact manual steps handed to the user.
+- **Why this step is handed off rather than done autonomously**: creating an account and entering a password to authenticate are both things this assistant is restricted from ever doing, regardless of user authorization — not a project-level caution, a hard tool boundary. The user has been asked to create both accounts themselves (free, ~10 minutes total) and hand back a Render API key + an Atlas connection string; deployment, verification, screenshots, and reporting resume autonomously the moment those arrive.
+
+### KNOWN ISSUES CARRIED FORWARD (not yet fixed, tracked deliberately)
+- `services/intelligence/career-intelligence.service.js`'s `dailyBrief()` has an unguarded AI call (no try/catch) causing the legacy `/api/hero-brief` endpoint to 500 without a valid `OPENAI_API_KEY`. Not used by the current `TodayWithNova.jsx` dashboard hero (confirmed), and doesn't crash the app (caught one level up in `CareerHealth.jsx`), but not yet fixed for time reasons.
+- Pre-existing 64 ESLint errors / 26 warnings backlog unchanged.
+- MongoDB provenance for the *production* database (Emergent-internal vs. Atlas vs. something else) remains unresolved — irrelevant to preview (which uses its own fresh Atlas cluster) but still blocking for any future production cutover.
+
+### NEXT
+Once the Render API key and Atlas connection string are received: deploy the current stable baseline (this commit, plus everything above), verify the real user journey against the live URL, capture the full visual baseline (Homepage/Signup/Career Profile/Dashboard/ATS/Resume/Interview/Nova/Settings at the specified breakpoints), and deliver the milestone report. Only after that begins the five-direction design exploration.
+
+---
+
 ## Milestone 1 — First-Time User Experience (Homepage → Sign Up → Onboarding → Career Profile → Dashboard)
 
 **STATUS**: Code complete, built, linted, smoke-tested, and visually verified against a real ephemeral test environment (real local MongoDB + Clerk's own keyless dev instance). Not yet behind a preview URL — see PREVIEW below.

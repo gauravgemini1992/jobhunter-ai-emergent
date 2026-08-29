@@ -1,0 +1,81 @@
+# Render Blueprint — NotCookedJobs PREVIEW environment ONLY.
+#
+# This provisions a single free "Hobby" Web Service from the existing,
+# already-proven Dockerfile at the repo root. It does NOT touch production:
+# there is no DNS binding here, no paid plan, and no reference to any
+# production database. See PREVIEW_ENVIRONMENT.md for the full checklist,
+# the preview-vs-production separation statement, and the exact manual
+# steps required (this file cannot create the Render account, connect
+# GitHub, or fill in secret values — those require a human in Render's
+# dashboard).
+#
+# How to use this file:
+#   1. Sign in to Render, connect the gauravgemini1992/jobhunter-ai-emergent
+#      GitHub repo.
+#   2. Render dashboard -> New -> Blueprint -> pick this repo/branch.
+#      Render reads this file automatically and proposes the service below.
+#   3. Every env var marked `sync: false` is intentionally left blank here —
+#      Render will prompt for it once, in its dashboard, and store it as an
+#      encrypted secret. Nothing secret is ever committed to git.
+#
+# services[].plan: free -> Render's free Hobby tier. No card on file, sleeps
+# after 15 minutes idle, wakes on the next request (acceptable for a
+# preview; NOT to be used for production).
+
+services:
+  - type: web
+    name: notcookedjobs-preview
+    runtime: docker
+    plan: free
+    region: oregon
+    branch: master
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      # ---------- Database (PREVIEW ONLY — never production) ----------
+      - key: MONGO_URL
+        sync: false          # Atlas M0 preview cluster connection string
+      - key: DB_NAME
+        value: jobhunter_ai_preview
+
+      # ---------- App URL / CORS ----------
+      # Filled in with the actual Render-issued URL once the service exists
+      # (Render assigns it as <name>.onrender.com on first deploy — this
+      # value is corrected in the dashboard immediately after, see checklist).
+      - key: NEXT_PUBLIC_BASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ALLOW_IFRAME_EMBED
+        value: "false"
+
+      # ---------- AI Providers ----------
+      - key: DEFAULT_AI_PROVIDER
+        value: openai
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash
+
+      # ---------- Clerk Authentication (preview: keyless/dev instance) ----------
+      - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: NEXT_PUBLIC_CLERK_SIGN_IN_URL
+        value: /sign-in
+      - key: NEXT_PUBLIC_CLERK_SIGN_UP_URL
+        value: /sign-up
+      - key: NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL
+        value: /dashboard
+      - key: NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL
+        value: /dashboard
+
+      - key: NODE_ENV
+        value: production
