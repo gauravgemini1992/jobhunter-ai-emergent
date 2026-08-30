@@ -311,11 +311,19 @@ export async function computeBusinessIntelligence({ days = 30 } = {}) {
 export async function computeHeroBrief(userId, { firstName } = {}) {
   // Delegate to existing careerIntelligenceService.dailyBrief for AI-generated sections,
   // then attach deterministic momentum + readiness + achievement summary for the hero.
+  //
+  // Fix-sprint: only `brief` (the AI-generated section) was individually
+  // try/caught here — the three deterministic Mongo-backed calls were not,
+  // so a DB outage (e.g. MONGO_URL missing in a fresh preview env) failed
+  // the whole Promise.all and took the entire /api/hero-brief route down
+  // with an unhandled 500, instead of just degrading the section that
+  // actually depends on the DB. Apply the same catch-and-degrade
+  // convention uniformly to all four sections.
   const [brief, momentum, readiness, achievements] = await Promise.all([
     (async () => { try { const { careerIntelligenceService } = await import('@/services/intelligence/career-intelligence.service'); return careerIntelligenceService.dailyBrief(userId, { firstName }) } catch (e) { return { error: e.message } } })(),
-    computeCareerMomentum(userId),
-    computeRecruiterReadiness(userId),
-    computeAchievements(userId),
+    computeCareerMomentum(userId).catch(e => ({ error: e.message })),
+    computeRecruiterReadiness(userId).catch(e => ({ error: e.message })),
+    computeAchievements(userId).catch(e => ({ error: e.message })),
   ])
   return { brief, momentum, readiness, achievements, generated_at: new Date().toISOString() }
 }

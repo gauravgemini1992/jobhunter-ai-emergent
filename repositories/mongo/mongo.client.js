@@ -55,6 +55,21 @@ async function ensureIndexes(db) {
 }
 
 export async function getDb() {
+  // Fix-sprint (preview env-var audit): when MONGO_URL is unset, the
+  // MongoDB driver's own connection-string parser crashes with a
+  // confusing, unrelated TypeError ("Cannot read properties of undefined
+  // (reading 'startsWith')" inside mongodb-connection-string-url) instead
+  // of failing clearly. That crash was surfacing as raw, unhandled 500s
+  // on every DB-touching route (notifications, hero-brief, etc.) with no
+  // indication in the logs of what was actually wrong. Fail fast here
+  // instead, with one clear, greppable error message at the single place
+  // every DB access goes through — root-causing this once rather than
+  // wrapping every call site.
+  if (!process.env.MONGO_URL) {
+    const e = new Error('MONGO_URL is not configured for this environment')
+    e.code = 'MONGO_URL_MISSING'
+    throw e
+  }
   const cache = global[globalKey]
   if (!cache.db) {
     cache.client = new MongoClient(process.env.MONGO_URL)

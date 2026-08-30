@@ -69,11 +69,21 @@ class NotificationsService {
   }
 
   // List: fetch user's + broadcast (userId='*') notifications, most recent first.
+  // Fix-sprint: notifications are informational, not a user action — a DB
+  // outage (e.g. MONGO_URL not yet configured in a fresh preview env)
+  // shouldn't 500 the whole dashboard/notification-bell poll. Degrade to
+  // an empty, honestly-unread-0 list instead of throwing, same "let the
+  // UI still render" convention already used by the AI provider registry.
   async list(userId, { limit = 30 } = {}) {
-    await this.ensureWelcome(userId)
-    const items = await this.repo.listForUser(userId, { limit })
-    const unread = items.filter(x => !x.read).length
-    return { items, unread, meta: NOTIF_TYPES }
+    try {
+      await this.ensureWelcome(userId)
+      const items = await this.repo.listForUser(userId, { limit })
+      const unread = items.filter(x => !x.read).length
+      return { items, unread, meta: NOTIF_TYPES }
+    } catch (e) {
+      console.error('[notifications.service] list degraded:', e?.code || e?.message)
+      return { items: [], unread: 0, meta: NOTIF_TYPES }
+    }
   }
 
   async unreadCount(userId) {
