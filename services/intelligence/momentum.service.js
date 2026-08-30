@@ -312,15 +312,20 @@ export async function computeHeroBrief(userId, { firstName } = {}) {
   // Delegate to existing careerIntelligenceService.dailyBrief for AI-generated sections,
   // then attach deterministic momentum + readiness + achievement summary for the hero.
   //
-  // Fix-sprint: only `brief` (the AI-generated section) was individually
-  // try/caught here — the three deterministic Mongo-backed calls were not,
-  // so a DB outage (e.g. MONGO_URL missing in a fresh preview env) failed
-  // the whole Promise.all and took the entire /api/hero-brief route down
-  // with an unhandled 500, instead of just degrading the section that
-  // actually depends on the DB. Apply the same catch-and-degrade
-  // convention uniformly to all four sections.
+  // Fix-sprint: this dailyBrief() call looked try/caught already, but
+  // `return careerIntelligenceService.dailyBrief(...)` without an `await`
+  // returns the pending promise itself as the async IIFE's resolution —
+  // the surrounding catch only sees rejections that happen while it's
+  // still awaiting something *inside* the try block. Since nothing was
+  // awaited after that call, its rejection surfaced after the try/catch
+  // had already exited, so it was never actually caught: confirmed live
+  // via a real 500 whose server-side stack trace showed dailyBrief's
+  // MONGO_URL_MISSING error reaching the top-level unhandled handler
+  // despite this "catch". Adding the missing `await` is the actual fix.
+  // The three deterministic Mongo-backed calls had the same gap (no
+  // catch at all) and are now caught the same way.
   const [brief, momentum, readiness, achievements] = await Promise.all([
-    (async () => { try { const { careerIntelligenceService } = await import('@/services/intelligence/career-intelligence.service'); return careerIntelligenceService.dailyBrief(userId, { firstName }) } catch (e) { return { error: e.message } } })(),
+    (async () => { try { const { careerIntelligenceService } = await import('@/services/intelligence/career-intelligence.service'); return await careerIntelligenceService.dailyBrief(userId, { firstName }) } catch (e) { return { error: e.message } } })(),
     computeCareerMomentum(userId).catch(e => ({ error: e.message })),
     computeRecruiterReadiness(userId).catch(e => ({ error: e.message })),
     computeAchievements(userId).catch(e => ({ error: e.message })),
