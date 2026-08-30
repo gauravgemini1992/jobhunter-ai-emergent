@@ -678,28 +678,39 @@ function VoiceDiagnosticsPanel({ voice }) {
     }
   }, [])
 
-  const verdict = (() => {
-    if (!secure) return { level: 'error', label: 'HTTPS required — Speech Recognition needs a secure context.' }
-    if (!voice.canListen) return { level: 'error', label: 'Browser does not support Web Speech Recognition. Use Chrome, Edge, or Safari 14.5+.' }
-    if (!hasMD) return { level: 'error', label: 'This browser blocks getUserMedia. Voice input will not work.' }
-    if (permState === 'denied') return { level: 'error', label: 'Microphone permission denied. Click the mic icon in your address bar → Allow.' }
-    if (permState === 'granted' && voice.canSpeak) return { level: 'ok', label: 'All voice systems ready — you can start the interview.' }
-    return { level: 'warn', label: 'Voice ready — permission will be requested when you tap the mic.' }
+  // Milestone 1.1 fix-sprint ("background microphone test UI" bug): this
+  // used to render a PERMANENT status banner on the setup screen for every
+  // visitor — "All voice systems ready — you can start the interview." /
+  // "Voice ready — permission will be requested when you tap the mic." —
+  // even when nothing was wrong and before anyone had chosen to start an
+  // interview. That reads exactly like a background mic-testing widget,
+  // which the product spec explicitly forbids. This component never itself
+  // calls getUserMedia (only the passive, non-prompting
+  // navigator.permissions.query), and the real permission request already
+  // happens correctly, once, inside beginQuestioning() behind the actual
+  // "Start voice interview" click below. So now this only renders anything
+  // when there's a REAL problem the user needs to know about before they
+  // try — otherwise it renders nothing, matching the "no developer jargon
+  // unless permission fails" rule.
+  const problem = (() => {
+    if (!secure) return 'HTTPS required — voice interviews need a secure connection.'
+    if (!voice.canListen) return 'Voice input isn’t supported in this browser. Try Chrome, Edge, or Safari 14.5+, or use text instead.'
+    if (!hasMD) return 'This browser blocks microphone access. Try Chrome, Edge, or Safari, or use text instead.'
+    if (permState === 'denied') return 'Microphone is blocked for this site. Click the mic icon in your address bar, allow it, then refresh.'
+    return null
   })()
 
-  const tone = verdict.level === 'ok' ? 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10'
-              : verdict.level === 'warn' ? 'text-amber-300 border-amber-500/30 bg-amber-500/10'
-              : 'text-red-300 border-red-500/40 bg-red-500/10'
+  if (!problem) return null
 
   return (
-    <div className={cn('mt-5 rounded-2xl border px-3 py-2.5', tone)}>
+    <div className="mt-5 rounded-2xl border px-3 py-2.5 text-red-300 border-red-500/40 bg-red-500/10">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="flex items-center gap-2 text-[11px] uppercase tracking-[0.22em] w-full text-left"
       >
-        {verdict.level === 'ok' ? <CheckCircle2 className="w-3.5 h-3.5" /> : <AlertTriangle className="w-3.5 h-3.5" />}
-        <span className="flex-1 normal-case tracking-normal text-xs">{verdict.label}</span>
+        <AlertTriangle className="w-3.5 h-3.5" />
+        <span className="flex-1 normal-case tracking-normal text-xs">{problem}</span>
         <span className="text-[10px] opacity-70">{open ? 'Hide' : 'Details'}</span>
       </button>
       {open && (

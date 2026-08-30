@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import Link from 'next/link'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Sparkles, Send, X, Mic, MicOff, Loader2, ArrowRight, VolumeX } from 'lucide-react'
+import { Sparkles, Send, X, Mic, MicOff, Loader2, ArrowRight, VolumeX, MessageCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { useNovaVoice } from '@/hooks/useNovaVoice'
 import { MicButton, MuteToggle, VoiceStatusChip, LiveTranscript, VoiceRouteCleanup } from './NovaVoiceControls.jsx'
@@ -145,6 +145,18 @@ export function NovaAssistant({ variant = 'auto' }) {
                     aria-label="Replay guided tour"
                   >
                     <ArrowRight className="w-3 h-3" /> Replay tour
+                  </button>
+                  {/* Milestone 1.1 fix-sprint — was its own floating gold circle
+                      (packages/ui/feedback/FeedbackMessenger.jsx) sitting almost on
+                      top of this one. Merged in here so there's a single floating
+                      AI-assistant control across the app; the feedback panel
+                      itself is unchanged, just opened from Nova instead. */}
+                  <button
+                    onClick={() => { setOpen(false); window.dispatchEvent(new CustomEvent('ncj:open-feedback')) }}
+                    className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.22em] px-2 py-1 rounded-full border border-white/10 hover:border-primary/40 text-muted-foreground hover:text-primary transition"
+                    aria-label="Send feedback"
+                  >
+                    <MessageCircle className="w-3 h-3" /> <span className="hidden sm:inline">Feedback</span>
                   </button>
                   <button onClick={() => setOpen(false)} className="w-9 h-9 grid place-items-center rounded-full border border-white/10 hover:bg-white/[0.04]" aria-label="Close"><X className="w-4 h-4" /></button>
                 </div>

@@ -1,8 +1,20 @@
 'use client'
-// Floating feedback messenger — bottom-right, cinematic, self-contained.
-import { useState } from 'react'
+// Feedback messenger panel.
+//
+// Milestone 1.1 fix-sprint: this used to render its own floating
+// bottom-right trigger button, positioned almost exactly on top of Nova's
+// floating button (packages/ui/nova/NovaAssistant.jsx) — same corner, same
+// size, same gold gradient — so every dashboard page showed two
+// unexplained circular controls. This is real, wired functionality (posts
+// to /api/feedback, a founder actually reads these), not dead code, so
+// the fix is to merge it into Nova rather than delete it: Nova's drawer
+// header now has a "Feedback" entry point that dispatches
+// 'ncj:open-feedback', and this component just listens for that and
+// renders the panel — no floating trigger of its own, so there is exactly
+// one floating control (Nova) across the whole app.
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { MessageCircle, X, Send, Sparkles, Star } from 'lucide-react'
+import { X, Send, Sparkles, Star } from 'lucide-react'
 
 const FEATURES = [
   { key: 'general',     label: 'General' },
@@ -22,6 +34,12 @@ export function FeedbackMessenger() {
   const [note, setNote] = useState('')
   const [sending, setSending] = useState(false)
 
+  useEffect(() => {
+    const openPanel = () => setOpen(true)
+    window.addEventListener('ncj:open-feedback', openPanel)
+    return () => window.removeEventListener('ncj:open-feedback', openPanel)
+  }, [])
+
   const submit = async () => {
     if (!note.trim() && rating === 0) { toast.error('Add a rating or a short note.'); return }
     setSending(true)
@@ -37,19 +55,12 @@ export function FeedbackMessenger() {
     finally { setSending(false) }
   }
 
+  if (!open) return null
+
   return (
     <>
-      {/* Trigger */}
-      <button
-        type="button"
-        aria-label="Open feedback"
-        onClick={() => setOpen(true)}
-        className={`fixed bottom-5 right-5 z-40 h-12 w-12 rounded-full bg-gradient-to-br from-[#FFE4A8] via-[#F5C97B] to-[#C9962F] text-[#1A1200] shadow-[0_10px_28px_rgba(245,201,123,0.35)] grid place-items-center transition hover:scale-105 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background print:hidden ${open ? 'scale-0 opacity-0 pointer-events-none' : ''}`}
-      >
-        <MessageCircle className="h-5 w-5" />
-      </button>
-
-      {/* Panel */}
+      {/* Panel — opened via Nova's drawer ("Feedback" entry point), not a
+          floating trigger of its own. See file header note. */}
       {open && (
         <div className="fixed bottom-5 right-5 z-50 w-[calc(100vw-2.5rem)] max-w-sm rounded-3xl border border-white/10 bg-[#0b0912]/95 backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.55)] print:hidden animate-in slide-in-from-bottom-2 fade-in duration-200">
           <div className="flex items-center justify-between px-5 py-4 border-b border-white/[0.06]">
