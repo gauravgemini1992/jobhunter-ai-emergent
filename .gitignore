@@ -64,3 +64,4 @@ jobhunter-ai-latest.tar.gz
 
 # clerk configuration (can include secrets)
 /.clerk/
+*.bundle
