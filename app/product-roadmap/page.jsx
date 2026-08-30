@@ -4,6 +4,7 @@ import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
 import { GatedLink } from '@/packages/ui/nav/GatedLink'
 import { Rocket, CircleDashed, CircleDot, CheckCircle2, Flag, Archive } from 'lucide-react'
+import { repos } from '@/repositories'
 
 export const metadata = { title: 'Product Roadmap — Not Cooked Jobs', description: 'What we\u2019re building, in progress, in beta, and recently shipped. Direct from the team.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/product-roadmap` } }
 export const revalidate = 60
@@ -18,11 +19,16 @@ const STATUS_META = {
 }
 
 async function loadRoadmap() {
+  // Was: fetch(`${base}/api/public/roadmap`) — a self-HTTP-call back into this
+  // same app. During `next build`'s static generation (and in a Docker
+  // build specifically, confirmed against Render) nothing is listening on
+  // that URL yet, so the fetch doesn't fail fast — it hangs until Next's
+  // per-page build timeout (60s x3 retries), then aborts the entire build.
+  // Call the same repository the API route (`/api/public/roadmap`) itself
+  // calls, directly — identical data, no self-referential network hop.
   try {
-    const base = process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000'
-    const res = await fetch(`${base}/api/public/roadmap`, { next: { revalidate: 60 } })
-    if (!res.ok) return []
-    const d = await res.json(); return d.items || []
+    const items = await repos.publicRoadmap.listPublic()
+    return items || []
   } catch { return [] }
 }
 
