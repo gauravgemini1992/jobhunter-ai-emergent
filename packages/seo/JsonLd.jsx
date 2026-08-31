@@ -19,7 +19,13 @@ export function OrganizationJsonLd() {
       name: 'Not Cooked Jobs',
       alternateName: ['JobHunter AI', 'Career OS'],
       url: base,
-      logo: `${base}/icon.png`,
+      // ROUND 7 FIX: no icon.png has ever existed in this repo (only
+      // app/icon.svg, which Next.js's app-router icon convention already
+      // serves as the site favicon) -- this logo URL 404'd on both the
+      // preview and production, confirmed live. Google's structured-data
+      // guidelines accept SVG for Organization.logo; point at the file
+      // that actually exists.
+      logo: `${base}/icon.svg`,
       description: 'The AI Career Operating System — resume, ATS, jobs, interviews, coaching, roadmap.',
       sameAs: [
         'https://twitter.com/notcookedjobs',
@@ -82,7 +88,12 @@ export function ArticleJsonLd({ headline, description, datePublished, dateModifi
       headline, description, datePublished, dateModified: dateModified || datePublished,
       image: image ? [image] : undefined,
       author: { '@type': 'Organization', name: author },
-      publisher: { '@type': 'Organization', name: 'Not Cooked Jobs', logo: { '@type': 'ImageObject', url: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/icon.png` } },
+      // ROUND 7 FIX: same nonexistent-icon.png bug as OrganizationJsonLd
+      // above, plus this one had no fallback base URL at all -- with
+      // NEXT_PUBLIC_BASE_URL unset it would emit a bare "/icon.png" with no
+      // protocol/host, which schema.org's ImageObject.url requires to be
+      // absolute.
+      publisher: { '@type': 'Organization', name: 'Not Cooked Jobs', logo: { '@type': 'ImageObject', url: `${process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'}/icon.svg` } },
     }} />
   )
 }
