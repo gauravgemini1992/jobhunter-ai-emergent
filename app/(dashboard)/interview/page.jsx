@@ -839,6 +839,19 @@ function LivePhase({
   const total = session.questions.length
   const canListen = voice.canListen && !textMode
 
+  // ROUND 7 — explicit "requesting permission" UI state. The getUserMedia
+  // gate inside startMic()/useNovaVoice.startListen() can take a moment to
+  // resolve (or shows the browser's own native permission prompt) before
+  // voice.isListening ever flips true; until now the mic button gave zero
+  // visual feedback during that window, which reads as an unresponsive
+  // click on a slow permission decision. Purely additive — does not change
+  // when startMic/stopMic are actually invoked or what they do.
+  const [requestingMic, setRequestingMic] = useState(false)
+  useEffect(() => {
+    if (voice.isListening || voice.error) setRequestingMic(false)
+  }, [voice.isListening, voice.error])
+  const handleStartMicClick = () => { setRequestingMic(true); startMic() }
+
   // Phase 9 — lightweight, display-only answer timer for the video presence
   // experience. Purely presentational: the parent's durationRef (used for
   // the real WPM/pace calculation sent to evaluation) is completely
@@ -915,7 +928,7 @@ function LivePhase({
       if (voice.isListening) return
       autoStartedRef.current = activeQuestionText
       wasSpeakingRef.current = false
-      startMic()
+      handleStartMicClick()
     }, delay)
     return () => clearTimeout(t)
   }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, textMode, paused, activeQuestionText, startMic, evaluating, completing])
@@ -936,7 +949,7 @@ function LivePhase({
             <div className="text-sm font-semibold">Voice issue detected</div>
             <div className="text-xs mt-0.5 text-red-100/90">{voice.error?.userMessage || voice.error?.message || 'Unknown microphone error.'}</div>
             <div className="mt-2 flex gap-3 flex-wrap text-[11px]">
-              <button onClick={startMic} className="underline hover:text-white">Retry mic</button>
+              <button onClick={handleStartMicClick} className="underline hover:text-white">Retry mic</button>
               <button onClick={() => setTextMode(true)} className="underline hover:text-white">Switch to typing</button>
               <Link href="/mic-test" className="underline hover:text-white">Run diagnostics</Link>
             </div>
@@ -1067,12 +1080,12 @@ function LivePhase({
             ) : (
               <button
                 type="button"
-                onClick={startMic}
-                disabled={evaluating || completing || voice.isSpeaking || paused}
+                onClick={handleStartMicClick}
+                disabled={evaluating || completing || voice.isSpeaking || paused || requestingMic}
                 className="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500 to-primary hover:brightness-110 text-white grid place-items-center shadow-[0_0_50px_rgba(168,139,250,0.5)] disabled:opacity-40 transition"
-                aria-label="Start listening"
+                aria-label={requestingMic ? 'Requesting microphone access' : 'Start listening'}
               >
-                <Mic className="w-7 h-7" />
+                {requestingMic ? <Loader2 className="w-7 h-7 animate-spin" /> : <Mic className="w-7 h-7" />}
               </button>
             )
           ) : (
@@ -1091,6 +1104,7 @@ function LivePhase({
           <div className="flex-1 min-w-0">
             <div className="text-[12px] font-medium text-foreground/95 truncate">
               {evaluating ? `${nova.name} is evaluating…` :
+               requestingMic ? 'Requesting microphone access…' :
                voice.isListening ? 'Recording — pause when done, I\'ll take it from there.' :
                voice.isSpeaking ? `${nova.name} is speaking…` :
                canListen ? 'Tap the mic to answer.' :
