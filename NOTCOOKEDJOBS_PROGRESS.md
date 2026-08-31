@@ -1132,3 +1132,128 @@ behavior change).
 emergent/emergentagent/preview.emergentagent.com references) was not
 re-run this round. See the final report delivered to the user for the
 complete GREEN/AMBER/RED breakdown and migration-readiness verdict.
+
+---
+
+## ROUND 6 — Product completion (Track A), SEO/discoverability (Track B), microphone root-cause
+
+**Commits this round:** `05477be` (Permissions-Policy fix), `21b52ca` (SEO:
+canonical/noindex/SearchAction), `185e630` (Track A UI wiring), `ea370d7`
+(fix: job description field name), `e98e946` (fix: resume filename field
+name), `9094c48` (fix: stale-report-on-failure + real error messages).
+All pushed to `milestone-1.1-preview-infra` and deployed to
+`notcookedjobs-preview.onrender.com`. Production and Emergent untouched.
+
+### Microphone — root cause found and fixed
+
+`next.config.js` applied `Permissions-Policy: camera=(), microphone=(),
+geolocation=(), interest-cohort=()` to every route (`source: '/(.*)'`). The
+empty-parens syntax disables a feature for *every* origin, including the
+site's own top-level document — this silently forbade `getUserMedia()`
+anywhere on the site, including `/interview`'s real voice-interview
+feature. This is the actual, confirmed root cause of "the microphone
+ALLOW-path currently does NOT work." Fixed to `camera=(self),
+microphone=(self), geolocation=(), interest-cohort=()` (commit `05477be`) —
+verified live via `curl -sI` showing the corrected header, and via a direct
+`getUserMedia({audio:true})` call from a fresh browser tab that now
+resolves in ~7ms with a clean `NotFoundError` (no hardware in this test
+environment) instead of hanging indefinitely under a silent policy block.
+Remaining gap: this specific testing browser (Claude's embedded pane on
+the linked Mac) enumerates zero audio input devices, so the full
+prompt-grant-record-stop path still needs a human on a real device with a
+microphone — see the final report for the exact ask.
+
+### SEO / Track B
+
+Fixed: missing homepage `<link rel="canonical">` (added a root-layout
+default `alternates.canonical: '/'`), a broken Google Sitelinks
+`SearchAction` pointing at the authenticated, robots.txt-disallowed `/jobs`
+page (removed), two previously-indexable internal-only pages `/mic-test`
+and `/design-system` (added `noindex` + `robots.txt` disallows), and a
+duplicate `google-site-verification` meta tag (removed the redundant
+`metadata.verification.google` field; the hardcoded `<head>` tag already
+covered it). Confirmed via live audit that most of the SEO foundation
+(robots.txt, 1413-URL sitemap, www→non-www canonicalization,
+Organization/WebSite JSON-LD, OG/Twitter metadata) was already correct —
+this was a fix-and-verify pass, not a rebuild. Recommended against creating
+new pages at the user's example URLs (`/resume-builder`,
+`/ats-resume-checker`, etc.) since equivalent genuinely-useful content
+already exists under the site's `/resume-examples/[role]` and `/for/[role]`
+conventions — creating both would be exactly the duplicate-content problem
+the user's own brief warned against.
+
+### Track A — wiring existing engines into three pages
+
+An Explore-agent codebase audit found that nearly all of the requested
+JD-driven resume workflow already existed as working backend + partial UI:
+JD paste + ATS scoring, 6-tier gap intelligence, AI rewrite with
+fabrication guardrails, Preview/Accept/Edit/Reject versioning, a
+master/variant resume data model, cover-letter generation, DOCX export,
+and an `applications.links` schema with a working `link()`/`buildSnapshot()`
+backend that no UI ever called. This round wired that existing engine into
+three pages rather than building new analysis logic:
+
+- **Jobs → Resume**: "Optimize Resume for This Job" on every job card hands
+  the JD to Resume Intelligence (via sessionStorage — a JD can exceed safe
+  URL length) and deep-links to `/ats?optimize=1`, which pre-fills the JD
+  and auto-runs the existing `/api/ats/analyze` pipeline once.
+- **Save to Applications**: from the resulting ATS report, creates a real
+  application and links the resume + ATS report to it via the existing
+  `/applications/:id/link` endpoint.
+- **Resume Intelligence → JD comparison**: `/resume` had no JD-comparison
+  entry point at all; added a "Compare against a Job Description" card
+  that reuses the same handoff into `/ats` rather than duplicating the
+  matching engine.
+- **Applications board**: cards now read the already-computed
+  `application.links` / `application.snapshot` fields (previously written
+  by the backend but never displayed) to show "Applied with: [resume]",
+  JD Match %, ATS %, and Interview % — plus a manual Link dialog to attach
+  a resume + ATS report to any application.
+
+**Three real bugs found and fixed during live testing of this round's own
+work** (each confirmed via direct browser/API testing, not assumed):
+1. Job search results carry the JD only as `description_html`, not
+   `description`/`description_text`. The new Jobs→Resume handoff (and the
+   pre-existing "AI Analyse" Opportunity Intelligence dialog) were reading
+   the wrong field, silently sending an empty JD to both `/api/ats/analyze`
+   and `/api/opportunity/analyze` — every job-fit analysis from the Jobs
+   page had been resume-only since Opportunity Intelligence shipped. Fixed
+   by stripping `description_html` to plain text.
+2. Resume objects use `file_name`, not `filename` — the new "Applied
+   with:" / "Save to Applications" labels (and the pre-existing ATS page
+   header) always fell back to the generic word "Resume". Fixed.
+3. The `/ats` page's initial load always fetched and displayed the user's
+   *most recent* ATS report regardless of how the page was reached. On the
+   optimize deep-link this GET (no LLM work) reliably resolved before the
+   deep-link's own fresh analysis, so a stale, unrelated report would
+   display first — and if the fresh analysis then failed (observed live:
+   a real, correctly-enforced free-plan quota limit, 3/month, exhausted by
+   this round's own testing), the stale report stayed up under a banner
+   claiming to describe the current job, with the only failure signal a
+   toast that read a bare "Failed" (reading `d.error` on a 402 response
+   that only has `d.message`). Fixed: the deep-link path skips loading the
+   stale report entirely, and failures now show the real backend message
+   with a link to `/pricing` for quota errors.
+
+Full end-to-end chain (Jobs search → Optimize Resume for This Job → real
+JD reaches `/api/ats/analyze` → Save to Applications → application created
+and linked → Applications board displays "Applied with: [resume], JD
+Match, ATS, Interview" → manual Link dialog on a second application also
+verified) was exercised live on the deployed preview with real data, not
+assumed from code review alone. Testing exhausted this account's free-plan
+ATS-analysis quota (3/month) partway through — the Opportunity Intelligence
+field-name fix (item 1 above) was verified by direct API/field inspection
+and code review rather than a full live click-through, to avoid spending
+further AI-analysis quota this round.
+
+**Not done this round:** the fuller Application Workflow UI (a visible
+"Interview: XX%" progression tied to interview *session* completion beyond
+the readiness-score proxy already shown, and an explicit Offer/Rejected
+outcome summary) was not built — the Link dialog and snapshot badges cover
+what the brief asked for ("Applied with: [Resume Version]", "JD Match:
+XX%", "ATS: XX%", "Interview: XX%", stage dropdown) using data the backend
+already computes. The Job-Specific Optimization "Studio" scene (multiple
+named targeted resume variants like "Account Manager — SaaS" saved
+separately from the master) was surfaced as an existing, already-built
+Studio scene (`SceneJdVariant`) but not modified or newly wired this round
+beyond the JD/ATS entry points above.
