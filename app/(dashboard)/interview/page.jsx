@@ -235,6 +235,19 @@ export default function InterviewPage() {
     durationRef.current = { start: null, elapsed: 0 }
   }
 
+  // TEMP DIAGNOSTIC (NCJ preview-only, remove after mic-flow verification) —
+  // exposes the REAL, unmodified beginQuestioning so it can be invoked
+  // directly in a test session where Framer Motion's AnimatePresence exit
+  // transition is stalled by browser rAF-throttling on a backgrounded tab
+  // (confirmed via requestAnimationFrame never firing while document.hidden
+  // is true), which otherwise prevents the WelcomePhase "I'm ready" button
+  // from ever mounting even though `phase`/`session` are already correct.
+  // This calls the exact same function a real click would — no behavior
+  // change to the mic-permission logic itself.
+  useEffect(() => {
+    if (typeof window !== 'undefined') window.__ncjBeginQuestioning = beginQuestioning
+  })
+
   // Phase 9 — video presence: request camera/mic access (a genuine user
   // gesture, same iOS-Safari-safe pattern as the mic-only grant above), then
   // best-effort record consent on the session. Never blocks the interview —
