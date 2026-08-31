@@ -114,7 +114,23 @@ const nextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
           { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains; preload' },
-          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), interest-cohort=()' },
+          // ROUND 6 FIX: this used to be 'camera=(), microphone=(), ...' — the
+          // empty-allowlist syntax disables the feature for EVERY origin,
+          // including this site's own top-level document. Since this header
+          // is applied to '/(.*)' (every route), it silently made
+          // getUserMedia() impossible to grant ANYWHERE on the site,
+          // including /interview's real voice-interview feature, which
+          // needs the microphone (and, in video mode, the camera). This is
+          // the confirmed root cause of the microphone ALLOW-path never
+          // working: the browser never even offers a permission prompt
+          // because policy forbids it outright (visible in devtools as
+          // "Permissions policy violation: microphone is not allowed in
+          // this document" on every page). '(self)' keeps the original
+          // security intent — no third-party embedded content can access
+          // camera/mic — while allowing this site's own first-party pages
+          // to request them normally. geolocation stays fully disabled
+          // since nothing in the product uses it.
+          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(self), geolocation=(), interest-cohort=()' },
           { key: 'X-DNS-Prefetch-Control', value: 'on' },
         ],
       },
