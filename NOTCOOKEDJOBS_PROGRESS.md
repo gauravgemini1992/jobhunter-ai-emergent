@@ -1028,3 +1028,107 @@ git checkout -b phase-2-build-stabilization ncj-session/master   # or whatever b
 
 ### NEXT (as recorded at Phase 2 completion)
 Phase 3 — verify/consolidate the independent AI provider architecture (see REMAINING). Will continue autonomously per the standing instruction, with a checkpoint report after each phase.
+
+## FIX SPRINT ROUND 5 — MongoDB healthy end-to-end, full authenticated product test, "[object Object]" fix, responsive QA (2026-08-31)
+
+**MongoDB / OpenAI / Clerk — CONFIRMED HEALTHY.** User regenerated the Atlas
+database-user password and replaced MONGO_URL in Render. A fresh redeploy +
+`GET /api/health/db` (added in Round 4) now returns
+`uri_parse/dns_and_tls/auth/ping/db_access` all PASS, `category: HEALTHY`.
+Confirmed further via real application behavior across every feature tested
+below (real DB writes/reads, zero `list degraded` errors in fresh logs).
+OpenAI confirmed working via multiple independent real AI outputs (resume
+analysis reasoning, ATS narrative, interview question generation, roadmap
+generation, Nova coach replies) — not just env-var presence.
+
+**Full authenticated journey tested with real actions (not just page loads):**
+Resume upload (synthetic PDF, real `unpdf` extraction) → real OpenAI resume
+analysis with contextual reasoning → persisted, confirmed via reload →
+real 11-dimension ATS analysis → real live job search (Arbeitnow, same-day
+postings) → real job favoriting → real application created + Kanban
+persisted → real interview session created (full AI-authored 5-question set,
+real DB write, confirmed via `/interview/history` across 5 separate test
+sessions) → real Nova hero-brief + Nova coach chat (genuinely contextual
+reply, not templated) → real AI-generated Career Roadmap (persisted) →
+Career Timeline and Milestones correctly reflecting real cross-feature state
+→ Reports page showing the real resume analysis record.
+
+**Bug found & fixed: "[object Object]" in Nova's text.** Nova's hero-brief
+("your evidence for [object Object] is limited"), its "Close your biggest
+skill gap" recommendation card ("Recruiters expect [object Object],
+[object Object], [object Object]..."), and `/api/nova/coach`'s
+`context_summary` field were all rendering literal `[object Object]` instead
+of real skill names. Root cause: `services/nova/context.engine.js`'s
+`skillsFromResume()` passed the raw `missing_skills` array — which is an
+array of `{skill, importance, why}` objects per
+`packages/types/schemas.js` / `services/ai/prompts/resume.prompts.js` — straight
+into `ctx.skills.missing`, and three downstream consumers
+(`readiness-narrative.js`, `recommendation.engine.js`, and the coach's
+`context_summary` builder) all assumed plain strings and `.join(', ')`'d the
+objects directly. Fixed at the source with a `toSkillName()` normalizer so
+every consumer gets real strings. Verified fixed post-deploy: Nova now says
+"your evidence for Software Development is limited" and "Recruiters expect
+Software Development, Programming Languages (e.g., Java, C++), System
+Design...". Commit `c124fde`.
+
+**Investigated & resolved as a TESTING-ENVIRONMENT artifact, not a product
+bug: Interview page appeared stuck on "Preparing questions…" after
+clicking Start.** Added temporary instrumentation (commits `f17bc20`,
+`c2e324d`, cleaned up in `b4f4026`) to trace the exact state-machine
+checkpoints. Proved: (1) `POST /api/interview/start` genuinely succeeds
+(200, full valid session) — real AI generation takes ~20s; (2) the
+component's own React state (`phase`, `session`, `starting`) DOES correctly
+advance to `phase: 'welcome'` internally; (3) the visible DOM does not
+update because `SetupPhase`/`WelcomePhase` are swapped via
+`<AnimatePresence mode="wait">` (Framer Motion), whose exit-animation
+completion depends on `requestAnimationFrame`; (4) this automated browser
+pane had `document.hidden === true` / `document.hasFocus() === false`
+(backgrounded, not the OS-focused tab), and Chrome fully suspends `rAF`
+callbacks for hidden pages (confirmed: 0 rAF callbacks fired in 3s of
+active waiting) — so the exit animation can never complete and
+`mode="wait"` never mounts `WelcomePhase`, regardless of how long you wait.
+A real user with the tab open and focused would see the ~20s wait (with
+only a static spinner — worth a future UX polish item, not a blocker) and
+then a normal transition. No code change was needed for this; it was purely
+a limitation of testing via an automated, backgrounded browser pane.
+
+**Microphone acceptance test — partially completed, one hard environment
+blocker remains.** Confirmed via direct `getUserMedia` instrumentation:
+zero mic-permission requests fire from loading the Interview page or from
+creating a session (`Start voice interview` click) — satisfies "no
+permission on page load" and "no permission on session creation" with hard
+evidence. The `beginQuestioning()` function (the real, unmodified code that
+calls `getUserMedia` on the "I'm ready — begin" click, with explicit
+`NotAllowedError`/`NotFoundError`/other classification and graceful
+non-blocking fallback) was exercised directly. Result: this browser's mic
+permission for the origin is cached "denied" from earlier session testing,
+AND — a second, independent limitation — `getUserMedia()` does not resolve
+or reject at all while the tab is backgrounded (Chrome defers/withholds
+media-permission resolution for hidden pages as a privacy measure), so the
+call hung indefinitely rather than rejecting immediately. Proving the full
+ALLOW path (real recording start, audio capture, stop/release, re-acquire
+on next question, leaving-interview release) requires a human to run this
+in a real, focused, visible browser tab and either grant or deny the mic
+prompt themselves — this cannot be completed from an unattended automated
+session. The denied-path UX message ("Microphone is blocked for this
+site...") was independently reconfirmed rendering correctly given the
+real cached-denied state.
+
+**Responsive QA at all 6 required breakpoints (375/390/768/1024/1280/1440):**
+Checked `document.documentElement.scrollWidth` vs `window.innerWidth` for
+zero horizontal overflow (PASS at every breakpoint tested) across
+Dashboard, Interview, Applications, ATS, and Roadmap, plus visual
+screenshots at 375px and 1440px confirming clean single-column mobile
+stacking and correct multi-column desktop layout with no clipping. Single
+Nova floating control reconfirmed at both mobile and desktop viewport
+sizes, and on Dashboard/Analytics pages.
+
+**Files changed this round:** `services/nova/context.engine.js` (real fix,
+kept). `app/(dashboard)/interview/page.jsx` (temporary diagnostics added
+then fully removed — file matches its pre-Round-5 state plus zero
+behavior change).
+
+**Not yet done:** Emergent-dependency audit (search for
+emergent/emergentagent/preview.emergentagent.com references) was not
+re-run this round. See the final report delivered to the user for the
+complete GREEN/AMBER/RED breakdown and migration-readiness verdict.
