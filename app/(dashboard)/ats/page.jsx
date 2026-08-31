@@ -92,6 +92,7 @@ export default function AtsWorkspacePage() {
   const [saveRole, setSaveRole] = useState('')
   const [savingApp, setSavingApp] = useState(false)
   const [savedApplicationId, setSavedApplicationId] = useState(null)
+  const [lastAnalysisError, setLastAnalysisError] = useState(null)
 
   useEffect(() => {
     if (!isOptimizeDeepLink) return
@@ -151,9 +152,20 @@ export default function AtsWorkspacePage() {
       if (rr.ok) { setReport(await rr.json()); return }
       toast.message('That report is no longer available — showing your latest.')
     }
+    // ROUND 6 FIX: found live while testing the optimize deep-link — this
+    // used to always load the user's most recent ATS report here, which won
+    // a race against the deep-link's auto-run (both fire on mount; this GET
+    // has no LLM work and reliably resolves first). The old, unrelated
+    // report would flash in under the "Optimizing for <job>" banner and, if
+    // the auto-run then failed (observed: monthly quota exhausted, a 402),
+    // silently stayed there — showing someone else's job's analysis as if
+    // it were this one's, with no visible sign anything had failed. Skip
+    // this entirely on the deep-link path; the auto-run's own report (or,
+    // on failure, the ordinary "no report yet" empty state) is authoritative.
+    if (isOptimizeDeepLink) return
     const ar = await fetch('/api/ats/list'); const ad = await ar.json()
     if (ar.ok && ad.items?.length) setReport(ad.items[0])
-  })() }, [requestedReportId])
+  })() }, [requestedReportId, isOptimizeDeepLink])
 
   // Prefill the Gap Intelligence JD field from whatever JD the ATS analysis used,
   // the first time one becomes available. Never overwrites a JD the user typed here.
@@ -174,13 +186,18 @@ export default function AtsWorkspacePage() {
 
   const runAnalysis = async () => {
     if (!resume) return
-    setRunning(true); setGainAccrued(0); setAcceptedRecs({}); setAppliedVersion({})
+    setRunning(true); setGainAccrued(0); setAcceptedRecs({}); setAppliedVersion({}); setLastAnalysisError(null)
     try {
       const r = await fetch('/api/ats/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, jobDescription: jd }) })
       const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Failed')
+      // ROUND 6 FIX: found live while testing — a quota/plan-limit rejection
+      // (HTTP 402) returns { message, code, plan, upgrade_url, ... }, not
+      // { error }. This was reading only `d.error`, so every such rejection
+      // surfaced as a bare, unhelpful "Failed" toast instead of telling the
+      // user they'd hit their monthly limit (and where to upgrade).
+      if (!r.ok) throw new Error(d.message || d.error || 'Failed')
       setReport(d); toast.success('Deep ATS analysis complete')
-    } catch (e) { toast.error(e.message) } finally { setRunning(false) }
+    } catch (e) { setLastAnalysisError(e.message); toast.error(e.message) } finally { setRunning(false) }
   }
 
   const downloadPdf  = async () => {
@@ -294,12 +311,15 @@ export default function AtsWorkspacePage() {
       {/* ROUND 6 — JOB → RESUME WORKFLOW banner: only shown when we arrived via
           "Optimize Resume for This Job" from the Jobs page. */}
       {optimizeContext && (
-        <GlassCard className="p-4 border-purple-500/30 bg-purple-500/5 flex items-center gap-3">
+        <GlassCard className={`p-4 flex items-center gap-3 ${lastAnalysisError && !running && !report ? 'border-rose-500/30 bg-rose-500/5' : 'border-purple-500/30 bg-purple-500/5'}`}>
           <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
           <div className="text-sm">
             Optimizing your master resume for <span className="font-semibold">{optimizeContext.jobTitle || 'this role'}</span>
             {optimizeContext.company ? <> at <span className="font-semibold">{optimizeContext.company}</span></> : null}
-            {running ? ' — running the deep ATS analysis against this job’s description…' : report ? ' — analysis below. Nothing on your master resume changes until you accept a recommendation.' : ''}
+            {running ? ' — running the deep ATS analysis against this job’s description…'
+              : report ? ' — analysis below. Nothing on your master resume changes until you accept a recommendation.'
+              : lastAnalysisError ? <> — the analysis didn’t run: <span className="text-rose-300">{lastAnalysisError}</span>{lastAnalysisError.toLowerCase().includes('quota') ? <> · <Link href="/pricing" className="underline">view plans</Link></> : null}. Your JD is still in the box below — retry once resolved.</>
+              : ''}
           </div>
           {savedApplicationId && (
             <Link href="/applications" className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 shrink-0 whitespace-nowrap">View on Applications board →</Link>
