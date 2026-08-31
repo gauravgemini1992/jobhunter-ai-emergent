@@ -95,11 +95,26 @@ export const applicationIntelligenceService = {
 
   // Build a compact snapshot to persist ON the application record so
   // analytics can be computed even after upstream engines change.
+  //
+  // ROUND 7 FIX: summary()'s ats_summary/readiness_summary deliberately fall
+  // back to the ALREADY-PERSISTED application.snapshot value (tagged
+  // `from_snapshot: true`) when there's no live linked source -- a
+  // reasonable "best effort" default for a read-only display call. But
+  // buildSnapshot() used to persist that same fallback value right back
+  // into the snapshot it's building, which is circular: once a score was
+  // cached, removing its link could never clear it, because the very call
+  // meant to refresh the snapshot after the removal re-read its own old
+  // value as the fallback and wrote it straight back. Found live via an
+  // existing application whose ats_score stayed stuck at a stale number
+  // after unlinking its (mismatched) ATS report. Persist only values
+  // computed from a live, currently-linked source; a `from_snapshot`
+  // result means "nothing live to compute from" and must persist as null,
+  // not as a copy of the number it's replacing.
   async buildSnapshot({ userId, application }) {
     const s = await this.summary({ userId, application })
     return {
-      ats_score: s?.ats_summary?.score ?? null,
-      interview_readiness: s?.readiness_summary?.overall ?? null,
+      ats_score: (s?.ats_summary && !s.ats_summary.from_snapshot) ? (s.ats_summary.score ?? null) : null,
+      interview_readiness: (s?.readiness_summary && !s.readiness_summary.from_snapshot) ? (s.readiness_summary.overall ?? null) : null,
       career_readiness_pct: s?.gap_summary?.readiness_pct ?? null,
       critical_gaps: s?.gap_summary?.critical || [],
       matched_skills: s?.gap_summary?.matched || [],
