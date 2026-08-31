@@ -38,6 +38,12 @@ export const metadata = {
     google: process.env.NEXT_PUBLIC_GSC_VERIFICATION || 'tQUDeH6irKnWU5BgqNfZO0BW-u1BBebExAPjfqn9LG4',
   },
   metadataBase: process.env.NEXT_PUBLIC_BASE_URL ? new URL(process.env.NEXT_PUBLIC_BASE_URL) : undefined,
+  // ROUND 6 SEO FIX: the homepage had no <link rel="canonical"> at all (only
+  // per-page routes that explicitly set their own `alternates.canonical`
+  // did). This is the site-wide default — resolved against `metadataBase`
+  // above — so every route gets a canonical tag even if it doesn't declare
+  // one itself; a page-level `alternates.canonical` still overrides this.
+  alternates: { canonical: '/' },
 }
 
 export default function RootLayout({ children }) {

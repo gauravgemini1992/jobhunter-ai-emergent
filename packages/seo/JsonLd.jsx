@@ -31,15 +31,17 @@ export function OrganizationJsonLd() {
 
 export function WebsiteJsonLd() {
   const base = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+  // ROUND 6 SEO FIX: this previously declared a SearchAction pointing at
+  // `${base}/jobs?q=...` — but /jobs is the authenticated, signed-in-only
+  // job search dashboard, disallowed in robots.txt and unreachable by
+  // Googlebot. Advertising a Sitelinks Search Box action that targets a
+  // page Google can't actually crawl or execute a query against is worse
+  // than not declaring one — dropped until there's a genuinely public
+  // search entry point to point it at.
   return (
     <Json data={{
       '@context': 'https://schema.org', '@type': 'WebSite',
       name: 'Not Cooked Jobs', url: base,
-      potentialAction: {
-        '@type': 'SearchAction',
-        target: `${base}/jobs?q={search_term_string}`,
-        'query-input': 'required name=search_term_string',
-      },
     }} />
   )
 }

@@ -59,6 +59,10 @@ export async function GET() {
     'Disallow: /settings',
     'Disallow: /settings/',
     '',
+    '# Internal tools — no public search intent',
+    'Disallow: /mic-test',
+    'Disallow: /design-system',
+    '',
     `Sitemap: ${base}/sitemap.xml`,
     '',
   ].join('\n')
