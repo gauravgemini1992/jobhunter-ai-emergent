@@ -6,6 +6,29 @@ most important open questions blocking a real migration plan: where does
 the live production MongoDB actually live, and what — beyond the AI
 provider (already removed) — does Emergent currently provide.
 
+> **2026-08-31 update — the plan has moved from Hetzner to Render.**
+> Everything below this notice describes the state when this document was
+> first written, when the intended replacement host was a Hetzner VPS.
+> That plan has since been superseded: the actual independent environment
+> being built and tested is a Render web service
+> (`notcookedjobs-preview.onrender.com`, service `notcookedjobs-preview`),
+> configured by `render.yaml` at the repo root. The original body is left
+> unedited below for history; **§0 immediately below is the current,
+> re-verified state for Render** and supersedes any Hetzner-specific
+> conclusion in the sections that follow.
+>
+> ## §0 — Current state, verified against Render directly (2026-08-31)
+>
+> | Question | Finding | Evidence |
+> |---|---|---|
+> | Does the Render preview depend on Emergent for MongoDB? | **NO — confirmed independent.** | Render's own configured `MONGO_URL` env var (read directly via the Render API, not inferred from docs) is `mongodb+srv://...@notcookedjobs.x8s5mza.mongodb.net/?appName=NotCookedJobs` — a genuine Atlas SRV connection string. `DB_NAME=jobhunter_ai_preview` — a name distinct from the `jobhunter_ai` name referenced elsewhere for production, confirming this is a **separate database**, not a shared one. |
+> | Does the `.emergent/` directory (cron daemon, `emergent.yml` job manifest) run on Render? | **NO — fully inert on Render.** | `.dockerignore` explicitly lists `.emergent`, so it never enters the Docker build context. The `Dockerfile`'s final `runner` stage only ever copies `public/`, `.next/standalone`, and `.next/static` — `.emergent/` is not present at any stage of the built image, and nothing in the Dockerfile invokes `cron`, `crond`, or `supervisord`. The `CMD` is `node server.js`, nothing else. |
+> | What *is* `.emergent/cron/*`, then? | Real, but scoped to Emergent's own hosting — not a Render concern. | `.emergent/cron/webhook-crons` is a literal crontab entry (`# Managed by Emergent webhook-cron... DO NOT EDIT`) pointed at `CRON_API_URL=https://ea.int.apis.emergentagent.com`, run every minute by `watch_crons.sh` under `supervisord`, expecting `/app` to be a persistent volume — all Emergent-pod-specific plumbing. This is a live dependency **only on whatever is currently running on Emergent for production** (notcookedjobs.com), which remains exactly the Priority-1 exit target. It does not need separate migration work for Render — it needs decommissioning at the production cutover, not before. |
+> | Any other Emergent trace in code that runs on Render? | Two harmless legacy strings, not dependencies. | `next.config.js`'s CORS `DEFAULT_ORIGINS` list still contains 3 legacy `*.emergentagent.com` / `*.emergent.host` hostnames (allowing CORS *from* those origins — doesn't create a dependency *on* them; safe to delete as cleanup). `ALLOW_IFRAME_EMBED` is a flag originally added for Emergent's own preview-iframe UI; on Render it's explicitly set to `"false"` (confirmed via the Render API), so it's inert there. `services/ai/providers/index.js` has a comment noting there's no Emergent LLM proxy — no code, just documentation of the fact. |
+> | Is there a scheduled trigger calling `/api/cron/warm-jobs-cache` on Render? | **No — not currently wired up.** | No `crons.yml` or equivalent exists at the repo root, and `render.yaml` defines no Render Cron Job. This is a functional gap (the hourly refresh Priority 6 asks for doesn't fire automatically today), not a security or Emergent-dependency issue — it will need an explicit trigger (Render Cron Job, GitHub Actions, or an external scheduler) regardless of Emergent. |
+>
+> **What §0 does NOT resolve:** the *production* (notcookedjobs.com / Emergent) side of this audit — its actual MongoDB provider, its actual current secrets, and whatever `.emergent/cron` reconciliation is doing there right now — is unchanged from the original investigation below and remains genuinely unresolved. I have Render API access (used to verify the table above) but no Emergent dashboard or Emergent-hosted production access from this session, so that half of the picture cannot be independently verified the same way. That gap is real and is exactly what the sequenced exit plan (audit → replace → verify → exit gate → decommission) exists to close before Emergent is touched.
+
 ---
 
 ## 1. MongoDB — provenance investigation
