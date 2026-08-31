@@ -52,7 +52,7 @@ export default function ApplicationsPage() {
   }
   useEffect(() => { load() }, [])
 
-  const resumeLabel = (id) => { const r = resumes.find(x => x.id === id); return r ? (r.job_title ? `${r.filename || 'Resume'} (${r.job_title})` : (r.filename || 'Resume')) : null }
+  const resumeLabel = (id) => { const r = resumes.find(x => x.id === id); return r ? (r.job_title ? `${r.file_name || 'Resume'} (${r.job_title})` : (r.file_name || 'Resume')) : null }
 
   const openLinkDialog = (app) => {
     setLinkFor(app)
@@ -174,7 +174,7 @@ export default function ApplicationsPage() {
               <label className="text-xs text-muted-foreground">Resume version applied with</label>
               <select value={linkResumeId} onChange={e => setLinkResumeId(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
                 <option value="">— none —</option>
-                {resumes.map(r => <option key={r.id} value={r.id}>{r.filename || 'Resume'}{r.job_title ? ` (${r.job_title})` : ''}</option>)}
+                {resumes.map(r => <option key={r.id} value={r.id}>{r.file_name || 'Resume'}{r.job_title ? ` (${r.job_title})` : ''}</option>)}
               </select>
             </div>
             <div>

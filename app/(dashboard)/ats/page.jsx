@@ -271,7 +271,7 @@ export default function AtsWorkspacePage() {
         chapterTitle="ATS Intelligence"
         title="Your resume,"
         emphasis="under the ATS microscope."
-        narrator={resume?.filename ? `${resume.filename} · ${report ? `engine ${report.engine_version || 'v3'} · score ${overall}` : 'awaiting deep analysis'}` : 'Everything the recruiter\u2019s scanner sees. Fix any gap in one click.'}
+        narrator={resume?.file_name ? `${resume.file_name} · ${report ? `engine ${report.engine_version || 'v3'} · score ${overall}` : 'awaiting deep analysis'}` : 'Everything the recruiter\u2019s scanner sees. Fix any gap in one click.'}
         tone="gold"
         actions={report ? (
           <div className="flex flex-wrap gap-2">
@@ -335,7 +335,7 @@ export default function AtsWorkspacePage() {
               <label className="text-xs text-muted-foreground">Role</label>
               <input value={saveRole} onChange={e => setSaveRole(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm" />
             </div>
-            <p className="text-xs text-muted-foreground">This will save an application with the current resume ({resume?.filename || 'your resume'}) and ATS report (score {overall}) linked to it — shown on your Applications board as "Applied with: {resume?.filename || 'this resume'}", JD Match and ATS score.</p>
+            <p className="text-xs text-muted-foreground">This will save an application with the current resume ({resume?.file_name || 'your resume'}) and ATS report (score {overall}) linked to it — shown on your Applications board as "Applied with: {resume?.file_name || 'this resume'}", JD Match and ATS score.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setSaveAppOpen(false)}>Cancel</Button>
