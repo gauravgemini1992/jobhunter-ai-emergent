@@ -159,7 +159,14 @@ export class ApplicationsService {
     const merged = { ...(app.links || {}) }
     for (const k of keys) delete merged[k]
     const row = await repos.application.update(id, userId, { links: merged })
-    return _decorate(row)
+    // ROUND 7 FIX: link() refreshes the cached snapshot (ats_score,
+    // interview_readiness, etc.) after every change so the board never
+    // shows stale numbers -- unlink() never did, so removing a link (e.g.
+    // correcting a mismatched atsReportId) left the OLD score cached and
+    // displayed with nothing behind it anymore, which is more misleading
+    // than the original stale link. Mirror link()'s refresh here too.
+    try { const snap = await applicationIntelligenceService.buildSnapshot({ userId, application: { ...(row || app), links: merged } }); if (snap) await repos.application.update(id, userId, { snapshot: snap }) } catch {}
+    return _decorate(await this.get(id, userId))
   }
 
   // ------------ v3.1.7: notes ------------
