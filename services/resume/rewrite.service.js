@@ -125,7 +125,11 @@ Return JSON EXACTLY:
   },
 
   // ---------- Full resume rewrite ----------
-  async rewriteFull({ userId, resumeId, style = 'ats', target = null, atsReportId = null }) {
+  // `recommendation` is optional and, when present (Round 7 fix — see
+  // applyRecommendation below), is surfaced explicitly to the LLM so a
+  // fallback-to-full-rewrite never silently drops the specific fix the user
+  // asked to apply.
+  async rewriteFull({ userId, resumeId, style = 'ats', target = null, atsReportId = null, recommendation = null }) {
     if (!SUPPORTED_STYLES.has(style)) { const e = new Error(`Unsupported style: ${style}`); e.code = 'BAD_STYLE'; throw e }
     const resume = await loadResume(userId, resumeId)
     const ats = await optionalAtsContext(atsReportId, userId)
@@ -135,6 +139,7 @@ STYLE: ${style}
 ORIGINAL RESUME:
 ${resume.resume_text.slice(0, 12000)}
 ${ats ? `ATS SCORE: ${ats.overall_ats_score}/100\nATS PRIORITY FIXES:\n${JSON.stringify((ats.priority_fixes || []).slice(0, 8))}\nATS SECTION SCORES:\n${JSON.stringify(Object.fromEntries(Object.entries(ats.sections || {}).map(([k, v]) => [k, v.score])))}` : ''}
+${recommendation ? `SPECIFIC RECOMMENDATION TO APPLY (the section it names may not exist yet in the resume above — add it if so, using only facts already present elsewhere in the resume, never invented ones):\n${JSON.stringify(recommendation).slice(0, 800)}` : ''}
 
 Return JSON EXACTLY:
 { "improved_resume": string, "changes_summary": [strings], "section_notes": {"summary":string?,"experience":string?,"skills":string?,"education":string?}, "reason": string, "ats_gain_estimate": number }`
@@ -144,7 +149,7 @@ Return JSON EXACTLY:
       userId, resumeId, kind: 'ai_rewrite', source: 'ai_rewrite',
       resume_text: ai.improved_resume || resume.resume_text,
       section_changes: null,
-      origin_recommendation: { style, full_rewrite: true },
+      origin_recommendation: recommendation || { style, full_rewrite: true },
       ats_report_id: atsReportId,
       ai: { provider: ai._ai_provider, ms: ai._ai_ms },
     })
@@ -156,10 +161,29 @@ Return JSON EXACTLY:
     if (!recommendation?.title) { const e = new Error('recommendation.title required'); e.code = 'REC_REQUIRED'; throw e }
     const section = recommendation.section && String(recommendation.section).split('|')[0]
     if (SUPPORTED_SECTIONS.has(section)) {
-      return this.rewriteSection({ userId, resumeId, section, style: 'ats', atsReportId, recommendation, gapContext })
+      try {
+        return await this.rewriteSection({ userId, resumeId, section, style: 'ats', atsReportId, recommendation, gapContext })
+      } catch (e) {
+        // ROUND 7 FIX: many real recommendations ("Add missing core
+        // sections", "Restate the target role in your Summary", "Add a
+        // Projects section", etc.) name a section that the resume does not
+        // actually have yet — that's the whole point of the recommendation.
+        // rewriteSection() can only edit text that exists, so it correctly
+        // throws SECTION_MISSING for these; previously that error propagated
+        // straight to the user as a hard 400, meaning Accept silently failed
+        // for exactly the recommendations most likely to matter (any
+        // "add a missing X" fix). Fall back to a full-resume rewrite, which
+        // can add the section from scratch using only facts already present
+        // elsewhere in the resume — still anchored to this exact
+        // recommendation via the new `recommendation` param on rewriteFull.
+        if (e?.code === 'SECTION_MISSING') {
+          return this.rewriteFull({ userId, resumeId, style: 'ats', atsReportId, recommendation })
+        }
+        throw e
+      }
     }
     // Fallback: general full-resume rewrite scoped to this rec.
-    return this.rewriteFull({ userId, resumeId, style: 'ats', atsReportId })
+    return this.rewriteFull({ userId, resumeId, style: 'ats', atsReportId, recommendation })
   },
 
   // ---------- Cover letter generator ----------
