@@ -19,6 +19,21 @@ const ACTION_STYLE = {
   skip:               { icon: X,            color: 'bg-red-500 text-white' },
 }
 
+// ROUND 6 FIX: job search results only carry the JD as `description_html`
+// (confirmed via a live /api/jobs/search call) — there is no plain-text
+// `description` field on these items. This dialog was sending an empty
+// string to /api/opportunity/analyze for every job, silently degrading its
+// analysis to a resume-only read with no actual job-fit signal. Found while
+// testing the new "Optimize Resume for This Job" flow, which hit the exact
+// same missing-field bug.
+function stripHtml(html) {
+  if (!html) return ''
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    return (doc.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim()
+  } catch { return html.replace(/<[^>]+>/g, ' ').trim() }
+}
+
 export function OpportunityIntelligenceDialog({ open, onOpenChange, job }) {
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState(null)
@@ -27,10 +42,11 @@ export function OpportunityIntelligenceDialog({ open, onOpenChange, job }) {
     if (!job) return
     setLoading(true); setResult(null)
     try {
+      const jobDescription = stripHtml(job.description_html) || job.description || job.description_text || ''
       const r = await fetch('/api/opportunity/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ job: {
           external_id: job.external_id, title: job.title, company: job.company,
-          description: job.description || '', location: job.location, salary: job.salary_summary, url: job.url,
+          description: jobDescription, location: job.location, salary: job.salary_summary, url: job.url,
         } })
       })
       // Read body once — works for both success and failure paths.

@@ -100,10 +100,26 @@ export default function JobsPage() {
   // the same /api/ats/analyze + Studio JD-variant flow already used for
   // manually-pasted JDs — nothing new is computed, only newly reachable
   // from a job listing.
+  //
+  // Job search results only carry the JD as `description_html` (confirmed
+  // via a live /api/jobs/search call during Round 6 testing — there is no
+  // plain-text `description`/`description_text` field on these items).
+  // Strip it to plain text before handing it to the ATS/Studio pipeline,
+  // which expects prose, not markup.
+  function stripHtml(html) {
+    if (!html) return ''
+    try {
+      const doc = new DOMParser().parseFromString(html, 'text/html')
+      return (doc.body.textContent || '').replace(/\n{3,}/g, '\n\n').trim()
+    } catch { return html.replace(/<[^>]+>/g, ' ').trim() }
+  }
+
   function optimizeResumeForJob(job) {
+    const jobDescription = stripHtml(job.description_html) || job.description || job.description_text || ''
+    if (!jobDescription) toast.message('This listing has no job description text — you can still paste one manually on the next screen.')
     try {
       sessionStorage.setItem('ncj:optimize-for-job', JSON.stringify({
-        jobDescription: job.description || job.description_text || '',
+        jobDescription,
         jobTitle: job.title, company: job.company, url: job.url || null,
         source: job.source || 'jobs_search', externalId: job.external_id,
       }))
