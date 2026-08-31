@@ -144,17 +144,36 @@ export default function InterviewPage() {
   // subsequent auto-starts don't need to re-request on iOS Safari.
   const micGrantedRef = useRef(false)
 
+  // TEMP DIAGNOSTIC (NCJ preview-only, remove after root-causing the "stuck
+  // on Preparing questions" bug) — mirrors the state machine's core fields to
+  // window on every render so we can inspect the LIVE, committed values from
+  // outside React without guessing at fiber internals.
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    window.__ncjState = { phase, starting, hasSession: !!session, sessionId: session?.id, ts: Date.now() }
+  })
+
   // ---- Setup Phase ---------------------------------------------------------
   const start = async () => {
+    // TEMP DIAGNOSTIC (NCJ preview-only, remove after root-causing the
+    // "stuck on Preparing questions" bug) — logs each checkpoint so we can
+    // see exactly where the state machine stalls without guessing.
+    if (typeof window !== 'undefined') window.__ncjStartDebug = { steps: [] }
+    const dbg = (step, extra) => { try { if (typeof window !== 'undefined') window.__ncjStartDebug.steps.push({ step, extra, t: Date.now() }) } catch {} }
+    dbg('enter')
     setStarting(true)
     try {
+      dbg('before-fetch')
       const r = await fetch('/api/interview/start', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type, targetRole, targetCompany, difficulty, questionCount: Number(questionCount) || 5, mode: videoMode ? 'video' : (textMode ? 'text' : 'audio') }),
       })
+      dbg('after-fetch', { status: r.status, ok: r.ok })
       const d = await r.json()
+      dbg('after-json', { hasId: !!d?.id, qCount: Array.isArray(d?.questions) ? d.questions.length : null, hasError: !!d?.error })
       if (!r.ok) throw new Error(d.error || 'Failed')
       setSession(d)
+      dbg('after-setSession')
       setCurrentIdx(0)
       setAskedIndices([])
       setFollowUp(null)
@@ -162,7 +181,11 @@ export default function InterviewPage() {
       setAskedFollowUpFor({})
       setTranscript('')
       setPhase('welcome')
-    } catch (e) { toast.error(e.message) } finally { setStarting(false) }
+      dbg('after-setPhase-welcome')
+    } catch (e) {
+      dbg('catch', { message: e?.message, stack: e?.stack })
+      toast.error(e.message)
+    } finally { dbg('finally'); setStarting(false) }
   }
 
   // ---- Welcome Phase -------------------------------------------------------
