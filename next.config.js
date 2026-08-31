@@ -64,7 +64,20 @@ const nextConfig = {
   // never surfaced on Emergent because that platform does not build via
   // `output: 'standalone'`.
   outputFileTracingIncludes: {
-    '/**': ['./node_modules/pdfkit/js/standard-fonts/**'],
+    '/**': [
+      './node_modules/pdfkit/js/standard-fonts/**',
+      // Round 8 — Global Location Engine: the 148k-row city dataset
+      // (services/locations/data/cities.json, ~8.4MB) is deliberately too
+      // large to statically import (unlike countries.json/states.json,
+      // which are small enough to import directly and get inlined into the
+      // bundle). It's read at runtime via a computed
+      // `path.join(process.cwd(), ...)` fs.readFileSync call instead — the
+      // exact same "tracer can't see it" shape as the pdfkit case above.
+      // Without this, city search silently 404s/500s in a standalone
+      // deployment even though `next build` and local `next start` both
+      // work fine.
+      './services/locations/data/cities.json',
+    ],
   },
   webpack(config, { dev }) {
     if (dev) {
