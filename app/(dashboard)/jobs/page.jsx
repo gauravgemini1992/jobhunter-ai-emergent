@@ -8,13 +8,74 @@ import { EmptyState } from '@/packages/ui/feedback/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye, FileEdit } from 'lucide-react'
+import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye, FileEdit, AlertTriangle, Globe2, Wifi } from 'lucide-react'
 import { toast } from 'sonner'
 import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
 import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
 import { NovaLoader } from '@/packages/ui/nova/NovaLoader'
+import { LocationPicker, buildGlobalLocation, buildRemoteLocation } from '@/packages/ui/jobs/LocationPicker'
 
 const PAGE_SIZES = [20, 50, 100]
+
+// ROUND 8 — Global Location Engine: URL <-> normalized-location-object <->
+// backend-query-params translation. Kept in one place so the three
+// directions (hydrate from URL on load, serialize to URL after a search,
+// serialize to the /api/jobs/search request) can't drift apart.
+function locationFromSearchParams(sp) {
+  const type = sp?.get('locType')
+  if (!type) return null
+  if (type === 'global') return buildGlobalLocation()
+  if (type === 'remote') return buildRemoteLocation()
+  const countryCode = sp.get('locCountryCode') || ''
+  const countryName = sp.get('locCountryName') || ''
+  if (!countryCode || !countryName) return null
+  if (type === 'country') return { type: 'country', countryCode, countryName, displayName: countryName }
+  const regionCode = sp.get('locRegionCode') || ''
+  const regionName = sp.get('locRegionName') || ''
+  if (type === 'region') {
+    if (!regionCode || !regionName) return null
+    return { type: 'region', countryCode, countryName, regionCode, regionName, displayName: `${regionName}, ${countryName}` }
+  }
+  if (type === 'city') {
+    const cityName = sp.get('locCityName') || ''
+    if (!cityName) return null
+    return {
+      type: 'city', countryCode, countryName,
+      regionCode: regionCode || null, regionName: regionName || null, cityName,
+      displayName: regionName ? `${cityName}, ${regionName}, ${countryName}` : `${cityName}, ${countryName}`,
+    }
+  }
+  return null
+}
+
+function locationToUrlParams(loc) {
+  const out = {}
+  if (!loc) return out
+  out.locType = loc.type
+  if (loc.countryCode) out.locCountryCode = loc.countryCode
+  if (loc.countryName) out.locCountryName = loc.countryName
+  if (loc.regionCode) out.locRegionCode = loc.regionCode
+  if (loc.regionName) out.locRegionName = loc.regionName
+  if (loc.cityName) out.locCityName = loc.cityName
+  return out
+}
+
+// The backend's `location` query param does double duty (see
+// jobs.service.js applyFilters): it's both the free-text query sent to
+// provider APIs AND a client-side substring safety-net filter against each
+// returned job's own `location` field. So we send the single most-specific
+// token — never the full comma-joined displayName — to avoid the safety-net
+// filter zeroing out legitimate results (e.g. a job listed as "Bengaluru,
+// India" would fail a substring check against "Bengaluru, Karnataka, India"
+// but passes one against "Bengaluru").
+function locationToRequestParams(loc) {
+  if (!loc || loc.type === 'global') return { location: '', country: '', scope: loc?.type === 'global' ? 'global' : '' }
+  if (loc.type === 'remote') return { location: '', country: '', scope: 'remote' }
+  if (loc.type === 'country') return { location: loc.countryName, country: loc.countryCode, scope: 'country' }
+  if (loc.type === 'region') return { location: loc.regionName, country: loc.countryCode, scope: 'region' }
+  if (loc.type === 'city') return { location: loc.cityName, country: loc.countryCode, scope: 'city' }
+  return { location: '', country: '', scope: '' }
+}
 const SORTS = [
   { code: 'best_match',      label: 'Best Match' },
   { code: 'newest',          label: 'Newest' },
@@ -28,35 +89,75 @@ export default function JobsPage() {
   const router = useRouter()
   const searchParams = useSearchParams()
   const [q, setQ] = useState(searchParams?.get('q') || '')
-  const [location, setLocation] = useState('')
-  const [sort, setSort] = useState('best_match')
-  const [pageSize, setPageSize] = useState(20)
+  const [loc, setLoc] = useState(() => locationFromSearchParams(searchParams))
+  const [sort, setSort] = useState(searchParams?.get('sort') || 'best_match')
+  const [pageSize, setPageSize] = useState(Number(searchParams?.get('page_size')) || 20)
   const [page, setPage] = useState(1)
   const [items, setItems] = useState([])         // accumulated across pages (infinite scroll)
   const [pagination, setPagination] = useState(null)
   const [meta, setMeta] = useState(null)
   const [loading, setLoading] = useState(false)
+  const [searchError, setSearchError] = useState(null)
   const [filters, setFilters] = useState({})
   const [showFilters, setShowFilters] = useState(false)
   const [oppJob, setOppJob] = useState(null)
   const [savedSearches, setSavedSearches] = useState([])
   const [recentlyViewed, setRecentlyViewed] = useState([])
   const sentinelRef = useRef(null)
+  const locationPickerRef = useRef(null)
 
-  const search = useCallback(async ({ resetPage = true } = {}) => {
-    setLoading(true)
+  // Keep the address bar in sync with the current search — a page refresh
+  // must reproduce the same location, not silently reset to "Anywhere"
+  // (Round 8 spec item 15).
+  const updateUrl = useCallback(({ q: qq, loc: ll, sort: ss, pageSize: pp }) => {
+    const sp = new URLSearchParams()
+    if (qq) sp.set('q', qq)
+    const locParams = locationToUrlParams(ll)
+    for (const [k, v] of Object.entries(locParams)) sp.set(k, v)
+    if (ss && ss !== 'best_match') sp.set('sort', ss)
+    if (pp && pp !== 20) sp.set('page_size', String(pp))
+    const qs = sp.toString()
+    router.replace(`/jobs${qs ? `?${qs}` : ''}`, { scroll: false })
+  }, [router])
+
+  // `locOverride` lets a caller change the location AND search in one go
+  // (e.g. the empty-state "Search Worldwide"/"Search Remote" buttons) without
+  // hitting React's async-state-update timing: `setLoc(x)` followed by
+  // `search()` in the same handler would still read the OLD `loc` from this
+  // closure, since state updates aren't visible until the next render. Any
+  // override is also written back into state so the LocationPicker's
+  // displayed value stays in sync with what was actually searched.
+  const search = useCallback(async ({ resetPage = true, locOverride, qOverride, filtersOverride, sortOverride, pageSizeOverride } = {}) => {
+    setLoading(true); setSearchError(null)
     const nextPage = resetPage ? 1 : page + 1
-    const params = new URLSearchParams({ q, location, page: String(nextPage), page_size: String(pageSize), sort })
-    for (const [k, v] of Object.entries(filters)) if (v) params.set(k, String(v))
+    const effectiveLoc = locOverride !== undefined ? locOverride : loc
+    const effectiveQ = qOverride !== undefined ? qOverride : q
+    const effectiveFilters = filtersOverride !== undefined ? filtersOverride : filters
+    const effectiveSort = sortOverride !== undefined ? sortOverride : sort
+    const effectivePageSize = pageSizeOverride !== undefined ? pageSizeOverride : pageSize
+    if (locOverride !== undefined) setLoc(locOverride)
+    if (qOverride !== undefined) setQ(qOverride)
+    if (filtersOverride !== undefined) setFilters(filtersOverride)
+    if (sortOverride !== undefined) setSort(sortOverride)
+    if (pageSizeOverride !== undefined) setPageSize(pageSizeOverride)
+    const { location: locQ, country, scope } = locationToRequestParams(effectiveLoc)
+    const params = new URLSearchParams({ q: effectiveQ, location: locQ, page: String(nextPage), page_size: String(effectivePageSize), sort: effectiveSort })
+    if (country) params.set('country', country)
+    if (scope) params.set('scope', scope)
+    for (const [k, v] of Object.entries(effectiveFilters)) if (v) params.set(k, String(v))
     try {
       const r = await fetch(`/api/jobs/search?${params}`)
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Search failed')
+      const d = await r.json().catch(() => null)
+      if (!r.ok || !d) throw new Error(d?.error || `Search failed (${r.status})`)
       setPagination(d.pagination); setMeta(d._meta)
       setItems(resetPage ? (d.items || []) : [...items, ...(d.items || [])])
       setPage(nextPage)
-    } catch (e) { toast.error(e.message) } finally { setLoading(false) }
-  }, [q, location, page, pageSize, sort, filters, items])
+      if (resetPage) updateUrl({ q: effectiveQ, loc: effectiveLoc, sort: effectiveSort, pageSize: effectivePageSize })
+    } catch (e) {
+      setSearchError(e.message || 'Network error — please try again.')
+      toast.error(e.message || 'Search failed')
+    } finally { setLoading(false) }
+  }, [q, loc, page, pageSize, sort, filters, items, updateUrl])
 
   useEffect(() => { search({ resetPage: true }); loadSaved(); loadRecent() /* eslint-disable-next-line */ }, [])
 
@@ -83,8 +184,12 @@ export default function JobsPage() {
   }
 
   async function saveCurrentSearch() {
-    if (!q && !location) { toast.error('Enter a query or location first'); return }
-    const r = await fetch('/api/jobs/saved-searches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q, location, filters, sort }) })
+    if (!q && !loc) { toast.error('Enter a query or location first'); return }
+    // Persist both a human-readable `location` string (for the saved-search
+    // chip label) and the full normalized object as `locData` so restoring
+    // this saved search can reconstruct the exact hierarchical selection
+    // rather than falling back to raw free text.
+    const r = await fetch('/api/jobs/saved-searches', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q, location: loc?.displayName || '', locData: loc || null, filters, sort }) })
     if (r.ok) { toast.success('Search saved'); loadSaved() }
   }
 
@@ -145,9 +250,8 @@ export default function JobsPage() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <Input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key === 'Enter' && search({ resetPage: true })} placeholder="Job title, skill or company" className="pl-10 h-11 rounded-2xl" aria-label="Search query" />
           </div>
-          <div className="relative min-w-[180px]">
-            <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input value={location} onChange={e => setLocation(e.target.value)} onKeyDown={e => e.key === 'Enter' && search({ resetPage: true })} placeholder="Location" className="pl-10 h-11 rounded-2xl" aria-label="Location" />
+          <div className="min-w-[220px]">
+            <LocationPicker ref={locationPickerRef} value={loc} onChange={setLoc} />
           </div>
           <Button onClick={() => search({ resetPage: true })} disabled={loading} className="h-11 rounded-2xl bg-purple-500 hover:bg-purple-600 gap-2">{loading && <Loader2 className="w-4 h-4 animate-spin" />}Search</Button>
           <Button variant="outline" className="h-11 rounded-2xl gap-2" onClick={() => setShowFilters(!showFilters)}><Filter className="w-4 h-4" />Filters</Button>
@@ -178,6 +282,27 @@ export default function JobsPage() {
         )}
       </GlassCard>
 
+      {/* Provider-availability banner — honest disclosure, never faked. A
+          country-locked provider (Adzuna, Reed) is skipped rather than
+          queried with a made-up country whenever the current search has no
+          real country attached (Worldwide, Remote, or no location chosen). */}
+      {!loading && meta?.skipped_providers?.length > 0 && (
+        <div className="flex items-start gap-2 px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>
+            <span className="font-semibold">{meta.skipped_providers.join(', ')}</span> {meta.skipped_providers.length === 1 ? 'requires' : 'require'} a specific country and {meta.skipped_providers.length === 1 ? 'was' : 'were'} skipped for this search — pick a country to include {meta.skipped_providers.length === 1 ? 'it' : 'them'}.
+          </span>
+        </div>
+      )}
+
+      {/* Explicit searching state — never leave the user staring at a button
+          that appears to do nothing (Round 8 spec item 18). */}
+      {loading && (
+        <div className="flex items-center gap-1.5 text-xs text-muted-foreground px-1">
+          <Loader2 className="w-3 h-3 animate-spin" />Searching{loc?.displayName ? ` ${loc.displayName}` : ''}…
+        </div>
+      )}
+
       {/* Stats + sort + page size */}
       {pagination && (
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
@@ -186,12 +311,12 @@ export default function JobsPage() {
           <div className="px-3 py-1.5 rounded-full bg-secondary/60 gap-1 inline-flex items-center"><Clock className="w-3 h-3" />{meta?.search_time_ms}ms {meta?.cache === 'hit' && <Badge className="ml-1 bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[10px]">cached</Badge>}</div>
           <div className="ml-auto flex items-center gap-2">
             <label className="inline-flex items-center gap-1.5"><ArrowUpDown className="w-3 h-3" />Sort:
-              <select value={sort} onChange={e => { setSort(e.target.value); search({ resetPage: true }) }} className="h-8 rounded-lg bg-secondary/60 border border-border/60 px-2 text-xs">
+              <select value={sort} onChange={e => search({ resetPage: true, sortOverride: e.target.value })} className="h-8 rounded-lg bg-secondary/60 border border-border/60 px-2 text-xs">
                 {SORTS.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}
               </select>
             </label>
             <label className="inline-flex items-center gap-1.5">Per page:
-              <select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); search({ resetPage: true }) }} className="h-8 rounded-lg bg-secondary/60 border border-border/60 px-2 text-xs">
+              <select value={pageSize} onChange={e => search({ resetPage: true, pageSizeOverride: Number(e.target.value) })} className="h-8 rounded-lg bg-secondary/60 border border-border/60 px-2 text-xs">
                 {PAGE_SIZES.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
             </label>
@@ -207,7 +332,16 @@ export default function JobsPage() {
               <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 inline-flex items-center gap-1.5"><Save className="w-3 h-3" />Saved searches</div>
               <div className="flex flex-wrap gap-2">
                 {savedSearches.slice(0, 8).map(s => (
-                  <button key={s.id} onClick={() => { setQ(s.query || ''); setLocation(s.location || ''); setFilters(s.filters || {}); setSort(s.sort || 'best_match'); setTimeout(() => search({ resetPage: true }), 50) }} className="text-xs px-3 py-1.5 rounded-full bg-secondary/60 hover:bg-purple-500/15 hover:text-purple-300 transition">{s.name}</button>
+                  <button key={s.id} onClick={() => {
+                    // Prefer the full normalized object (Round 8+ saved searches). A
+                    // saved search from before this round only has a free-text
+                    // `location` string with no type/country info — rather than
+                    // guessing a country/city split for it (which could silently
+                    // send the wrong scope to providers), fall back to no location
+                    // restriction and tell the user why.
+                    if (!s.locData && s.location) toast.message(`This saved search predates the new location picker — reselect "${s.location}" manually.`)
+                    search({ resetPage: true, qOverride: s.query || '', locOverride: s.locData || null, filtersOverride: s.filters || {}, sortOverride: s.sort || 'best_match' })
+                  }} className="text-xs px-3 py-1.5 rounded-full bg-secondary/60 hover:bg-purple-500/15 hover:text-purple-300 transition">{s.name}</button>
                 ))}
               </div>
             </GlassCard>
@@ -227,6 +361,38 @@ export default function JobsPage() {
 
       {/* Results */}
       {loading && items.length === 0 ? <NovaLoader context="jobs" /> :
+        searchError ? (
+          <NovaEmptyState
+            icon={AlertTriangle}
+            title="Couldn't reach job providers."
+            why={searchError}
+            whatNext="This is usually a network hiccup or a provider timing out — try again, or broaden your search to Worldwide while it clears up."
+            tone="cyan"
+          />
+        ) :
+        // A real search completed (we have a pagination object) and came back
+        // empty — this is the location-aware empty state from Round 8 spec
+        // item 17, distinct from "never searched yet" below.
+        items.length === 0 && pagination ? (
+          <div className="space-y-4">
+            <NovaEmptyState
+              icon={loc?.type === 'remote' ? Wifi : loc?.type === 'global' || !loc ? Globe2 : MapPin}
+              title={
+                loc?.type === 'global' ? 'No jobs found worldwide.' :
+                loc?.type === 'remote' ? 'No jobs found for remote roles.' :
+                loc?.displayName ? `No jobs found for ${loc.displayName}.` :
+                'No jobs found.'
+              }
+              why="Try a broader location, clear some filters, or search without a location restriction — the same query often surfaces more matches Worldwide or Remote."
+              tone="cyan"
+            />
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button variant="outline" className="h-10 rounded-xl gap-2" onClick={() => locationPickerRef.current?.open()}><MapPin className="w-3.5 h-3.5" />Change location</Button>
+              <Button variant="outline" className="h-10 rounded-xl gap-2" onClick={() => search({ resetPage: true, locOverride: buildGlobalLocation() })}><Globe2 className="w-3.5 h-3.5" />Search Worldwide</Button>
+              <Button variant="outline" className="h-10 rounded-xl gap-2" onClick={() => search({ resetPage: true, locOverride: buildRemoteLocation() })}><Wifi className="w-3.5 h-3.5" />Search Remote</Button>
+            </div>
+          </div>
+        ) :
         items.length === 0 ? <NovaEmptyState {...NOVA_EMPTY_PRESETS.no_jobs} /> :
         <div className="space-y-3">
           {items.map((j) => (
