@@ -19,7 +19,8 @@ import { MapPin, Globe2, Wifi, ChevronLeft, Check, Loader2 } from 'lucide-react'
 
 // Module-scope cache — shared across every LocationPicker instance for the
 // life of the page. Countries/states never change during a session; cities
-// are cached per country+region key so re-opening the same region is free.
+// are cached per country+region+query key so re-issuing the same lookup
+// (re-opening a region, or re-typing a query already seen) is free.
 let _metaPromise = null
 const _citiesCache = new Map()
 
@@ -30,17 +31,31 @@ function fetchMeta() {
   return _metaPromise
 }
 
-async function fetchCitiesFor(countryCode, stateCode) {
-  const key = `${countryCode}::${stateCode || ''}`
+function norm(s) { return String(s || '').trim().toLowerCase() }
+
+// A region can have far more cities than the initial unfiltered page (e.g.
+// Maharashtra has 574; the browse-without-typing load is capped at 200 for
+// payload size). Filtering that fixed 200-row slice client-side means a
+// city past that cutoff (Mumbai is #341 in Maharashtra, alphabetically)
+// could never be found no matter what the user typed — a real bug caught in
+// live testing. The fix: once there's a query, re-ask the SAME deterministic
+// backend endpoint with that query (it searches the full scoped city list,
+// prefix matches first) instead of only ever filtering the first 200. This
+// is debounced (not fired on every keystroke) and cached per query string,
+// so it stays well inside the "no network call per keystroke" constraint —
+// it's a handful of calls to our own free in-memory endpoint per city
+// search, not one per character typed, and never an external/paid API.
+async function fetchCitiesFor(countryCode, stateCode, q = '') {
+  const nq = norm(q)
+  const key = `${countryCode}::${stateCode || ''}::${nq}`
   if (_citiesCache.has(key)) return _citiesCache.get(key)
-  const params = new URLSearchParams({ countryCode, limit: '200' })
+  const params = new URLSearchParams({ countryCode, limit: nq ? '50' : '200' })
   if (stateCode) params.set('stateCode', stateCode)
+  if (nq) params.set('q', q)
   const items = await fetch(`/api/locations/cities?${params}`).then(r => r.json()).then(d => d.items || []).catch(() => [])
   _citiesCache.set(key, items)
   return items
 }
-
-function norm(s) { return String(s || '').trim().toLowerCase() }
 
 export function buildGlobalLocation() { return { type: 'global', displayName: 'Worldwide' } }
 export function buildRemoteLocation() { return { type: 'remote', displayName: 'Remote' } }
@@ -109,6 +124,29 @@ export const LocationPicker = forwardRef(function LocationPicker({ value, onChan
 
   const statesForCountry = useCallback((cc) => (meta?.states || []).filter(s => s.countryCode === cc), [meta])
 
+  // City search, backed by the real server-side query (see fetchCitiesFor
+  // above for why this can't just filter a fixed local slice). Runs once
+  // immediately when the city step opens (query is '' at that point — a
+  // cache hit after the very first load of a region), then debounced 200ms
+  // per query change so typing doesn't fire a request per keystroke. The
+  // `cancelled` guard drops a slow, superseded response so fast typing can
+  // never have an older query's results clobber a newer one.
+  useEffect(() => {
+    if (step !== 'city' || !country) return
+    const q = query.trim()
+    const cc = country.code, sc = region?.code || null
+    let cancelled = false
+    setCitiesLoading(true)
+    const t = setTimeout(() => {
+      fetchCitiesFor(cc, sc, q).then(list => {
+        if (cancelled) return
+        setCities(list)
+        setCitiesLoading(false)
+      })
+    }, q ? 200 : 0)
+    return () => { cancelled = true; clearTimeout(t) }
+  }, [step, country, region, query])
+
   // ---- Derive the currently-visible option list ----
   const options = useMemo(() => {
     const q = norm(query)
@@ -144,15 +182,15 @@ export const LocationPicker = forwardRef(function LocationPicker({ value, onChan
     if (regions.length === 0) {
       // No subdivisions for this country in the dataset — go straight to
       // country-wide city search rather than showing an empty region step.
-      setStep('city'); setCitiesLoading(true)
-      fetchCitiesFor(c.code, null).then(list => { setCities(list); setCitiesLoading(false) })
+      // The city-search effect above fetches once it sees step === 'city'.
+      setStep('city')
     } else {
       setStep('region')
     }
   }
   function selectRegion(r) {
-    setRegion(r); setQuery(''); setStep('city'); setCitiesLoading(true)
-    fetchCitiesFor(country.code, r.code).then(list => { setCities(list); setCitiesLoading(false) })
+    setRegion(r); setQuery(''); setStep('city')
+    // The city-search effect above fetches once it sees step === 'city'.
   }
   function commit(loc) { onChange(loc); setOpen(false); setStep('root'); setQuery(''); setCountry(null); setRegion(null) }
 
