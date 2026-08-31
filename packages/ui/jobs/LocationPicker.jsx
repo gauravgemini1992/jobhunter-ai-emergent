@@ -33,6 +33,27 @@ function fetchMeta() {
 
 function norm(s) { return String(s || '').trim().toLowerCase() }
 
+// Mirrors locationsService's three-tier ranking (see that file for why):
+// whole-name prefix match, then any-word-starts-with match, then plain
+// substring match last. Fixes "Can" surfacing Canada correctly but then
+// immediately trailing it with American Samoa / Central African Republic /
+// Dominican Republic / Vatican City (all of which only match "can" mid-word)
+// — found live during Round 8 acceptance testing.
+function wordStarts(name, query) {
+  return norm(name).split(/[\s()'-]+/).some(w => w.startsWith(query))
+}
+function rankByQuery(items, query, nameOf) {
+  if (!query) return items
+  const starts = [], wordStart = [], rest = []
+  for (const item of items) {
+    const n = norm(nameOf(item))
+    if (n.startsWith(query)) starts.push(item)
+    else if (wordStarts(nameOf(item), query)) wordStart.push(item)
+    else rest.push(item)
+  }
+  return [...starts, ...wordStart, ...rest]
+}
+
 // A region can have far more cities than the initial unfiltered page (e.g.
 // Maharashtra has 574; the browse-without-typing load is capped at 200 for
 // payload size). Filtering that fixed 200-row slice client-side means a
@@ -153,11 +174,12 @@ export const LocationPicker = forwardRef(function LocationPicker({ value, onChan
     if (step === 'root') {
       const roots = q ? ROOT_OPTIONS.filter(r => r.label.toLowerCase().includes(q)) : ROOT_OPTIONS
       const countries = (meta?.countries || [])
+      // Three-tier ranking: whole-name prefix ("Can" -> Canada) before a
+      // word-start match before a plain substring match, so a short query
+      // doesn't bury the obvious answer under names that merely contain it
+      // mid-word (American Samoa, Central African Republic, ... for "Can").
       const filtered = q ? countries.filter(c => norm(c.name).includes(q)) : countries
-      // Prefix matches surface first — "I" -> India/Indonesia/Ireland/... before any substring-only match.
-      const starts = filtered.filter(c => norm(c.name).startsWith(q))
-      const contains = filtered.filter(c => !norm(c.name).startsWith(q))
-      const ordered = q ? [...starts, ...contains] : filtered
+      const ordered = rankByQuery(filtered, q, c => c.name)
       return [
         ...roots.map(r => ({ kind: r.kind, label: r.label, icon: r.icon })),
         ...ordered.map(c => ({ kind: 'country', label: c.name, data: c })),
@@ -166,7 +188,8 @@ export const LocationPicker = forwardRef(function LocationPicker({ value, onChan
     if (step === 'region') {
       const regions = statesForCountry(country.code)
       const filtered = q ? regions.filter(r => norm(r.name).includes(q)) : regions
-      const opts = filtered.map(r => ({ kind: 'region', label: r.name, data: r }))
+      const ordered = rankByQuery(filtered, q, r => r.name)
+      const opts = ordered.map(r => ({ kind: 'region', label: r.name, data: r }))
       // Always offer "All of <Country>" so the user isn't forced to pick a region.
       return [{ kind: 'country-only', label: `All of ${country.name}`, data: country }, ...opts]
     }

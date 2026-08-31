@@ -40,12 +40,29 @@ function loadCities() {
 
 function norm(s) { return String(s || '').trim().toLowerCase() }
 
+// A name "word-starts" with the query if any of its whitespace/punctuation-
+// separated words begins with it — e.g. "New York" word-starts with "york"
+// (not just "new"), and "Port-au-Prince" word-starts with "au". This sits
+// between a full prefix match and an anywhere-in-the-string substring match.
+function wordStarts(name, query) {
+  return norm(name).split(/[\s()'-]+/).some(w => w.startsWith(query))
+}
+
 export const locationsService = {
   /**
    * Cities for one country (optionally narrowed to one state/region),
-   * optionally prefix/substring-filtered by `q`. Pure in-memory array scan
-   * — no DB, no network, deterministic, same result every time for the
-   * same inputs.
+   * optionally filtered by `q`. Pure in-memory array scan — no DB, no
+   * network, deterministic, same result every time for the same inputs.
+   *
+   * Three-tier ranking (Round 8 follow-up — found live during acceptance
+   * testing that a plain prefix/substring split let "Can" surface Canada
+   * first but then immediately trail it with American Samoa, Central
+   * African Republic, Dominican Republic and Vatican City — all of them
+   * matching only because "can" appears mid-word): whole-name prefix
+   * matches rank first, then matches where some WORD in the name starts
+   * with the query, then everything else that merely contains it anywhere.
+   * Substring matches are ranked last, never dropped — a search like "stan"
+   * for Pakistan/Afghanistan/Kazakhstan still needs to work.
    */
   citiesFor({ countryCode, stateCode = null, q = '', limit = 50 }) {
     if (!countryCode) return []
@@ -60,15 +77,14 @@ export const locationsService = {
       scoped.push(c)
     }
     if (!query) return scoped.slice(0, limit)
-    // Prefix matches first (what the user is most likely typing toward),
-    // then substring matches, both case-insensitive.
-    const starts = [], contains = []
+    const starts = [], wordStart = [], rest = []
     for (const c of scoped) {
       const n = norm(c.name)
       if (n.startsWith(query)) starts.push(c)
-      else if (n.includes(query)) contains.push(c)
+      else if (wordStarts(c.name, query)) wordStart.push(c)
+      else if (n.includes(query)) rest.push(c)
     }
-    return [...starts, ...contains].slice(0, limit)
+    return [...starts, ...wordStart, ...rest].slice(0, limit)
   },
 
   // Exposed for a lightweight readiness/debug check — never a full dump.
