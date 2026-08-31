@@ -30,13 +30,13 @@ export const metadata = {
     title: 'Not Cooked Jobs — Career OS',
     description: 'Career Operating System powered by JobHunter AI.',
   },
-  verification: {
-    // Google Search Console site verification. Token is public-by-design (Google
-    // displays it on the verification page for anyone with the URL). Hardcoded
-    // default so production works right after deploy; can be overridden via
-    // NEXT_PUBLIC_GSC_VERIFICATION for rotation without a code change.
-    google: process.env.NEXT_PUBLIC_GSC_VERIFICATION || 'tQUDeH6irKnWU5BgqNfZO0BW-u1BBebExAPjfqn9LG4',
-  },
+  // ROUND 6 SEO FIX: this `verification.google` field used to duplicate the
+  // hardcoded <meta name="google-site-verification"> tag below in <head> —
+  // confirmed live (two identical tags in the rendered HTML). The hardcoded
+  // tag is the one that actually matters (see the comment on it: Next 15
+  // streams this field's tag into <body>, not <head>, once the tree has
+  // client-component descendants), so the field is removed here rather than
+  // the hardcoded tag, eliminating the duplicate.
   metadataBase: process.env.NEXT_PUBLIC_BASE_URL ? new URL(process.env.NEXT_PUBLIC_BASE_URL) : undefined,
   // ROUND 6 SEO FIX: the homepage had no <link rel="canonical"> at all (only
   // per-page routes that explicitly set their own `alternates.canonical`

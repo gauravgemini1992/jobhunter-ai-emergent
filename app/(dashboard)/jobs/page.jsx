@@ -1,14 +1,14 @@
 'use client'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
-import { useSearchParams } from 'next/navigation'
+import { useSearchParams, useRouter } from 'next/navigation'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
 import { EmptyState } from '@/packages/ui/feedback/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye } from 'lucide-react'
+import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye, FileEdit } from 'lucide-react'
 import { toast } from 'sonner'
 import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
 import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
@@ -25,6 +25,7 @@ const SORTS = [
 ]
 
 export default function JobsPage() {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const [q, setQ] = useState(searchParams?.get('q') || '')
   const [location, setLocation] = useState('')
@@ -90,6 +91,24 @@ export default function JobsPage() {
   async function openJob(job) {
     fetch('/api/jobs/recently-viewed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job) }).then(loadRecent).catch(() => {})
     if (job.url) window.open(job.url, '_blank')
+  }
+
+  // ROUND 6 — JOB → RESUME WORKFLOW: hand the JD off to Resume Intelligence
+  // via sessionStorage (a JD can be far longer than a URL query string
+  // safely allows) and deep-link into /ats, which auto-runs the existing
+  // deep ATS analysis pipeline against the user's master resume. This is
+  // the same /api/ats/analyze + Studio JD-variant flow already used for
+  // manually-pasted JDs — nothing new is computed, only newly reachable
+  // from a job listing.
+  function optimizeResumeForJob(job) {
+    try {
+      sessionStorage.setItem('ncj:optimize-for-job', JSON.stringify({
+        jobDescription: job.description || job.description_text || '',
+        jobTitle: job.title, company: job.company, url: job.url || null,
+        source: job.source || 'jobs_search', externalId: job.external_id,
+      }))
+    } catch { /* sessionStorage unavailable (private mode etc) — /ats still works manually */ }
+    router.push('/ats?optimize=1')
   }
 
   return (
@@ -216,6 +235,7 @@ export default function JobsPage() {
                   <div className={`px-2.5 py-1 rounded-full text-xs font-semibold ${j.match >= 70 ? 'bg-emerald-500/15 text-emerald-300' : j.match >= 55 ? 'bg-purple-500/15 text-purple-300' : 'bg-amber-500/15 text-amber-300'}`}>{j.match}% match</div>
                   <button onClick={() => toggleFavorite(j)} aria-label={j.is_favorite ? 'Remove favorite' : 'Add favorite'} className="w-9 h-9 rounded-xl bg-secondary/60 hover:bg-yellow-500/20 grid place-items-center">{j.is_favorite ? <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" /> : <StarOff className="w-4 h-4" />}</button>
                   <Button size="sm" onClick={() => setOppJob(j)} className="h-9 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 gap-1.5"><TrendingUp className="w-3.5 h-3.5" />AI Analyse</Button>
+                  <Button size="sm" onClick={() => optimizeResumeForJob(j)} className="h-9 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 gap-1.5"><FileEdit className="w-3.5 h-3.5" />Optimize Resume for This Job</Button>
                 </div>
               </div>
             </GlassCard>

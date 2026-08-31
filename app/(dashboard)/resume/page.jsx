@@ -1,23 +1,38 @@
 'use client'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { FileText, Loader2, Trash2, ArrowLeft, Sparkles } from 'lucide-react'
+import { FileText, Loader2, Trash2, ArrowLeft, Sparkles, Target, ArrowRight } from 'lucide-react'
 import { UploadDropzone } from '@/packages/ui/resume/UploadDropzone'
 import { AnalysisResults } from '@/packages/ui/resume/AnalysisResults'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { LoadingSkeleton } from '@/packages/ui/feedback/LoadingSkeleton'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Textarea } from '@/components/ui/textarea'
 import { timeAgo } from '@/packages/utils/format'
 import { toast } from 'sonner'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 
 export default function ResumePage() {
+  const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [current, setCurrent] = useState(null)  // active resume being viewed
   const [history, setHistory] = useState([])
   const [listLoading, setListLoading] = useState(true)
+  // ROUND 6 — Resume Intelligence previously had no JD-comparison entry
+  // point at all. Rather than re-implement JD parsing/matching here (that
+  // engine already exists, fully built, on /ats), this hands the pasted JD
+  // off through the same sessionStorage mechanism the Jobs page uses and
+  // sends the user straight into that existing comparison workspace.
+  const [compareJd, setCompareJd] = useState('')
+
+  const compareAgainstJd = () => {
+    if (!compareJd.trim()) { toast.error('Paste a job description first'); return }
+    try { sessionStorage.setItem('ncj:optimize-for-job', JSON.stringify({ jobDescription: compareJd, jobTitle: '', company: '', source: 'resume_intelligence' })) } catch {}
+    router.push('/ats?optimize=1')
+  }
 
   const refresh = async () => {
     setListLoading(true)
@@ -66,6 +81,15 @@ export default function ResumePage() {
       <div className="space-y-6">
 
       {!current && <div data-nova-tour="resume-upload"><UploadDropzone onUploaded={(d) => { setCurrent(d); refresh(); setTimeout(() => document.getElementById('results-anchor')?.scrollIntoView({ behavior: 'smooth' }), 200) }} loading={loading} setLoading={setLoading} /></div>}
+
+      {!current && (
+        <GlassCard className="p-5">
+          <div className="flex items-center gap-2 mb-2"><Target className="w-4 h-4 text-purple-400" /><h3 className="font-semibold text-sm">Targeting a specific role? Compare your resume against its job description.</h3></div>
+          <p className="text-xs text-muted-foreground mb-3">Paste a JD to see your JD Match Score, ATS Score, and exactly which requirements your resume already covers, weakly covers, or is missing — with recommendations you can accept, edit, or reject before anything changes.</p>
+          <Textarea rows={4} placeholder="Paste the job description you're targeting…" value={compareJd} onChange={e => setCompareJd(e.target.value)} className="mb-3" />
+          <Button onClick={compareAgainstJd} className="rounded-xl bg-purple-500 hover:bg-purple-600 gap-2">Analyze Match <ArrowRight className="w-4 h-4" /></Button>
+        </GlassCard>
+      )}
 
       {current && (
         <div className="flex items-center justify-between">

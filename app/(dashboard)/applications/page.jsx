@@ -4,12 +4,14 @@ import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import { Plus, Trash2, Building2 } from 'lucide-react'
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { Plus, Trash2, Building2, Link2, FileText } from 'lucide-react'
 import { toast } from 'sonner'
 import { APPLICATION_STATUS, APPLICATION_STATUS_LABELS } from '@/packages/config/constants'
 import { motion } from 'framer-motion'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
+import { timeAgo } from '@/packages/utils/format'
 
 const COLUMN_STYLES = {
   wishlist: 'from-slate-500/20 to-slate-500/0', saved: 'from-slate-400/20 to-slate-400/0',
@@ -25,8 +27,48 @@ export default function ApplicationsPage() {
   const [items, setItems] = useState([])
   const [company, setCompany] = useState(''); const [role, setRole] = useState('')
 
-  const load = async () => { const r = await fetch('/api/applications'); const d = await r.json(); setItems(d.items || []) }
+  // ROUND 6 — APPLICATION WORKFLOW: applications already carry a `links`
+  // object (resumeId/resumeVersionId/atsReportId/...) and a compact
+  // `snapshot` (ats_score/interview_readiness/career_readiness_pct) via the
+  // existing applicationsService.link()/buildSnapshot() backend — nothing
+  // on the server changed here. This page previously never read either
+  // field. resumes/reports are fetched once (cheap list calls, no LLM work)
+  // purely to label whichever resume/report is already linked.
+  const [resumes, setResumes] = useState([])
+  const [atsReports, setAtsReports] = useState([])
+  const [linkFor, setLinkFor] = useState(null)      // application being linked
+  const [linkResumeId, setLinkResumeId] = useState('')
+  const [linkAtsId, setLinkAtsId] = useState('')
+  const [linking, setLinking] = useState(false)
+
+  const load = async () => {
+    const [ar, rr, tr] = await Promise.all([
+      fetch('/api/applications'), fetch('/api/resume/list'), fetch('/api/ats/list'),
+    ])
+    const [ad, rd, td] = await Promise.all([ar.json(), rr.json().catch(() => ({})), tr.json().catch(() => ({}))])
+    setItems(ad.items || [])
+    setResumes(rd.items || [])
+    setAtsReports(td.items || [])
+  }
   useEffect(() => { load() }, [])
+
+  const resumeLabel = (id) => { const r = resumes.find(x => x.id === id); return r ? (r.job_title ? `${r.filename || 'Resume'} (${r.job_title})` : (r.filename || 'Resume')) : null }
+
+  const openLinkDialog = (app) => {
+    setLinkFor(app)
+    setLinkResumeId(app.links?.resumeId || '')
+    setLinkAtsId(app.links?.atsReportId || '')
+  }
+  const saveLink = async () => {
+    if (!linkFor) return
+    setLinking(true)
+    try {
+      const r = await fetch(`/api/applications/${linkFor.id}/link`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: linkResumeId || null, atsReportId: linkAtsId || null }) })
+      if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || 'Linking failed') }
+      toast.success('Linked — JD Match, ATS and readiness will refresh below')
+      setLinkFor(null); load()
+    } catch (e) { toast.error(e.message) } finally { setLinking(false) }
+  }
 
   const add = async () => {
     if (!company || !role) { toast.error('Company and role required'); return }
@@ -77,7 +119,12 @@ export default function ApplicationsPage() {
                   <Badge className="bg-white/5 border-white/10 text-muted-foreground">{cards.length}</Badge>
                 </div>
                 <div className="space-y-2">
-                  {cards.map(a => (
+                  {cards.map(a => {
+                    const linkedResumeLabel = a.links?.resumeId ? resumeLabel(a.links.resumeId) : null
+                    const atsScore = a.snapshot?.ats_score
+                    const jdMatch = a.snapshot?.career_readiness_pct
+                    const interviewScore = a.snapshot?.interview_readiness
+                    return (
                     <motion.div key={a.id} layout initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="p-3 rounded-2xl bg-background/60 border border-white/5">
                       <div className="flex items-start gap-2">
                         <div className="w-8 h-8 rounded-xl bg-purple-500/15 grid place-items-center shrink-0"><Building2 className="w-3.5 h-3.5 text-purple-400" /></div>
@@ -87,11 +134,30 @@ export default function ApplicationsPage() {
                         </div>
                         <button onClick={() => del(a.id)} className="text-red-400 opacity-40 hover:opacity-100"><Trash2 className="w-3.5 h-3.5" /></button>
                       </div>
-                      <select value={a.status} onChange={e => move(a.id, e.target.value)} className="w-full mt-2 text-xs bg-background/60 border border-border/40 rounded-lg px-2 py-1.5">
-                        {APPLICATION_STATUS.map(s => <option key={s} value={s}>→ {APPLICATION_STATUS_LABELS[s]}</option>)}
-                      </select>
+
+                      {/* ROUND 6 — APPLICATION WORKFLOW: Job → Resume Version → Application status,
+                          read from application.links + application.snapshot (both already computed
+                          server-side by applicationsService.link()). */}
+                      {linkedResumeLabel && (
+                        <div className="mt-2 text-[10px] text-muted-foreground truncate flex items-center gap-1"><FileText className="w-3 h-3 shrink-0" />Applied with: <span className="text-foreground/80 truncate">{linkedResumeLabel}</span></div>
+                      )}
+                      {(atsScore != null || jdMatch != null || interviewScore != null) && (
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {jdMatch != null && <Badge variant="outline" className="text-[9px] px-1.5 py-0">JD Match: {jdMatch}%</Badge>}
+                          {atsScore != null && <Badge variant="outline" className="text-[9px] px-1.5 py-0">ATS: {atsScore}%</Badge>}
+                          {interviewScore != null && <Badge variant="outline" className="text-[9px] px-1.5 py-0">Interview: {interviewScore}%</Badge>}
+                        </div>
+                      )}
+
+                      <div className="flex items-center gap-1.5 mt-2">
+                        <select value={a.status} onChange={e => move(a.id, e.target.value)} className="flex-1 text-xs bg-background/60 border border-border/40 rounded-lg px-2 py-1.5">
+                          {APPLICATION_STATUS.map(s => <option key={s} value={s}>→ {APPLICATION_STATUS_LABELS[s]}</option>)}
+                        </select>
+                        <button onClick={() => openLinkDialog(a)} title="Link a resume version / ATS report" className="w-8 h-8 shrink-0 rounded-lg bg-secondary/60 hover:bg-purple-500/20 grid place-items-center"><Link2 className="w-3.5 h-3.5" /></button>
+                      </div>
                     </motion.div>
-                  ))}
+                    )
+                  })}
                 </div>
               </div>
             )
@@ -99,6 +165,33 @@ export default function ApplicationsPage() {
         </div>
       </div>
       </div>
+
+      <Dialog open={!!linkFor} onOpenChange={(o) => !o && setLinkFor(null)}>
+        <DialogContent className="max-w-md rounded-3xl">
+          <DialogHeader><DialogTitle>Link resume &amp; ATS report{linkFor ? ` — ${linkFor.role} @ ${linkFor.company}` : ''}</DialogTitle></DialogHeader>
+          <div className="space-y-3 text-sm">
+            <div>
+              <label className="text-xs text-muted-foreground">Resume version applied with</label>
+              <select value={linkResumeId} onChange={e => setLinkResumeId(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
+                <option value="">— none —</option>
+                {resumes.map(r => <option key={r.id} value={r.id}>{r.filename || 'Resume'}{r.job_title ? ` (${r.job_title})` : ''}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground">ATS report (drives ATS score shown on the board)</label>
+              <select value={linkAtsId} onChange={e => setLinkAtsId(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
+                <option value="">— none —</option>
+                {atsReports.map(t => <option key={t.id} value={t.id}>Score {t.overall_ats_score ?? '—'} · {t.createdAt ? timeAgo(t.createdAt) : ''}</option>)}
+              </select>
+            </div>
+            <p className="text-[11px] text-muted-foreground">JD Match and Interview readiness are computed automatically from the linked resume and this application's role/JD — no separate step needed.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setLinkFor(null)}>Cancel</Button>
+            <Button onClick={saveLink} disabled={linking} className="bg-purple-500 hover:bg-purple-600">{linking ? 'Linking…' : 'Save Link'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Room>
   )
 }

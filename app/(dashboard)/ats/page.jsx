@@ -2,7 +2,7 @@
 // v3.1.4 — Resume Intelligence Workspace.
 // Everything below consumes the existing backend payload shipped by v3.1.2 +
 // v3.1.3. No calculations happen client-side; we only visualise and interact.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
@@ -70,12 +70,54 @@ function ScoreBars({ scores }) {
 export default function AtsWorkspacePage() {
   const searchParams = useSearchParams()
   const requestedReportId = searchParams?.get('report') || null
+  const isOptimizeDeepLink = searchParams?.get('optimize') === '1'
 
   const [loadingResume, setLoadingResume] = useState(true)
   const [resume, setResume] = useState(null)
   const [jd, setJd] = useState('')
   const [running, setRunning] = useState(false)
   const [report, setReport] = useState(null)
+
+  // ROUND 6 — JOB → RESUME WORKFLOW: when the user arrives here via
+  // "Optimize Resume for This Job" on the Jobs page, the JD (plus job
+  // metadata) was handed off through sessionStorage rather than the URL, so
+  // an arbitrarily long JD never has to be crammed into a query string. This
+  // consumes it once, pre-fills the JD field, and auto-runs the same
+  // /api/ats/analyze pipeline the manual "Run Deep ATS Analysis" button uses
+  // — no separate/parallel analysis path.
+  const [optimizeContext, setOptimizeContext] = useState(null)
+  const autoRunTriggered = useRef(false)
+  const [saveAppOpen, setSaveAppOpen] = useState(false)
+  const [saveCompany, setSaveCompany] = useState('')
+  const [saveRole, setSaveRole] = useState('')
+  const [savingApp, setSavingApp] = useState(false)
+  const [savedApplicationId, setSavedApplicationId] = useState(null)
+
+  useEffect(() => {
+    if (!isOptimizeDeepLink) return
+    try {
+      const raw = sessionStorage.getItem('ncj:optimize-for-job')
+      sessionStorage.removeItem('ncj:optimize-for-job')
+      if (!raw) return
+      const payload = JSON.parse(raw)
+      setOptimizeContext(payload)
+      if (payload.jobDescription) setJd(payload.jobDescription)
+      setSaveCompany(payload.company || '')
+      setSaveRole(payload.jobTitle || '')
+    } catch { /* malformed/expired handoff — fall back to the normal manual flow */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Auto-run the analysis once the master resume has loaded, but only for the
+  // deep-link handoff and only once — never re-trigger on a later manual
+  // "Re-analyse" click, and never fire if the user already has a report open
+  // (e.g. they navigated back).
+  useEffect(() => {
+    if (!optimizeContext || autoRunTriggered.current || loadingResume || !resume || report) return
+    autoRunTriggered.current = true
+    runAnalysis()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [optimizeContext, loadingResume, resume, report])
 
   // Live-preview state — additive gains from accepted proposals (does NOT rerun the engine).
   const [gainAccrued, setGainAccrued] = useState(0)
@@ -233,6 +275,12 @@ export default function AtsWorkspacePage() {
         tone="gold"
         actions={report ? (
           <div className="flex flex-wrap gap-2">
+            {optimizeContext && (
+              <Button size="sm" onClick={() => setSaveAppOpen(true)} disabled={!!savedApplicationId} className="rounded-full h-9 gap-1.5 bg-emerald-500 hover:bg-emerald-600 text-white">
+                {savedApplicationId ? <CheckCircle2 className="w-3.5 h-3.5" /> : <ArrowUpRight className="w-3.5 h-3.5" />}
+                {savedApplicationId ? 'Saved to Applications' : 'Save to Applications'}
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={downloadPdf} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> PDF</Button>
             <Button size="sm" variant="outline" onClick={downloadDocx} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> DOCX</Button>
             <Button size="sm" onClick={runAnalysis} disabled={running} className="rounded-full h-9 gap-1.5 bg-gradient-to-r from-primary to-secondary text-black">
@@ -242,6 +290,22 @@ export default function AtsWorkspacePage() {
         ) : null}
       />
       <div data-nova-tour="ats-primary" className="space-y-6 pb-16">
+
+      {/* ROUND 6 — JOB → RESUME WORKFLOW banner: only shown when we arrived via
+          "Optimize Resume for This Job" from the Jobs page. */}
+      {optimizeContext && (
+        <GlassCard className="p-4 border-purple-500/30 bg-purple-500/5 flex items-center gap-3">
+          <Sparkles className="w-4 h-4 text-purple-400 shrink-0" />
+          <div className="text-sm">
+            Optimizing your master resume for <span className="font-semibold">{optimizeContext.jobTitle || 'this role'}</span>
+            {optimizeContext.company ? <> at <span className="font-semibold">{optimizeContext.company}</span></> : null}
+            {running ? ' — running the deep ATS analysis against this job’s description…' : report ? ' — analysis below. Nothing on your master resume changes until you accept a recommendation.' : ''}
+          </div>
+          {savedApplicationId && (
+            <Link href="/applications" className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 shrink-0 whitespace-nowrap">View on Applications board →</Link>
+          )}
+        </GlassCard>
+      )}
 
       {/* --------- Analyze form (shown until we have a report) --------- */}
       {!report && (
@@ -253,6 +317,60 @@ export default function AtsWorkspacePage() {
           </Button>
         </GlassCard>
       )}
+
+      {/* ROUND 6 — "Save it against that job/application" step of the JOB →
+          RESUME workflow. Creates a real application record (or reuses one
+          if already saved this session) and links this resume + ATS report
+          to it via the existing applicationsService.link() backend — the
+          same linkage the Applications page now displays. */}
+      <Dialog open={saveAppOpen} onOpenChange={setSaveAppOpen}>
+        <DialogContent className="max-w-md rounded-3xl">
+          <DialogHeader><DialogTitle>Save this analysis to Applications</DialogTitle></DialogHeader>
+          <div className="space-y-3 text-sm">
+            <div>
+              <label className="text-xs text-muted-foreground">Company</label>
+              <input value={saveCompany} onChange={e => setSaveCompany(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm" />
+            </div>
+            <div>
+              <label className="text-xs text-muted-foreground">Role</label>
+              <input value={saveRole} onChange={e => setSaveRole(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm" />
+            </div>
+            <p className="text-xs text-muted-foreground">This will save an application with the current resume ({resume?.filename || 'your resume'}) and ATS report (score {overall}) linked to it — shown on your Applications board as "Applied with: {resume?.filename || 'this resume'}", JD Match and ATS score.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setSaveAppOpen(false)}>Cancel</Button>
+            <Button
+              disabled={savingApp || !saveCompany.trim() || !saveRole.trim()}
+              onClick={async () => {
+                setSavingApp(true)
+                try {
+                  const createRes = await fetch('/api/applications', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      company: saveCompany.trim(), role: saveRole.trim(), status: 'wishlist',
+                      url: optimizeContext?.url || null, source: optimizeContext?.source || 'jobs_search',
+                      job_description: jd || null,
+                    }),
+                  })
+                  const app = await createRes.json()
+                  if (!createRes.ok || !app?.id) throw new Error(app?.error || 'Could not create application')
+                  const linkRes = await fetch(`/api/applications/${app.id}/link`, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ resumeId: resume.id, atsReportId: report?.id || null }),
+                  })
+                  if (!linkRes.ok) { const d = await linkRes.json().catch(() => ({})); throw new Error(d?.error || 'Saved the application, but linking the resume/ATS report failed') }
+                  setSavedApplicationId(app.id)
+                  toast.success('Saved — view it on your Applications board')
+                  setSaveAppOpen(false)
+                } catch (e) { toast.error(e.message) } finally { setSavingApp(false) }
+              }}
+              className="bg-purple-500 hover:bg-purple-600"
+            >
+              {savingApp ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Save & Link'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {report && (
         <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-6">
