@@ -38,7 +38,7 @@ import { getPaymentProvider, currentProviderName } from '@/services/payments/pro
 import { verifyEnv as verifyRazorpayEnv, razorpayMode, razorpayConfigured } from '@/services/payments/providers/razorpay/client'
 import { syncPlans as razorpaySyncPlans, detectDrift as razorpayDetectDrift } from '@/services/payments/providers/razorpay/sync-plans'
 import { diag } from '@/services/observability/rc22-log'
-import { getDb } from '@/repositories/mongo/mongo.client'
+import { getDb, mongoUriDiagnostics, mongoLiveDiagnostics } from '@/repositories/mongo/mongo.client'
 import { listTemplates, getTemplate, INDUSTRIES, SENIORITIES } from '@/services/resume/templates.data'
 import { repos } from '@/repositories'
 import { CoachChatRequestSchema, CareerProfileUpdateSchema } from '@/packages/types/schemas'
@@ -271,6 +271,16 @@ async function handler(request, { params }) {
     // ---- Auth gate ----
     const { userId } = await auth()
     if (!userId) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+
+    // ---- Diagnostics (signed-in only; never returns MONGO_URL or any
+    // credential fragment — structural checks + a live parse/connect/ping
+    // test against the exact same getDb() singleton every other route
+    // uses. See repositories/mongo/mongo.client.js for the sanitization.) ----
+    if (route === '/health/db' && method === 'GET') {
+      const structural = mongoUriDiagnostics('notcookedjobs.x8s5mza.mongodb.net')
+      const live = await mongoLiveDiagnostics()
+      return cors(NextResponse.json({ mongo_url: structural, live_test: live, checked_at: new Date().toISOString() }))
+    }
 
     // ---- Dashboard ----
     if (route === '/dashboard/summary' && method === 'GET') {

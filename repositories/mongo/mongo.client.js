@@ -3,6 +3,128 @@ import { MongoClient } from 'mongodb'
 const globalKey = '__jobhunter_mongo__'
 if (!global[globalKey]) global[globalKey] = { client: null, db: null, indexed: false }
 
+// Redacts anything that could be a credential fragment from a driver error
+// message before it's ever logged or returned in an API response. MongoDB
+// connection-string errors occasionally echo back the offending substring;
+// this strips any "user:pass@"-shaped fragment and, defensively, the raw
+// configured URI itself if it somehow appears verbatim.
+function sanitizeMongoErrorMessage(message) {
+  let out = String(message || '')
+  const rawUri = process.env.MONGO_URL
+  if (rawUri) out = out.split(rawUri).join('[REDACTED_URI]')
+  out = out.replace(/[^\s@/]+:[^\s@/]+@/g, '[REDACTED_CREDENTIALS]@')
+  return out
+}
+
+// Classifies a Mongo driver error into a coarse, sanitized category so
+// operators can tell configuration problems apart from network/TLS/auth/
+// access problems without ever seeing the connection string itself.
+function classifyMongoError(e) {
+  const msg = String(e?.message || '').toLowerCase()
+  const code = e?.code
+  if (!process.env.MONGO_URL) return 'CONFIGURATION_ERROR'
+  if (msg.includes('must include hostname') || msg.includes('invalid scheme') || msg.includes('invalid connection string') || msg.includes('uri malformed')) return 'CONFIGURATION_ERROR'
+  if (msg.includes('ssl') || msg.includes('tls') || msg.includes('alert number 80') || msg.includes('alert internal error')) return 'TLS_ERROR'
+  if (code === 8000 || msg.includes('bad auth') || msg.includes('authentication failed')) return 'AUTHENTICATION_ERROR'
+  if (msg.includes('server selection timed out') || msg.includes('etimedout') || msg.includes('enotfound') || msg.includes('econnrefused') || msg.includes('querysrv')) return 'NETWORK_ERROR'
+  if (msg.includes('not authorized') || msg.includes('unauthorized') || msg.includes('permission')) return 'DATABASE_ACCESS_ERROR'
+  return 'UNKNOWN_ERROR'
+}
+
+// Safe, structural diagnostics for MONGO_URL — never returns the value
+// itself, or any substring that could contain the username/password. Only
+// booleans, lengths, and the post-'@' host section (which, in a valid Atlas
+// SRV string, is a plain hostname with no credential material in it).
+export function mongoUriDiagnostics(expectedHostname) {
+  const uri = process.env.MONGO_URL
+  const out = { present: !!uri }
+  if (!uri) return out
+
+  out.length = uri.length
+  out.starts_with_mongodb_srv = uri.startsWith('mongodb+srv://')
+  out.starts_with_mongodb_standard = uri.startsWith('mongodb://')
+  out.scheme = out.starts_with_mongodb_srv ? 'mongodb+srv' : out.starts_with_mongodb_standard ? 'mongodb' : 'unrecognized'
+  out.at_symbol_count = (uri.match(/@/g) || []).length
+  out.contains_at_separator = out.at_symbol_count > 0
+  out.contains_duplicate_at = out.at_symbol_count > 1
+  out.contains_whitespace_or_newline = /\s/.test(uri)
+  out.contains_literal_quotes = /^['"]|['"]$/.test(uri) || uri.includes('"') || uri.includes("'")
+  out.contains_angle_brackets = uri.includes('<') || uri.includes('>')
+
+  // Host section = everything after the LAST '@', up to the first '/' or '?'.
+  let hostSection = null
+  const atIdx = uri.lastIndexOf('@')
+  if (atIdx !== -1) {
+    hostSection = uri.slice(atIdx + 1).split('/')[0].split('?')[0]
+  }
+  out.parsed_hostname_present = !!hostSection
+  out.parsed_hostname = hostSection || null // safe: strictly after '@', contains no credentials
+  if (hostSection) {
+    const labels = hostSection.split('.')
+    out.hostname_label_count = labels.length
+    out.hostname_ends_with_mongodb_net = hostSection.endsWith('mongodb.net')
+    out.hostname_structurally_valid_for_srv = labels.length >= 3 && out.hostname_ends_with_mongodb_net
+    if (expectedHostname) out.hostname_matches_expected = hostSection === expectedHostname
+  }
+
+  // Does the mongodb driver's own connection-string parser accept it? The
+  // driver parses the URI synchronously in the MongoClient constructor, so
+  // this reproduces the exact same parse the real getDb() call makes,
+  // without opening a connection.
+  try {
+    const probeClient = new MongoClient(uri)
+    void probeClient
+    out.uri_parser_accepts = true
+  } catch (e) {
+    out.uri_parser_accepts = false
+    out.uri_parser_error = sanitizeMongoErrorMessage(e?.message)
+    out.uri_parser_error_category = classifyMongoError(e)
+  }
+
+  return out
+}
+
+// Live runtime test against the exact same getDb() singleton every other
+// route uses — proves (or disproves) parse -> connect -> auth -> ping ->
+// db access using the real, current process.env.MONGO_URL, without ever
+// printing it.
+export async function mongoLiveDiagnostics() {
+  const steps = { uri_parse: 'SKIP', dns_and_tls: 'SKIP', auth: 'SKIP', ping: 'SKIP', db_access: 'SKIP' }
+  if (!process.env.MONGO_URL) {
+    return { steps, category: 'CONFIGURATION_ERROR', error: 'MONGO_URL is not configured for this environment' }
+  }
+  try {
+    const db = await getDb()
+    steps.uri_parse = 'PASS'
+    steps.dns_and_tls = 'PASS'
+    steps.auth = 'PASS'
+    try {
+      await db.command({ ping: 1 })
+      steps.ping = 'PASS'
+    } catch (e) {
+      steps.ping = 'FAIL'
+      return { steps, category: classifyMongoError(e), error: sanitizeMongoErrorMessage(e?.message) }
+    }
+    try {
+      await db.listCollections({}, { nameOnly: true }).toArray()
+      steps.db_access = 'PASS'
+    } catch (e) {
+      steps.db_access = 'FAIL'
+      return { steps, category: classifyMongoError(e), error: sanitizeMongoErrorMessage(e?.message) }
+    }
+    return { steps, category: 'HEALTHY', error: null }
+  } catch (e) {
+    const category = classifyMongoError(e)
+    // Attribute the failing step by category, since a thrown error from
+    // getDb() could have come from parse, DNS/TLS, or auth.
+    if (category === 'CONFIGURATION_ERROR') steps.uri_parse = 'FAIL'
+    else if (category === 'TLS_ERROR' || category === 'NETWORK_ERROR') { steps.uri_parse = 'PASS'; steps.dns_and_tls = 'FAIL' }
+    else if (category === 'AUTHENTICATION_ERROR') { steps.uri_parse = 'PASS'; steps.dns_and_tls = 'PASS'; steps.auth = 'FAIL' }
+    else steps.uri_parse = 'PASS'
+    return { steps, category, error: sanitizeMongoErrorMessage(e?.message) }
+  }
+}
+
 // One-shot index bootstrap. Runs on the first getDb() call after boot.
 // Idempotent — createIndex is a no-op if the index already exists.
 async function ensureIndexes(db) {
