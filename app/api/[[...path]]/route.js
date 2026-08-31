@@ -376,7 +376,18 @@ async function handler(request, { params }) {
       return cors(m ? NextResponse.json(m) : NextResponse.json({ error: 'No resumes found' }, { status: 404 }))
     }
 
-    const rm = route.match(/^\/resume\/([^/]+)(?:\/(rewrite|compare|optimize|promote-master))?$/)
+    // ROUND 7 FIX: this generic by-id matcher was swallowing the literal
+    // '/resume/versions' (and any '/resume/versionsXYZ') GET/DELETE request
+    // before execution ever reached the dedicated '/resume/versions' list
+    // handler and the '/resume/versions/:id' regex further down. A GET to
+    // '/resume/versions?resumeId=...' matched here with id='versions',
+    // sub=undefined, ran resumeService.get('versions', userId) (never found,
+    // since resume IDs are UUIDs), and returned a generic 404 {"error":"Not
+    // found"} instead of the versions list — making the entire saved-resume-
+    // versions feature (targeted versions, recommendations, before/after
+    // diff) unreachable via this endpoint for every user. The negative
+    // lookahead reserves 'versions' as a route segment, not a resume id.
+    const rm = route.match(/^\/resume\/(?!versions(?:$|\/))([^/]+)(?:\/(rewrite|compare|optimize|promote-master))?$/)
     if (rm) {
       const [, id, sub] = rm
       if (!sub && method === 'GET') { const d = await resumeService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
