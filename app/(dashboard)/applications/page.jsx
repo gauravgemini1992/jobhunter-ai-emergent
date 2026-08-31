@@ -172,7 +172,17 @@ export default function ApplicationsPage() {
           <div className="space-y-3 text-sm">
             <div>
               <label className="text-xs text-muted-foreground">Resume version applied with</label>
-              <select value={linkResumeId} onChange={e => setLinkResumeId(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
+              <select value={linkResumeId} onChange={e => {
+                const nextResumeId = e.target.value
+                setLinkResumeId(nextResumeId)
+                // ROUND 7 FIX: if the currently-picked ATS report doesn't belong
+                // to the newly-selected resume, drop it rather than silently
+                // keeping a now-mismatched pair queued up to save.
+                if (nextResumeId && linkAtsId) {
+                  const stillValid = atsReports.some(t => t.id === linkAtsId && t.resumeId === nextResumeId)
+                  if (!stillValid) setLinkAtsId('')
+                }
+              }} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
                 <option value="">— none —</option>
                 {resumes.map(r => <option key={r.id} value={r.id}>{r.file_name || 'Resume'}{r.job_title ? ` (${r.job_title})` : ''}</option>)}
               </select>
@@ -181,7 +191,17 @@ export default function ApplicationsPage() {
               <label className="text-xs text-muted-foreground">ATS report (drives ATS score shown on the board)</label>
               <select value={linkAtsId} onChange={e => setLinkAtsId(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
                 <option value="">— none —</option>
-                {atsReports.map(t => <option key={t.id} value={t.id}>Score {t.overall_ats_score ?? '—'} · {t.createdAt ? timeAgo(t.createdAt) : ''}</option>)}
+                {/* ROUND 7 FIX: this used to list every ATS report the user
+                    has ever run, regardless of which resume they belonged
+                    to — a user could pick "Resume A" above and a report
+                    scored against an entirely unrelated "Resume B" here,
+                    and nothing stopped it. The Applications board then
+                    showed that ATS score/JD-match as if it applied to the
+                    linked resume, which is stale/incorrect data. Once a
+                    resume is selected, only reports for THAT resume are
+                    offered; with no resume selected yet, show all reports
+                    so the dropdown still starts populated. */}
+                {(linkResumeId ? atsReports.filter(t => t.resumeId === linkResumeId) : atsReports).map(t => <option key={t.id} value={t.id}>Score {t.overall_ats_score ?? '—'} · {t.createdAt ? timeAgo(t.createdAt) : ''}</option>)}
               </select>
             </div>
             <p className="text-[11px] text-muted-foreground">JD Match and Interview readiness are computed automatically from the linked resume and this application's role/JD — no separate step needed.</p>

@@ -117,6 +117,25 @@ export class ApplicationsService {
     const app = await this.get(id, userId)
     if (!app) { const e = new Error('Application not found'); e.code = 'APP_NOT_FOUND'; throw e }
     const merged = { ...(app.links || {}) }
+    // ROUND 7 FIX: this used to accept resumeId + atsReportId with no
+    // cross-check at all — the "Link" dialog offers them as two independent
+    // dropdowns, so picking an ATS report scored against a DIFFERENT resume
+    // than the one being linked silently produced an application whose
+    // displayed ATS score/JD-match belonged to the wrong resume entirely
+    // (found live via existing data: an application's atsReportId pointed
+    // at a report for a resume other than its own linked resumeId). The
+    // effective resumeId after this call (either newly given or already
+    // stored) must match the ATS report's own resumeId whenever both exist.
+    const effectiveResumeId = links.resumeId !== undefined ? links.resumeId : app.links?.resumeId
+    const effectiveAtsReportId = links.atsReportId !== undefined ? links.atsReportId : app.links?.atsReportId
+    if (effectiveResumeId && effectiveAtsReportId) {
+      const report = await repos.ats.findById(effectiveAtsReportId, userId).catch(() => null)
+      if (report && report.resumeId !== effectiveResumeId) {
+        const e = new Error('That ATS report was generated for a different resume than the one being linked.')
+        e.code = 'RESUME_ATS_MISMATCH'
+        throw e
+      }
+    }
     const emittedEvents = []
     for (const [k, v] of Object.entries(links)) {
       if (v == null || v === '') continue
