@@ -23,11 +23,25 @@ function pickTitle(resume) {
   return resume?.job_title || resume?.target_role || resume?.analysis?.recommended_roles?.[0] || null
 }
 
+// `missing_skills` on the resume analysis is an array of RICH OBJECTS
+// ({ skill, importance, why } — see packages/types/schemas.js and
+// services/ai/prompts/resume.prompts.js), not plain strings. Nova's context
+// only ever needs the skill NAME for its briefing/coach text (e.g.
+// `Gaps: ${missing.join(', ')}`), so normalize to strings here — otherwise
+// every consumer that joins/renders this array produces literal
+// "[object Object]" text (confirmed in the Nova hero-brief "Close your
+// biggest skill gap" card and the /api/nova/coach context_summary).
+function toSkillName(s) {
+  if (typeof s === 'string') return s
+  if (s && typeof s === 'object') return s.skill || s.name || s.label || ''
+  return ''
+}
+
 function skillsFromResume(resume) {
   const a = resume?.analysis || {}
   return {
-    improving: (a.top_skills || a.skills || []).slice(0, 8),
-    missing:  (a.missing_skills || []).slice(0, 8),
+    improving: (a.top_skills || a.skills || []).map(toSkillName).filter(Boolean).slice(0, 8),
+    missing:  (a.missing_skills || []).map(toSkillName).filter(Boolean).slice(0, 8),
   }
 }
 
