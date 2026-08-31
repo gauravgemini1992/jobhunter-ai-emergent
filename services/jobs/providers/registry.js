@@ -24,15 +24,22 @@ function withTimeout(promise, ms, name) {
 
 export class ProviderRegistry {
   constructor() {
+    // ROUND 8 — `countryLocked: true` marks a provider whose API literally
+    // cannot be queried without a specific country (Adzuna requires one in
+    // its URL path; Reed only ever indexes UK jobs). These are skipped
+    // entirely for a Worldwide search and for a Remote search that has no
+    // country attached — there is no honest country value to give them, and
+    // faking one would silently narrow a "no restriction" search to
+    // whatever country we picked. See fetchProviders() in jobs.service.js.
     this.providers = [
-      { p: adzunaProvider,   weight: 1.0, requiresKey: !process.env.ADZUNA_APP_KEY },
+      { p: adzunaProvider,   weight: 1.0, requiresKey: !process.env.ADZUNA_APP_KEY, countryLocked: true },
       { p: arbeitnowProvider, weight: 0.9, requiresKey: false },
       { p: remoteokProvider,  weight: 0.85, requiresKey: false },
       { p: remotiveProvider,  weight: 0.85, requiresKey: false },
       { p: themuseProvider,   weight: 0.8, requiresKey: false },
       { p: usajobsProvider,   weight: 0.7, requiresKey: false },
       { p: jobicyProvider,    weight: 0.8, requiresKey: false },
-      { p: reedProvider,      weight: 0.7, requiresKey: !process.env.REED_API_KEY },
+      { p: reedProvider,      weight: 0.7, requiresKey: !process.env.REED_API_KEY, countryLocked: true },
       { p: joobleProvider,    weight: 0.7, requiresKey: !process.env.JOOBLE_API_KEY },
     ]
     this.health = new Map() // provider name -> { ok, lastError, lastRunAt, latencyMs }
@@ -41,17 +48,25 @@ export class ProviderRegistry {
   enabled() { return this.providers.filter(x => !x.requiresKey) }
 
   list() {
-    return this.providers.map(({ p, weight, requiresKey }) => ({
+    return this.providers.map(({ p, weight, requiresKey, countryLocked }) => ({
       name: p.name,
       enabled: !requiresKey,
       requires_key: requiresKey,
+      country_locked: !!countryLocked,
       weight,
       health: this.health.get(p.name) || null,
     }))
   }
 
   async searchAll({ query, location, country, limit = 15, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-    const runners = this.enabled().map(({ p }) => {
+    // ROUND 8: a country-locked provider (Adzuna, Reed) is skipped outright
+    // when there's no country to give it — running it anyway would mean
+    // either it errors out (harmless but wasteful) or, worse, some future
+    // provider change defaults to a specific country and silently narrows
+    // what the user asked to be an unrestricted/global search.
+    const runnable = this.enabled().filter(({ countryLocked }) => !countryLocked || !!country)
+    const skipped = this.enabled().filter(({ countryLocked }) => countryLocked && !country).map(({ p }) => p.name)
+    const runners = runnable.map(({ p }) => {
       const started = Date.now()
       return withTimeout(p.search({ query, location, country, limit }), timeoutMs, p.name)
         .then(r => {
@@ -59,6 +74,7 @@ export class ProviderRegistry {
           return r
         })
     })
+    for (const name of skipped) this.health.set(name, { ok: false, lastError: 'skipped: no country for a country-locked provider', lastRunAt: new Date().toISOString(), latencyMs: 0, count: 0 })
     const results = await Promise.all(runners)
     // Flatten + dedupe by (source:external_id) with title/company fallback
     const seen = new Set(); const jobs = []
@@ -73,7 +89,7 @@ export class ProviderRegistry {
       if (globalSeen.has(gk)) continue
       globalSeen.add(gk); finalJobs.push(j)
     }
-    return { jobs: finalJobs, results }
+    return { jobs: finalJobs, results, skipped_country_locked: skipped }
   }
 }
 

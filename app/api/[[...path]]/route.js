@@ -1002,12 +1002,40 @@ async function handler(request, { params }) {
       return cors(NextResponse.json({ companies: companyService.listCompanies() }))
     }
 
+    // ---- Locations (Round 8 — Global Location Engine) ----
+    // Deterministic, offline dataset — no AI, no LLM, no paid geocoding API.
+    // /locations/meta ships the small country + state/province lists in one
+    // shot (fetched once by the client, then filtered client-side on every
+    // keystroke with zero further network calls). /locations/cities is
+    // queried on demand, scoped to one country (+ optional state), because
+    // the full city dataset (148k rows, ~8MB) must never reach the browser.
+    if (route === '/locations/meta' && method === 'GET') {
+      const { locationsService } = await import('@/services/locations/locations.service')
+      return cors(NextResponse.json({ countries: locationsService.allCountries(), states: locationsService.allStates() }))
+    }
+    if (route === '/locations/cities' && method === 'GET') {
+      const u = new URL(request.url)
+      const countryCode = u.searchParams.get('countryCode') || ''
+      const stateCode = u.searchParams.get('stateCode') || null
+      const q = u.searchParams.get('q') || ''
+      const limit = Math.min(Number(u.searchParams.get('limit')) || 50, 200)
+      if (!countryCode) return cors(NextResponse.json({ error: 'countryCode required' }, { status: 400 }))
+      const { locationsService } = await import('@/services/locations/locations.service')
+      return cors(NextResponse.json({ items: locationsService.citiesFor({ countryCode, stateCode, q, limit }) }))
+    }
+
     // ---- Jobs ----
     if (route === '/jobs/search' && method === 'GET') {
       const u = new URL(request.url)
       const q = u.searchParams.get('q') || ''
       const location = u.searchParams.get('location') || ''
-      const country = u.searchParams.get('country') || 'in'
+      // ROUND 8: no more `|| 'in'` default. A search with no explicit
+      // country is now genuinely unrestricted (Worldwide), not silently
+      // India. `scope` says which tier of the location hierarchy the
+      // client actually picked (global | remote | country | region | city);
+      // the frontend LocationPicker always sends one once a value is set.
+      const country = u.searchParams.get('country') || null
+      const scope = u.searchParams.get('scope') || null
       const page = Number(u.searchParams.get('page') || 1)
       const pageSize = Number(u.searchParams.get('page_size') || u.searchParams.get('pageSize') || 20)
       const sort = u.searchParams.get('sort') || 'best_match'
@@ -1017,9 +1045,9 @@ async function handler(request, { params }) {
       for (const k of ['company', 'location', 'remote', 'hybrid', 'job_type', 'posted_within_days', 'min_salary']) {
         const v = u.searchParams.get(k); if (v) filters[k] = v
       }
-      const t = diag.start('jobs.search', { userId, q, location, page, pageSize, sort, filters, forceRefresh })
+      const t = diag.start('jobs.search', { userId, q, location, country, scope, page, pageSize, sort, filters, forceRefresh })
       try {
-        const result = await jobsService.search({ userId, query: q, location, country, page, pageSize, sort, filters, forceRefresh })
+        const result = await jobsService.search({ userId, query: q, location, country, scope, page, pageSize, sort, filters, forceRefresh })
         t.ok({ items: result.items?.length || 0, pagination: result.pagination, providers: (result.providers || []).map(p => `${p.name}:${p.status || p.count}`), meta: result._meta })
         return cors(NextResponse.json(result))
       } catch (e) {

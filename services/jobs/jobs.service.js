@@ -12,8 +12,12 @@ const CACHE_MAX_ENTRIES = 500
 const _jobsCache = new Map() // key -> { at, jobs, hits }
 let _cacheHits = 0, _cacheMiss = 0
 
-function cacheKey({ query, location, country }) {
-  return `${(query || '').toLowerCase().trim()}::${(location || '').toLowerCase().trim()}::${(country || '').toLowerCase().trim()}`
+function cacheKey({ query, location, country, scope }) {
+  // ROUND 8: `scope` is included so 'global' (no country, no location text)
+  // never collides with, say, a 'country' search that also happens to have
+  // no location text — they must hit providers completely differently
+  // (global skips country-locked providers entirely; see fetchProviders).
+  return `${(query || '').toLowerCase().trim()}::${(location || '').toLowerCase().trim()}::${(country || '').toLowerCase().trim()}::${scope || 'country'}`
 }
 
 function pruneCache() {
@@ -103,9 +107,14 @@ async function fetchProviders({ query, location, country }) {
   try {
     // Ask providers for as many as they'll give (25 per is a reasonable ceiling
     // across Adzuna/Arbeitnow/Remotive free tiers).
+    // ROUND 8: `country` is now either a real ISO code or undefined/null —
+    // never a silently-injected default. providerRegistry.searchAll() skips
+    // any country-locked provider (Adzuna, Reed) outright when country is
+    // falsy, rather than the old behavior of always defaulting to 'in' and
+    // quietly restricting every "worldwide" or country-less search to India.
     const res = await providerRegistry.searchAll({ query, location, country, limit: 25 })
-    t.ok({ jobs_count: res.jobs?.length || 0, providers: (res.providers || []).map(p => `${p.name}:${p.status || p.count || 0}`) })
-    return res.jobs
+    t.ok({ jobs_count: res.jobs?.length || 0, skipped: res.skipped_country_locked || [] })
+    return { jobs: res.jobs, skipped: res.skipped_country_locked || [] }
   } catch (e) { t.fail(e); throw e }
 }
 
@@ -158,22 +167,33 @@ function applySort(jobs, sort) {
 }
 
 export class JobsService {
-  async search({ userId, query, location, country = 'in', page = 1, pageSize = 20, sort = 'best_match', filters = {}, forceRefresh = false }) {
+  // ROUND 8 — Global Location Engine.
+  // `country` no longer defaults to 'in' here or in the API route — a
+  // missing/undefined country is now a real, distinct state meaning "no
+  // country restriction", not a silent stand-in for India. `scope` records
+  // which tier of the location hierarchy the caller actually selected
+  // (global | remote | country | region | city) so provider selection and
+  // the cache key can both treat "Worldwide" as genuinely different from
+  // "a country search that happens to have empty location text".
+  async search({ userId, query, location, country = null, scope = null, page = 1, pageSize = 20, sort = 'best_match', filters = {}, forceRefresh = false }) {
     const start = Date.now()
     page = Math.max(1, Number(page) || 1)
     pageSize = [20, 50, 100].includes(Number(pageSize)) ? Number(pageSize) : 20
 
-    const key = cacheKey({ query, location, country })
+    const key = cacheKey({ query, location, country, scope })
     let cached = _jobsCache.get(key)
     let cacheState = 'miss'
     let allJobs
+    let skippedProviders = []
 
     if (!forceRefresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
       allJobs = cached.jobs; cached.hits = (cached.hits || 0) + 1; _cacheHits++; cacheState = 'hit'
+      skippedProviders = cached.skipped || []
     } else {
-      const raw = await fetchProviders({ query, location, country })
+      const { jobs: raw, skipped } = await fetchProviders({ query, location, country })
       allJobs = dedupeJobs(raw)
-      _jobsCache.set(key, { at: Date.now(), jobs: allJobs, hits: 0 })
+      skippedProviders = skipped
+      _jobsCache.set(key, { at: Date.now(), jobs: allJobs, hits: 0, skipped })
       pruneCache(); _cacheMiss++
     }
 
@@ -191,8 +211,18 @@ export class JobsService {
       posted_age_days: daysAgo(j.posted_date || j.created),
     }))
 
+    // ROUND 8: "Remote" is its own location tier, not just a text filter —
+    // but the actual result-narrowing mechanism this app has is the
+    // existing `filters.remote` regex-based filter, so selecting Remote
+    // applies it automatically (unless the caller already set it
+    // explicitly). This is deliberately independent from `country`: Remote
+    // never implies or requires a country.
+    const effectiveFilters = (scope === 'remote' && filters.remote === undefined)
+      ? { ...filters, remote: 'true' }
+      : filters
+
     // Filter, then sort, then paginate
-    const filtered = applyFilters(enriched, filters)
+    const filtered = applyFilters(enriched, effectiveFilters)
     const sorted = applySort(filtered, sort)
 
     const totalFound = sorted.length
@@ -203,7 +233,11 @@ export class JobsService {
 
     return {
       items,
-      deep_links: generateDeepLinks({ query, location, country }),
+      // Deep-links to external portals (LinkedIn, Naukri, Indeed, ...) still
+      // need SOME country to pick the right Indeed subdomain etc. — that's
+      // a cosmetic default for those external URLs only and never affects
+      // which jobs this app's own providers actually search for.
+      deep_links: generateDeepLinks({ query, location, country: country || 'in' }),
       providers: providerRegistry.list(),
       pagination: {
         page: currentPage,
@@ -217,7 +251,12 @@ export class JobsService {
         cache: cacheState,
         search_time_ms: Date.now() - start,
         cache_stats: { hits: _cacheHits, misses: _cacheMiss, size: _jobsCache.size },
-        sort, filters,
+        sort, filters: effectiveFilters,
+        // ROUND 8 — transparency for exactly what location scope was
+        // actually searched, and which providers were skipped because they
+        // can't honor it (never faked).
+        location: { query_sent_to_providers: location || null, country_sent_to_providers: country || null, scope: scope || null },
+        skipped_providers: skippedProviders,
       },
     }
   }
@@ -273,9 +312,17 @@ export class JobsService {
 
   // ---- Saved searches ----
   async savedSearchesList(userId) { return repos.savedSearch.findByUser(userId, { limit: 50 }) }
-  async saveSearch(userId, { name, query, location, country, filters, sort }) {
+  async saveSearch(userId, { name, query, location, country, locData, filters, sort }) {
     if (!query && !location) return { ok: false, error: 'query or location required' }
-    return repos.savedSearch.create({ userId, name: name || `${query || 'Any'} · ${location || 'Anywhere'}`, query: query || null, location: location || null, country: country || null, filters: filters || {}, sort: sort || 'best_match' })
+    // ROUND 8: `locData` is the full normalized location object (see
+    // packages/ui/jobs/LocationPicker.jsx build* helpers) — stored alongside
+    // the legacy human-readable `location` string so a restored saved
+    // search can reconstruct the exact hierarchical selection (country vs
+    // region vs city, and the real country code) instead of re-deriving it
+    // from free text, which is lossy/ambiguous. Saved searches created
+    // before this round simply won't have it, which the frontend handles by
+    // asking the user to reselect a location rather than guessing one.
+    return repos.savedSearch.create({ userId, name: name || `${query || 'Any'} · ${location || 'Anywhere'}`, query: query || null, location: location || null, country: country || null, locData: locData || null, filters: filters || {}, sort: sort || 'best_match' })
   }
   async deleteSavedSearch(userId, id) { return repos.savedSearch.delete(String(id), userId) }
 
