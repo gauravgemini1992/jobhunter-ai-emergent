@@ -1,6 +1,16 @@
-// Admin users service — DB-backed admin roster with auto-bootstrap.
-// The first authenticated user who reaches this service becomes super_admin.
-// Existing env-var allowlist (ADMIN_USER_IDS / ADMIN_EMAILS) still works as a static fallback.
+// Admin users service — DB-backed admin roster.
+// SECURITY (2026-09-01, Round 10): admin access is DEFAULT DENY. There is no
+// standing behavior where merely being "first" grants super_admin — that
+// used to happen automatically whenever `admin_users` was empty, which meant
+// admin access on a fresh database silently depended on collection state and
+// request ordering rather than an explicit decision. Bootstrap now requires
+// an explicit, one-time opt-in: ADMIN_BOOTSTRAP_ENABLED=true. Whoever
+// provisions a fresh environment sets that var, lets exactly one intended
+// person hit an admin route once, then unsets it (or leaves it — once
+// admin_users is non-empty, the bootstrap branch below never fires again
+// regardless of the var, since it only runs when the collection is empty).
+// Existing env-var allowlist (ADMIN_USER_IDS / ADMIN_EMAILS) is the
+// preferred, non-bootstrap path and still wins first.
 import { getDb } from '@/repositories/mongo/mongo.client'
 
 const ROLES = ['super_admin', 'admin']
@@ -8,9 +18,11 @@ const ROLES = ['super_admin', 'admin']
 async function col() { const db = await getDb(); return db.collection('admin_users') }
 
 // Returns true if the user should have admin access.
-// 1) Static env allowlist wins first (fast path).
-// 2) DB-backed `admin_users` collection.
-// 3) If the collection is empty, the first caller auto-bootstraps as super_admin.
+// 1) Static env allowlist wins first (fast path) — the recommended setup.
+// 2) DB-backed `admin_users` collection — explicit prior grants.
+// 3) DEFAULT DENY. Bootstrap (first caller becomes super_admin on an empty
+//    collection) only runs when ADMIN_BOOTSTRAP_ENABLED=true is explicitly
+//    set — never by default, and never silently.
 export async function isAdminUser({ userId, email }) {
   if (!userId) return false
   const envIds = (process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean)
@@ -23,11 +35,13 @@ export async function isAdminUser({ userId, email }) {
   const doc = await c.findOne({ userId })
   if (doc) return true
 
-  // Bootstrap: first-ever authenticated user becomes super_admin.
-  const total = await c.countDocuments()
-  if (total === 0) {
-    await ensureRecord({ userId, email, role: 'super_admin', source: 'auto-bootstrap' })
-    return true
+  // Bootstrap is opt-in only — never the silent default.
+  if (process.env.ADMIN_BOOTSTRAP_ENABLED === 'true') {
+    const total = await c.countDocuments()
+    if (total === 0) {
+      await ensureRecord({ userId, email, role: 'super_admin', source: 'auto-bootstrap' })
+      return true
+    }
   }
   return false
 }
