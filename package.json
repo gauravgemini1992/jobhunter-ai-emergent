@@ -22,6 +22,8 @@
         "test:nova-interview-routing": "node scripts/smoke-test-nova-interview-routing.mjs",
         "test:voice-lifecycle": "node scripts/verify-voice-lifecycle.mjs",
         "test:career-profile": "node scripts/smoke-test-career-profile.mjs",
+        "test:security-static": "node tests/security/no-client-userid-override.mjs",
+        "test:security-tenant-isolation": "node tests/security/tenant-isolation.mjs",
         "test:e2e": "playwright test"
     },
     "dependencies": {

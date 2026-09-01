@@ -12,6 +12,11 @@ export class CareerProfileMongoRepository extends BaseMongoRepository {
   async upsertForUser(userId, patch) {
     const existing = await this.getForUser(userId)
     if (existing) return this.update(existing.id, userId, patch)
-    return this.create({ userId, ...patch })
+    // SECURITY (Round 11 defensive hardening): the current caller validates
+    // `patch` against a Zod schema with no `userId` field, so this is not
+    // exploitable today — but `userId` is spread LAST regardless, so this
+    // stays safe even if a future caller passes an unvalidated body. Same
+    // bug class as commit d388207.
+    return this.create({ ...patch, userId })
   }
 }

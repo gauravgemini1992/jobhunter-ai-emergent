@@ -287,9 +287,15 @@ export class JobsService {
   async save(userId, job) {
     const external_id = String(job?.external_id || '')
     if (!external_id) return { ok: false, error: 'external_id required' }
-    const safeJob = { ...job, external_id, saved: true }
+    // SECURITY (Round 11): `job` is the raw client request body. Strip any
+    // client-supplied `userId` before it can reach a spread — the same bug
+    // class fixed in app/api/[[...path]]/route.js commit d388207 (a spread
+    // placed after a named `userId` lets the spread's value win). Trusted
+    // `userId` is applied last on both branches below so it always wins.
+    const { userId: _clientUserId, ...clientJobFields } = job || {}
+    const safeJob = { ...clientJobFields, external_id, saved: true }
     const e = (await repos.job.findByUser(userId, { filter: { external_id }, limit: 1 }))[0]
-    return e ? repos.job.update(e.id, userId, safeJob) : repos.job.create({ userId, ...safeJob })
+    return e ? repos.job.update(e.id, userId, safeJob) : repos.job.create({ ...safeJob, userId })
   }
   async unsave(userId, external_id) {
     const eid = String(external_id || '')

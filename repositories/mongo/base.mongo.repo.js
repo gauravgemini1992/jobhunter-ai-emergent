@@ -31,7 +31,12 @@ export class BaseMongoRepository extends BaseRepository {
   async findByUser(userId, { limit = 50, sort = { createdAt: -1 }, filter = {} } = {}) {
     // SEC-002: coerce any operator-shaped inputs to safe scalars for known-safe fields.
     // Callers passing objects intentionally (e.g., internal $in queries) must use rawQuery.
-    const docs = await (await this.col()).find({ userId, ...filter }).sort(sort).limit(limit).toArray()
+    // SECURITY (Round 11 defensive hardening): `userId` is spread LAST so a
+    // `filter.userId` (should one ever be passed, intentionally or not —
+    // every current caller passes a hardcoded literal filter, verified) can
+    // never override the trusted, server-derived userId this method scopes
+    // every query to. Same bug class as commit d388207.
+    const docs = await (await this.col()).find({ ...filter, userId }).sort(sort).limit(limit).toArray()
     return docs.map(d => this._clean(d))
   }
   async update(id, userId, patch) {
@@ -44,6 +49,6 @@ export class BaseMongoRepository extends BaseRepository {
     return r.deletedCount > 0
   }
   async count(userId, filter = {}) {
-    return (await this.col()).countDocuments({ userId, ...filter })
+    return (await this.col()).countDocuments({ ...filter, userId })
   }
 }
