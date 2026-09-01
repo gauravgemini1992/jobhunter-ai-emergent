@@ -1654,3 +1654,23 @@ Job ingestion from Greenhouse/Lever/Ashby/SmartRecruiters/Workday, hourly-refres
 ### 22. Final Emergent shutdown gate — NOT MET, not close
 
 Security: code-level items are GREEN, but "client userId attacks blocked" and "admin security fixed" cannot be marked GREEN until live-verified against a deployment that's actually running the fix — currently BLOCKED, not GREEN. Infrastructure: scheduler-independent for preview only, not production. Product/Job-platform/Career-intelligence sections: not started. **Nowhere close to "EMERGENT SAFE TO SHUT DOWN"** — stated explicitly so this isn't left ambiguous.
+
+---
+
+## ROUND 12A — 2026-09-01 08:39 UTC: Render deploy blocker isolated to Render's own config (GitHub side fully cleared)
+
+Investigated every non-credential route available from GitHub (already-authenticated browser session, no new sign-in):
+
+- `github.com/gauravgemini1992/jobhunter-ai-emergent/settings/hooks` — **no classic webhooks configured** on this repo at all.
+- `github.com/gauravgemini1992/jobhunter-ai-emergent/settings/installations` — **Render's GitHub App IS installed and has access to this exact repo** (listed by name, alongside Claude Design Import and Emergent.sh). This rules out "wrong repository" and "service detached from GitHub" at the App-connection level.
+- Attempted to open the Render App's installation config (`github.com/settings/installations/157776471`) to see its exact repo-access scope — GitHub gated this behind **sudo-mode re-verification** (an email-confirmation step-up). Did not proceed — completing an identity re-verification step is an authentication action on the user's behalf, which this agent will not do under any circumstance, so this specific page could not be inspected.
+- `github.com/gauravgemini1992/jobhunter-ai-emergent/deployments` — **404, page not found**. `github.com/gauravgemini1992/jobhunter-ai-emergent/commit/8b73686...` — **no commit status/check of any kind** (no Render deploy indicator, green/red/yellow). The repo's own homepage lists no "Environments" in the sidebar. Together these mean Render is not using GitHub's native Deployments/commit-status API to report back for this repo — either by design, or because nothing has fired.
+- The repo homepage itself confirms **pushes are landing correctly**: "milestone-1.1-preview-infra had recent pushes 17 minutes ago" — matching this session's own pushes exactly.
+
+**Conclusion**: every part of the chain this agent can observe from outside Render — the git push, GitHub's receipt of it, and Render's GitHub App having the correct repo access — is healthy. The break is entirely inside Render's own service configuration, build pipeline, or deploy trigger logic, none of which is visible without a Render dashboard session or API token, neither of which exists in this environment.
+
+**RENDER CONTROL PLANE BLOCKED.**
+
+One-time manual action needed (see chat reply for the exact, short version): open the `notcookedjobs-preview` service's Build & Deploy settings in the Render dashboard, confirm/set Repository = `gauravgemini1992/jobhunter-ai-emergent` and Branch = `milestone-1.1-preview-infra`, confirm Auto-Deploy is on, then manually trigger "Deploy latest commit" (target commit `8b73686`, or whatever is HEAD of `milestone-1.1-preview-infra` at the time) and check the Events/Logs tab for the new deploy.
+
+No product feature work performed this round, per instruction. Live attack-suite re-test and admin-route re-verification remain correctly withheld until a deploy of `8b73686` (or later) is confirmed live by actual behavior, not by SHA alone.
