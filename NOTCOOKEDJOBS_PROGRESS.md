@@ -2350,3 +2350,29 @@ Full detail in `ROUND20_ATLAS_CLERK_PREP.md`. Verdict: SAFE TO CREATE
 RENDER BLUEPRINT — NO, not yet — MONGO_URL and both Clerk keys remain WAIT
 pending the user logging back into Atlas and Clerk so this agent can
 resume the live inspection/creation sequence.
+
+## Round 20 (continued) — Atlas project + free cluster config prepared; Clerk hard-blocked
+
+User logged back into Atlas. Live-created a brand-new, fully isolated
+Atlas project `jobhunter_ai_prod_validation` (separate from Project 0,
+which holds preview's cluster) — confirmed Project 0's own cluster
+creation flow offers only paid tiers (its one free-tier slot is used by
+the existing preview cluster), while the new project's flow correctly
+offers a genuine Free/M0 tier, no payment method required. Selected Free
+and named the cluster `notcookedjobs-prod-validation`, but the final
+"Create Deployment" click did not register after five distinct attempts
+in this automated browser session (confirmed via a direct cluster-list
+check that nothing was created — no partial/duplicate cluster exists).
+Handed the single remaining click to the user, along with the next
+step (database user creation) that was always going to be theirs per
+the "never display the generated password" instruction.
+
+Clerk hit a different, harder blocker this round: `dashboard.clerk.com`
+was outright denied by the browser pane's access control (not a sign-in
+page — a navigation refusal), even after re-granting access and opening a
+fresh tab. Asked the user to try opening it directly on the device
+running the desktop app in case a one-time approval is needed there.
+
+No secret, password, or key was displayed, generated, or requested in
+chat. No login was attempted on the user's behalf at any point. Full
+detail in `ROUND20_ATLAS_CLERK_PREP_CONTINUED.md`.
