@@ -206,3 +206,27 @@ twice against the same destination (operator error, not a normal path)
 would fail loudly on a duplicate key rather than silently double-inserting
 — this is a helpful built-in safety property of this specific collection,
 not something the migration script needs to add logic for.
+
+---
+
+## Round 16, Phase 5 addendum: additional safety hardening
+
+`scripts/migration/verify-migration.mjs` gained an explicit `DRY_RUN=true`
+mode this round — separate from "no destination configured." Setting it
+forces dry-run behavior even if `DEST_MONGO_URL`/`DEST_DB_NAME` are both
+present (useful for confirming a new Atlas database is reachable and has
+the expected shape without ever running the destination-side comparison
+queries), and it always wins over any other flag or configuration — a
+deliberate belt-and-suspenders design, not just documentation. The script
+now also prints the source and (if configured) destination database
+*names* — never the connection string or host — at the very start of every
+run, explicitly asking the operator to confirm those names are what they
+expect before anything queries either database. Re-verified this round:
+`node --check` passes, and the script still fails closed with a clear
+message when `SOURCE_MONGO_URL`/`SOURCE_DB_NAME` are absent, regardless of
+`DRY_RUN`'s value. `scripts/pre-deploy/12-production-independence.sh`
+(new this round) now permanently checks that this script contains no
+write/delete database call and still requires both `SOURCE_MONGO_URL` and
+the `--i-understand-this-reads-production-data` flag — a regression guard
+against a future round quietly weakening this safety mechanism while
+iterating quickly.

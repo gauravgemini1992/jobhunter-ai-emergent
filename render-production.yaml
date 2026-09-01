@@ -55,6 +55,21 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /api/health
+    # Round 16 audit finding: this repo has NO GitHub Actions CI workflow
+    # that produces a build/test status check (the only workflow file,
+    # hourly-cache-warmup.yml, is a cron trigger, not CI). The live
+    # notcookedjobs-preview service's dashboard was manually changed
+    # (Round 13, by the user, outside this blueprint) to "Auto-Deploy:
+    # After CI checks pass" — with no CI check ever able to satisfy that
+    # condition, that setting either blocks every future deploy
+    # indefinitely or behaves as "no required checks, deploy anyway"
+    # depending on Render's own semantics, neither of which this agent can
+    # verify without dashboard access. This service therefore deliberately
+    # uses plain commit-triggered auto-deploy instead. `.github/workflows/
+    # production-readiness.yml` (added this round) gives a real CI check
+    # to gate on — once it exists on this branch, switching either
+    # service's dashboard setting to "after CI checks pass" is safe; doing
+    # so before that workflow existed was not.
     autoDeployTrigger: commit
     envVars:
       # ---------- Database (a NEW Atlas database, migrated per PRODUCTION_DATA_MIGRATION_PLAN.md — never the existing preview database, never production's original database directly) ----------

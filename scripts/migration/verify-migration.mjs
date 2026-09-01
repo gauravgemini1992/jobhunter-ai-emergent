@@ -34,12 +34,22 @@ import { MongoClient } from 'mongodb'
 const args = process.argv.slice(2)
 const ACKNOWLEDGED = args.includes('--i-understand-this-reads-production-data')
 
+// Round 16 addition: an explicit, named DRY_RUN mode, separate from "no
+// destination configured." This exists so a destination connection CAN be
+// supplied (e.g. to confirm the new Atlas database is reachable and has
+// the expected collections) without ever running the destination-side
+// count/ownership/orphan/duplicate comparison — useful as an intermediate
+// step between "source-only audit" and "full verification," and as a
+// belt-and-suspenders safeguard: DRY_RUN=true always wins, even if a
+// destination and the acknowledgment flag are both present.
+const DRY_RUN = String(process.env.DRY_RUN || '').toLowerCase() === 'true'
+
 const SOURCE_URI = process.env.SOURCE_MONGO_URL
 const SOURCE_DB = process.env.SOURCE_DB_NAME
 const DEST_URI = process.env.DEST_MONGO_URL
 const DEST_DB = process.env.DEST_DB_NAME
 
-const HAS_DEST = !!(DEST_URI && DEST_DB)
+const HAS_DEST = !!(DEST_URI && DEST_DB) && !DRY_RUN
 
 // Collections that are never user-owned even though they may carry a
 // `userId` field for a different reason (e.g. "who performed this admin
@@ -63,9 +73,14 @@ async function main() {
     fail('A destination database is configured (a real verification run, not a source-only audit) but --i-understand-this-reads-production-data was not passed. Re-run with that flag once you have confirmed SOURCE_MONGO_URL is not a database you need to protect from an accidental typo elsewhere in your shell history.')
   }
 
-  console.log(`Mode: ${HAS_DEST ? 'FULL SOURCE+DESTINATION VERIFICATION' : 'SOURCE-ONLY AUDIT'}`)
-  console.log(`Source DB: ${SOURCE_DB} (host redacted from output)`)
-  if (HAS_DEST) console.log(`Dest DB:   ${DEST_DB} (host redacted from output)`)
+  const modeLabel = DRY_RUN
+    ? 'DRY RUN (forced — DRY_RUN=true overrides any destination configuration)'
+    : (HAS_DEST ? 'FULL SOURCE+DESTINATION VERIFICATION' : 'SOURCE-ONLY AUDIT')
+  console.log(`Mode: ${modeLabel}`)
+  console.log(`Source DB: ${SOURCE_DB} (host redacted from output — only the database *name* is ever printed, never the connection string)`)
+  if (DEST_DB) console.log(`Dest DB (configured): ${DEST_DB}${DRY_RUN ? ' — NOT queried, DRY_RUN is active' : ' (host redacted from output)'}`)
+  console.log('Confirm the database NAMES above are what you expect before letting this run continue — this is your last chance to catch a copy-pasted wrong environment before any query runs.')
+  console.log('')
   console.log('')
 
   const sourceClient = new MongoClient(SOURCE_URI)

@@ -283,3 +283,32 @@ user's access, and five genuinely not startable yet by design — each
 correctly gated behind the one before it, per the standing "DISCOVER →
 PREPARE → MIGRATE → VALIDATE → CUTOVER → OBSERVE → SHUT DOWN EMERGENT"
 sequence, no stage skipped.
+
+---
+
+## 8. Round 16, Phase 10: fresh repository-wide Emergent reference sweep
+
+Full `grep -rliE emergent` across every `.js/.jsx/.json/.md/.yml/.sh/.env*`
+file (excluding `node_modules`/`.next`/`.git`), re-run this round rather
+than reused from a prior pass. Every match, classified:
+
+| Category | Files | Classification |
+|---|---|---|
+| Runtime code comments confirming NO Emergent dependency (not a dependency itself) | `next.config.js` (ALLOW_IFRAME_EMBED comment), `services/ai/providers/index.js` (explicitly states "no Emergent LLM proxy fallback"), `services/cron/cache-warmup.service.js` (lists Emergent as one of several *possible* schedulers, not a dependency), `services/security/audit.js` (a comment tracing the bug's origin to "the original Emergent-era import," historical, not a dependency) | **D — documentation/comments only** |
+| `.env` / `.env.example` | Both contain commented-out or explicitly-deprecated `EMERGENT_LLM_KEY`/`EMERGENT_LLM_BASE_URL` entries; this sandbox's own local `.env` happens to have real (redacted, never printed) values set for local-dev convenience only — irrelevant to any deployed environment, confirmed by every prior round that Render's preview env vars are configured separately in Render's own dashboard, not from this file | **E — environment variable documentation, confirmed zero runtime read anywhere** |
+| `.emergent/cron/*.sh` | `watch_crons.sh`, `webhook_crond.sh` | **A on a real Emergent-hosted environment (if production still runs there) / C — dead code on Render** (unchanged classification from every prior round; still not safe to delete — see §4's cleanup classification) |
+| `.emergent/emergent.yml`, `.emergent/markers/*` | Not re-listed in this sweep's `.md`/`.js` grep (they're neither), but re-confirmed present and unchanged from every prior round | **E — workspace metadata, never read by app code** |
+| Every `.md` file matched (this engagement's own planning/audit corpus, `docs/*`, `ops/*`, `testing/*`, `README.md`) | All of them | **D — documentation only** |
+| `scripts/pre-deploy/01-env-vars.sh`, `scripts/pre-deploy/12-production-independence.sh`, `scripts/pre-deploy/run-all.sh` | Comments explaining the Round 13 fix and the new Round 16 guard check | **D — documentation/comments; the guard itself is new, permanent tooling, not a dependency** |
+| `.github/workflows/hourly-cache-warmup.yml`, `.github/workflows/production-readiness.yml` | Header comments referencing Emergent's historical scheduler role, for context | **D** |
+
+**Result for the independent Render production runtime, exactly as
+requested: A = 0, B = 0, C = 0.** Every A/B/C-classified item
+(`.emergent/cron/*`) is excluded from the Docker build entirely via
+`.dockerignore` (confirmed every round since Round 9) — it is not part of
+what actually runs on Render for either preview or the planned production
+validation service. Nothing found this round changes that. **Still not
+safe to delete** from the repository, per §4's unchanged reasoning:
+production itself (wherever it currently runs) may still depend on
+whatever Emergent's own control plane does with these files outside this
+repo's own build process.

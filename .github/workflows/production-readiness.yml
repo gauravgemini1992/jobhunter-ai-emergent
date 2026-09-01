@@ -1,0 +1,56 @@
+name: Production readiness check
+
+# Round 16 finding: this repo had NO CI workflow that produced a build/test
+# status check, despite the live notcookedjobs-preview Render service's
+# dashboard having been manually set to "Auto-Deploy: After CI checks
+# pass" (Round 13, by the user, outside any file in this repo). With no
+# check able to ever satisfy that condition, that setting either blocks
+# deploys indefinitely or behaves as "no required checks, deploy anyway"
+# — this workflow exists specifically to close that gap: a real,
+# always-available status check that both the preview and the future
+# independent production service can safely gate auto-deploy on.
+#
+# Deliberately zero-setup: every job here runs without any GitHub Actions
+# secret being configured, so it works immediately with no action from
+# the user. It does NOT run a full `next build` (that needs a real,
+# syntactically-valid Clerk publishable key as a build arg — see
+# INDEPENDENT_HOSTING_PLAN.md's own build-requirement finding) or the
+# database-connectivity check (needs a real MONGO_URL) — those remain
+# available locally via `bash scripts/pre-deploy/run-all.sh` for a full
+# pre-deploy pass, and could be added here later as an optional job gated
+# on a repo secret, if the user wants that. This workflow checks what can
+# be checked safely and immediately: static security regression tests,
+# the Round 16 production-independence guard, and a lint pass (reported,
+# not blocking — this codebase carries pre-existing lint debt unrelated
+# to the Emergent exit, and gating deploys on fixing 67 pre-existing
+# errors is out of this engagement's scope).
+
+on:
+  push:
+    branches: [milestone-1.1-preview-infra]
+  pull_request:
+    branches: [milestone-1.1-preview-infra]
+  workflow_dispatch: {}
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Lint (informational — not a blocking gate)
+        run: yarn lint || echo "::warning::Lint reported issues — see job log. Not blocking (pre-existing debt, tracked separately, out of scope for the Emergent-exit work this check gates)."
+        continue-on-error: true
+
+      - name: Security static regression test (BLOCKING)
+        run: npm run test:security-static
+
+      - name: Production-independence guard (BLOCKING)
+        run: bash scripts/pre-deploy/12-production-independence.sh

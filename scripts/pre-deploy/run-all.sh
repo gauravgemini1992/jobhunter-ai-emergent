@@ -90,6 +90,10 @@ else
   run_check "11 · Next.js build" "bash /app/scripts/pre-deploy/11-next-build.sh"
 fi
 
+# 12 — Production-independence guard (Round 16: Emergent-zero, no premature
+# domain wiring, migration-tooling safety, health-check agreement)
+run_check "12 · Production-independence guard" "bash /app/scripts/pre-deploy/12-production-independence.sh"
+
 # =============================================================================
 # Summary
 # =============================================================================

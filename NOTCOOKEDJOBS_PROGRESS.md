@@ -2017,3 +2017,148 @@ New files: `PRODUCTION_DISCOVERY_REPORT.md`,
 `PRODUCTION_CUTOVER_PLAN.md` (data-strategy evaluation),
 `EMERGENT_EXIT_MASTER_PLAN.md` (nine-gate sequence). Modified: this file.
 Commit SHA and push verification recorded immediately below.
+
+---
+
+## ROUND 16 — 2026-09-01: Independent production architecture built (design + tooling), CI gap closed, security/Emergent gates re-verified
+
+No production, main, DNS, Emergent, or www.notcookedjobs.com action taken.
+No Render service was created (no Render API access this session,
+confirmed empty again) — every deliverable below is either a committed
+design/config artifact ready for the user to apply, or a check/tool that
+runs safely today.
+
+### Phase 1/2 — `render-production.yaml` audited against the real repo
+
+Verified against the actual Dockerfile (EXPOSE 3000, CMD node server.js,
+canvas/PDF system libraries), package.json scripts, and `/api/health`
+route — every value already matched (branch, Dockerfile path, health
+check). **Real finding, not a false alarm**: this repository has **zero
+GitHub Actions CI workflows** beyond the cron-trigger
+`hourly-cache-warmup.yml` — meaning the live preview service's manually-set
+"Auto-Deploy: After CI checks pass" (Round 13) has no check that could
+ever satisfy it. Documented in `render-production.yaml`'s header comment;
+the new service deliberately uses plain commit-triggered auto-deploy
+instead, and a real CI workflow (`production-readiness.yml`, see Phase 11
+below) was added specifically to give that setting something legitimate
+to gate on going forward, for both services.
+
+### Phase 3 — `PRODUCTION_ENV_CONTRACT.md`
+
+Full variable table in the exact requested column format
+(Required/Secret/Source/Production Status/Preview Status/Action), plus
+explicit Emergent-only/preview-only/production-only/public/secret
+classification buckets. No secret values recorded.
+
+### Phase 4 — `CLERK_PRODUCTION_MIGRATION_PLAN.md`
+
+Two honestly-laid-out paths: keep production's existing dev-instance Clerk
+app (zero user migration, this agent's default recommendation) vs. stand
+up a real production Clerk application (requires Clerk's own user-import
+mechanism or forcing every existing user to re-register — a real cost,
+not glossed over). Confirmed by fresh grep: no Clerk webhook route or
+signature-verification code exists anywhere in this codebase — nothing to
+reconfigure on that front either way. No change made to production's
+actual Clerk instance.
+
+### Phase 5 — Migration tooling hardened
+
+`scripts/migration/verify-migration.mjs` gained an explicit `DRY_RUN=true`
+mode (always wins over any destination configuration) and a printed
+source/destination database-name confirmation banner at start, on top of
+its existing read-only design and `--i-understand-this-reads-production-
+data` acknowledgment flag. `node --check` re-verified; confirmed it still
+fails closed with no `SOURCE_MONGO_URL` regardless of `DRY_RUN`. Not run
+against any real database — none reachable from this sandbox.
+
+### Phase 6 — `PRODUCTION_SCHEDULER_DESIGN.md`
+
+Documents what already exists (hourly cache-warmup → live
+`ProviderRegistry` aggregation across 9 job-board APIs, per-provider
+health tracking) and designs the two genuinely missing pieces
+(stale-job cleanup, cross-run provider-failure backoff) as small additions
+to existing classes — not new infrastructure. Neither was built this
+round.
+
+### Phase 7 — `JOB_INGESTION_ARCHITECTURE.md`
+
+Full design for future direct Greenhouse/Lever/Ashby ATS ingestion:
+company registry (`ingestion_sources`), adapter interface matching the
+existing provider-registry pattern, normalization schema (every field
+Round 16 listed), dedup strategy, freshness/staleness lifecycle, and an
+explicit 5-step implementation sequence for a future round. Deliberately
+does not hardcode current ATS API URL formats as fact — flags verifying
+those live as the first task of whichever round actually builds this.
+Nothing ingested or built this round.
+
+### Phase 8 — `PRODUCTION_OBSERVABILITY_PLAN.md`
+
+Documents real existing observability (`/api/health`,
+`/admin/system/health`'s live DB ping + AI/Clerk/Adzuna config checks,
+`/admin/providers`, `/admin/performance`, `/admin/errors/*`,
+`/admin/security-audit`, `/admin/beta-readiness`) and designs the specific
+gaps (a public `/api/ready` endpoint, scheduler-health surfacing,
+ingestion-health once ingestion exists, backup verification once migration
+happens). None of the new pieces were built this round.
+
+### Phase 9 — Security gate re-verified
+
+`npm run test:security-static` → PASS (unchanged). `npm run
+test:security-tenant-isolation` → re-confirmed, via the same esbuild-bundle
+technique as every prior round, that the sole blocker remains
+`MONGO_URL_MISSING` — an honest environment limitation, not a regression.
+No live production security testing claimed.
+
+### Phase 10 — Fresh Emergent dependency sweep
+
+Full repo-wide re-grep this round (not reused from a prior pass). Every
+match classified D (documentation/comments) or E (env-var
+documentation/workspace metadata) except `.emergent/cron/*.sh`, unchanged
+at A-on-real-Emergent-host/C-dead-code-on-Render. **Confirmed: A = 0,
+B = 0, C = 0 for the independent Render production runtime**, exactly as
+requested. Nothing deleted.
+
+### Phase 11 — Deterministic production-readiness check built and wired in
+
+`scripts/pre-deploy/12-production-independence.sh` (new): checks zero
+Emergent runtime env-var references, `render-production.yaml` has no
+premature domain/custom-domain wiring, the scheduler workflow still
+targets only the preview host, the migration script still has its
+required safety flag and no write/delete calls, `/api/health` exists,
+Dockerfile/both render blueprints agree on the health-check path, and
+every required planning document exists. Fails clearly and specifically
+on every check (verified: caught two real issues during development — a
+comment-text false positive, since fixed, and the two docs that didn't
+exist yet until this round created them). Wired into
+`scripts/pre-deploy/run-all.sh` as check 12. Also added
+`.github/workflows/production-readiness.yml` — a new, always-available,
+zero-setup CI status check (security-static + this new guard, lint
+reported but non-blocking given 67 pre-existing, out-of-scope lint
+errors) that closes the "Auto-Deploy: After CI checks pass" gap identified
+in Phase 1/2.
+
+### Phase 12 — Git
+
+New files: `.github/workflows/production-readiness.yml`,
+`CLERK_PRODUCTION_MIGRATION_PLAN.md`, `JOB_INGESTION_ARCHITECTURE.md`,
+`PRODUCTION_ENV_CONTRACT.md`, `PRODUCTION_OBSERVABILITY_PLAN.md`,
+`PRODUCTION_SCHEDULER_DESIGN.md`,
+`scripts/pre-deploy/12-production-independence.sh`. Modified:
+`EMERGENT_EXIT_MASTER_PLAN.md` (Phase 10 sweep), `PRODUCTION_DATA_
+MIGRATION_PLAN.md` (Phase 5 addendum), `render-production.yaml` (CI
+comment), `scripts/migration/verify-migration.mjs` (DRY_RUN mode),
+`scripts/pre-deploy/run-all.sh` (wired in check 12), this file. Commit SHA
+and push verification (fetch + ls-remote against both branches) recorded
+immediately below.
+
+### Phase 13 — Render
+
+No Render API access exists in this session (confirmed empty again, same
+as every prior round). No service was created. The exact one-time
+dashboard action remains as documented in `PRODUCTION_RENDER_SETUP.md`:
+Render dashboard → New → Blueprint → select this repo → choose
+`render-production.yaml` explicitly (not the default `render.yaml`) when
+prompted → fill in the `sync: false` secrets per `PRODUCTION_ENV_
+CONTRACT.md`. This creates a third service, separate from
+`notcookedjobs-preview`, with its own temporary hostname, not pointed at
+www.notcookedjobs.com.
