@@ -2481,3 +2481,34 @@ Final status: `ATLAS = READY`, `CLERK = READY`, `RENDER = WAIT`,
 exists, but no real secret value has been entered into Render yet). No
 Render Blueprint was created; no existing system was touched. Full detail
 in `ROUND21_ATLAS_READY.md`.
+
+## Round 22 — Render Blueprint prepared, stopped before secret entry
+
+Re-inspected `render-production.yaml` and the codebase fresh against
+commit `834b8bc`: reconfirmed zero Emergent runtime references, no
+production DB/Clerk/DNS reference, no destructive or automatic migration,
+branch correctly pinned to `milestone-1.1-preview-infra`. Ran the 18-point
+readiness gate and the security-static test — both passed clean.
+Enumerated every `process.env.*` reference in the codebase to confirm the
+file's declared env vars are both necessary and sufficient, and confirmed
+several optional integrations (payments, voice interview, admin
+bootstrap, job-board APIs, analytics) all degrade safely to disabled when
+their credentials are absent — no fabricated or guessed values needed
+for those.
+
+Started a new Render Blueprint: connected the correct repo, corrected the
+branch (had defaulted to `main`, which correctly failed since
+`render.yaml` doesn't exist there) to `milestone-1.1-preview-infra`, and
+corrected the Blueprint Path (had defaulted to `render.yaml`, the preview
+file) to `render-production.yaml`. Render resolved it correctly: one new
+service, `notcookedjobs-prod-validation` (Starter plan), no domains, and
+exactly twelve blank secret fields matching the file's twelve `sync:
+false` variables.
+
+Stopped there rather than filling in any field: the review screen doesn't
+expose key names as readable text to this session's tools, and the
+browser pane's screenshot capability was unavailable this turn, so field
+identity couldn't be visually confirmed. Handed the complete field-by-
+field values and manual-entry instructions to the user directly in chat
+instead of guessing row positions. No secret was entered; no deploy was
+triggered. Full detail in `ROUND22_RENDER_BLUEPRINT_PREP.md`.
