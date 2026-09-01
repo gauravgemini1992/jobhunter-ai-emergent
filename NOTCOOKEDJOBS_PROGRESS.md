@@ -2320,3 +2320,33 @@ completing the Atlas/Clerk/OpenAI setup steps and copying the generated
 secrets first. No Render service was created. No database was created. No
 Clerk application was created. Waiting for explicit approval before
 clicking Create/Apply.
+
+## Round 20 — Atlas + Clerk Preparation (blocked at login, nothing created)
+
+Attempted live Atlas and Clerk inspection/creation per the round's request.
+Both sessions turned out to be logged out: `cloud.mongodb.com` redirected
+to a login page showing "You have successfully logged out" (a change from
+Round 17, where this same browser session was authenticated and read the
+account's project/cluster structure); `dashboard.clerk.com` showed a
+sign-in page (checked live for the first time this engagement). No login
+was attempted on the user's behalf — this agent never authenticates for
+the user under any circumstances. Nothing was inspected past the sign-in
+screen; nothing was created on either platform.
+
+OpenAI/Gemini: confirmed this sandbox holds no existing key for either
+provider — Part 3 is MANUAL INPUT REQUIRED, not a retrieval.
+
+Generated secrets from Round 19 (CRON_SECRET, validation-only
+RESUME_ENCRYPTION_KEY) remain valid and unused; no regeneration was
+needed.
+
+The full Part 6 safety-guarantee proof (cannot touch production, Emergent,
+DNS, preview, or preview's database; cannot migrate data automatically;
+cannot overwrite production secrets) was re-verified fresh against commit
+66ef92d and does not depend on Atlas/Clerk login state — all 18
+`npm run production:readiness` checks passed again.
+
+Full detail in `ROUND20_ATLAS_CLERK_PREP.md`. Verdict: SAFE TO CREATE
+RENDER BLUEPRINT — NO, not yet — MONGO_URL and both Clerk keys remain WAIT
+pending the user logging back into Atlas and Clerk so this agent can
+resume the live inspection/creation sequence.
