@@ -1388,6 +1388,10 @@ async function handler(request, { params }) {
       const email = user?.emailAddresses?.[0]?.emailAddress
       const allowed = await isAdminUser({ userId, email }) || isAdmin({ userId, email })
       if (!allowed) return cors(NextResponse.json({ error: 'Forbidden' }, { status: 403 }))
+      // The `admin` bucket has existed in lib/rate-limit.js's LIMITS since
+      // before this round but was never actually applied to any /admin/*
+      // route — found during the Round 10 API-authorization sweep.
+      const arl = checkLimit(userId, 'admin'); if (arl) return cors(arl)
       // ---- Admin users management (super_admin only) ----
       if (route === '/admin/users/list' && method === 'GET') return cors(NextResponse.json({ items: await adminUsersService.list() }))
       if (route === '/admin/users/add' && method === 'POST') { const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
