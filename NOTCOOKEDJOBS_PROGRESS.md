@@ -2413,3 +2413,40 @@ Final status delivered: `ATLAS = BLOCKED`, `CLERK = BLOCKED`,
 `RENDER = WAIT`, `SAFE TO CREATE RENDER BLUEPRINT = NO`. No Render
 Blueprint, Atlas resource, or Clerk application was created; no existing
 system was touched. Full detail in `ROUND20_FINAL_STATUS.md`.
+
+## Round 21 — Clerk application created; Atlas cluster still does not exist
+
+Re-verified Atlas live again: `jobhunter_ai_prod_validation` → Clusters
+still shows the empty "Create a cluster" screen — zero clusters, same
+result as every check in Round 20. Project 0 unchanged. Asked the user
+again to retry the Create Deployment click themselves, since automated
+clicks have never registered in this engagement.
+
+Clerk dashboard access is now working (unlike Round 20's outright
+navigation denial). Viewed the three existing applications read-only,
+changed nothing on any of them, then created a new, fully separate
+application: **"NotCookedJobs Production Validation"**
+(`app_3IjlOzRvbLdhdRZPfKUXHOJIo6q`). Configured Email-only sign-in/sign-up
+to match the existing JobHunter AI app's core method; left Google/Apple
+social sign-in off since the existing app's SSO connections only use
+Clerk's shared dev credentials and production would need real custom
+OAuth credentials this session cannot supply. Deliberately kept the new
+application on Clerk's Development instance rather than promoting to its
+Production instance type, since that would likely require custom-domain
+DNS verification — explicitly out of scope until the DNS-cutover stage;
+flagged this judgment call to the user live.
+
+Confirmed the new application's API keys page shows exactly
+`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`, matching
+`render-production.yaml`'s declared variable names with zero code change
+needed. The secret key stayed masked throughout and was never revealed;
+per this round's explicit instruction, the publishable key's value was
+also never transcribed into chat or any file, even though Clerk itself
+treats it as shareable.
+
+Final status delivered: `ATLAS = BLOCKED`, `CLERK = READY`,
+`RENDER = WAIT`, `MONGO_URL = WAIT`, `DB_NAME = WAIT`,
+`CLERK_KEYS = READY`, `OPENAI = MANUAL`, `ENCRYPTION_KEY = READY`,
+`CRON_SECRET = READY`, `SAFE TO CREATE RENDER BLUEPRINT = NO`. No Render
+Blueprint was created; no existing system was touched. Full detail in
+`ROUND21_CLERK_APPLICATION_CREATED.md`.
