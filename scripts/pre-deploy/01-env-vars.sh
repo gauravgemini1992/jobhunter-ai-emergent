@@ -10,6 +10,16 @@ if [ ! -f "$ENV_FILE" ]; then
 fi
 
 # Required for the app to run.
+# SECURITY/OPS (Round 13, Emergent dependency audit): EMERGENT_LLM_KEY and
+# EMERGENT_LLM_BASE_URL were removed from this list. `services/ai/providers/
+# index.js` confirms (and this round re-confirmed by grep across services/,
+# app/, lib/, repositories/) that no runtime code reads either var — the
+# provider registry uses only direct OPENAI_API_KEY/GEMINI_API_KEY, per its
+# own header comment ("no Emergent LLM proxy fallback"). `.env.example`
+# already documents both as deprecated/unused. Leaving them in REQUIRED
+# meant this script would hard-fail (exit 1) a genuinely Emergent-independent
+# deployment for lacking credentials the app never uses — the opposite of
+# what an Emergent-exit check should do.
 REQUIRED=(
   "MONGO_URL"
   "DB_NAME"
@@ -18,8 +28,6 @@ REQUIRED=(
   "NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"
   "NEXT_PUBLIC_CLERK_SIGN_IN_URL"
   "NEXT_PUBLIC_CLERK_SIGN_UP_URL"
-  "EMERGENT_LLM_KEY"
-  "EMERGENT_LLM_BASE_URL"
   "DEFAULT_AI_PROVIDER"
 )
 

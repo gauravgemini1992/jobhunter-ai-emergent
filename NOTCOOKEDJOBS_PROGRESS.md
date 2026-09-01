@@ -1674,3 +1674,54 @@ Investigated every non-credential route available from GitHub (already-authentic
 One-time manual action needed (see chat reply for the exact, short version): open the `notcookedjobs-preview` service's Build & Deploy settings in the Render dashboard, confirm/set Repository = `gauravgemini1992/jobhunter-ai-emergent` and Branch = `milestone-1.1-preview-infra`, confirm Auto-Deploy is on, then manually trigger "Deploy latest commit" (target commit `8b73686`, or whatever is HEAD of `milestone-1.1-preview-infra` at the time) and check the Events/Logs tab for the new deploy.
 
 No product feature work performed this round, per instruction. Live attack-suite re-test and admin-route re-verification remain correctly withheld until a deploy of `8b73686` (or later) is confirmed live by actual behavior, not by SHA alone.
+
+---
+
+## ROUND 13 — 2026-09-01 09:32 UTC: LIVE deploy confirmed GREEN, full live security re-verification, Emergent inventory closed out
+
+### Phase A — Live deployment: CONFIRMED LIVE (GREEN)
+
+Live-tested via the authenticated browser session against `https://notcookedjobs-preview.onrender.com` (not GitHub SHA alone, per instruction). `GET /api/health` → 200, `status: online`. The decisive behavioral proof: `POST /api/interview/readiness` with our own real resumeId and a spoofed body `userId` now returns **`200` with real computed readiness data** (`engine_version v3.1.6`, actual scores) instead of the old `RESUME_NOT_FOUND` — this is only possible if the server used the trusted Clerk session identity, not the spoofed one, to find the resume. Deploy confirmed live and correct. No manual redeploy triggered — none was needed.
+
+### Phase B — Live authorization / tenant isolation: GREEN, tested with real API responses and returned document state
+
+- `POST /api/jobs/save` with `userId: "attacker_spoofed_userid_r13"` in the body → response document's `userId` field is the real authenticated `user_3IeGuXBFCZiIdPyISfMFlYcHh5t`, not the spoofed value. Also confirmed it lands in *our own* `/api/jobs/saved` list. Cleaned up afterward (`/api/jobs/unsave`).
+- `POST /api/settings/preferences` with a spoofed `userId` and a unique marker field → the marker landed on our own account (`GET /api/settings/preferences` returned it), proving the trusted identity was used, not the spoofed one.
+- `POST /api/career-profile` with a spoofed `userId` → 200, but the Zod schema (no `userId` field, already known from Round 11) meant the update didn't even reach persistence as sent — no cross-tenant effect either way.
+- Cross-tenant/nonexistent-resource-id probes across `applications` (GET-by-id, PATCH stage), `resume/variants` (GET by masterResumeId), `resume/export/docx` (POST by version_id), and `nova/recommendations/:id/dismiss` — every fake/unowned id returned `404`/empty list/graceful no-op, never another user's data, never a crash.
+- Read/create/update/delete summary: **create** — trusted userId always wins (jobs/save, preferences, career-profile). **read** — nonexistent/unowned id → 404 or empty, never a leak (applications, variants). **update** — nonexistent id → 404, no silent success (applications stage). **delete** — not separately re-tested live this round (already covered by the repository-level two-user test in earlier rounds); the delete code path is unchanged since then.
+- No second real Clerk account was created or signed into, per the standing constraint — every test used fabricated userIds in payloads and nonexistent/random resource ids, never a real second identity.
+
+### Phase C — Permanent security tests: `test:security-static` GREEN, `test:security-tenant-isolation` still BLOCKED (environment, not a failure)
+
+`npm run test:security-static` → `[PASS] No client-supplied-userId-override pattern found.` `npm run test:security-tenant-isolation` → confirmed this round that the *only* obstacle is `MONGO_URL is not configured for this environment` (re-verified by fixing the unrelated `@/` path-alias resolution via the same esbuild-bundle technique used before, isolating the real blocker precisely) — this cloud sandbox has no Atlas network path, as established every round. Not RED, not skipped silently: **BLOCKED**, needs an environment with real Atlas access to actually execute.
+
+### Phase D — Admin security: GREEN, live-verified
+
+`GET /admin/security-audit` (now live and working, code from `66ac0ed`) shows, from the real database: `admin_bootstrap_enabled: false`, `admin_env_allowlist_configured: false`, and exactly **one** admin account in the roster, `source: "auto-bootstrap"` — meaning the one-time, explicitly-opt-in bootstrap fired legitimately once and is now correctly off. No accidental/automatic promotion possible by any code path (confirmed by code + this live evidence together). `GET /admin/beta-readiness` → 200, real checklist, all PASS. `GET /admin/performance` → 200, real perf-sample aggregation, confirmed not routing into the dead code that was deleted in `66ac0ed`. Rate limiting on `/admin/*` unchanged since Round 10, still in the code path this deploy is running.
+
+### Phase E — Security level model: reconciled to the Round-13-requested hierarchy
+
+Reorganized `SECURITY_MODEL.md` to match the requested L0 Public / L1 Authenticated User / L2 User-Owned Sensitive Operations / L3 Support-Internal / L4 Break-Glass-Super-Admin structure (previously L0/L1/L2-admin/L3/L4 — same underlying enforcement, different labels/grouping). L2 now explicitly names the sensitive-operations subset (resume gen, ATS, interview, exports, AI-generated info) and cites this round's live tests as its evidence. L4 folds the prior separate "admin" and "break-glass" sections together (there never was a separate break-glass path) and adds this round's live bootstrap/roster evidence. L3 unchanged: explicitly NOT IMPLEMENTED, DEFAULT DENY, and deliberately not built. No new privileged capability was added anywhere in this pass — documentation-only change plus the live evidence it now cites.
+
+### Phase F — Emergent dependency inventory: CLOSED OUT this round, one real fix shipped
+
+Full repo-wide `grep -rliE emergent` sweep (all `.js/.jsx/.json/.md/.yml/.env*/.sh`, excluding `node_modules`/`.next`/`.git`). Every runtime code file that mentions "Emergent" was individually checked for an actual functional dependency (not just a comment):
+
+| Item | Classification | Notes |
+|---|---|---|
+| `.emergent/cron/*` (crond plumbing, reconcile loop, dispatcher) | **A** on a real Emergent-hosted environment (if production still runs there, this is literally how it schedules jobs); **C. dead code** on Render (confirmed inert — no supervisord, no reachable Emergent internal API) | Traced in full Round 11; not touched again this round. Not safe to delete — production may still depend on it. |
+| `.emergent/emergent.yml`, `.emergent/markers/*` | **D.** Emergent's own workspace bootstrap bookkeeping (image name, job id, timestamps) | Never read by any app code (confirmed by grep) — cosmetic to the running application either way. |
+| `EMERGENT_LLM_KEY` / `EMERGENT_LLM_BASE_URL` (`.env`, `.env.example`) | **C.** Dead/unused — confirmed by grep across `services/`, `app/`, `lib/`, `repositories/` that no code reads either var; `services/ai/providers/index.js` explicitly confirms no Emergent LLM proxy fallback exists | Already marked deprecated in `.env.example` from an earlier round. |
+| `scripts/pre-deploy/01-env-vars.sh` REQUIRED list included both vars above | **Was E — an active migration blocker**: this script would `exit 1` (hard-fail) a genuinely Emergent-independent deployment for lacking credentials the app never uses | **FIXED this round** — removed both from `REQUIRED`, with a comment explaining why (commit below). |
+| Comments in `next.config.js`, `services/ai/providers/index.js`, `services/cron/cache-warmup.service.js`, `services/security/audit.js` mentioning "Emergent" | **D.** Documentation/comments only, several of them actively confirming independence rather than depending on it | No change needed. |
+| Legacy Emergent CORS hostnames | **F, already done** | Removed in Round 9 commit `e5bd29c`; re-confirmed this round via grep — zero remaining references in `next.config.js`/`middleware.js`. |
+| Every `.md` file matched (audit/planning/testing docs, `README.md`, `docs/*`, `ops/*`) | **D.** Documentation only | Unchanged — this is the existing migration-planning corpus. |
+| Production hosting (`notcookedjobs.com` itself), MongoDB provenance, production secret injection | **E. still not migrated** — unchanged from every prior round's finding | Out of scope for this agent to resolve directly (needs the user's access to Emergent's own dashboard); tracked, not silently dropped. |
+| Production's actual cron trigger for `/api/cron/warm-jobs-cache` | **UNKNOWN**, unchanged from Round 11/12 | Same open question as before — cannot be resolved without production Emergent access. |
+
+**Nothing was deleted this round.** The only functional change is the `01-env-vars.sh` fix, which does not touch production and does not remove anything Emergent-related from disk — it only stops a deploy-check script from demanding unused credentials.
+
+### Git — this round
+
+Files changed: `SECURITY_MODEL.md` (level reconciliation), `scripts/pre-deploy/01-env-vars.sh` (Emergent-var requirement removed), this file. Commit SHA and push verification recorded immediately below.

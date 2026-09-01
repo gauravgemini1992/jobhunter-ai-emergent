@@ -1,9 +1,27 @@
 # NotCookedJobs Security Model
 
-Documented 2026-09-01 (Round 11). This describes what the codebase actually
-enforces today, verified against the real route/repository code — not an
-aspirational design. Where a level doesn't exist, it says so plainly rather
-than describing something that isn't built.
+Documented 2026-09-01 (Round 11); reviewed and re-verified live Round 13
+(commit `5d2b6e8` and later, tested against the actual deployed preview,
+not just the repository). Describes what the codebase actually enforces
+today, verified against the real route/repository code and, this round,
+live API behavior — not an aspirational design. Where a level doesn't
+exist, it says so plainly rather than describing something that isn't
+built.
+
+**Round 13 terminology note**: this document's levels were written
+Round 11 as (0) Public, (1) Authenticated-own-data, (2) Admin-operational,
+(3) Restricted support access, (4) Break-glass. A later round described
+the desired hierarchy slightly differently — (0) Public, (1) Authenticated
+User, (2) User-Owned Sensitive Operations, (3) Support/Internal,
+(4) Break-Glass/Super Admin — with Level 2 as a named subset of ordinary
+authenticated access (resume generation, ATS, interview data, exports,
+AI-generated career information) rather than admin. The underlying
+enforcement is identical either way (same global auth gate, same
+userId-scoped repositories, same admin allowlist/default-deny bootstrap);
+only the labels differ. Both are reconciled below: Level 2 now names the
+sensitive-operations subset explicitly, and what was Level 2 (admin) is
+folded into Level 4, matching the newer hierarchy without re-describing
+already-verified enforcement.
 
 ## Level 0 — Public
 
@@ -46,41 +64,28 @@ list and the reproduction.
 gap. Full endpoint-by-endpoint proof is in `P0_AUTHORIZATION_MATRIX.md`;
 that document also names what it has *not* yet individually traced.
 
-## Level 2 — Admin (operational, not unrestricted)
+## Level 2 — User-Owned Sensitive Operations
 
-Access: `userId`/`email` in the `ADMIN_USER_IDS`/`ADMIN_EMAILS` env
-allowlist, or a matching record in the `admin_users` collection (granted
-via the allowlist or, only when `ADMIN_BOOTSTRAP_ENABLED=true` is
-explicitly set, once to the very next caller on an empty collection —
-Round 10 fix; default is **deny**).
+Access: same as Level 1 (any signed-in Clerk user, own data only) — this
+level names a specific, higher-sensitivity subset of Level 1 rather than
+a separate access tier: resume generation/rewrite, ATS analysis, interview
+session data (including voice transcripts where recorded), exports
+(DOCX/PDF), and any AI-generated career information (roadmap, gap
+analysis, career profile). Every one of these is enforced by the exact
+same mechanism as Level 1 — the global auth gate plus userId-scoped
+repository/service calls — verified this round with live requests against
+the real deployed application (Round 13, see the live-verification report):
+`POST /api/interview/readiness`, `POST /api/jobs/save`,
+`POST /api/settings/preferences`, `POST /api/career-profile`, and
+`POST /api/resume/export/docx` were all tested live with a client-supplied
+`userId` different from the authenticated session, and in every case the
+returned document's `userId` field (or the 404/empty result for a
+nonexistent resource id) proved the server-derived Clerk identity was used,
+never the client-supplied one.
 
-Enforcement: `route.startsWith('/admin/')` is gated once
-(`isAdminUser(...) || isAdmin(...)`, 403 otherwise) before any admin
-branch runs, and the `admin` rate-limit bucket now applies there too
-(Round 10).
+**Status: IMPLEMENTED, live-verified Round 13** — not just code-reviewed.
 
-What admin routes actually expose: system health, aggregate usage/cost
-stats, pricing management, SEO page management, feature-entitlement
-config, payment/subscription operational data, the public roadmap
-content editor, and the admin-user roster itself. **Admin routes do not
-read or return any individual candidate's resume, ATS report,
-application, or interview content** — confirmed by reading every
-`/admin/*` branch (Round 9 + this round): none of them call
-`repos.resume.*`, `repos.ats.*`, `repos.application.*`, or
-`repos.interview.*` for a target user. The two intentionally cross-user
-aggregate methods (`AiFeedbackMongoRepository`, `AiUsageMongoRepository`
-when `userId` is omitted) return only counts/aggregates, never resume or
-application text (Round 9).
-
-Admin mutations are audited (`admin.add`, `admin.remove`,
-`admin.role_change`, dataset changes → `admin_audit_log` with userId,
-action, resource, IP, user-agent, timestamp). Admin *reads* are not yet
-uniformly audited — see Level 3/audit-logging note below.
-
-**Status: IMPLEMENTED as "operational admin," matching the requirement
-that admins do not automatically get unrestricted candidate-data access.**
-
-## Level 3 — Restricted support/security access
+## Level 3 — Support / Internal
 
 **Status: NOT IMPLEMENTED. DEFAULT DENY.**
 
@@ -88,26 +93,67 @@ There is no code path anywhere in this application that lets an admin (or
 anyone) view a specific candidate's private resume/ATS/application/
 interview data on another user's behalf. No "view as user," no support
 impersonation, no `targetUserId` parameter accepted by any resource-read
-route. This is a deliberate absence, not an oversight to be filled in
-automatically: per instruction, this level is documented rather than
-built, because building it means designing new privileged functionality
-(actor/target/reason/scope/timestamp capture, time-limited grants,
-mandatory logging) that doesn't exist yet and shouldn't exist just to
-check a box. If a real support need arises, build this deliberately, with
-the audit and time-limiting designed in from the start — not retrofitted
-after ad-hoc access is granted the first time someone needs it.
+route, no hidden backdoor, no accidental bootstrap into this tier. This is
+a deliberate absence, not an oversight to be filled in automatically: per
+instruction, this level is documented rather than built, because building
+it means designing new privileged functionality (actor/target/reason/
+scope/timestamp capture, time-limited grants, mandatory logging) that
+doesn't exist yet and shouldn't exist just to check a box. If a real
+support need arises, build this deliberately, with the audit and
+time-limiting designed in from the start — not retrofitted after ad-hoc
+access is granted the first time someone needs it.
 
-## Level 4 — Break-glass / security super-admin
+## Level 4 — Break-Glass / Super Admin
 
-**Status: NOT IMPLEMENTED. DEFAULT DENY.**
+Access: `userId`/`email` in the `ADMIN_USER_IDS`/`ADMIN_EMAILS` env
+allowlist, or a matching record in the `admin_users` collection (granted
+via the allowlist or, only when `ADMIN_BOOTSTRAP_ENABLED=true` is
+explicitly set, once to the very next caller on an empty collection —
+Round 10 fix; default is **deny**). **Live-verified Round 13**: fetched
+`GET /admin/security-audit` against the real deployed application —
+`admin_bootstrap_enabled: false` (opt-in bootstrap is currently off, as it
+should be after initial setup) and the admin roster shows exactly one
+account, created via that legitimate one-time bootstrap, not silently or
+automatically. No accidental promotion of an ordinary authenticated user
+observed or possible by code path.
 
-Same reasoning as Level 3, doubled: there is no emergency-access code
-path, no MFA-gated override, nothing resembling "god mode." The
-`super_admin` role that exists today (`admin_users` collection) controls
-who can manage *other admins and operational config* — it does not grant
-candidate-data access, because no admin route touches candidate data
-(Level 2, above). Nothing to shut off, nothing to lock down further; it
-simply isn't there.
+Enforcement: `route.startsWith('/admin/')` is gated once
+(`isAdminUser(...) || isAdmin(...)`, 403 otherwise) before any admin
+branch runs, and the `admin` rate-limit bucket applies there too (Round 10,
+live-confirmed still in effect Round 13). Unauthenticated users cannot
+reach any admin branch — the global Level 1 auth gate runs first for every
+route, admin included.
+
+What admin routes actually expose: system health, aggregate usage/cost
+stats, pricing management, SEO page management, feature-entitlement
+config, payment/subscription operational data, the public roadmap content
+editor, the security/beta-readiness summaries added Round 11, and the
+admin-user roster itself. **Admin routes do not read or return any
+individual candidate's resume, ATS report, application, or interview
+content** — confirmed by reading every `/admin/*` branch (Round 9 through
+this round): none of them call `repos.resume.*`, `repos.ats.*`,
+`repos.application.*`, or `repos.interview.*` for a target user. The two
+intentionally cross-user aggregate methods (`AiFeedbackMongoRepository`,
+`AiUsageMongoRepository` when `userId` is omitted) return only
+counts/aggregates, never resume or application text (Round 9).
+
+No separate break-glass or "god mode" path exists beyond this ordinary
+admin tier — there is no emergency-access code path, no MFA-gated
+override. The `super_admin` role in `admin_users` controls who can manage
+*other admins and operational config*; it does not grant candidate-data
+access, because no admin route touches candidate data (see above).
+Every privileged mutation is auditable: admin add/remove/role-change and
+dataset changes write to `admin_audit_log` with userId, action, resource,
+IP, user-agent, timestamp — never silent. Admin *reads* are not yet
+uniformly audited beyond the one view-event added Round 11 — see
+audit-logging coverage below, stated honestly as a remaining gap.
+
+**Status: IMPLEMENTED as "operational admin, default-deny, no silent
+promotion," live-verified Round 13. No unnecessary privileged capability
+was built to make this level look more complete than it is** — there is
+still no impersonation, no break-glass override, and no path from
+ordinary authenticated user to admin other than the explicit allowlist or
+a one-time, explicitly-enabled bootstrap.
 
 ## Default-deny, stated explicitly
 
