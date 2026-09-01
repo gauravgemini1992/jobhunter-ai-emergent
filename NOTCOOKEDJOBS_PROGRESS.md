@@ -1725,3 +1725,167 @@ Full repo-wide `grep -rliE emergent` sweep (all `.js/.jsx/.json/.md/.yml/.env*/.
 ### Git — this round
 
 Files changed: `SECURITY_MODEL.md` (level reconciliation), `scripts/pre-deploy/01-env-vars.sh` (Emergent-var requirement removed), this file. Commit SHA and push verification recorded immediately below.
+
+---
+
+## ROUND 14 — 2026-09-01: Complete Emergent exit audit, cutover plan, migration tooling, zero-dependency checklist
+
+No production/main/Emergent/DNS/MongoDB action taken. This round is
+entirely planning, classification, and dry-run-capable tooling, per the
+round's own explicit safety rules.
+
+### Phase 1 — `EMERGENT_EXIT_MASTER_PLAN.md` created
+
+Consolidated every prior audit pass into one current component table
+(hosting, deployment, env vars, database, scheduled jobs, webhooks,
+external APIs, file storage, AI, auth, email, background jobs, DNS, SSL,
+monitoring, backups, migrations, third-party integrations), each row
+classified GREEN/AMBER/RED. Reconciles the three previously-inconsistent
+classification schemes used across earlier rounds into one. Confirms, by
+fresh grep this round, that file storage has zero Emergent (or any)
+blob-storage dependency — resumes are encrypted text inside MongoDB
+documents, not a separate storage system.
+
+### Phase 2 — Production database: still, correctly, BLOCKED
+
+Restated formally, per the round's exact required phrasing:
+**BLOCKED — production database credentials/access required.** Every
+available source has been checked across this entire engagement; none
+reveals production's real `MONGO_URL`. Preview/production isolation is
+confirmed with high confidence (separate, freshly-provisioned Atlas
+cluster, never sharing a connection string with anything else). No
+production database has been read, connected to, or touched.
+
+### Phase 3 — `PRODUCTION_DATA_MIGRATION_PLAN.md` + `scripts/migration/verify-migration.mjs`
+
+Full migration design (mongodump → mongorestore into a new, separate Atlas
+database → verification, never an in-place overwrite). Corrected the
+collection inventory against the real code (previous passes' guesses were
+approximate; this round grepped `packages/config/constants.js`'s
+`COLLECTIONS` map and every repository's `super('<name>')`/index
+definitions for the accurate list). Built a read-only, dry-run-capable
+verification script that auto-discovers collections via `listCollections()`
+rather than a hardcoded list (avoids drift as new collections get added),
+reports source count → destination count → ownership count → orphan count
+→ duplicate count per collection, and refuses to run against a
+configured destination without an explicit
+`--i-understand-this-reads-production-data` flag. Syntax-verified
+(`node --check`) and confirmed to fail closed with a clear error when no
+`SOURCE_MONGO_URL` is configured — matching this environment's existing
+honest-blocker pattern (same as `tenant-isolation.mjs`). Added
+`npm run migration:verify` to `package.json`. Not run against any real
+database this round (none reachable from this sandbox); ready to run
+against preview's own Atlas cluster as a stand-in once someone wants to
+smoke-test it before production access exists.
+
+### Phase 4 — `PRODUCTION_CUTOVER_PLAN.md`: Render adopted as the production target, Hetzner reconciled as fallback
+
+Explicitly resolves the prior-rounds' Hetzner-vs-Render ambiguity: since
+Render's control-plane issue was fixed and the preview has been live-GREEN
+since Round 13, promoting that same proven architecture to production
+carries materially less implementation risk than standing up a new
+Hetzner VPS from scratch — Hetzner's sizing/security/Caddy design
+(`INDEPENDENT_HOSTING_PLAN.md`) is kept as a documented fallback, not
+pursued in parallel. Full CURRENT → MIGRATION → VALIDATION → CUTOVER →
+DNS → OBSERVATION → EMERGENT SHUTDOWN structure written, each phase citing
+what evidence gates it. Domain has NOT been moved. DNS has NOT been
+changed. Emergent has NOT been shut down.
+
+### Phase 5 — Scheduler adequacy: sufficient as-is, sized recommendation only if needed
+
+`.github/workflows/hourly-cache-warmup.yml` already covers trigger,
+auth, logging, and failure-visibility (a non-zero exit shows as a red X in
+GitHub's UI). Recommended smallest-possible upgrade path (an in-workflow
+retry step, a lightweight uptime check on the job's effect) rather than
+new infrastructure, explicitly ruling out a hosted queue/Redis/dedicated
+scheduler as unjustified for a single idempotent hourly HTTP call.
+
+### Phase 6 — Formal cleanup classification (WHAT/WHY/EVIDENCE/RISK/ROLLBACK)
+
+Produced for every removal candidate this engagement has ever identified:
+`EMERGENT_LLM_KEY`/`EMERGENT_LLM_BASE_URL` (already safe, already handled),
+`.emergent/cron/*` (NOT SAFE — may still be load-bearing on production),
+`.emergent/emergent.yml`/`markers/*` (NOT SAFE, same reason),
+`ALLOW_IFRAME_EMBED` (low-risk, optional future polish), plus the two
+already-completed removals (Round 9 CORS hostnames, Round 13's
+`01-env-vars.sh` fix) recorded for the historical record. **Nothing was
+deleted this round.**
+
+### Phase 7 — DNS/domain cutover plan (folded into `PRODUCTION_CUTOVER_PLAN.md`)
+
+Reconciles `docs/DOMAIN_MIGRATION.md`'s original registrar-DNS-focused
+instructions against the confirmed fact (`PRODUCTION_LIVE_SITE_AUDIT.md`)
+that Cloudflare's anycast IPs sit in front of the real origin — the actual
+cutover step is almost certainly inside a Cloudflare zone this agent
+cannot access, not a generic registrar panel. Full checklist covering
+A/AAAA/CNAME, SSL mode, www/apex behavior, canonical URL, Clerk allowed
+origins, CORS origins, OAuth (Clerk-dashboard-only, no code change),
+Razorpay webhook URL update, robots.txt/sitemap (auto-derived from
+`NEXT_PUBLIC_BASE_URL`, no manual step), and confirmation that no
+hardcoded Emergent hostname exists anywhere in the codebase today. DNS has
+NOT been touched.
+
+### Phase 8 — `EMERGENT_ZERO_DEPENDENCY_CHECKLIST.md`
+
+19 items, honestly scored: **0 of 19 fully checked for production.**
+Several marked `PREVIEW-PROVEN` (application runtime, AI independence,
+job-board APIs, scheduled-job mechanism, deployment pipeline) — meaning
+the exact replacement is already live and working against preview, just
+not yet pointed at production. The rest trace back to the single Phase 2
+blocker (production database location/credentials) or to DNS/Cloudflare
+access this agent doesn't have.
+
+### 16-item deliverable summary
+
+1. **Current production architecture**: unconfirmed origin behind
+   Cloudflare, most likely still Emergent.
+2. **Complete Emergent dependency inventory**: `EMERGENT_EXIT_MASTER_PLAN.md`
+   §1's full table.
+3. **Already independent**: AI/LLM, auth mechanism, webhooks, external job
+   APIs, file storage (architecturally), background jobs (none exist), the
+   entire preview hosting stack.
+4. **Must be migrated**: production database, production secret retrieval,
+   production hosting itself, DNS.
+5. **Production database status**: BLOCKED — production database
+   credentials/access required (unchanged conclusion, now formally
+   restated per Phase 2's exact required format).
+6. **Scheduler status**: preview mechanism proven sufficient; production
+   trigger source unknown; no new infrastructure recommended.
+7. **Hosting status**: AMBER — Render architecture proven on preview, not
+   yet stood up for production.
+8. **Domain/DNS status**: RED — needs Cloudflare zone access this agent
+   does not have.
+9. **Data migration plan**: `PRODUCTION_DATA_MIGRATION_PLAN.md` +
+   `scripts/migration/verify-migration.mjs`, both written and
+   syntax-verified, neither run against real data yet.
+10. **Cutover plan**: `PRODUCTION_CUTOVER_PLAN.md`, full structure written.
+11. **Safe to remove now**: nothing new — the two already-completed
+    Round 9/13 cleanups remain the only actual removals to date.
+12. **NOT safe to remove**: `.emergent/cron/*`, `.emergent/emergent.yml`,
+    `.emergent/markers/*` — may still be load-bearing on production.
+13. **Exact user actions required**: (a) confirm production's real
+    `MONGO_URL`/host via whatever secure channel the user prefers (never
+    pasted into chat); (b) confirm or provide access to wherever
+    production's other secrets currently live; (c) Cloudflare zone access
+    or a willingness to make the DNS changes directly when the plan says
+    to; (d) a decision on migrate-existing-data vs. fresh-start (see the
+    cutover plan's honesty note).
+14. **Security impact**: none — no security posture change this round;
+    Round 13's live-verified GREEN security status is unaffected and
+    unchanged.
+15. **GREEN/AMBER/RED status**: security remains GREEN (Round 13,
+    unchanged); Emergent exit is AMBER overall — real, proven progress on
+    every item this agent can act on without production access, RED on
+    the specific items that need it.
+16. **Ready to shut down Emergent**: **No.** Production database, secrets,
+    hosting, and DNS are all still unresolved without the user's direct
+    access. This is the honest, unchanged conclusion this engagement has
+    reached every time this question has been asked.
+
+### Git — this round
+
+New files: `EMERGENT_EXIT_MASTER_PLAN.md`, `PRODUCTION_DATA_MIGRATION_PLAN.md`,
+`PRODUCTION_CUTOVER_PLAN.md`, `EMERGENT_ZERO_DEPENDENCY_CHECKLIST.md`,
+`scripts/migration/verify-migration.mjs`. Modified: `package.json` (added
+`migration:verify` script), this file. Commit SHA and push verification
+recorded immediately below.
