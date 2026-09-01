@@ -1614,3 +1614,43 @@ Per instruction to continue into P1 while live-deploy status is blocked. Read `.
 **STATUS**: P1.1 GREEN for the preview environment (independent scheduler shipped and traceable end-to-end in code); AMBER for production (still an open, correctly-flagged unknown pending Emergent dashboard access, which is out of scope for this agent). Not claiming production's cron migration is done — it isn't.
 
 Not yet started: P1.2 (already effectively covered — no separate ingestion pipeline exists beyond live provider search + this cache warmup, see above) and P1.3 is the same mechanism just confirmed hourly. P2 onward (resume/JD intelligence, interview intelligence, microphone, video, location, geography resumes, cover letters) not started this round — flagging honestly rather than claiming partial credit.
+
+---
+
+## ROUND 12 — 2026-09-01 08:20 UTC: decisive live-deploy re-check, LocationPicker international-ranking verification
+
+### 1-3. Live deployment — RE-CONFIRMED STALE with stronger, decisive evidence (still RENDER ACCESS BLOCKED)
+
+You reported correcting/confirming the Render branch. Re-tested live, three independent ways, all pointing the same direction:
+
+1. **The original probe, re-verified with an extra sanity check this round**: before re-running `POST /api/interview/readiness` with a spoofed `userId`, first confirmed via `GET /api/resume/list` that resumeId `958e6a29-23b9-41b7-973b-474fd0aa2194` is genuinely one of this session's own 4 resumes (ruling out "maybe the resume just isn't ours anymore" as an alternate explanation for `RESUME_NOT_FOUND`). It is. The spoofed-userId probe still returns `{"error":"Resume not found","code":"RESUME_NOT_FOUND"}` — the exact pre-fix signature — including with cache-busting query params and `Cache-Control: no-cache` headers, and `cf-cache-status: DYNAMIC` + a fresh `rndr-id` on every call confirms each request reaches Render's origin fresh, not a cached response.
+2. **The two admin routes fixed in `66ac0ed`**: `GET /admin/security-audit` and `GET /admin/beta-readiness` both still return `HTTP 500 {"error":"Internal server error"}` live — this session's authenticated user passed the admin gate (no 403), so this is hitting real admin code, and it's still the pre-fix code (confirms `services/security/audit.js` on the live deployment still only exports `logEncryptionAudit`).
+3. **`/admin/performance`**: still correctly `200` with real data — consistent either way (this route was never actually broken, live or otherwise; see Round 11).
+
+**Conclusion, stated plainly**: the live Render preview has not deployed *any* commit from this entire engagement — not `d388207`, not `66ac0ed`, not `dac6665`. Whatever branch/deploy correction was made has not yet resulted in a new build taking effect, at least not as of this check. **RENDER ACCESS BLOCKED** (repeating once, per this round's instruction) — no dashboard session, API token, or deploy hook exists in this environment; this agent will not sign in to obtain one. Not asking for another manual check — reporting this once and moving on, per instruction. SECURITY STATUS: **code-level GREEN, live-deployment status still RED.** The live attack suite (item 2) and live re-verification of the admin fix (item 5) cannot honestly be run yet — doing so against confirmed pre-fix code would prove nothing new and risks being misread as a real live GREEN result later. Both remain correctly gated on this.
+
+### 4. Security regression — GREEN, re-confirmed
+
+`npm run test:security-static` re-run clean in the repo this round: `[PASS] No client-supplied-userId-override pattern found.` Not modified.
+
+### 12. Global location UX — international ranking VERIFIED CORRECT (no bug found); visual polish NOT attempted this round, honestly
+
+Read `packages/ui/jobs/LocationPicker.jsx` in full. Before touching anything, checked whether the specific ranking requirement in your message was already met: wrote a small one-off Node script against the actual `packages/locations/countries.json` dataset (no rendering needed) and confirmed:
+- Query `"i"` → `["Iceland","India","Indonesia","Iran","Iraq","Ireland","Israel","Italy"]` — **exactly** the order you specified.
+- Query `"ind"` → `["India","Indonesia"]` — correct.
+
+This works because the underlying dataset is already alphabetically sorted and the component's three-tier ranking (whole-name-prefix → word-start → substring, from Round 8) preserves that order within each tier. **No functional bug exists here — confirmed, not assumed.** The component is also already hierarchical (Worldwide/Remote/Country/Region/City), keyboard-navigable (arrow keys, Enter, Escape, Backspace-to-go-back), has correct ARIA roles (`listbox`/`option`/`aria-expanded`/`aria-selected`), and is scroll-safe (`max-h-[50vh] sm:max-h-72 overflow-y-auto`).
+
+**What I did not do, and why**: your complaint is that it visually "looks poor" — a rendering/styling judgment I can't respond to responsibly without seeing it rendered. I tried to stand up a local dev server in this sandbox to screenshot it: `next dev` boots, but this sandbox's `.env` has empty Clerk keys (same limitation hit in every prior round trying `next build`), and every page in this app is wrapped in `ClerkProvider`, so rendering any real page here isn't currently possible; the live preview is confirmed stale so screenshotting it wouldn't show current code either. Rather than guess at Tailwind classes with no way to verify the result — which would repeat exactly the "claims something is fixed without evidence" failure mode this whole engagement has been correcting for — I'm leaving the visual styling untouched this round and flagging it as **BLOCKED on having a working render target** (either a live, current deploy, or Clerk test keys in this sandbox). If you can supply either, I can do this properly with real before/after screenshots.
+
+### 7-9. Emergent scheduler — unchanged from Round 11, still shipped
+
+`.github/workflows/hourly-cache-warmup.yml` (committed `dac6665`) already does everything item 8 asks: runs hourly (`cron: '0 * * * *'`) plus `workflow_dispatch` for manual runs, authenticates via a `PREVIEW_CRON_SECRET` **GitHub Actions secret** (never in source — the workflow reads it from `secrets.PREVIEW_CRON_SECRET` at run time only), targets **only** the Render preview URL (`notcookedjobs-preview.onrender.com`) — never production — logs the HTTP status and response body, and fails the run (non-zero exit) on a non-200 so failures are visible in the Actions tab instead of silently swallowed. Preview vs. production separation is stated explicitly in the file's own header comment. **Still needs**: the one-time human step of adding the `PREVIEW_CRON_SECRET` repo secret (I never see that value), and — per item 9 — production needs its own separate scheduler pointed at its own host before Emergent can be turned off; not built yet since it would need production's real `CRON_SECRET` and host, neither of which this agent should be handling without your explicit go-ahead given the "never touch production" constraint.
+
+### 10, 13-21 — NOT STARTED this round, stated plainly rather than padded
+
+Job ingestion from Greenhouse/Lever/Ashby/SmartRecruiters/Workday, hourly-refresh pipeline with the full field schema you specified, job-search default-to-global behavior, the resume/JD evidence-classified optimizer, balanced ATS scoring, geography-specific resume/CV formatting, targeted cover letters, JD-specific interview question generation, microphone root-cause/real-device testing, and video real-device testing are **all still open** — each is a substantial, multi-session build (several involve new external API integrations requiring credentials I don't have and won't fabricate; the microphone/video items explicitly require real-device/real-browser testing this cloud sandbox cannot perform). Flagging this honestly rather than claiming partial credit on any of them: **NOT STARTED**, not AMBER, not GREEN.
+
+### 22. Final Emergent shutdown gate — NOT MET, not close
+
+Security: code-level items are GREEN, but "client userId attacks blocked" and "admin security fixed" cannot be marked GREEN until live-verified against a deployment that's actually running the fix — currently BLOCKED, not GREEN. Infrastructure: scheduler-independent for preview only, not production. Product/Job-platform/Career-intelligence sections: not started. **Nowhere close to "EMERGENT SAFE TO SHUT DOWN"** — stated explicitly so this isn't left ambiguous.
