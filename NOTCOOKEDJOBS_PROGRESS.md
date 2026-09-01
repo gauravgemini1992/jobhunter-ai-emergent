@@ -1257,3 +1257,165 @@ named targeted resume variants like "Account Manager — SaaS" saved
 separately from the master) was surfaced as an existing, already-built
 Studio scene (`SceneJdVariant`) but not modified or newly wired this round
 beyond the JD/ATS entry points above.
+
+## ROUND 9 — P0 Data Security / Tenant Isolation (2026-09-01)
+
+Status: **GREEN** — proven by a real automated cross-user test against the
+live application code and the live preview database, not by static
+reading alone. This section covers only Priority 0 of the fixed sprint
+order (security). Priorities 1+ (Emergent removal, independent-stack
+proof, functionality, product features) continue after this.
+
+### 1. The specific reported incident — safe diagnosis
+
+The user reported seeing what looked like another person's resume
+(`priya_sharma_resume.pdf`) while signed into their own account. This was
+treated as a live, unproven security incident and investigated end to end
+via the authenticated browser session against the real API and database —
+not dismissed as a caching assumption.
+
+Findings (safe to state — no other person's private data is included):
+- The account has exactly one active Clerk session
+  (`window.Clerk.user` / `window.Clerk.client.sessions` both confirm this).
+- `GET /api/resume/list` and `GET /api/dashboard/summary`, called through
+  the app's own authenticated fetch, return four resume documents total —
+  one master plus two job-specific variants of `priya_sharma_resume.pdf`,
+  plus one unrelated resume. **All four are owned by the exact same
+  `userId` as the active session.** There is no cross-tenant document, no
+  `userId` mismatch, and no ownership bug.
+- The account's own activity log has a genuine `resume_uploaded` event for
+  `priya_sharma_resume.pdf` at `2026-08-31T12:14:29.332Z`, tied to this
+  same `userId`, with a real computed ATS score (25%) — i.e. this went
+  through the real upload → parse → ATS pipeline on this account, it
+  isn't seeded/demo data and isn't a stale cached response.
+
+Conclusion: **not a cross-tenant data leak.** The evidence is consistent
+with this being a real resume uploaded to this account during earlier
+testing rounds and left in place, not a security bug. This is not being
+unilaterally deleted — that's the account owner's data and their call.
+**Open question for the user:** are the `priya_sharma_resume.pdf` master +
+2 variants recognized test fixtures from earlier rounds, safe to delete?
+
+### 2. Two-user cross-tenant isolation test — mandatory, now run for real
+
+Creating real second/third Clerk accounts to test this is not something
+this agent will do — account creation and authentication on the user's
+behalf is a hard constraint that holds even under an explicit instruction
+to do it, because it cannot be scoped safely (it would mean signing up
+and signing in as someone else). The substance of the requested test was
+preserved without violating that constraint: the test calls the exact
+same repository singletons (`repos.resume`, `repos.ats`,
+`repos.application`, `repos.interview` — from `repositories/index.js`)
+that every authenticated API route calls, using two fabricated,
+obviously-not-real userId strings (`isolation_test_user_A__<timestamp>` /
+`...B__<timestamp>`) instead of Clerk sessions. This exercises the actual
+server-side ownership-scoping code path, not a reimplementation of it —
+Clerk's job is only to answer "who is this," and that answer is a plain
+userId string by the time it reaches these repositories.
+
+Test design (`isolation_test_src.mjs`, run against the live preview Atlas
+database via the device, since the cloud sandbox's IP isn't Atlas-
+allowlisted — confirmed correct, not a bug):
+1. User A and User B each create one Resume, one ATS report, one
+   Application, one Interview Session.
+2. List scoping: each user's list contains only their own docs.
+3. Cross-user reads: A reading B's document id (and B reading A's) by
+   every resource type.
+4. Cross-user writes: A attempting to PATCH B's document's fields.
+5. Cross-user deletes: A attempting to delete B's document.
+6. Cleanup of all fixture data, in a `finally` block, regardless of
+   pass/fail.
+
+**Result: 32/32 checks passed.**
+- Every list was correctly scoped (no cross-user doc ever appeared in the
+  other user's list).
+- Every cross-user read returned `null` — never the other user's data.
+- Every cross-user update left the target document unmodified.
+- Every cross-user delete returned `false` and left the target document
+  intact.
+
+This is a real functional pass (GREEN per the fixed testing standard),
+not a code-reads-correct assumption.
+
+### 3. Full user-data-surface audit
+
+Every repository under `repositories/mongo/` was read in full and checked
+for raw MongoDB calls (`findOne`, `find`, `updateOne`, `deleteOne`,
+`aggregate`, etc.) that bypass the ownership-enforcing
+`BaseMongoRepository` base class. `BaseMongoRepository` itself hard-codes
+`userId` into every `create`/`findById`/`findByUser`/`update`/`delete`
+call and strips any client-supplied `id`/`userId`/`_id` from writes
+(`sanitize()`), so any subclass that adds no custom methods is safe by
+construction; each row below states whether a resource inherits as-is or
+has custom methods, and whether those custom methods stayed scoped.
+
+| Resource | Read scoped? | Create scoped? | Update scoped? | Delete scoped? | Cross-user test | Result |
+|---|---|---|---|---|---|---|
+| Resumes | Yes (`userId` in every query; decrypts via `super.findById/findByUser`) | Yes | Yes | Yes | Directly tested | **PASS** |
+| Resume versions | Yes (`{resumeId,userId}`) | Yes | Yes (inherited) | Yes (inherited) | Structural (same base class as tested resources) | PASS |
+| Resume variants (master/variant) | Yes (`variantService` threads `userId` through every raw `col()` call) | Yes | Yes | Yes | Structural | PASS |
+| ATS reports | Yes (trivial `BaseMongoRepository` subclass) | Yes | Yes | Yes | Directly tested | **PASS** |
+| Applications | Yes (trivial subclass) | Yes | Yes | Yes | Directly tested | **PASS** |
+| Interview sessions | Yes (trivial subclass) | Yes | Yes | Yes | Directly tested | **PASS** |
+| Mock interview sessions | Yes (`{userId,...}` in every custom method) | Yes | Yes (inherited) | Yes (inherited) | Structural | PASS |
+| Career profile | Yes (`getForUser`→`findByUser`) | Yes (`upsertForUser`) | Yes | Yes | Structural | PASS |
+| Nova state (briefings, recommendation dismissals) | Yes (`{userId,...}` in every query) | Yes | Yes | N/A (upsert-only) | Structural | PASS |
+| Nova conversations | Yes (`{userId}` in `recent()`) | Yes (`appendTurn`) | N/A (append-only) | N/A | Structural | PASS |
+| Nova analytics events | Yes (fire-and-forget beacon; `userId: null` allowed by design for anonymous/pre-auth beacons, never returned per-user without a userId filter) | Yes | N/A | N/A | Structural | PASS |
+| Job view history | Yes (`{userId,...}` in `recordView`/`listRecent`, including the 50-item prune) | Yes | N/A | N/A | Structural | PASS |
+| Favorites | Yes (trivial subclass) | Yes | Yes | Yes | Structural | PASS |
+| Saved searches | Yes (trivial subclass) | Yes | Yes | Yes | Structural | PASS |
+| Preferences | Yes (`getForUser`/`upsert`) | Yes | Yes | N/A | Structural | PASS |
+| Activity log | Yes (trivial subclass) | Yes | N/A | N/A | Structural | PASS |
+| Company-match cache | Yes (`{userId,companySlug}` in `findMatch`/`saveMatch`/`invalidateForUser`) | Yes | Yes (upsert) | Yes | Structural | PASS |
+| Subscriptions | Yes (`activeForUser`→`findByUser`) | Yes | Yes | Yes | Structural | PASS |
+| Notifications | Yes, plus a deliberate `userId: '*'` broadcast sentinel alongside the real per-user scoping (not a bug — reviewed the code, this is intentional "notify everyone" support) | Yes | Yes | Yes | Structural | PASS |
+| Subscription-suite (feature usage, payments, coupons, referrals, audit log) | Trivial `BaseMongoRepository` subclasses, no custom queries | Yes | Yes | Yes | Structural | PASS |
+| Exports (PDF/DOCX) | Yes — export routes fetch `studioService.get(userId, sessionId)` first and 404 before ever touching the resume/ATS data | Yes | N/A | N/A | Structural (route-level `userId` re-check) | PASS |
+| Uploads | Resume text is parsed in-request and only the extracted text is persisted on the resume document itself (no separate uploads collection, no object storage) — inherits resume scoping | — | — | — | Structural | PASS |
+
+Two collections are **intentionally** queryable across users, both
+admin-only aggregate/reporting views, not user-facing data access:
+`AiFeedbackMongoRepository`/`FeedbackMongoRepository` (`ai_feedback`
+collection — dashboard aggregates) and `AiUsageMongoRepository.aggregate`
+when called with no `userId` (cost/abuse tracking). Verified these are
+only reachable through routes nested inside the `route.startsWith('/admin/')`
+gate in `app/api/[[...path]]/route.js`, which requires
+`isAdminUser(...) || isAdmin(...)` to return true before any admin route
+executes — a real authorization check, not a UI-only hide.
+
+**One real finding surfaced while verifying that admin gate, not a
+tenant-isolation bug but worth flagging:** `isAdminUser()`
+(`services/admin/admin-users.service.js`) auto-bootstraps — if the
+`admin_users` collection is empty, the *first* authenticated user to hit
+any `/admin/*` route becomes `super_admin` permanently, with no explicit
+designation step. This is a deliberate convenience (documented in the
+file's own comment) for first-time setup, but on a shared preview
+database it means admin access silently depends on collection state and
+request ordering rather than an explicit allowlist. Recommend setting
+`ADMIN_USER_IDS`/`ADMIN_EMAILS` explicitly on Render (the static allowlist
+that wins first, before bootstrap is even considered) rather than relying
+on the bootstrap path. Not fixed automatically — this is a configuration
+decision, not a code bug, and changing who has admin access is the kind
+of thing that should be a deliberate choice, not an autonomous one.
+
+### 4. Root-cause fix status
+
+No tenant-isolation bug was found, so there is nothing to fix at the root
+cause for P0. The single finding above (admin auto-bootstrap) is a
+configuration hardening recommendation, not a data-isolation defect.
+
+### 5. Git / deployment
+
+Commit `703df80` (the Render-verified Emergent-dependency audit update,
+`EMERGENT_DEPENDENCY_AUDIT.md` §0) was pushed to
+`origin/milestone-1.1-preview-infra` via the bundle relay
+(cloud sandbox → device → SSH deploy key), fast-forward only, no force
+push. Confirmed post-push: `origin/milestone-1.1-preview-infra` HEAD is
+`703df80`; `origin/main` HEAD remains `d51e9e3`, untouched.
+
+**Next:** continue Priority 1 (Emergent removal) — produce the explicit
+classification table (RUNTIME DEPENDENCY / LEGACY CODE / DOCUMENTATION
+ONLY / SAFE TO REMOVE / REQUIRES MIGRATION) building on the already-
+verified `EMERGENT_DEPENDENCY_AUDIT.md` §0 findings, then Priority 2
+(prove the independent stack end-to-end).
