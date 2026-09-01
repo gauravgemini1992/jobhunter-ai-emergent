@@ -2376,3 +2376,40 @@ running the desktop app in case a one-time approval is needed there.
 No secret, password, or key was displayed, generated, or requested in
 chat. No login was attempted on the user's behalf at any point. Full
 detail in `ROUND20_ATLAS_CLERK_PREP_CONTINUED.md`.
+
+## Round 20 (final) — Atlas cluster confirmed not to exist; Clerk checklist delivered
+
+The user reported "Atlas cluster creation is complete," but live
+re-verification this round — direct navigation to the validation
+project's cluster page, the org-wide "All Clusters" view, a fresh
+interactive-element read, a re-check of Project 0 to rule out
+misplacement, and a full "All Projects" listing — consistently showed
+zero clusters in `jobhunter_ai_prod_validation` and Project 0 unchanged.
+This matches, rather than contradicts, the prior finding that the
+automated "Create Deployment" click never registered — it confirms
+nothing was created then, and nothing has been created since. Parts 1-4
+of this round's request (database user, network access, connection
+string, DB_NAME compatibility) could not proceed, since all require a
+cluster to exist first. The user was asked to check whether the project
+still shows the cluster-creation form and to click Create Deployment
+again themselves.
+
+Completed the Clerk repository-side investigation independent of
+dashboard access: enumerated every Clerk touchpoint in the codebase
+(`middleware.js`, `app/layout.js`, `next.config.js`'s `img.clerk.com`
+avatar-CDN allowlist entry, and every other `@clerk/nextjs` import) and
+confirmed all of them are purely environment-variable driven with no
+instance-specific configuration anywhere. Conclusion: a new Path B
+production Clerk application requires zero code changes — only setting
+`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` in Render.
+Delivered the user a full setup checklist (application name, sign-in
+method parity, no origin/redirect config needed beyond render.yaml's own
+defaults, no webhook configuration needed anywhere in this codebase).
+`dashboard.clerk.com` itself remains blocked at the navigation level from
+this browser pane, unchanged from last round — the checklist does not
+depend on that access being restored.
+
+Final status delivered: `ATLAS = BLOCKED`, `CLERK = BLOCKED`,
+`RENDER = WAIT`, `SAFE TO CREATE RENDER BLUEPRINT = NO`. No Render
+Blueprint, Atlas resource, or Clerk application was created; no existing
+system was touched. Full detail in `ROUND20_FINAL_STATUS.md`.
