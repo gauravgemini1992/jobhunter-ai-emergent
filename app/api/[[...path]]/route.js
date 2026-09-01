@@ -1519,12 +1519,14 @@ async function handler(request, { params }) {
         await auditLog({ userId, action: 'view.security_audit', resource: 'admin', ip: clientIp(request), userAgent: request.headers.get('user-agent') })
         return cors(NextResponse.json(await securityAudit()))
       }
-      if (route === '/admin/performance' && method === 'GET') {
-        // Overrides the earlier stub \u2014 richer web-vitals summary.
-        const { performanceStats } = await import('@/services/security/audit')
-        const u = new URL(request.url)
-        return cors(NextResponse.json(await performanceStats({ days: Math.max(1, Math.min(30, Number(u.searchParams.get('days') || 7))) })))
-      }
+      // NOTE (Round 11): a second `/admin/performance` block used to live here,
+      // importing a `performanceStats` export that never existed in
+      // services/security/audit.js. It was dead code \u2014 the earlier
+      // `/admin/performance` block above (line ~1431, backed by the real,
+      // working `adminService.performance()`) already `return`s first for
+      // this exact route+method, so this block could never execute and this
+      // route never actually 500'd live. Removed rather than duplicated;
+      // see services/security/audit.js's header comment for the full story.
       if (route === '/admin/beta-readiness' && method === 'GET') {
         const { betaReadiness } = await import('@/services/security/audit')
         return cors(NextResponse.json(await betaReadiness()))

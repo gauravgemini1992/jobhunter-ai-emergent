@@ -1519,3 +1519,66 @@ Repeating this plainly because it doesn't go away by not mentioning it: creating
 ### Git
 
 Commits this round: `d388207` (the critical route.js fix, already pushed and reported), plus this round's remaining fixes and documentation — see the SHA in the next progress entry once pushed.
+
+---
+
+## Round 11 (continued) — 2026-09-01 07:35 UTC: live-deploy verification, admin-500 fix, account-switch/file-storage status
+
+Picking up exactly where the previous entry left off, autonomously, per instruction not to ask for a manual Render dashboard check. Everything below was independently verified this session (fresh container, no memory of prior tool state — only this file and the git history).
+
+### 1. Verify e4a6a6d is live — RESULT: STILL NOT CONFIRMED LIVE (RED), and a likely root cause found
+
+- Confirmed via `git log`: local HEAD and GitHub's `milestone-1.1-preview-infra` branch both show `e4a6a6d` at the tip (checked GitHub directly — commit list matches exactly, `main` untouched).
+- Re-ran the exact reproduction probe from the previous entry (`POST /api/interview/readiness` with our own real `resumeId` and a spoofed `userId` in the body) against the live `notcookedjobs-preview.onrender.com`, via the already-authenticated browser session (no new sign-in, no credentials touched). **Result: identical pre-fix signature** — `{"error":"Resume not found","code":"RESUME_NOT_FOUND"}`. Post-fix, this should have succeeded (the trusted session's own userId owns that resume). Ran it twice, seconds apart, same result both times.
+- Confirmed the session used for this test is still genuinely authenticated (400, not 401).
+- **RENDER ACCESS BLOCKED** (the literal phrase, as instructed): `dashboard.render.com` is not signed in in this session (checked by loading it read-only — a sign-in page, never entered credentials); no `RENDER_*` env var or API token exists in this container; no deploy-hook URL exists anywhere in the repo or docs. There is no tool or credential available to this agent to check Render's build/deploy log or to trigger a redeploy, and per the hard constraint against authenticating on your behalf, that will not change by itself signing in.
+- **Likely root cause found, not yet confirmed** (this is new this round): `render.yaml` and `PREVIEW_ENVIRONMENT.md` both specified `branch: master` since the very first infra-setup commit (`b1be9e2`, 2026-08-29). Checked GitHub's actual branch list directly: **no branch named `master` has ever existed on this remote** — only `main` (production default) and `milestone-1.1-preview-infra` (where all of this round's work lives). `render.yaml` is only read by Render at Blueprint-creation time, so if the live `notcookedjobs-preview` service's dashboard "Branch" setting was set to `master` when it was first created (following this doc's own instructions literally), then `autoDeployTrigger: commit` would have nothing to trigger on for any push to `milestone-1.1-preview-infra` — every commit this round (and possibly prior rounds) could have been silently invisible to Render regardless of build health. This fits the observed symptom exactly. **I cannot confirm this is the actual cause without dashboard access** — it is the most concrete lead I have, not a verified conclusion. Fixed the doc/config side of this (see Section 5 below); **the live service's dashboard "Branch" field needs to be checked/changed by you, since that requires Render sign-in.**
+- SECURITY STATUS: **code-level GREEN, live-deployment status still RED/UNCONFIRMED.** Not claiming this is closed.
+
+### 2-6. Live attack-test suite — deferred until deploy status is resolved, as instructed
+
+Testing malicious-userId payloads against a deployment that is confirmed to still be running pre-fix code would produce misleading results either way (a "vulnerable" result proves nothing new; a "safe" result would be wrong evidence if it's actually hitting cached/stale infra behavior some other way). Per your own instruction ("Never pretend the fix is live when it is not"), this step is honestly marked **BLOCKED on item 1**, not skipped or faked. The moment live status is confirmed GREEN, the full suite (`/api/interview/readiness`, `/api/jobs/save`, `/api/settings/preferences`, and the rest of the routes `tests/security/no-client-userid-override.mjs` covers) should be re-run against real spoofed userId/query-param/nested-object payloads exactly as specified.
+
+`npm run test:security-static` re-run clean this session: `[PASS] No client-supplied-userId-override pattern found.` Not modified to force a pass — same file as committed in `be092c6`.
+
+### 7. Admin 500 bug — FIXED (2 of 2 real live bugs; the reported "3rd" was dead code, not a live bug)
+
+**FOUND**: `services/security/audit.js` only ever exported `logEncryptionAudit`. Three call sites imported non-existent exports: `/admin/security-audit` → `securityAudit`, `/admin/performance` (a second, later `if` block) → `performanceStats`, `/admin/beta-readiness` → `betaReadiness`. This has existed since the original Emergent-era import (`03daa92`) — not a regression from any fix made in this engagement.
+
+**ROOT CAUSE**: two different bugs, not one:
+- `/admin/security-audit` and `/admin/beta-readiness`: genuinely missing implementations. Live-reproduced this round (again) via the authenticated browser: both returned `{"error":"Internal server error", ...}` HTTP 500 before the fix.
+- `/admin/performance`: **investigated and found NOT to be a live bug at all.** `app/api/[[...path]]/route.js` had *two* `if (route === '/admin/performance' && method === 'GET')` blocks. The first (line ~1431, using the already-working `adminService.performance()`, which aggregates the real `perf_samples` collection into per-route p50 ttfb/lcp/cls/load) `return`s unconditionally and always matches first. The second block — the one importing the missing `performanceStats` — was unreachable dead code that could never execute. Confirmed this by tracing control flow, not by assumption.
+
+**FIX** (no placeholders — every field below is a real computed value from an actual DB query or `process.env`, nothing hardcoded to a fixed status):
+- `services/security/audit.js` now exports real `securityAudit()` and `betaReadiness()`, alongside the untouched `logEncryptionAudit()`.
+  - `securityAudit()`: admin roster (from `admin_users`), admin-action counts (7d/30d) and the 25 most recent entries from `admin_audit_log`, encryption-anomaly counts and recent entries from `encryption_audit`, whether an env admin allowlist is configured, whether `ADMIN_BOOTSTRAP_ENABLED` is currently (dangerously) left on, the in-effect rate-limit budgets from `lib/rate-limit.js`, and a computed `findings` array (e.g. flags if bootstrap is on, if no admin can reach the gate at all, if the roster looks unusually large).
+  - `betaReadiness()`: a real checklist — DB connectivity (implicit, since `getDb()` already had to succeed), Clerk secret/publishable keys present, at least one AI provider key present, at least one admin can reach `/admin/*` (allowlist or roster), bootstrap posture, 24h client-error volume, Razorpay configured. Each item's PASS/WARNING/FAIL is derived from an actual env var or a live query result, not asserted.
+  - Deliberately did **not** implement a redundant `performanceStats` — the dead block that imported it was deleted from `route.js` instead, with a comment explaining why (the working, earlier block already serves this route). Building a second, parallel "richer" implementation nobody could ever reach would be exactly the kind of placeholder-for-its-own-sake this was told not to do.
+- `app/api/[[...path]]/route.js`: removed the dead second `/admin/performance` block; the working one is untouched.
+
+**TEST**: `node --check` on both changed files (parses clean); `npx eslint` on both (clean, no errors/warnings); `npm run test:security-static` re-run clean (unrelated to this change, confirms nothing else broke). No live test of `/admin/security-audit` / `/admin/beta-readiness` against the *deployed* preview yet — that's blocked on the same live-deploy question as item 1 (this fix is in the same commit that needs to actually land on Render). Not claiming GREEN on the live behavior until it's confirmed deployed and re-tested with a real admin session.
+
+**DEPLOY**: pending — bundled into this round's push (see Section 8).
+
+**LIVE RESULT**: not yet available (see above) — will re-test `/admin/security-audit` and `/admin/beta-readiness` live the moment deploy status is confirmed.
+
+### 8. Account switching — still BLOCKED, unchanged from the previous entry
+
+No new information changes this. Repeating it briefly rather than silently dropping it: creating or signing into a second account is authentication-on-the-user's-behalf and this agent will not do it regardless of phrasing ("controlled test identity" included). The server-side guarantee (no identity ever gets another identity's data) is already proven by the two-user repository-level test and by this round's userId-override fix; the client-side claim ("switching accounts in one browser doesn't leak stale UI state") is code-read-supported (no resume/session id cached in `localStorage`/`sessionStorage`; every list view re-fetches on mount) but **not** click-through verified, and is marked **ACCOUNT-SWITCH TEST = BLOCKED**, not GREEN.
+
+### 9. File storage isolation — RESULT: no separate file-storage layer exists; already covered by existing tests
+
+Investigated before writing any new test, per instruction not to invent test surfaces that don't reflect reality. Findings:
+- Resumes are **not** stored as files on disk, in S3, or in GridFS anywhere in this codebase (grepped for `GridFS`, `S3Client`, `multer`, `fs.writeFile`/`createWriteStream` under `app/`, `services/`, `repositories/` — no hits outside the unrelated static city-data loader in `services/locations/`). Resume content lives as an **encrypted field** (`resume_text`) inside the ordinary `resumes` Mongo document, decrypted on read by `repositories/mongo/resume.mongo.repo.js`'s `_decrypt()`, which is called from the same userId-scoped `findById(id, userId)` / `findByUser(userId, ...)` methods already covered by `tests/security/tenant-isolation.mjs` and by this round's userId-override fixes. There is no separate access-control surface for "the file" distinct from "the document" — testing one tests the other.
+- Document/DOCX exports (`/resume/export/docx`, `/resume/cover-letter/export/docx`) are generated on demand and streamed directly in the HTTP response (`new Response(buf, {...})`) — never written to a persisted, guessable-by-id location. `version_id`-based export goes through `versionsService.get(id, userId)` → `repos.resumeVersion.findByUserAndId(id, userId)`, the same safe positional-argument convention already verified for the jobs/applications/offers family. Live-tested this round with a garbage `version_id`: correctly returned `404 {"error":"version not found"}`, not a leak or a crash.
+- **Conclusion**: FILE STORAGE ISOLATION = covered by existing tests, not a distinct open surface. If a real object-storage layer (S3, GridFS, or similar) is added later for any feature, it will need its own dedicated isolation test at that time — noted for the future, not fabricated now.
+
+### 10. Doc/config correction: preview branch name
+
+Fixed `render.yaml` (`branch: master` → `branch: milestone-1.1-preview-infra`, with an explanatory comment) and the two corresponding lines in `PREVIEW_ENVIRONMENT.md`. This cannot change an already-provisioned Render service's tracked branch by itself (Render only reads `render.yaml`'s `branch` at Blueprint-creation time) — it corrects the documentation/config for any future re-provisioning and records the finding. **If the live service really is tracking `master`, only a dashboard change (which needs your sign-in) can fix the actual deploy pipeline** — this is flagged, not silently worked around.
+
+### Git — this round
+
+Files changed: `services/security/audit.js` (real `securityAudit`/`betaReadiness`, header comment explaining the pre-existing bug and the dead-code finding), `app/api/[[...path]]/route.js` (deleted the dead `/admin/performance` block), `render.yaml` and `PREVIEW_ENVIRONMENT.md` (branch-name correction), this file. No changes to any userId/ownership logic this round — that fix (`d388207`/`be092c6`) is unchanged. Committed to `milestone-1.1-preview-infra` only; `main` untouched. See the commit hash recorded immediately after this entry once pushed and bundle-verified.
+
+**Honest summary of where P0 actually stands**: the security *code* fix is GREEN (static regression test passes, reasoning verified, live-reproduction technique proven sound). The security *deployment* is RED/unconfirmed — this is the one open item blocking a real "P0 CLOSED" declaration, and it is blocked on Render dashboard access this agent does not have and will not obtain by signing in. Admin-500 is now GREEN at the code level for the two routes that were actually broken (pending the same live-deploy confirmation). Account-switch and file-storage are both resolved to honest, final statuses (BLOCKED and N/A-covered-by-existing-tests, respectively) rather than left ambiguous.

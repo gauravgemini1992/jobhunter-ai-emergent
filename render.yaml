@@ -28,7 +28,25 @@ services:
     runtime: docker
     plan: free
     region: oregon
-    branch: master
+    # SECURITY/OPS (Round 11): this was `master` since the file's original
+    # authoring commit (b1be9e2). No branch literally named `master` has
+    # ever existed on the GitHub remote — only `main` (production default)
+    # and `milestone-1.1-preview-infra` (this preview's actual working
+    # branch, confirmed via `git branch -a` / GitHub's branches page). If
+    # the live Render service's dashboard "Branch" setting was ever set to
+    # `master` at Blueprint-creation time (this file is only read then —
+    # see the header comment), every subsequent push to
+    # milestone-1.1-preview-infra would silently never trigger a redeploy,
+    # which matches an observed symptom: commits e4a6a6d/be092c6/d388207
+    # confirmed pushed and merged into milestone-1.1-preview-infra on
+    # GitHub, but not yet reflected in the live preview's behavior after
+    # 4+ minutes. This file cannot change an already-provisioned service's
+    # tracked branch (Render dashboard access is required and was not
+    # available this round — see NOTCOOKEDJOBS_PROGRESS.md). Corrected here
+    # for correctness/for any future re-provisioning; if the live service
+    # is still tracking `master`, the dashboard "Branch" setting must be
+    # changed to milestone-1.1-preview-infra by hand.
+    branch: milestone-1.1-preview-infra
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /api/health

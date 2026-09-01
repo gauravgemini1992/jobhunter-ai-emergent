@@ -27,7 +27,7 @@ work I do autonomously per your Section 18.
 | Data | Real user data | Deterministic seeded/test data only — created by the same Playwright/Clerk-Backend-API scripts already used in Milestone 1.1 QA |
 | Clerk instance | Production Clerk instance (untouched) | Clerk **keyless/dev** instance (`pk_test_`/`sk_test_`) — dev-mode UI artifacts are expected here and are documented as such, not presented as finished production UX |
 | Secrets | Production secrets (never referenced below) | Separate preview-only API keys wherever the provider supports issuing more than one key |
-| Git branch | whatever production currently deploys from | `master` (same repo, same Dockerfile — no fork, no rearchitecture) |
+| Git branch | `main` | `milestone-1.1-preview-infra` (same repo, same Dockerfile — no fork, no rearchitecture) — corrected Round 11; this doc and `render.yaml` originally said `master`, a branch that has never existed on this remote (see `NOTCOOKEDJOBS_PROGRESS.md` Round 11 for why this may explain observed deploy staleness) |
 
 **Nothing in this setup can write to the production database or the
 production Clerk instance** — the preview service has its own connection
@@ -44,7 +44,10 @@ string and its own auth keys, full stop.
 2. If prompted, authorize Render to access the
    `gauravgemini1992/jobhunter-ai-emergent` repository specifically (not your
    whole GitHub account, if it offers a per-repo scope).
-3. Dashboard → **New** → **Blueprint** → select the repo/branch (`master`).
+3. Dashboard → **New** → **Blueprint** → select the repo/branch
+   (`milestone-1.1-preview-infra` — if the existing `notcookedjobs-preview`
+   service's Branch setting shows `master` instead, that is a Round-11
+   finding to fix by hand in the dashboard; see `NOTCOOKEDJOBS_PROGRESS.md`).
    Render will read `render.yaml` (already committed) and propose one
    service: `notcookedjobs-preview`, free plan, Docker runtime.
 4. Render will prompt you to fill in every env var marked `sync: false` in
