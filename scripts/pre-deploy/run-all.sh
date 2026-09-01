@@ -94,6 +94,15 @@ fi
 # domain wiring, migration-tooling safety, health-check agreement)
 run_check "12 · Production-independence guard" "bash /app/scripts/pre-deploy/12-production-independence.sh"
 
+# 13 — Production readiness gate (Round 17, Priority 3): the broader
+# 18-point gate (repo/branch state, required env-var and secret NAMES,
+# Clerk/OpenAI/scheduler config structure, the live security regression
+# test, tenant-isolation availability, migration-tooling safety, DNS and
+# www.notcookedjobs.com cutover safety). Superset of check 12 — re-runs its
+# logic rather than duplicating it, then adds the rest. Also runnable
+# standalone via `npm run production:readiness`.
+run_check "13 · Production readiness gate" "bash /app/scripts/pre-deploy/13-production-readiness-gate.sh"
+
 # =============================================================================
 # Summary
 # =============================================================================

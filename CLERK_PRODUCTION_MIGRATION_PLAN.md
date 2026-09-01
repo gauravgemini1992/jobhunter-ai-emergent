@@ -1,9 +1,72 @@
-# Clerk Production Migration Plan (Round 16, Phase 4)
+# Clerk Production Migration Plan (Round 16, Phase 4; restructured Round 17, Priority 6)
 
 Status: **plan only. Production's current Clerk instance
 (`living-wahoo-6.clerk.accounts.dev`) has not been touched, modified, or
 disabled. No user has been migrated. No authentication behavior has
 changed.**
+
+## Round 17, Priority 6 — required summary, in the exact requested structure
+
+*(This section is a compact index into the full detail below, which is
+unchanged from Round 16 and remains the authoritative version of every
+claim summarized here.)*
+
+**CURRENT**: Production runs a Clerk **development-mode** instance,
+`living-wahoo-6.clerk.accounts.dev`, identified via the publicly-embedded
+(non-secret) `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`. Fully functional — not
+broken, not insecure — but operating under Clerk's dev-tier limits/branding
+(shared rate-limit pool, dev UI watermarks, no custom email/SMS branding).
+Preview uses a separate, distinct dev instance
+(`complete-grackle-1515.clerk.accounts.dev`) — confirmed no shared user
+accounts between the two environments.
+
+**FUTURE**: Two paths, see "Two paths, laid out honestly" below for full
+detail. **Path A (recommended)**: the independent Render production
+service uses the identical existing key pair — zero Clerk-side change, zero
+user migration. **Path B (optional upgrade, not required for the Emergent
+exit)**: a genuine `pk_live_...` production Clerk application with a custom
+domain — real user-migration cost, detailed below.
+
+**MIGRATION STEPS**: For Path A: none beyond retrieving the existing
+`CLERK_SECRET_KEY` value from wherever it is stored today and setting it in
+the new Render service's environment — no Clerk dashboard action at all.
+For Path B: the 9 numbered steps under "Path B" below (new
+application/domain → custom domain + DNS → allowed origins → redirect URLs
+→ sign-in/sign-up URL → session config → webhooks → production keys → user
+migration) — none performed this round; documented only.
+
+**USER MIGRATION RISK**: **Zero under Path A** (same Clerk application,
+different host — this is the primary reason Path A is the default
+recommendation). **Real and non-trivial under Path B**: Clerk does not
+share a user database between two separate applications automatically.
+Every existing `living-wahoo-6.clerk.accounts.dev` user would need either
+Clerk's documented Backend-API user-import mechanism (supports pre-hashed
+passwords and OAuth-linked identities for supported algorithms — not yet
+tested against this production instance, not claimed to work without
+verification) or a forced re-signup — a genuine customer-facing cost. This
+is exactly why Path A avoids bundling an optional Clerk-tier upgrade into
+the Emergent-exit risk window.
+
+**REDIRECT URL REQUIREMENTS**: Unchanged either way —
+`NEXT_PUBLIC_CLERK_SIGN_IN_URL`/`SIGN_UP_URL`/`AFTER_SIGN_IN_URL`/
+`AFTER_SIGN_UP_URL` are already app-internal relative routes (`/sign-in`,
+`/sign-up`, `/dashboard`) in this codebase's own configuration, not
+Clerk-hosted pages — Path B only adds allowed-origins entries for
+`https://notcookedjobs.com` / `https://www.notcookedjobs.com` (and the
+temporary Render validation hostname during testing), it does not change
+any redirect URL value itself.
+
+**WEBHOOK REQUIREMENTS**: **None exist today, for either path.** Re-checked
+this round (Round 17, Priority 4 — see `ROUND17_DEPENDENCY_SCAN.md`'s
+`webhook` section): the only implemented webhook route anywhere in
+`app/api/[[...path]]/route.js` is `/webhooks/razorpay`; there is no
+`/api/webhooks/clerk` route and no svix/Clerk-signature-verification code.
+The `admin/users/page.jsx` UI string mentioning "Clerk webhook" is
+UI copy, not a real endpoint (flagged as a stale-copy item, not a
+dependency). If Path B is ever pursued and the user wants a Clerk-driven
+user-sync webhook instead of the current on-demand/lazy user-record
+creation, that would be new code, not a migration of existing code — out
+of scope for this document.
 
 ## What Round 15 found, restated precisely
 

@@ -25,6 +25,7 @@
         "test:security-static": "node tests/security/no-client-userid-override.mjs",
         "migration:verify": "node scripts/migration/verify-migration.mjs",
         "test:security-tenant-isolation": "node tests/security/tenant-isolation.mjs",
+        "production:readiness": "bash scripts/pre-deploy/13-production-readiness-gate.sh",
         "test:e2e": "playwright test"
     },
     "dependencies": {

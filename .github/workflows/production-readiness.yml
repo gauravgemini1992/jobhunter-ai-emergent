@@ -54,3 +54,6 @@ jobs:
 
       - name: Production-independence guard (BLOCKING)
         run: bash scripts/pre-deploy/12-production-independence.sh
+
+      - name: Production readiness gate — 18-point check (BLOCKING)
+        run: bash scripts/pre-deploy/13-production-readiness-gate.sh

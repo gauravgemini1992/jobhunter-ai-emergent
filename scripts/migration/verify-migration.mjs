@@ -1,12 +1,35 @@
 #!/usr/bin/env node
 // Production data migration verification script (Round 14, Phase 3).
+// Hardened Round 17, Phase 5: explicit NO_WRITE guarantee + anti-footgun
+// guards against pointing this at the wrong database/cluster.
 //
-// READ-ONLY. This script never writes, updates, or deletes a single
-// document in either database it connects to — it only runs
-// countDocuments/find/aggregation reads. It exists to answer, honestly and
-// mechanically, "did the migration copy everything correctly, with no
-// cross-tenant contamination?" — not to perform the copy itself (that's
-// `mongodump`/`mongorestore`, see PRODUCTION_DATA_MIGRATION_PLAN.md).
+// ============================================================================
+// NO_WRITE / DRY_RUN BY DEFAULT — READ THIS BEFORE EDITING THIS FILE
+// ============================================================================
+// This script is READ-ONLY BY DESIGN, not just by convention:
+//   1. It never calls insertOne/updateOne/deleteOne/replaceOne/bulkWrite/
+//      drop/rename/findOneAndUpdate or any other mutating driver method —
+//      grep this file for those names and you will find zero matches.
+//   2. Every MongoDB `Db` and `Collection` handle this script touches is
+//      wrapped in a `readOnly()` proxy (below) that structurally THROWS if
+//      any mutating method is ever invoked on it — so even a careless future
+//      edit to *this file* that adds a stray `.updateOne(...)` fails loudly
+//      at runtime instead of silently writing to a live database.
+//   3. There is no environment variable, CLI flag, or code path anywhere in
+//      this file that can turn on a write. DRY_RUN=true is the default
+//      *posture* of the whole migration-tooling surface, not a mode you opt
+//      into — the only way this posture changes is a genuinely NEW,
+//      separately-named script (e.g. a future `migrate-copy.mjs`) that does
+//      not exist yet and must not be added to this file. Per the standing
+//      instruction: "It should require an explicit future migration command
+//      before any write can ever occur" — this file is deliberately not
+//      that command, and never will be.
+// ============================================================================
+//
+// It exists to answer, honestly and mechanically, "did the migration copy
+// everything correctly, with no cross-tenant contamination?" — not to
+// perform the copy itself (that's `mongodump`/`mongorestore`, see
+// PRODUCTION_DATA_MIGRATION_PLAN.md).
 //
 // MODES
 //   Source-only audit (no destination configured):
@@ -25,6 +48,28 @@
 // should be exercised and trusted before it's ever pointed at anything
 // real.
 //
+// ANTI-FOOTGUN GUARDS (Round 17, Phase 5) — each of these is a hard FATAL,
+// not a warning, unless explicitly noted as flag-overridable:
+//   - SOURCE_MONGO_URL === DEST_MONGO_URL (byte-identical connection
+//     string): always fatal, no override. Verifying a database against
+//     itself is never a legitimate use of "full verification" mode.
+//   - SOURCE_DB_NAME === DEST_DB_NAME while source and destination also
+//     resolve to the same host: always fatal, no override — same reason.
+//   - Destination host resolves to the same host as the source (same
+//     cluster, different database name): requires
+//     --i-confirm-destination-is-a-different-cluster, because a genuine
+//     production migration destination should be a distinct, newly
+//     provisioned cluster, not a second database bolted onto the source
+//     cluster.
+//   - Destination database NAME looks like a known non-production name
+//     (matches /preview|staging/i): requires
+//     --i-confirm-destination-is-not-preview, because the single most
+//     likely accidental-target mistake is pointing DEST_* at the existing
+//     preview database instead of a genuinely new production one.
+// None of these guards require or print the actual connection strings —
+// they compare/pattern-match values already held in memory and report only
+// which named guard tripped.
+//
 // Never hardcode a connection string in this file or commit one anywhere
 // in this repo — always pass as an env var at run time, exactly like
 // tests/security/tenant-isolation.mjs already does for MONGO_URL.
@@ -33,6 +78,8 @@ import { MongoClient } from 'mongodb'
 
 const args = process.argv.slice(2)
 const ACKNOWLEDGED = args.includes('--i-understand-this-reads-production-data')
+const CONFIRMED_DIFFERENT_CLUSTER = args.includes('--i-confirm-destination-is-a-different-cluster')
+const CONFIRMED_NOT_PREVIEW = args.includes('--i-confirm-destination-is-not-preview')
 
 // Round 16 addition: an explicit, named DRY_RUN mode, separate from "no
 // destination configured." This exists so a destination connection CAN be
@@ -65,12 +112,78 @@ function fail(msg) {
   process.exit(2)
 }
 
+// Extracts just the host(s) portion of a Mongo connection string, without
+// ever exposing credentials or the full string in output. Best-effort: a
+// standard mongodb:// URI with multiple comma-separated hosts, or a
+// mongodb+srv:// URI, may not parse cleanly through the WHATWG URL parser —
+// on any failure this returns null and the caller treats the corresponding
+// guard as "unknown, cannot compare" rather than fatal. A guard that can't
+// be evaluated is reported as a warning, never silently skipped.
+function extractHost(uri) {
+  if (!uri) return null
+  try {
+    const u = new URL(uri)
+    return u.host || null
+  } catch {
+    return null
+  }
+}
+
+// Read-only enforcement wrapper (Round 17, Phase 5 — see the NO_WRITE
+// header comment). Wraps a live MongoDB Db or Collection handle so that any
+// mutating method throws instead of executing, even if a future edit to
+// this file adds one by mistake. Read/introspection methods pass through
+// untouched (bound to the real target so internal `this` usage still works).
+const MUTATING_METHOD_PATTERN = /^(insert|update|delete|replace|drop|remove|bulkWrite|rename|create|findOneAndUpdate|findOneAndDelete|findOneAndReplace)/i
+function readOnly(target, label) {
+  return new Proxy(target, {
+    get(obj, prop, receiver) {
+      const value = Reflect.get(obj, prop, receiver)
+      if (typeof value !== 'function') return value
+      if (typeof prop === 'string' && MUTATING_METHOD_PATTERN.test(prop)) {
+        return () => {
+          throw new Error(`BLOCKED BY DESIGN: verify-migration.mjs is a read-only script and must never call '${prop}' on a ${label}. If a real data-copy step is needed, build it as a separate, explicitly-named, explicitly-flagged script — never add a write call to this file.`)
+        }
+      }
+      return value.bind(obj)
+    },
+  })
+}
+
 async function main() {
   if (!SOURCE_URI || !SOURCE_DB) {
     fail('SOURCE_MONGO_URL and SOURCE_DB_NAME are required. This script never runs against a hardcoded or guessed database.')
   }
   if (HAS_DEST && !ACKNOWLEDGED) {
     fail('A destination database is configured (a real verification run, not a source-only audit) but --i-understand-this-reads-production-data was not passed. Re-run with that flag once you have confirmed SOURCE_MONGO_URL is not a database you need to protect from an accidental typo elsewhere in your shell history.')
+  }
+
+  // Round 17, Phase 5 anti-footgun guards. Evaluated only when a
+  // destination is actually configured (source-only audits have nothing to
+  // compare against). None of these print a connection string.
+  if (HAS_DEST) {
+    if (SOURCE_URI === DEST_URI) {
+      fail('GUARD TRIPPED: SOURCE_MONGO_URL and DEST_MONGO_URL are byte-identical. Verifying a database against itself is never a legitimate migration check — this is almost certainly a copy-paste mistake. No flag overrides this guard.')
+    }
+
+    const sourceHost = extractHost(SOURCE_URI)
+    const destHost = extractHost(DEST_URI)
+    const sameHost = sourceHost && destHost && sourceHost === destHost
+
+    if (sameHost && SOURCE_DB === DEST_DB) {
+      fail('GUARD TRIPPED: source and destination resolve to the same host AND the same database name. This would verify a database against itself. No flag overrides this guard — if you genuinely intended this, the database names or hosts are wrong in your environment configuration.')
+    }
+
+    if (sameHost && !CONFIRMED_DIFFERENT_CLUSTER) {
+      fail('GUARD TRIPPED: destination host resolves to the SAME cluster/host as the source. A real production migration destination should be a distinct, newly provisioned cluster — reusing the source cluster for the destination database is a common accidental-target mistake. If this is genuinely intentional, re-run with --i-confirm-destination-is-a-different-cluster.')
+    }
+    if (!sourceHost || !destHost) {
+      console.log('⚠️  Could not parse one or both connection strings to compare hosts (this can happen with certain mongodb+srv:// formats) — the same-cluster guard could not be evaluated automatically. Manually confirm SOURCE_MONGO_URL and DEST_MONGO_URL point at genuinely different clusters before trusting a full verification run.')
+    }
+
+    if (/preview|staging/i.test(DEST_DB) && !CONFIRMED_NOT_PREVIEW) {
+      fail(`GUARD TRIPPED: DEST_DB_NAME ("${DEST_DB}") matches a known non-production naming pattern (preview/staging). The single most likely accidental-target mistake is pointing the destination at the existing preview database instead of a genuinely new production one. If this is genuinely intentional, re-run with --i-confirm-destination-is-not-preview.`)
+    }
   }
 
   const modeLabel = DRY_RUN
@@ -90,13 +203,13 @@ async function main() {
 
   try {
     await sourceClient.connect()
-    const sourceDb = sourceClient.db(SOURCE_DB)
+    const sourceDb = readOnly(sourceClient.db(SOURCE_DB), 'source Db handle')
 
     let destDb = null
     if (HAS_DEST) {
       destClient = new MongoClient(DEST_URI)
       await destClient.connect()
-      destDb = destClient.db(DEST_DB)
+      destDb = readOnly(destClient.db(DEST_DB), 'destination Db handle')
     }
 
     const collections = await sourceDb.listCollections({}, { nameOnly: true }).toArray()
@@ -125,7 +238,7 @@ async function main() {
     }
 
     for (const name of names) {
-      const srcCol = sourceDb.collection(name)
+      const srcCol = readOnly(sourceDb.collection(name), `source collection '${name}'`)
       const sourceCount = await srcCol.countDocuments()
 
       // Sample up to 25 docs to decide whether this collection is
@@ -172,7 +285,7 @@ async function main() {
       }
 
       if (destDb) {
-        const destCol = destDb.collection(name)
+        const destCol = readOnly(destDb.collection(name), `destination collection '${name}'`)
         row.dest_count = await destCol.countDocuments()
         if (looksUserOwned) {
           row.dest_ownership_count = await destCol.countDocuments({ userId: { $exists: true, $ne: null, $ne: '' } })
