@@ -2287,3 +2287,36 @@ New files this round: `ROUND17_DEPENDENCY_SCAN.md`,
 untracked `.env` (Emergent URL scrub — not part of this commit, gitignored),
 this file. Commit SHA and push verification (fresh fetch + ls-remote
 against both branches) recorded in the Round 17 chat report.
+
+## Round 19 — Proceed With Independent Validation Environment (planning, nothing created)
+
+Architectural decisions locked in this round: (1) database — a new, empty
+Atlas cluster/database, never preview's or production's existing one; (2)
+authentication — Clerk Path B, a genuinely new production-grade Clerk
+application, not a promotion of production's existing dev-mode instance
+and not shared with preview's dev instance; (3) existing systems
+(www.notcookedjobs.com, DNS, Cloudflare/Spaceship, Emergent, the preview
+service, preview's database) re-verified untouched.
+
+Full architecture, Render/Atlas/Clerk field-by-field setup, the final
+environment-variable classification table, the migration-safety plan, and
+the 9-step pre-create checklist are in `ROUND19_VALIDATION_ENVIRONMENT_PLAN.md`.
+render-production.yaml re-validated fresh against commit 6a0f935 (clean
+working tree): service name, branch, Dockerfile/build context, health
+endpoint, region/plan, all 21 env var keys, zero `domains:` block, zero
+live Emergent/preview/localhost/production-domain references outside
+comments — re-confirmed via both direct grep and a full re-run of
+`npm run production:readiness` (all 18 checks passed).
+
+Two secrets freshly generated this round (32-byte hex each, via
+`openssl rand -hex 32`): a new `CRON_SECRET` and a new, validation-only
+`RESUME_ENCRYPTION_KEY` — delivered to the user as a downloadable file,
+never printed in chat, and deleted from local disk immediately after
+delivery. Neither value is derived from, nor replaces, any existing
+production secret.
+
+Verdict: SAFE TO CREATE BLUEPRINT — YES, conditioned on the user
+completing the Atlas/Clerk/OpenAI setup steps and copying the generated
+secrets first. No Render service was created. No database was created. No
+Clerk application was created. Waiting for explicit approval before
+clicking Create/Apply.
