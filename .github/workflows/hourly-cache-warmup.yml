@@ -1,0 +1,58 @@
+name: Hourly job-search cache warmup (preview)
+
+# Emergent-independent replacement trigger for POST /api/cron/warm-jobs-cache.
+#
+# Context (Round 11, P1.1 — Emergent cron migration): the app's only actual
+# scheduled job is services/cron/cache-warmup.service.js, exposed as
+# POST /api/cron/warm-jobs-cache and protected by a CRON_SECRET bearer
+# token. The endpoint was already designed to be scheduler-agnostic (see its
+# own header comment and docs/DOMAIN_MIGRATION.md, which explicitly
+# recommends cron-job.org or GitHub Actions over Emergent's built-in
+# scheduler). What was NOT confirmed by any prior round is whether
+# Emergent's own scheduler is the thing currently calling it in production —
+# EMERGENT_DEPENDENCY_AUDIT.md flags this as an open unknown, and this
+# session found the checked-in .emergent/cron/webhook-crons has no
+# app-level dispatch entry (only Emergent's own meta reconcile-loop line),
+# though that file may not reflect what Emergent's control plane rendered
+# live (it's regenerated outside git). This workflow does not depend on
+# resolving that question: it gives the RENDER PREVIEW deployment its own
+# independent hourly trigger, starting now, regardless of what Emergent
+# was or wasn't doing. It targets ONLY the preview host — never
+# notcookedjobs.com production — so it cannot interact with, or require
+# touching, the production Emergent deployment in any way.
+#
+# One-time setup required (by a human, in GitHub's UI — cannot be done from
+# this agent session): add a repository secret named PREVIEW_CRON_SECRET
+# whose value matches the CRON_SECRET already configured in the Render
+# preview service's environment variables. Never commit that value here.
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  warm-cache:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /api/cron/warm-jobs-cache on the preview deployment
+        run: |
+          set -euo pipefail
+          if [ -z "${PREVIEW_CRON_SECRET:-}" ]; then
+            echo "PREVIEW_CRON_SECRET repo secret is not set — see this file's header comment. Skipping without failing the schedule." >&2
+            exit 0
+          fi
+          http_status="$(curl -sS -o /tmp/response.json -w '%{http_code}' \
+            --max-time 30 \
+            -X POST \
+            -H "Authorization: Bearer ${PREVIEW_CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            "https://notcookedjobs-preview.onrender.com/api/cron/warm-jobs-cache")"
+          echo "HTTP status: $http_status"
+          cat /tmp/response.json || true
+          if [ "$http_status" != "200" ]; then
+            echo "Non-200 response from cache warmup endpoint" >&2
+            exit 1
+          fi
+        env:
+          PREVIEW_CRON_SECRET: ${{ secrets.PREVIEW_CRON_SECRET }}
