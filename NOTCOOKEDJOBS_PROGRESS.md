@@ -1889,3 +1889,131 @@ New files: `EMERGENT_EXIT_MASTER_PLAN.md`, `PRODUCTION_DATA_MIGRATION_PLAN.md`,
 `scripts/migration/verify-migration.mjs`. Modified: `package.json` (added
 `migration:verify` script), this file. Commit SHA and push verification
 recorded immediately below.
+
+---
+
+## ROUND 15 — 2026-09-01: Production discovery, prod-vs-preview comparison, env inventory, migration map extension, production Render design
+
+No production, main, DNS, or Emergent action taken. Two POST requests were
+sent during discovery (to the cron endpoint and the Razorpay webhook, both
+unauthenticated) purely to confirm route existence/auth posture — both
+returned `401` with no observable side effect, exactly as designed.
+
+### Phase 1 — `PRODUCTION_DISCOVERY_REPORT.md`
+
+Safe, read-only inspection of `notcookedjobs.com`/`www.notcookedjobs.com`
+via `curl` and public DNS-over-HTTPS lookups. **Headline finding:**
+production is very likely still served through Emergent's own platform
+layer, running this exact codebase — four independent, code-corroborated
+pieces of evidence: (1) `__emg_vid`/`__emg_sid` cookies on every response,
+confirmed by grep not to be set by any code in this repo; (2)
+`ALLOW_IFRAME_EMBED` is confirmed live-`true` in production (`X-Frame-
+Options: ALLOWALL`, `frame-ancestors *;`) — an env var whose own code
+comment says it exists specifically "for Emergent preview"; (3) `via: 1.1
+google` appears only on production responses, consistent with
+Google-fronted infrastructure Emergent's platform may run on; (4)
+`GET /api/health` on production is byte-identical to this repo's own
+handler and to preview's response — confirming production runs this same
+codebase, not a different Emergent-original app. Also confirmed: DNS
+authoritative nameservers are Spaceship (`launch1/2.spaceship.net`), not a
+Cloudflare-owned zone as earlier rounds assumed — a correction that
+narrows where the eventual DNS change needs to happen. TLS certificate
+inspection was attempted but is unreliable from this sandbox (its own
+outbound traffic is intercepted by Anthropic's egress gateway,
+re-signing TLS) — reported honestly as unobservable rather than presented
+as a false finding. **Bonus finding**: production's Clerk instance
+(`living-wahoo-6.clerk.accounts.dev`, `pk_test_...`) is itself a
+development-mode Clerk instance, not a live production Clerk application
+— discovered by reading the public, non-secret publishable key embedded
+client-side, confirmed distinct from preview's own separate dev instance
+(no shared accounts between the two).
+
+### Phase 2 — `PRODUCTION_VS_PREVIEW_COMPARISON.md`
+
+Full dimension-by-dimension GREEN/AMBER/RED comparison. Two genuinely new
+findings worth the user's attention independent of the Emergent exit:
+production's CORS policy is currently wide open (`CORS_ORIGINS=*`,
+confirmed via header observation + code reading of `next.config.js`'s
+default), more permissive than preview's safer default; and the Clerk
+dev-mode finding above, which changes "retrieve production's Clerk keys"
+from a simple lookup into a real decision the user needs to make (reuse
+the existing dev instance, or stand up a genuine production Clerk app).
+
+### Phase 3 — `PRODUCTION_ENVIRONMENT_INVENTORY.md`
+
+Full variable inventory in the requested column format. Five previously-
+unknown rows moved to confirmed/partially-confirmed status purely through
+public, credential-free observation this round (`NEXT_PUBLIC_BASE_URL`,
+`CORS_ORIGINS`, `ALLOW_IFRAME_EMBED`, the Clerk publishable key/instance,
+`DEFAULT_AI_PROVIDER`). Every remaining `RED` row is a true secret,
+never observable externally by design, or configuration this agent has no
+access to — no further external probing can close those.
+
+### Phase 4 — `PRODUCTION_DATA_MIGRATION_PLAN.md` extended
+
+Added a collection-by-collection migration map (source/destination/
+ownership field/method/validation/rollback/risk, uniform across every
+collection given the auto-discovery design). Confirmed by reading
+`mongo.client.js`'s actual index-bootstrap code: exactly one unique
+constraint exists in the whole schema (`payment_events.eventId`), zero TTL
+indexes exist anywhere, and no cross-collection foreign keys are enforced
+at the database level (expected for MongoDB, noted for completeness).
+`verify-migration.mjs` remains read-only, unchanged in mechanism.
+
+### Phase 5 — `PRODUCTION_RENDER_SETUP.md` + `render-production.yaml`
+
+Designed a third, fully independent Render service
+(`notcookedjobs-prod-validation`) with its own temporary Render-issued
+hostname — no domain switch, no effect on the existing preview service or
+production. **Critical finding baked into the design**: confirmed via
+`git merge-base --is-ancestor` (run against the relay repo's fetched
+`origin/main` and `origin/milestone-1.1-preview-infra`) that `main` and
+the preview branch have genuinely diverged (110 commits difference, `main`
+is NOT an ancestor of the preview branch) — every security fix this
+engagement has built lives only on `milestone-1.1-preview-infra`.
+`render-production.yaml` is deliberately configured to deploy from that
+branch, not `main`, with a prominent comment explaining why, specifically
+to prevent a future round from accidentally deploying pre-security-fix
+code as "production." No Render API access exists in this session
+(confirmed empty again) — the blueprint is fully designed and committed,
+not applied; applying it requires the user's own Render dashboard login.
+
+### Phase 6 — Data strategy (folded into `PRODUCTION_CUTOVER_PLAN.md`)
+
+Formal migrate-vs-fresh evaluation across every listed data type (users,
+resumes, ATS history, applications, interviews, Nova data, subscriptions,
+saved searches/favorites, job history, audit records). **Recommendation
+unchanged from the standing default: migrate.** Nothing found this round
+constitutes evidence that migration is infeasible — only that it's
+currently blocked on access, a different and temporary condition.
+
+### Phase 7 — Gate sequence added to `EMERGENT_EXIT_MASTER_PLAN.md`
+
+Nine explicit gates (Production discovered → ... → Emergent shutdown
+approved), each scored honestly: **GATE 1 GREEN** (production discovered),
+**GATES 2-3 AMBER** (infrastructure and migration tooling designed/built,
+not yet executable without user access), **GATES 4-9 RED**, each correctly
+blocked behind the one before it — no gate skipped or marked ahead of its
+prerequisite.
+
+### Phase 8 — user actions
+
+See this round's chat report's USER ACTION REQUIRED section — kept to
+genuinely-required dashboard/access items only, no request to paste any
+secret into chat.
+
+### Phase 9 — no product development started
+
+Confirmed: no ingestion, location UI, resume/JD engine, ATS optimization,
+geography features, interview intelligence, microphone, or video work was
+started or touched this round.
+
+### Git — this round
+
+New files: `PRODUCTION_DISCOVERY_REPORT.md`,
+`PRODUCTION_VS_PREVIEW_COMPARISON.md`, `PRODUCTION_ENVIRONMENT_INVENTORY.md`,
+`PRODUCTION_RENDER_SETUP.md`, `render-production.yaml`. Extended:
+`PRODUCTION_DATA_MIGRATION_PLAN.md` (collection-by-collection map),
+`PRODUCTION_CUTOVER_PLAN.md` (data-strategy evaluation),
+`EMERGENT_EXIT_MASTER_PLAN.md` (nine-gate sequence). Modified: this file.
+Commit SHA and push verification recorded immediately below.

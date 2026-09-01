@@ -217,13 +217,42 @@ cron plumbing from the repository (see the Emergent Exit Master Plan's
 cleanup classification — those items move from "not safe to remove" to
 "safe to remove" only at this point, not before).
 
+## Data strategy — migrate vs. fresh (Round 15, Phase 6)
+
+**Default and recommendation: migrate existing production data.** Per the
+standing instruction ("the default strategy must be MIGRATE EXISTING
+PRODUCTION DATA unless evidence proves migration is impossible"), and
+because nothing found this round or any prior round suggests migration is
+impossible — only that it's currently blocked on access (Phase 2), which
+is a temporary, resolvable blocker, not evidence of infeasibility.
+
+| Data type | What's lost if a fresh database is chosen instead | Migration feasibility |
+|---|---|---|
+| User accounts | Every real signed-up user would need to re-register — for a live product with real signups (confirmed reachable in `PRODUCTION_LIVE_SITE_AUDIT.md`), this is a genuine customer-facing loss, not a cosmetic one | High — `users` collection, no unusual structure, migrates like any other collection |
+| Resumes | Every uploaded/generated resume permanently gone unless the user has their own copies elsewhere | High, contingent on `RESUME_ENCRYPTION_KEY` being carried forward exactly (flagged as the highest-consequence single value in this whole engagement) |
+| ATS history | Every past ATS score/report gone — no way to show a user their own improvement over time afterward | High |
+| Applications | Every tracked job application, its stage/status/timeline gone | High |
+| Interview history | Every past interview session/result gone | High |
+| Nova data | Every conversation/recommendation-state gone — Nova would "forget" every returning user | High |
+| Subscriptions | Active paid subscriptions (if any are genuinely live — the live-site audit found paid tiers showing "Coming Soon," so this may be low-impact in practice, but shouldn't be assumed without checking) | High, but cross-check with Razorpay's own subscription records before assuming this collection is empty/inactive |
+| Saved searches / favorites | Real user preferences gone | High |
+| Job history | Browsing/interaction history gone — low product impact but still real user data | High |
+| Audit records | `admin_audit_log`/`encryption_audit`/`audit_logs` — losing these erases the historical record this exact engagement has relied on for proving security posture; also has integrity/compliance value independent of any single user | High |
+
+**Recommendation stands: migrate.** The fresh-database path is
+dramatically simpler operationally, but every row above represents real
+data a live product's real users would lose — nothing found this round
+changes the standing default. If the user has a specific reason to prefer
+a fresh start anyway (e.g. genuinely low real usage so far, or a desire to
+relaunch cleanly), that's a legitimate call only they can make — see the
+honesty note below — but it is not this agent's default recommendation.
+
 ## Honesty note
 
-This plan assumes production data should be migrated forward, preserving
-existing users. If, instead, the user's actual intent is to relaunch with
-a smaller or fresh dataset (a legitimate, different choice this agent
-cannot make on the user's behalf), the MIGRATION phase above is skipped
-entirely and CUTOVER instead points the new host at a fresh, empty Atlas
-database — a materially simpler path than everything above, and worth
-explicitly confirming rather than assuming, given how much of this plan's
-complexity exists specifically to preserve real user data safely.
+This plan defaults to migrating production data forward, preserving
+existing users, per the evaluation immediately above. If the user's actual
+intent is to relaunch with a fresh dataset instead (a legitimate, different
+choice this agent cannot make on the user's behalf), the MIGRATION phase
+above is skipped entirely and CUTOVER instead points the new host at a
+fresh, empty Atlas database — a materially simpler path, and worth
+explicitly confirming rather than assuming.

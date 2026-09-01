@@ -257,3 +257,29 @@ Emergent's scheduler is what's currently triggering any production cron
 (RED). See `PRODUCTION_CUTOVER_PLAN.md` for the ordered plan to close
 these, and `EMERGENT_ZERO_DEPENDENCY_CHECKLIST.md` for the acceptance
 gate.
+
+---
+
+## 7. Emergent exit gate sequence (Round 15, Phase 7)
+
+Nine gates, in strict order — a later gate is never marked ahead of an
+earlier one, and none is marked GREEN without cited evidence.
+
+| Gate | Description | Status | Evidence |
+|---|---|---|---|
+| **GATE 1** | Production discovered | **GREEN** | `PRODUCTION_DISCOVERY_REPORT.md` — hosting fingerprint, CDN, DNS provider, TLS limitation honestly noted, Emergent-platform evidence (cookies, iframe flag, Google-fronted header), application-version match, Clerk dev-mode finding, zero visible Emergent branding |
+| **GATE 2** | Independent production infrastructure ready | **AMBER** | `PRODUCTION_RENDER_SETUP.md` + `render-production.yaml` — fully designed and committed, not yet applied (needs the user's Render dashboard action) |
+| **GATE 3** | Production database migration ready | **AMBER** | `PRODUCTION_DATA_MIGRATION_PLAN.md` + `scripts/migration/verify-migration.mjs` — tooling built, collection-by-collection map written, not yet runnable (needs Phase 2's source access) |
+| **GATE 4** | Secrets/configuration ready | **RED** | `PRODUCTION_ENVIRONMENT_INVENTORY.md` — every variable name and its role is known; the majority of actual values (everything marked Secret: Yes) are not retrievable without the user's access to wherever production's secrets currently live |
+| **GATE 5** | Independent production validated | **RED** | Cannot start until Gates 2-4 are further along — `PRODUCTION_CUTOVER_PLAN.md`'s VALIDATION phase defines exactly what "validated" means when this gate is reachable |
+| **GATE 6** | DNS cutover ready | **RED** | `PRODUCTION_CUTOVER_PLAN.md` §DNS is fully written; blocked on confirming which account (Spaceship's DNS panel, a separate Cloudflare account, or both) actually holds the editable records — a Round 15 finding that narrows this from "unknown" to "one of two specific places," still needing the user to confirm which |
+| **GATE 7** | DNS cutover completed | **RED — not started, not scheduled** | No DNS record has been touched at any point in this engagement |
+| **GATE 8** | Stability observation completed | **RED — not started** | Cannot begin before Gate 7 |
+| **GATE 9** | Emergent shutdown approved | **RED — not started** | Cannot begin before Gate 8; see `EMERGENT_ZERO_DEPENDENCY_CHECKLIST.md`'s own 0-of-19 status, unchanged in substance this round (a few items gained corroborating live evidence, none flipped to fully checked) |
+
+**Overall**: two gates fully green (discovery), two meaningfully advanced
+(infrastructure design, migration tooling) but not executable without the
+user's access, and five genuinely not startable yet by design — each
+correctly gated behind the one before it, per the standing "DISCOVER →
+PREPARE → MIGRATE → VALIDATE → CUTOVER → OBSERVE → SHUT DOWN EMERGENT"
+sequence, no stage skipped.

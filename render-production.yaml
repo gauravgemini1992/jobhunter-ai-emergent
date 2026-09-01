@@ -1,0 +1,127 @@
+# Render Blueprint — NotCookedJobs PRODUCTION VALIDATION environment.
+#
+# THIS FILE PROVISIONS NOTHING BY ITSELF. Render only reads a blueprint
+# file when a human explicitly points its "New -> Blueprint" flow at it in
+# the dashboard — nothing in this repository, this commit, or this CI
+# pipeline auto-applies it. It exists so that when the user is ready to
+# stand up an independent-of-Emergent production candidate, the exact
+# configuration is already written, reviewed, and version-controlled,
+# rather than assembled by hand under time pressure at cutover.
+#
+# WHAT THIS IS NOT: this is not a DNS change, not a switch of
+# www.notcookedjobs.com, not a change to Emergent, and not a change to the
+# existing notcookedjobs-preview service (defined separately in
+# render.yaml, untouched by this file). Applying this blueprint creates a
+# THIRD, independent Render service reachable only at its own
+# Render-issued temporary hostname (e.g. notcookedjobs-prod-validation.
+# onrender.com) until the user deliberately adds a custom domain later, at
+# the actual cutover step in PRODUCTION_CUTOVER_PLAN.md — a separate,
+# explicit, much later action.
+#
+# BRANCH — read this before applying: this points at
+# milestone-1.1-preview-infra, THE SAME BRANCH THE PREVIEW SERVICE USES,
+# not `main`. This is deliberate, not an oversight: Round 15 confirmed
+# `main` and `milestone-1.1-preview-infra` have genuinely diverged (110
+# commits ahead on the preview branch, and `main` is NOT an ancestor of
+# it — these are not "main plus more," they are two different lines of
+# history). Every security fix this entire engagement produced (the
+# userId-override fix, the admin-500 fix, the live-verified L0-L4 security
+# model) lives on milestone-1.1-preview-infra. Deploying `main` today
+# would deploy code WITHOUT those fixes. Do not change this to `main`
+# until a deliberate, explicit, user-approved merge of
+# milestone-1.1-preview-infra into main has happened — never as a side
+# effect of applying this blueprint.
+#
+# HOW TO USE THIS FILE (when you're ready — not before):
+#   1. Render dashboard -> New -> Blueprint -> point it at this repo, and
+#      when Render asks which blueprint file to use, select
+#      render-production.yaml explicitly (Render defaults to render.yaml,
+#      which is the preview service — you must choose this file by name).
+#   2. Every env var marked `sync: false` is intentionally left blank —
+#      Render prompts for it once and stores it as an encrypted secret.
+#      See PRODUCTION_ENVIRONMENT_INVENTORY.md for exactly which values go
+#      where, and PRODUCTION_RENDER_SETUP.md for the full walkthrough.
+#   3. This service gets its own Render-issued hostname automatically. Do
+#      NOT add notcookedjobs.com as a custom domain on this service until
+#      PRODUCTION_CUTOVER_PLAN.md's VALIDATION phase has fully passed.
+
+services:
+  - type: web
+    name: notcookedjobs-prod-validation
+    runtime: docker
+    plan: starter   # NOT free — free-tier sleeps after 15 min idle, unacceptable even for validation testing that should behave like production. Starter is Render's cheapest always-on tier; confirm current pricing in the dashboard before applying, since this agent's last confirmed pricing figures are dated (see INDEPENDENT_HOSTING_PLAN.md's own honesty note about unconfirmed Render pricing).
+    region: oregon
+    branch: milestone-1.1-preview-infra   # see the header note above — do not change to `main` without a deliberate, explicit, separate decision
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      # ---------- Database (a NEW Atlas database, migrated per PRODUCTION_DATA_MIGRATION_PLAN.md — never the existing preview database, never production's original database directly) ----------
+      - key: MONGO_URL
+        sync: false
+      - key: DB_NAME
+        sync: false   # set to whatever the new production Atlas database is actually named once created — do not default to jobhunter_ai_preview or any existing name
+
+      # ---------- App URL / CORS ----------
+      # Leave as the Render-issued temporary hostname during validation.
+      # Change to https://notcookedjobs.com only at the actual cutover
+      # step in PRODUCTION_CUTOVER_PLAN.md, not before.
+      - key: NEXT_PUBLIC_BASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false   # set explicitly once real (see PRODUCTION_ENVIRONMENT_INVENTORY.md's finding that production's current CORS_ORIGINS=* is overly permissive — do not carry that forward)
+      - key: ALLOW_IFRAME_EMBED
+        value: "false"   # confirmed this round that production currently has this set to true, specifically for Emergent's own embedding — do NOT carry it forward
+
+      # ---------- AI Providers ----------
+      - key: DEFAULT_AI_PROVIDER
+        value: openai
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.0-flash
+
+      # ---------- Clerk Authentication ----------
+      # OPEN QUESTION, not a simple retrieval (see PRODUCTION_VS_PREVIEW_
+      # COMPARISON.md): production's current Clerk instance is itself a
+      # development-mode instance (living-wahoo-6.clerk.accounts.dev, a
+      # pk_test_ key). Decide with the user whether this validation
+      # service should point at that SAME dev instance (fastest path,
+      # keeps existing users' Clerk accounts intact) or a genuinely new
+      # production-grade Clerk application should be created first. Either
+      # way, never share preview's own dev instance
+      # (complete-grackle-1515.clerk.accounts.dev) with this service.
+      - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: NEXT_PUBLIC_CLERK_SIGN_IN_URL
+        value: /sign-in
+      - key: NEXT_PUBLIC_CLERK_SIGN_UP_URL
+        value: /sign-up
+      - key: NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL
+        value: /dashboard
+      - key: NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL
+        value: /dashboard
+
+      # ---------- Resume encryption — see the critical warning in PRODUCTION_ENVIRONMENT_INVENTORY.md ----------
+      - key: RESUME_ENCRYPTION_KEY
+        sync: false   # MUST be production's real, existing key if migrating real resumes — regenerating this makes every migrated resume permanently unreadable
+
+      # ---------- Admin ----------
+      - key: ADMIN_USER_IDS
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+
+      # ---------- Cron (a NEW secret, never reused from preview's or production's existing one until confirmed unused elsewhere) ----------
+      - key: CRON_SECRET
+        sync: false
+
+      - key: NODE_ENV
+        value: production
