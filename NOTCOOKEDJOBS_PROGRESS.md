@@ -2729,7 +2729,7 @@ validation). This is a standing test-infra gap, not a security finding —
 flagged here for whoever next has a live Next.js/MongoDB context to
 actually run it.
 
-### K. Validation gate + push (Part 12)
+### K. Validation gate + push (Part 12) — COMPLETE, two commits, one live bug caught and fixed
 
 lint: 0 new errors introduced (67 pre-existing errors remain in files
 untouched this round — press/product-story/vision/why marketing pages
@@ -2739,6 +2739,75 @@ unrelated missing-Clerk-publishable-key prerender issue in this sandbox.
 security-static: PASS. production:readiness: 18/18 PASS. New tests:
 location-data-integrity (28), no-country-default (9), search-quality
 (22), company-source-ingestion (16), company-source-adapters (42 live) —
-all passing. Pushed to milestone-1.1-preview-infra via the standard
-bundle-relay pipeline (see commit hash reported to the user).
+all passing.
+
+**Commit 1** — `5617a649834eb33291bf21835d23d62bba753b0b` — all of Parts
+1-11's implementation (LocationPicker Radix rewrite, location/no-country
+regression tests, the full company-source ingestion pipeline, canonical
+schema, hourly-ingestion endpoint + workflow, freshness badge,
+search-helpers extraction + search-quality test). Pushed via the
+bundle-relay pipeline; independently re-verified via a fresh `git
+ls-remote` on both `main` (unchanged) and `milestone-1.1-preview-infra`
+(advanced to this commit) after the push.
+
+**Live re-verification against the Render validation deployment
+(`https://notcookedjobs-prod-validation.onrender.com`) found a real bug
+that local `npm run build` could not have caught**: `GET
+/api/jobs/sources/coverage` returned `500 {"error":"ENOENT: no such file
+or directory, open '/app/services/jobs/sources/registry.json'"}` once
+Render's `autoDeployTrigger: commit` picked up Commit 1 (confirmed via
+polling — response changed from `401` pre-deploy to this `500` within
+~5-6 minutes of the push, i.e. the new code really did deploy). Root
+cause: `company-source.service.js` reads `registry.json` via a runtime,
+computed `fs.readFileSync(process.cwd()-relative path)`, and Next.js's
+`output: 'standalone'` file tracer cannot see dynamic `fs` reads — the
+exact same failure shape `services/locations/data/cities.json` already
+had a documented fix for (Round 8). This could never have been caught by
+`next build`/`next start` in this sandbox, because this sandbox's build
+already fails earlier for an unrelated, pre-existing reason (missing
+Clerk publishable key blocks prerendering, so the `standalone/` output
+folder this bug lives in is never even generated locally) — it was only
+visible by actually polling the live deployment, which is the entire
+point of Part 12.
+
+**Commit 2 (the fix)** — `2228f8b8a52fdac91aec5c13bde9f2a33221bd61` —
+added the matching `outputFileTracingIncludes` entry for
+`./services/jobs/sources/registry.json` in `next.config.js`. Pushed via
+the same bundle-relay pipeline; independently re-verified via a fresh
+`git ls-remote` (main unchanged, milestone-1.1-preview-infra advanced).
+Re-polled the live endpoint until Render's next auto-deploy picked it
+up: `GET /api/jobs/sources/coverage` went from `500` to `200` within
+~5-6 minutes of the push, returning the correct, honest payload —
+`total_registry_entries: 13`, `ever_successfully_synced: 0` (accurate:
+no cron run has fired yet — see Part 8's pending manual secret step),
+all 13 registry companies present with `last_successful_sync: null`.
+This is a live TEST → FIND → FIX → DEPLOY → TEST-AGAIN cycle executed
+against the real validation environment, not a simulated one.
+
+**Additional live checks against the validation deployment**: `GET
+/api/health` → `200` (confirmed both before Commit 1 and after Commit
+2). `GET /jobs` (the page carrying this round's LocationPicker and
+freshness-badge changes) → `404` under a bare, unauthenticated `curl`,
+with diagnostic response headers `x-clerk-auth-reason: protect-rewrite,
+dev-browser-missing` and `x-clerk-auth-status: signed-out`. Traced this
+to `middleware.js` (pre-existing, untouched this round): `/jobs` and
+`/jobs/:path*` are listed in `isProtectedRoute`, which calls
+`auth.protect()` — this is deliberate, existing route protection, not a
+regression from anything in this round's diff. The specific `404` (as
+opposed to a redirect to sign-in) and the `dev-browser-missing` reason
+are Clerk's own explanation: the validation Clerk app
+(`usable-gecko-3922.clerk.accounts.dev`, created Round 21) is
+deliberately kept on Clerk's **Development** instance, which requires a
+dev-browser cookie/JWT handshake that only a real browser performs — a
+bare `curl` cannot complete it, and completing it manually would require
+signing in, which this session is prohibited from doing on the user's
+behalf. This is therefore treated as expected Clerk dev-instance
+behavior, not a defect, and `/api/health` + `/api/jobs/sources/coverage`
+(both genuinely public, both confirmed `200` with real content) stand as
+this round's live evidence that the validation deployment is up and
+running the new code, per Part 12's requirement.
+
+Pushed to `milestone-1.1-preview-infra` via the standard bundle-relay
+pipeline in both cases; `main` reconfirmed unchanged
+(`d51e9e3bc8a1d5ac396a6447658e6ac281280a9e`) after each push.
 
