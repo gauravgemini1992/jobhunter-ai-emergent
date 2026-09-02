@@ -2536,3 +2536,18 @@ explicit instruction, no replacement was generated — this was reported to
 the user so they can decide, since regenerating it would make any
 already-encrypted validation data permanently unreadable (though the
 validation database remains empty, so no data is actually at risk yet).
+
+## Round 22 (continued further) — Replacement validation RESUME_ENCRYPTION_KEY generated
+
+User confirmed the validation Atlas database is empty and asked to
+proceed with a replacement `RESUME_ENCRYPTION_KEY`, generated the same
+way as Round 19 (`openssl rand -hex 32` — a 32-byte / 256-bit / AES-256-
+compatible key, matching the format `services/security/encryption.js`
+prefers). Verified programmatically (length, hex character set, decodes
+to exactly 32 bytes) without ever printing the value. Delivered as a
+downloadable file only — never in chat, terminal output, logs, or any
+commit — labeled clearly as validation-only and distinct from
+production's own key, with instructions to delete the file once copied
+into Render. Local copies removed from this workspace immediately after
+delivery. Production's `RESUME_ENCRYPTION_KEY` was not inspected,
+modified, or rotated. No Render Blueprint deploy was triggered.
