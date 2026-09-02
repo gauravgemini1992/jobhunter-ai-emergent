@@ -73,6 +73,15 @@ const nextConfig = {
       // deployment even though `next build` and local `next start` both
       // work fine.
       './services/locations/data/cities.json',
+      // Round 23 — same "tracer can't see a runtime fs.readFileSync()"
+      // shape: services/jobs/sources/company-source.service.js loads this
+      // registry via a computed process.cwd()-relative path, not a static
+      // import, so a standalone deployment silently 500s with ENOENT on
+      // GET /api/jobs/sources/coverage and POST /api/cron/ingest-company-jobs
+      // without this entry — caught live against the validation deployment
+      // during this round's Part 12 verification (see
+      // NOTCOOKEDJOBS_PROGRESS.md).
+      './services/jobs/sources/registry.json',
     ],
   },
   webpack(config, { dev }) {
