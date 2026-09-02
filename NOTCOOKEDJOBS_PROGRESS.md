@@ -2512,3 +2512,27 @@ identity couldn't be visually confirmed. Handed the complete field-by-
 field values and manual-entry instructions to the user directly in chat
 instead of guessing row positions. No secret was entered; no deploy was
 triggered. Full detail in `ROUND22_RENDER_BLUEPRINT_PREP.md`.
+
+## Round 22 (continued) — Round 19 CRON_SECRET unrecoverable; new one generated and delivered
+
+User could not find the Round 19 validation `CRON_SECRET`. Searched this
+session's workspace and the session transcript for where it had been
+written: found the original delivery path,
+`/tmp/round19-secrets/ROUND19_GENERATED_SECRETS.txt` — that round's own
+instructions had told the user to delete it once copied, and the
+directory no longer exists in this workspace (confirmed via direct
+filesystem check, not inferred). No other copy exists anywhere in this
+session. Generated a fresh 32-byte (64 hex char, 256-bit) cryptographically
+random replacement via `openssl rand -hex 32`, verified its length and
+character set programmatically (never by printing the value), and
+delivered it to the user as a downloadable file — never in chat, terminal
+output, logs, or any commit — with instructions to delete the file once
+copied into Render. Local copies were removed from this workspace
+immediately after delivery.
+
+Also checked the Round 19 `RESUME_ENCRYPTION_KEY`: it lived in the exact
+same now-deleted file, so it is equally unrecoverable. Per the user's
+explicit instruction, no replacement was generated — this was reported to
+the user so they can decide, since regenerating it would make any
+already-encrypted validation data permanently unreadable (though the
+validation database remains empty, so no data is actually at risk yet).
