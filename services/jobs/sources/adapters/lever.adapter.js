@@ -1,0 +1,38 @@
+// Round 23 — Lever adapter. One reusable adapter for every company on
+// Lever's public postings API (Part 6) — pass a different `sourceIdentifier`
+// (the company's Lever site slug, e.g. "palantir") to ingest a different
+// company; no per-company code.
+//
+// API: https://github.com/lever/postings-api — Lever's own public,
+// no-auth, read-only JSON postings API, explicitly documented and intended
+// for exactly this kind of external job-board consumption. Not every
+// company on Lever exposes this endpoint publicly (some Lever customers
+// disable the public board); this adapter simply throws for those, which
+// the ingestion pipeline records as a sync error rather than silently
+// fabricating jobs.
+import { toCanonicalJob } from '../canonical-job.js'
+
+export const leverAdapter = {
+  platform: 'lever',
+  async fetchJobs({ sourceIdentifier, companyName, careersUrl, domain }) {
+    const url = `https://api.lever.co/v0/postings/${encodeURIComponent(sourceIdentifier)}?mode=json`
+    const res = await fetch(url, { headers: { Accept: 'application/json' } })
+    if (!res.ok) throw new Error(`lever:${sourceIdentifier} returned HTTP ${res.status}`)
+    const json = await res.json()
+    const jobs = Array.isArray(json) ? json : []
+    return jobs.map(j => toCanonicalJob({
+      title: j.text,
+      company: companyName,
+      description: j.descriptionPlain || j.description || '',
+      location: j.categories?.location || 'Not specified',
+      workplaceType: (j.workplaceType || '').toLowerCase() || undefined,
+      employmentType: j.categories?.commitment || undefined,
+      source: `direct:lever:${sourceIdentifier}`,
+      sourceJobId: j.id,
+      applicationUrl: j.applyUrl || j.hostedUrl || null,
+      companyCareersUrl: careersUrl || (domain ? `https://${domain}` : null),
+      postedAt: j.createdAt ? new Date(Number(j.createdAt)).toISOString() : null,
+      sourceMetadata: { platform: 'lever', site: sourceIdentifier, team: j.categories?.team || null },
+    }))
+  },
+}

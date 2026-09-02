@@ -94,6 +94,31 @@ async function handler(request, { params }) {
       const result = await cacheWarmupService.warmJobs()
       return cors(NextResponse.json(result))
     }
+    // ---- Cron: direct company career-source ingestion (Round 23, Part 8) ----
+    // Separate endpoint and separate CRON_SECRET-protected trigger from the
+    // aggregator cache-warmup above — deliberately not merged into it, so
+    // this environment's (validation's) ingestion schedule can never be
+    // accidentally coupled to the existing preview environment's schedule.
+    // See services/jobs/sources/company-source.service.js.
+    if (route === '/cron/ingest-company-jobs' && method === 'POST') {
+      const secret = process.env.CRON_SECRET
+      const auth = request.headers.get('authorization') || ''
+      if (!secret || auth !== `Bearer ${secret}`) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      const { companySourceService } = await import('@/services/jobs/sources/company-source.service')
+      const result = await companySourceService.ingestAll()
+      return cors(NextResponse.json(result))
+    }
+    // Public, read-only coverage summary — real sync state, not a static
+    // claim (Round 23, Parts 5/9/13). No auth needed: contains only
+    // aggregate counts and per-company sync status, nothing sensitive.
+    if (route === '/jobs/sources/coverage' && method === 'GET') {
+      const { companySourceService } = await import('@/services/jobs/sources/company-source.service')
+      try {
+        return cors(NextResponse.json(await companySourceService.coverageReport()))
+      } catch (e) {
+        return cors(NextResponse.json({ error: e.message, code: 'COVERAGE_REPORT_FAILED' }, { status: 500 }))
+      }
+    }
 
     // Public AI feedback beacon — signed-in only (userId required)
     if (route === '/log/ai-feedback' && method === 'POST') {

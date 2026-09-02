@@ -15,6 +15,14 @@ export const COLLECTIONS = {
   CAREER_PROFILES: 'career_profiles',
   PRICING_PLANS: 'pricing_plans',
   SUBSCRIPTIONS: 'subscriptions',
+  // Round 23 — direct company career-source ingestion (Fortune 500 / startup
+  // coverage audit). Global, non-user-scoped collections: a persisted,
+  // aging inventory of jobs ingested directly from company ATS platforms
+  // (Greenhouse/Lever/Ashby), plus per-company sync bookkeeping so the
+  // registry can report real last-sync/error/job-count/freshness state
+  // instead of a static claim. See services/jobs/sources/.
+  INGESTED_COMPANY_JOBS: 'ingested_company_jobs',
+  COMPANY_SOURCE_SYNC_STATE: 'company_source_sync_state',
 }
 
 // v2.0 pipeline — 13 stages

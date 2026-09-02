@@ -16,6 +16,22 @@
 // helpers below for the exact shapes (global/remote/country/region/city).
 import { useState, useRef, useEffect, useCallback, useMemo, forwardRef, useImperativeHandle } from 'react'
 import { MapPin, Globe2, Wifi, ChevronLeft, Check, Loader2 } from 'lucide-react'
+// Portal/popover architecture (Round 23 — Location dropdown UI fix): the
+// dropdown used to be a plain `absolute` div nested inside the same
+// GlassCard as the search bar. Every GlassCard applies `backdrop-filter`
+// (see app/globals.css `.glass`), which creates its own CSS stacking
+// context; since stacking-context order between siblings falls back to DOM
+// order when neither has an explicit z-index, the later job-result
+// GlassCards always painted OVER the dropdown no matter how high its
+// z-index value was — no z-index number could fix that from inside the
+// same stacking context. The real fix is to stop nesting the dropdown
+// inside that stacking context at all: render it through a React portal
+// (Radix Popover's Portal, already a dependency used elsewhere in this
+// design system — see components/ui/popover.jsx) straight into
+// document.body, positioned by Radix's own floating-ui-based anchoring
+// against the trigger button. This also gets automatic viewport collision
+// handling (flips above the input if there's no room below) for free.
+import * as PopoverPrimitive from '@radix-ui/react-popover'
 
 // Module-scope cache — shared across every LocationPicker instance for the
 // life of the page. Countries/states never change during a session; cities
@@ -132,13 +148,11 @@ export const LocationPicker = forwardRef(function LocationPicker({ value, onChan
     if (open && !meta) fetchMeta().then(setMeta)
   }, [open, meta])
 
-  // Close on outside click; Tab-out closes naturally via blur below.
-  useEffect(() => {
-    if (!open) return
-    function onDocMouseDown(e) { if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false) }
-    document.addEventListener('mousedown', onDocMouseDown)
-    return () => document.removeEventListener('mousedown', onDocMouseDown)
-  }, [open])
+  // Outside-click / focus-outside dismissal is handled by Radix's Popover
+  // Content (via its DismissableLayer) below — it correctly recognizes
+  // clicks inside the portaled content as "inside" even though the content
+  // no longer lives under rootRef in the DOM tree, which a manual
+  // rootRef.contains() check could not do once the panel is portaled.
 
   useEffect(() => { if (open) setTimeout(() => inputRef.current?.focus(), 0) }, [open, step])
   useEffect(() => { setHighlighted(0) }, [query, step])
@@ -255,24 +269,33 @@ export const LocationPicker = forwardRef(function LocationPicker({ value, onChan
   const IconFor = value?.type === 'global' ? Globe2 : value?.type === 'remote' ? Wifi : MapPin
 
   return (
-    <div ref={rootRef} className={`relative ${className}`}>
-      <button
-        type="button"
-        onClick={() => setOpen(o => !o)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        className="w-full h-11 pl-10 pr-3 rounded-2xl bg-secondary/60 border border-border/60 text-sm text-left flex items-center gap-2 relative focus:outline-none focus:ring-2 focus:ring-purple-500/60"
-      >
-        <IconFor className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-        <span className={displayText ? '' : 'text-muted-foreground'}>{displayText || 'Anywhere'}</span>
-      </button>
+    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
+      <div ref={rootRef} className={`relative ${className}`}>
+        <PopoverPrimitive.Trigger asChild>
+          <button
+            type="button"
+            aria-haspopup="listbox"
+            aria-expanded={open}
+            className="w-full h-11 pl-10 pr-3 rounded-2xl bg-secondary/60 border border-border/60 text-sm text-left flex items-center gap-2 relative focus:outline-none focus:ring-2 focus:ring-purple-500/60"
+          >
+            <IconFor className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <span className={displayText ? '' : 'text-muted-foreground'}>{displayText || 'Anywhere'}</span>
+          </button>
+        </PopoverPrimitive.Trigger>
+      </div>
 
-      {open && (
-        <div
-          className="absolute z-50 mt-2 w-full min-w-[280px] max-w-[420px] rounded-2xl border border-border/60 bg-[#141428] shadow-2xl overflow-hidden"
+      <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Content
+          align="start"
+          sideOffset={8}
+          collisionPadding={12}
+          avoidCollisions
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => e.preventDefault()}
+          className="z-50 w-[var(--radix-popover-trigger-width)] min-w-[280px] max-w-[420px] max-h-[var(--radix-popover-content-available-height)] rounded-2xl border border-border/60 bg-[#141428] shadow-2xl overflow-hidden flex flex-col"
           role="listbox"
         >
-          <div className="p-2 border-b border-border/40 flex items-center gap-1.5">
+          <div className="p-2 border-b border-border/40 flex items-center gap-1.5 shrink-0">
             {step !== 'root' && (
               <button type="button" onClick={goBack} aria-label="Back" className="shrink-0 w-8 h-8 rounded-lg hover:bg-secondary/60 grid place-items-center focus:outline-none focus:ring-2 focus:ring-purple-500/60">
                 <ChevronLeft className="w-4 h-4" />
@@ -330,9 +353,9 @@ export const LocationPicker = forwardRef(function LocationPicker({ value, onChan
               )
             })}
           </div>
-        </div>
-      )}
-    </div>
+        </PopoverPrimitive.Content>
+      </PopoverPrimitive.Portal>
+    </PopoverPrimitive.Root>
   )
 })
 

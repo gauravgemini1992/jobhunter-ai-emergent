@@ -2,6 +2,12 @@ import { providerRegistry } from './providers/registry.js'
 import { generateDeepLinks } from './deeplinks.js'
 import { repos } from '@/repositories'
 import { diag } from '@/services/observability/rc22-log'
+// Pure, zero-dependency search helpers (dedup/filter/sort/title-normalize)
+// live in their own module specifically so they can be imported and
+// exercised directly under plain `node` (tests/jobs/search-quality.mjs)
+// without pulling in the "@/"-aliased repository layer above, which only
+// resolves under the Next.js/webpack build (see jsconfig.json).
+import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo } from './search-helpers.js'
 
 // v3.1.0 — Enterprise search engine.
 // Server-side pagination, sort, filter, relevance, badges, dedup, LRU+TTL cache,
@@ -30,30 +36,11 @@ function pruneCache() {
   }
 }
 
-// Normalized-title dedup key. Strips punctuation, collapses whitespace, drops
-// common suffixes like (Remote) / – India / | Google.
-function normalizeTitleForDedup(title) {
-  return String(title || '').toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\b(remote|hybrid|onsite|on\s?site|full\s?time|part\s?time|contract|intern)\b/g, '')
-    .replace(/\s+/g, ' ').trim()
-}
-
-function dedupeJobs(jobs) {
-  const seen = new Set(); const out = []
-  for (const j of jobs) {
-    const k = `${normalizeTitleForDedup(j.title)}::${String(j.company || '').toLowerCase().trim()}::${String(j.location || '').toLowerCase().split(',')[0].trim()}`
-    if (seen.has(k)) continue
-    seen.add(k); out.push(j)
-  }
-  return out
-}
-
 // Real-signal badges. No fake data.
-function daysAgo(iso) {
+function minutesAgo(iso) {
   if (!iso) return null
   const t = Date.parse(iso); if (isNaN(t)) return null
-  return Math.floor((Date.now() - t) / 86400000)
+  return Math.max(0, Math.floor((Date.now() - t) / 60000))
 }
 function badgesFor(job) {
   const badges = []
@@ -61,6 +48,18 @@ function badgesFor(job) {
   if (age !== null && age <= 3) badges.push({ code: 'hiring_fast', label: 'Hiring Fast' })
   // Easy Apply = provider gave us a direct URL AND no external application redirect proxy
   if (job.url && /apply|jobs|careers/i.test(job.url)) badges.push({ code: 'easy_apply', label: 'Easy Apply' })
+  // Round 23, Part 9 — freshness/trust badge. Only ever shown when we can
+  // honestly point to a real verification timestamp from a genuine direct
+  // ingestion run (services/jobs/sources/) — never applied to aggregator
+  // jobs, which have no such verified-at concept in this codebase (Part 7
+  // audit finding: no lastVerifiedAt exists for the aggregator pipeline).
+  if (typeof job.source === 'string' && job.source.startsWith('direct:') && job.last_verified_at) {
+    const mins = minutesAgo(job.last_verified_at)
+    badges.push({
+      code: 'official_source_verified',
+      label: mins === null ? 'Official company source' : `Official company source · Verified ${mins < 1 ? 'just now' : mins < 60 ? `${mins}m ago` : `${Math.floor(mins / 60)}h ago`}`,
+    })
+  }
   return badges
 }
 
@@ -102,6 +101,27 @@ function queryRelevance(job, query) {
   return Math.round((hits / Math.max(tokens.length, 1)) * 100)
 }
 
+// Round 23 — direct company career-source jobs (services/jobs/sources/).
+// Read-only against an already-ingested Mongo collection (populated on an
+// hourly schedule, never live-fetched per search — see
+// company-source.service.js's own header comment for why), so a slow or
+// unreachable company ATS can never slow down or fail a user's search.
+// Best-effort: if Mongo isn't configured for this environment at all (e.g.
+// a local dev/test run with no MONGO_URL), direct-source jobs are simply
+// omitted rather than failing the whole search — the aggregator pipeline
+// works completely independently of this.
+async function fetchDirectSourceJobs({ location, country }) {
+  try {
+    const { companySourceService } = await import('./sources/company-source.service.js')
+    const { toLegacySearchShape } = await import('./sources/canonical-job.js')
+    const jobs = await companySourceService.getActiveJobs({ location, country })
+    return jobs.map(toLegacySearchShape)
+  } catch (e) {
+    diag.start('jobs.directSource.fetch', { location, country }).fail(e)
+    return []
+  }
+}
+
 async function fetchProviders({ query, location, country }) {
   const t = diag.start('jobs.providers.fetchAll', { query, location, country })
   try {
@@ -112,58 +132,19 @@ async function fetchProviders({ query, location, country }) {
     // any country-locked provider (Adzuna, Reed) outright when country is
     // falsy, rather than the old behavior of always defaulting to 'in' and
     // quietly restricting every "worldwide" or country-less search to India.
-    const res = await providerRegistry.searchAll({ query, location, country, limit: 25 })
-    t.ok({ jobs_count: res.jobs?.length || 0, skipped: res.skipped_country_locked || [] })
-    return { jobs: res.jobs, skipped: res.skipped_country_locked || [] }
+    const [res, directJobs] = await Promise.all([
+      providerRegistry.searchAll({ query, location, country, limit: 25 }),
+      fetchDirectSourceJobs({ location, country }),
+    ])
+    t.ok({ jobs_count: res.jobs?.length || 0, direct_source_count: directJobs.length, skipped: res.skipped_country_locked || [] })
+    // Direct-source jobs are listed FIRST — dedupeJobs() (below) keeps the
+    // first occurrence of a given title+company+city key and drops later
+    // duplicates, so a job present both via a verified direct company
+    // source AND an aggregator is kept in its direct-source (canonical)
+    // form (Part 7: "prefer the direct/official source as canonical where
+    // the same job can be confidently matched").
+    return { jobs: [...directJobs, ...res.jobs], skipped: res.skipped_country_locked || [], directSourceCount: directJobs.length }
   } catch (e) { t.fail(e); throw e }
-}
-
-function applyFilters(jobs, filters = {}) {
-  let out = jobs
-  if (filters.company) {
-    const q = String(filters.company).toLowerCase()
-    out = out.filter(j => String(j.company || '').toLowerCase().includes(q))
-  }
-  if (filters.location) {
-    const q = String(filters.location).toLowerCase()
-    out = out.filter(j => String(j.location || '').toLowerCase().includes(q))
-  }
-  if (filters.remote === 'true' || filters.remote === true) {
-    out = out.filter(j => /remote|work from home/i.test(`${j.title} ${j.description_text || j.description || ''} ${j.location || ''}`))
-  }
-  if (filters.hybrid === 'true' || filters.hybrid === true) {
-    out = out.filter(j => /hybrid/i.test(`${j.title} ${j.description_text || j.description || ''} ${j.location || ''}`))
-  }
-  if (filters.job_type) {
-    const q = String(filters.job_type).toLowerCase()
-    out = out.filter(j => String(j.contract_type || j.type || '').toLowerCase().includes(q))
-  }
-  if (filters.posted_within_days) {
-    const d = Number(filters.posted_within_days) || 0
-    if (d > 0) out = out.filter(j => { const age = daysAgo(j.posted_date || j.created); return age === null || age <= d })
-  }
-  if (filters.min_salary) {
-    const m = Number(filters.min_salary) || 0
-    if (m > 0) out = out.filter(j => (Number(j.salary_min) || Number(j.salary_max) || 0) >= m)
-  }
-  return out
-}
-
-function applySort(jobs, sort) {
-  const copy = [...jobs]
-  const byDate = (a, b) => Date.parse(b.posted_date || b.created || 0) - Date.parse(a.posted_date || a.created || 0)
-  const bySalary = (dir) => (a, b) => (Number(b.salary_max || b.salary_min || 0) - Number(a.salary_max || a.salary_min || 0)) * dir
-  const byMatch = (a, b) => (b.match || 0) - (a.match || 0)
-  const byCompany = (a, b) => String(a.company || '').localeCompare(String(b.company || ''))
-  switch (sort) {
-    case 'newest':          return copy.sort(byDate)
-    case 'oldest':          return copy.sort((a, b) => -byDate(a, b))
-    case 'highest_salary':  return copy.sort(bySalary(1))
-    case 'lowest_salary':   return copy.sort(bySalary(-1))
-    case 'company_name':    return copy.sort(byCompany)
-    case 'best_match':
-    default:                return copy.sort(byMatch)
-  }
 }
 
 export class JobsService {
@@ -185,15 +166,22 @@ export class JobsService {
     let cacheState = 'miss'
     let allJobs
     let skippedProviders = []
+    let directSourceCount = 0
 
     if (!forceRefresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
       allJobs = cached.jobs; cached.hits = (cached.hits || 0) + 1; _cacheHits++; cacheState = 'hit'
       skippedProviders = cached.skipped || []
+      directSourceCount = cached.directSourceCount || 0
     } else {
-      const { jobs: raw, skipped } = await fetchProviders({ query, location, country })
+      const { jobs: raw, skipped, directSourceCount: dsc } = await fetchProviders({ query, location, country })
       allJobs = dedupeJobs(raw)
       skippedProviders = skipped
-      _jobsCache.set(key, { at: Date.now(), jobs: allJobs, hits: 0, skipped })
+      // Recount after dedup — some direct-source jobs may have been
+      // superseded by nothing (they always win ties, see fetchProviders),
+      // but an aggregator duplicate of a direct job is dropped either way,
+      // so this stays an honest count of what's actually still in allJobs.
+      directSourceCount = allJobs.filter(j => typeof j.source === 'string' && j.source.startsWith('direct:')).length
+      _jobsCache.set(key, { at: Date.now(), jobs: allJobs, hits: 0, skipped, directSourceCount })
       pruneCache(); _cacheMiss++
     }
 
@@ -257,6 +245,10 @@ export class JobsService {
         // can't honor it (never faked).
         location: { query_sent_to_providers: location || null, country_sent_to_providers: country || null, scope: scope || null },
         skipped_providers: skippedProviders,
+        // Round 23, Part 4/7/9 — honest, real count of jobs in this result
+        // set that came from a verified direct company career source
+        // (services/jobs/sources/), never a documentation-only claim.
+        direct_source_jobs_count: directSourceCount,
       },
     }
   }

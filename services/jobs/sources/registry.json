@@ -1,0 +1,149 @@
+{
+  "_comment": "Round 23 — direct company career-source registry. Every entry below was verified LIVE against the company's own public ATS API during this round (a real HTTP 200 with real job postings — see NOTCOOKEDJOBS_PROGRESS.md for the verification log). This registry is deliberately small: per the audit's explicit instruction, it is populated ONLY with companies whose direct source has actually been verified working, never with an aspirational or copied-from-a-list company set. Add a company here only after verifying its board slug and ATS platform return real postings — see scripts/verify-company-source.mjs. `fortune500` is `null` unless independently confirmed (web search citation in NOTCOOKEDJOBS_PROGRESS.md) — never guessed from company size/fame.",
+  "schema_version": 1,
+  "companies": [
+    {
+      "company": "Airbnb",
+      "domain": "airbnb.com",
+      "careers_url": "https://careers.airbnb.com",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "airbnb",
+      "ingestion_adapter": "greenhouse",
+      "enabled": true,
+      "fortune500": { "verified": true, "rank_source": "Fortune (fortune.com/ranking/fortune500/2025), first appeared 2025" }
+    },
+    {
+      "company": "Coinbase",
+      "domain": "coinbase.com",
+      "careers_url": "https://www.coinbase.com/careers",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "coinbase",
+      "ingestion_adapter": "greenhouse",
+      "enabled": true,
+      "fortune500": { "verified": true, "rank_source": "Fortune 500 2025, rank 437 (CoinDesk / Fortune coverage of Coinbase's first appearance)" }
+    },
+    {
+      "company": "Stripe",
+      "domain": "stripe.com",
+      "careers_url": "https://stripe.com/jobs",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "stripe",
+      "ingestion_adapter": "greenhouse",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Pinterest",
+      "domain": "pinterest.com",
+      "careers_url": "https://www.pinterestcareers.com",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "pinterest",
+      "ingestion_adapter": "greenhouse",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Dropbox",
+      "domain": "dropbox.com",
+      "careers_url": "https://dropbox.com/jobs",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "dropbox",
+      "ingestion_adapter": "greenhouse",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Robinhood",
+      "domain": "robinhood.com",
+      "careers_url": "https://careers.robinhood.com",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "robinhood",
+      "ingestion_adapter": "greenhouse",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Asana",
+      "domain": "asana.com",
+      "careers_url": "https://asana.com/jobs",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "asana",
+      "ingestion_adapter": "greenhouse",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Palantir Technologies",
+      "domain": "palantir.com",
+      "careers_url": "https://www.palantir.com/careers",
+      "ats_provider": "lever",
+      "source_type": "direct",
+      "source_identifier": "palantir",
+      "ingestion_adapter": "lever",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Ramp",
+      "domain": "ramp.com",
+      "careers_url": "https://ramp.com/careers",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "ramp",
+      "ingestion_adapter": "ashby",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Notion",
+      "domain": "notion.so",
+      "careers_url": "https://www.notion.so/careers",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "notion",
+      "ingestion_adapter": "ashby",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Linear",
+      "domain": "linear.app",
+      "careers_url": "https://linear.app/careers",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "linear",
+      "ingestion_adapter": "ashby",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Vanta",
+      "domain": "vanta.com",
+      "careers_url": "https://www.vanta.com/careers",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "vanta",
+      "ingestion_adapter": "ashby",
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "OpenAI",
+      "domain": "openai.com",
+      "careers_url": "https://openai.com/careers",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "openai",
+      "ingestion_adapter": "ashby",
+      "enabled": true,
+      "fortune500": null
+    }
+  ]
+}

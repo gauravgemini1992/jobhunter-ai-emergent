@@ -1,0 +1,187 @@
+// Round 23 — direct company career-source ingestion orchestration.
+//
+// Unlike the aggregator pipeline (services/jobs/providers/*), which
+// live-fetches from Adzuna/Reed/etc. on every user search (subject to a
+// 1-hour in-memory TTL cache — see jobs.service.js), direct-source jobs are
+// ingested on a SCHEDULE (see the /cron/ingest-company-jobs route and the
+// hourly-company-source-ingestion GitHub Action) into a persistent Mongo
+// collection. This is what makes firstSeenAt/lastSeenAt/lastVerifiedAt/
+// status genuinely meaningful (Part 7 of the audit): they describe a real
+// ingestion history, not a value invented at read time.
+//
+// This also directly answers Part 8's finding that no persistent job
+// inventory exists anywhere in this codebase — this is the first one, and
+// it is intentionally scoped to the verified company registry only (see
+// registry.json), not the aggregator pipeline, so the existing, already-
+// live search path is not touched or put at risk.
+import fs from 'fs'
+import path from 'path'
+// Relative (not "@/") imports here deliberately — this file needs to run
+// under plain `node` for tests/jobs/company-source-ingestion.mjs, and the
+// "@/" alias only resolves under the Next.js/webpack build (see
+// jsconfig.json), not plain Node module resolution.
+import { getDb as realGetDb } from '../../../repositories/mongo/mongo.client.js'
+import { COLLECTIONS } from '../../../packages/config/constants.js'
+import { greenhouseAdapter } from './adapters/greenhouse.adapter.js'
+import { leverAdapter } from './adapters/lever.adapter.js'
+import { ashbyAdapter } from './adapters/ashby.adapter.js'
+import { canonicalDedupKey } from './canonical-job.js'
+
+// A job not re-confirmed by any ingestion run for this long is marked
+// 'stale' rather than deleted outright — deleting could destroy a job a
+// user has already favorited/applied to; 'stale' just stops it from
+// appearing in new search results (see getActiveJobs below).
+const STALE_AFTER_MS = 26 * 60 * 60 * 1000 // ~1 day + buffer past a missed hourly run
+
+const ADAPTERS = { greenhouse: greenhouseAdapter, lever: leverAdapter, ashby: ashbyAdapter }
+
+let _registryCache = null
+function loadRegistry() {
+  if (_registryCache) return _registryCache
+  const file = path.join(process.cwd(), 'services/jobs/sources/registry.json')
+  const raw = fs.readFileSync(file, 'utf8')
+  _registryCache = JSON.parse(raw)
+  return _registryCache
+}
+
+// Factory, not a bare singleton — takes an injectable `getDb` so
+// tests/jobs/company-source-ingestion.mjs can exercise the real upsert/
+// staleness/coverage logic against a lightweight in-memory fake collection
+// instead of requiring a live MongoDB instance. Production code uses the
+// default export below, which is unchanged from a plain singleton.
+export function createCompanySourceService({ getDb = realGetDb } = {}) {
+  async function jobsCol() { return (await getDb()).collection(COLLECTIONS.INGESTED_COMPANY_JOBS) }
+  async function syncCol() { return (await getDb()).collection(COLLECTIONS.COMPANY_SOURCE_SYNC_STATE) }
+
+  return {
+  listRegistry() { return loadRegistry().companies },
+
+  /** Ingest every enabled registry entry once. Safe to call repeatedly
+   * (e.g. hourly) — each run upserts by canonical dedup key, updating
+   * last_seen_at/last_verified_at on jobs still posted and leaving
+   * first_seen_at untouched once set. Never touches any other collection. */
+  async ingestAll() {
+    const companies = loadRegistry().companies.filter(c => c.enabled)
+    const results = []
+    for (const company of companies) {
+      results.push(await this.ingestOne(company))
+    }
+    await this.markStaleJobs()
+    return { ran_at: new Date().toISOString(), companies: results }
+  },
+
+  async ingestOne(company) {
+    const adapter = ADAPTERS[company.ingestion_adapter]
+    const sync = await syncCol()
+    const now = new Date().toISOString()
+    if (!adapter) {
+      await sync.updateOne(
+        { source_identifier: company.source_identifier, ats_provider: company.ats_provider },
+        { $set: { company: company.company, last_attempted_sync: now, last_error: `no adapter registered for "${company.ingestion_adapter}"` } },
+        { upsert: true }
+      )
+      return { company: company.company, ok: false, error: 'no_adapter' }
+    }
+    try {
+      const jobs = await adapter.fetchJobs({
+        sourceIdentifier: company.source_identifier,
+        companyName: company.company,
+        careersUrl: company.careers_url,
+        domain: company.domain,
+      })
+      const col = await jobsCol()
+      let upserts = 0
+      for (const job of jobs) {
+        const key = canonicalDedupKey(job)
+        const existing = await col.findOne({ dedup_key: key })
+        const firstSeenAt = existing?.first_seen_at || job.last_verified_at
+        await col.updateOne(
+          { dedup_key: key },
+          {
+            $set: { ...job, dedup_key: key, last_seen_at: job.last_verified_at, status: 'active', first_seen_at: firstSeenAt },
+            $setOnInsert: { created_at: now },
+          },
+          { upsert: true }
+        )
+        upserts++
+      }
+      await sync.updateOne(
+        { source_identifier: company.source_identifier, ats_provider: company.ats_provider },
+        { $set: { company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null, job_count: upserts } },
+        { upsert: true }
+      )
+      return { company: company.company, ok: true, job_count: upserts }
+    } catch (e) {
+      await sync.updateOne(
+        { source_identifier: company.source_identifier, ats_provider: company.ats_provider },
+        { $set: { company: company.company, last_attempted_sync: now, last_error: e?.message || 'unknown error' } },
+        { upsert: true }
+      )
+      return { company: company.company, ok: false, error: e?.message || 'unknown error' }
+    }
+  },
+
+  /** Marks any ingested job not re-seen within STALE_AFTER_MS as 'stale' so
+   * it stops surfacing in new searches without being deleted outright. */
+  async markStaleJobs() {
+    const col = await jobsCol()
+    const cutoff = new Date(Date.now() - STALE_AFTER_MS).toISOString()
+    const r = await col.updateMany({ status: 'active', last_seen_at: { $lt: cutoff } }, { $set: { status: 'stale' } })
+    return r.modifiedCount || 0
+  },
+
+  /** Read path used by jobs.service.js at search time — a plain Mongo read
+   * against already-ingested data, never a live fetch, so a user search
+   * never waits on (or fails because of) a company's ATS being slow/down. */
+  async getActiveJobs({ location = '', country = null } = {}) {
+    const col = await jobsCol()
+    const docs = await col.find({ status: 'active' }).limit(1000).toArray()
+    let jobs = docs.map(({ _id, dedup_key, created_at, ...rest }) => rest)
+    // Same lightweight free-text location narrowing the frontend already
+    // applies via `filters.location` for aggregator results (jobs.service.js
+    // applyFilters) — kept intentionally simple and honest: a substring
+    // match against the job's own location string, never a guess.
+    if (location) {
+      const q = location.toLowerCase()
+      jobs = jobs.filter(j => String(j.location || '').toLowerCase().includes(q) || j.workplace_type === 'remote')
+    }
+    return jobs
+  },
+
+  /** Honest coverage summary for Part 5/9/13 reporting and the
+   * GET /jobs/sources/coverage endpoint — computed from real sync state,
+   * never from the registry's static claims alone. */
+  async coverageReport() {
+    const registry = loadRegistry().companies
+    const sync = await syncCol()
+    const syncDocs = await sync.find({}).toArray()
+    const syncByKey = new Map(syncDocs.map(d => [`${d.ats_provider}:${d.source_identifier}`, d]))
+    const items = registry.map(c => {
+      const s = syncByKey.get(`${c.ats_provider}:${c.source_identifier}`)
+      return {
+        company: c.company,
+        ats_provider: c.ats_provider,
+        source_type: c.source_type,
+        fortune500_verified: !!c.fortune500?.verified,
+        enabled: c.enabled,
+        last_successful_sync: s?.last_successful_sync || null,
+        last_attempted_sync: s?.last_attempted_sync || null,
+        last_error: s?.last_error || null,
+        job_count: s?.job_count || 0,
+      }
+    })
+    const everSynced = items.filter(i => i.last_successful_sync)
+    return {
+      total_registry_entries: registry.length,
+      ever_successfully_synced: everSynced.length,
+      fortune500_verified_and_synced: items.filter(i => i.fortune500_verified && i.last_successful_sync).length,
+      total_jobs_ingested: everSynced.reduce((sum, i) => sum + (i.job_count || 0), 0),
+      adapters_implemented: Object.keys(ADAPTERS),
+      adapters_not_implemented: ['smartrecruiters', 'icims', 'workday', 'other_ats'],
+      items,
+    }
+    },
+  }
+}
+
+export const companySourceService = createCompanySourceService()

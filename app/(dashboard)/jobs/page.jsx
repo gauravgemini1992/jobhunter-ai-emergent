@@ -8,7 +8,7 @@ import { EmptyState } from '@/packages/ui/feedback/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye, FileEdit, AlertTriangle, Globe2, Wifi } from 'lucide-react'
+import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye, FileEdit, AlertTriangle, Globe2, Wifi, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
 import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
@@ -402,7 +402,10 @@ export default function JobsPage() {
                   <div className="flex items-center gap-2 mb-1 flex-wrap">
                     <button onClick={() => openJob(j)} className="font-semibold hover:text-purple-300 text-left">{j.title}</button>
                     {j.badges?.map(b => (
-                      <Badge key={b.code} className={b.code === 'hiring_fast' ? 'bg-orange-500/15 text-orange-300 border-orange-500/30 text-[10px]' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[10px]'}>{b.code === 'hiring_fast' ? <Zap className="w-3 h-3 mr-1" /> : null}{b.label}</Badge>
+                      <Badge key={b.code} className={b.code === 'hiring_fast' ? 'bg-orange-500/15 text-orange-300 border-orange-500/30 text-[10px]' : b.code === 'official_source_verified' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30 text-[10px]' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 text-[10px]'}>
+                        {b.code === 'hiring_fast' ? <Zap className="w-3 h-3 mr-1" /> : b.code === 'official_source_verified' ? <ShieldCheck className="w-3 h-3 mr-1" /> : null}
+                        {b.label}
+                      </Badge>
                     ))}
                   </div>
                   <div className="text-xs text-muted-foreground flex items-center gap-3 flex-wrap">

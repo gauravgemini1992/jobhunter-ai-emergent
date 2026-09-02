@@ -1,0 +1,57 @@
+name: Hourly direct company career-source ingestion (validation)
+
+# Round 23 — comprehensive job search audit, Part 8. This is a NEW, SEPARATE
+# workflow from hourly-cache-warmup.yml above it: that one refreshes the
+# aggregator (Adzuna/Reed/...) in-memory cache on the PREVIEW deployment;
+# this one runs the direct company career-source ingestion pipeline
+# (services/jobs/sources/company-source.service.js) on the VALIDATION
+# deployment. They are kept fully independent on purpose — per the audit's
+# explicit instruction, "production scheduling must remain separate from
+# validation until production cutover," and this also means an outage or
+# misconfiguration in one can never affect the other's schedule or secret.
+#
+# This does NOT touch production Emergent, production DNS, production
+# MongoDB, or main — it only ever calls the validation service's own
+# endpoint, which itself only ever writes to the validation Atlas cluster
+# (jobhunter_ai_prod_validation), never any other database.
+#
+# One-time setup required (by a human, in GitHub's UI — cannot be done from
+# this agent session, and no secret value was ever generated, displayed, or
+# guessed by this session for this purpose): add a repository secret named
+# VALIDATION_CRON_SECRET whose value matches the CRON_SECRET already
+# configured (or to be configured) in the Render validation service's
+# environment variables. Never commit that value here. Until that secret
+# exists, this workflow's own step below detects that and skips cleanly
+# without failing the schedule — exactly like hourly-cache-warmup.yml does
+# for PREVIEW_CRON_SECRET.
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch: {}
+
+jobs:
+  ingest-company-jobs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call /api/cron/ingest-company-jobs on the validation deployment
+        run: |
+          set -euo pipefail
+          if [ -z "${VALIDATION_CRON_SECRET:-}" ]; then
+            echo "VALIDATION_CRON_SECRET repo secret is not set — see this file's header comment. Skipping without failing the schedule." >&2
+            exit 0
+          fi
+          http_status="$(curl -sS -o /tmp/response.json -w '%{http_code}' \
+            --max-time 60 \
+            -X POST \
+            -H "Authorization: Bearer ${VALIDATION_CRON_SECRET}" \
+            -H "Content-Type: application/json" \
+            "https://notcookedjobs-prod-validation.onrender.com/api/cron/ingest-company-jobs")"
+          echo "HTTP status: $http_status"
+          cat /tmp/response.json || true
+          if [ "$http_status" != "200" ]; then
+            echo "Non-200 response from company-source ingestion endpoint" >&2
+            exit 1
+          fi
+        env:
+          VALIDATION_CRON_SECRET: ${{ secrets.VALIDATION_CRON_SECRET }}

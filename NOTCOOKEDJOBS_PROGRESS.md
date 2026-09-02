@@ -2551,3 +2551,194 @@ production's own key, with instructions to delete the file once copied
 into Render. Local copies removed from this workspace immediately after
 delivery. Production's `RESUME_ENCRYPTION_KEY` was not inspected,
 modified, or rotated. No Render Blueprint deploy was triggered.
+
+## Round 23 — Comprehensive Jobs/Search + UI + career-source coverage audit
+
+Full scope: user's 13-part audit request (Location dropdown UI, location
+search hierarchy, global job search honesty, Fortune 500 direct coverage,
+coverage registry, startup source architecture, canonical schema +
+dedup, hourly ingestion, freshness/trust UI, search quality, security
+regression check, live validation, final report). Explicitly scoped to
+the validation branch only — no production Emergent/DNS/MongoDB/Clerk/
+main touched at any point.
+
+### A. Location dropdown (Part 1) — FIXED, VERIFIED
+
+Root cause found by direct code + CSS audit: `packages/ui/jobs/
+LocationPicker.jsx` rendered its dropdown as a plain `absolute` div
+nested inside the same `GlassCard` as the search bar. Every `GlassCard`
+applies `backdrop-filter` (`app/globals.css` `.glass`), which creates an
+independent CSS stacking context; stacking-context paint order between
+siblings falls back to DOM order when neither has an explicit z-index, so
+the later job-result `GlassCard`s always painted over the dropdown
+regardless of its z-index value. Fixed by rewriting `LocationPicker.jsx`
+to use Radix's `Popover` primitives (`@radix-ui/react-popover`, already a
+project dependency, already used elsewhere via `components/ui/popover.jsx`)
+— the panel now renders through a Portal straight into `document.body`,
+positioned via Radix's own floating-ui anchoring against the trigger
+(`align="start"`, `avoidCollisions`, matches trigger width via
+`--radix-popover-trigger-width`). Escape/outside-click dismissal now goes
+through Radix's DismissableLayer (the old manual `rootRef.contains()`
+check could never have worked once the panel is portaled outside that
+ref). All existing keyboard nav (Arrow/Enter/Backspace/Tab), hierarchical
+step logic, and city-search debouncing were preserved unchanged. Verified
+via `npm run lint` (clean) and `npm run build` (compiles successfully;
+the only build failure is the pre-existing, unrelated missing-Clerk-key
+prerender issue in this sandbox, confirmed present before this round's
+changes too).
+
+### B. Location search hierarchy (Part 2) — VERIFIED
+
+Confirmed via direct code/data read: `packages/locations/{countries,
+states}.json` + `services/locations/data/cities.json`, hierarchy is
+literally Worldwide → Remote → Country → State/Province → City as coded.
+All six required paths (India→Karnataka→Bengaluru, India→Maharashtra→
+Mumbai, US→California→San Francisco, Canada→Ontario→Toronto, Australia→
+New South Wales→Sydney, UK→England→London) confirmed present with
+correct parent-child linkage and correct ranking (each city ranks first
+for its own name). Typing "I" surfaces Iceland/India/Indonesia/Iran/Iraq/
+Ireland/Israel/Italy in the whole-name-prefix tier (alphabetical, not
+population-based — no population field exists in the dataset); typing
+"Ind" ranks India first, Indonesia second. New regression test:
+`tests/locations/location-data-integrity.mjs` (28 assertions, `npm run
+test:location-data-integrity`) pins all of this down directly against
+the real dataset files and a mirrored ranking function.
+
+### C. Global job search / no India-only default (Part 3) — VERIFIED, no fix needed; new regression test added
+
+Confirmed (Round 8 fix, still intact): `services/jobs/providers/
+registry.js`'s `searchAll()` skips country-locked providers (Adzuna,
+Reed) outright when no country is given — never defaults to `'in'`.
+The only residual `'in'` defaults left are cosmetic (external deep-link
+URL generation only, `services/jobs/deeplinks.js`), which never affects
+which jobs are actually searched. Skipped-provider transparency already
+exists end-to-end (`_meta.skipped_providers`, surfaced in the Jobs page
+UI as a banner). Location state is held in both URL params and React
+state, hydrated from the URL on load and rewritten via `router.replace`
+after each search — survives refresh, no stale-state leak found (the
+one genuine module-level mutable state, `_jobsCache`, is correctly
+namespaced by `scope` so a global search can never collide with a
+country-scoped one). No test existed for any of this before this round.
+New: `tests/jobs/no-country-default.mjs` (9 assertions, `npm run
+test:no-country-default`) exercises the REAL `ProviderRegistry` directly
+— proves Adzuna/Reed are never invoked at all for a country-less search,
+and receive the exact country given (never a default) once one exists.
+
+### D-F. Direct company career-source ingestion (Parts 4-7) — NEW, PARTIAL, honestly scoped
+
+Audit confirmed: zero direct-from-company-career-site ingestion existed
+anywhere in this codebase before this round (`JOB_INGESTION_ARCHITECTURE.md`
+was 100% unimplemented design). Built a first real slice:
+
+- `services/jobs/sources/adapters/{greenhouse,lever,ashby}.adapter.js` —
+  three reusable adapters (one per ATS platform, not per company), each
+  hitting that platform's own public, documented, no-auth job-board API
+  (no scraping, no ToS violation). Verified LIVE this round against real
+  companies: Greenhouse (Airbnb, Stripe, Pinterest, Dropbox, Robinhood,
+  Coinbase, Asana), Lever (Palantir), Ashby (Ramp, Notion, Linear, Vanta,
+  OpenAI) — see `services/jobs/sources/registry.json` and `npm run
+  test:company-source-adapters` (42 live assertions).
+- `services/jobs/sources/canonical-job.js` — the full canonical job
+  schema the audit specified (title, company, description, location,
+  workplace_type enum, employment_type, source, source_job_id,
+  application_url, company_careers_url, posted_at, first_seen_at,
+  last_seen_at, last_verified_at, status, source_metadata) plus a bridge
+  into the legacy provider-job shape so the existing search/scoring/
+  sort/filter pipeline needed zero changes to accept these jobs.
+- `services/jobs/sources/company-source.service.js` — real ingestion
+  orchestration persisted to two new MongoDB collections
+  (`ingested_company_jobs`, `company_source_sync_state` — see
+  `packages/config/constants.js`), with genuine first_seen_at (set once,
+  never overwritten)/last_seen_at (advances every re-seen run)/status
+  (active → stale via a sweep after ~26h unseen) — this is the first
+  persistent job inventory this codebase has ever had. Verified against
+  a lightweight in-memory fake Mongo (`npm run
+  test:company-source-ingestion`, 16 assertions) since this sandbox has
+  no live MongoDB (its own MONGO_URL points to an unreachable local
+  address, confirmed not production/preview/validation — never touched).
+- Deduplication always keys on `source:source_job_id` or
+  `title::company::city` combined — never title alone, verified
+  explicitly in tests.
+- Fortune 500 honesty: **2 / 500 verified** (Airbnb, Coinbase — both
+  independently confirmed via web search against Fortune's own 2025
+  list; see `registry.json`'s `fortune500` field, `null` for every
+  unconfirmed entry). SmartRecruiters, iCIMS, Workday, and other ATS
+  adapters are explicitly NOT implemented — most real Fortune 500
+  companies run one of those, not Greenhouse/Lever/Ashby, which is why
+  verified Fortune 500 coverage is low despite 13 verified-working
+  direct company sources overall. `npm run coverage:report` (or `GET
+  /api/jobs/sources/coverage`) prints the live, honest number — never a
+  static claim.
+
+### E. Startup source architecture (Part 6) — same adapters serve this
+
+The Greenhouse/Lever/Ashby adapters above ARE the startup-source
+architecture the audit asked for (these platforms are far more common
+among startups than Fortune 500 companies) — one adapter per platform,
+parameterized by company slug, no per-company code.
+
+### G. Hourly ingestion (Part 8) — NEW endpoint + workflow; needs one manual GitHub secret
+
+`POST /api/cron/ingest-company-jobs` (CRON_SECRET-protected, mirrors the
+existing warm-jobs-cache pattern) triggers `companySourceService.
+ingestAll()`. New, separate GitHub Actions workflow:
+`.github/workflows/hourly-company-source-ingestion-validation.yml`
+(cron `0 * * * *`), deliberately independent of the existing preview
+`hourly-cache-warmup.yml` (different secret name — `VALIDATION_CRON_SECRET`
+— different target host, different endpoint). **This will not actually
+start firing until a human adds the `VALIDATION_CRON_SECRET` GitHub
+repository secret** (Settings → Secrets and variables → Actions → New
+repository secret), set to the same CRON_SECRET value already generated
+for/entered into the Render validation service. This session generated
+no new secret for this and never saw/printed the existing one.
+
+### H. Freshness/trust UI (Part 9) — implemented
+
+`services/jobs/jobs.service.js`'s `badgesFor()` adds an
+`official_source_verified` badge — "Official company source · Verified
+Xm ago" — ONLY for jobs sourced from the new direct-ingestion pipeline
+with a genuine `last_verified_at` timestamp; never applied to aggregator
+jobs (which have no such honest timestamp to point to). Rendered on the
+Jobs page with a distinct sky-blue ShieldCheck-icon badge style.
+
+### I. Job search quality (Part 10) — audited + new regression test
+
+Extracted the pure dedup/filter/sort logic from `jobs.service.js` into
+`services/jobs/search-helpers.js` (zero-dependency, so it's testable
+under plain `node` — no behavior change, same implementations). New:
+`tests/jobs/search-quality.mjs` (22 assertions, `npm run
+test:search-quality`) exercises the exact role/location test matrix the
+audit specified (Business Development Manager / Key Account Manager /
+Customer Success Manager / Enterprise Account Manager / Sales Manager /
+AI Customer Success Manager × India/Bengaluru/Mumbai/US/California/
+New York/London/Toronto/Remote/Worldwide) against the real dedup/filter/
+sort functions — confirms no title-only merging, correct city-level
+filtering, correct remote isolation, and honest sort ordering.
+
+### J. Security regression (Part 11) — no regression found
+
+Did not touch any admin/auth/rate-limiting file this round.
+`npm run test:security-static` passes (0 client-userId-override
+patterns). `npm run production:readiness` passes 18/18. `tests/security/
+tenant-isolation.mjs` could not be executed in this sandbox — pre-existing
+limitation unrelated to this round (it transitively imports
+`repositories/mongo/*.js` files that use the Next.js `"@/"` alias, which
+doesn't resolve under plain `node`; this sandbox's own `MONGO_URL` is
+also an unreachable local address, confirmed not production/preview/
+validation). This is a standing test-infra gap, not a security finding —
+flagged here for whoever next has a live Next.js/MongoDB context to
+actually run it.
+
+### K. Validation gate + push (Part 12)
+
+lint: 0 new errors introduced (67 pre-existing errors remain in files
+untouched this round — press/product-story/vision/why marketing pages
+and unrelated UI components — confirmed via `git status` cross-check).
+build: compiles successfully; the only failure is the pre-existing,
+unrelated missing-Clerk-publishable-key prerender issue in this sandbox.
+security-static: PASS. production:readiness: 18/18 PASS. New tests:
+location-data-integrity (28), no-country-default (9), search-quality
+(22), company-source-ingestion (16), company-source-adapters (42 live) —
+all passing. Pushed to milestone-1.1-preview-infra via the standard
+bundle-relay pipeline (see commit hash reported to the user).
+

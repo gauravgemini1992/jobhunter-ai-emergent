@@ -26,7 +26,13 @@
         "migration:verify": "node scripts/migration/verify-migration.mjs",
         "test:security-tenant-isolation": "node tests/security/tenant-isolation.mjs",
         "production:readiness": "bash scripts/pre-deploy/13-production-readiness-gate.sh",
-        "test:e2e": "playwright test"
+        "test:e2e": "playwright test",
+        "test:location-data-integrity": "node tests/locations/location-data-integrity.mjs",
+        "test:no-country-default": "node tests/jobs/no-country-default.mjs",
+        "test:company-source-adapters": "node tests/jobs/company-source-adapters.mjs",
+        "test:company-source-ingestion": "node tests/jobs/company-source-ingestion.mjs",
+        "coverage:report": "node scripts/report-fortune500-coverage.mjs",
+        "test:search-quality": "node tests/jobs/search-quality.mjs"
     },
     "dependencies": {
         "@clerk/nextjs": "6.12.7",

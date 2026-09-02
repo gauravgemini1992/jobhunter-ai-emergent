@@ -1,10 +1,71 @@
-# Job Ingestion Architecture — Design Only (Round 16, Phase 7)
+# Job Ingestion Architecture (Round 16 design; Round 23 partial implementation)
 
-Status: **architecture and implementation sequence for a future round.
-Nothing in this document has been built.** Per the standing instruction,
-this explicitly does not implement Fortune 500/startup/global/remote job
-ingestion this round — it exists so the next round that does build it
-starts from a reviewed design rather than an empty page.
+Status: **partially implemented as of Round 23.** This document was
+originally written (Round 16) as design-only. The comprehensive job
+search + career-source coverage audit (Round 23) implemented a first,
+intentionally small slice of it — see `services/jobs/sources/` — while
+most of the document below still describes work not yet built. Per the
+Critical Honesty Rule that round operated under, here is exactly what
+changed:
+
+**Implemented (Round 23), verified live against real third-party APIs:**
+- `services/jobs/sources/adapters/{greenhouse,lever,ashby}.adapter.js` —
+  three reusable adapters (one per ATS platform, not per company),
+  verified against real live companies (Airbnb/Stripe/Pinterest/Dropbox/
+  Robinhood/Coinbase/Asana on Greenhouse, Palantir on Lever, Ramp/Notion/
+  Linear/Vanta/OpenAI on Ashby — see `services/jobs/sources/registry.json`
+  and `tests/jobs/company-source-adapters.mjs`).
+- `services/jobs/sources/canonical-job.js` — the canonical job schema this
+  document proposes below (Part 7 of the audit), actually implemented.
+- `services/jobs/sources/company-source.service.js` — a real, persisted
+  ingestion pipeline (Mongo collections `ingested_company_jobs` and
+  `company_source_sync_state`) with genuine first_seen_at/last_seen_at/
+  last_verified_at/status tracking and a staleness sweep — see
+  `tests/jobs/company-source-ingestion.mjs`.
+- `POST /api/cron/ingest-company-jobs` (CRON_SECRET-protected) and
+  `.github/workflows/hourly-company-source-ingestion-validation.yml` —
+  an hourly trigger targeting the validation deployment only, fully
+  independent of the existing preview cache-warmup schedule. Requires one
+  manual step this session could not perform: a human must add the
+  `VALIDATION_CRON_SECRET` GitHub repository secret (see that workflow
+  file's header comment) before this actually starts firing hourly.
+- `GET /api/jobs/sources/coverage` and `npm run coverage:report` — honest,
+  live coverage reporting (never a static claim) for Part 5/13 of the
+  audit.
+- Direct-source jobs are merged into `/api/jobs/search` results
+  (`services/jobs/jobs.service.js`), preferred as canonical over an
+  aggregator duplicate of the same job, and shown with a genuine
+  "Official company source · Verified Xm ago" badge on the Jobs page
+  (Part 9) — never a fabricated freshness claim.
+
+**Verified direct Fortune 500 coverage as of Round 23: 2 / 500** (Airbnb,
+Coinbase — both confirmed via web search against Fortune's own 2025 list;
+see `services/jobs/sources/registry.json`'s `fortune500` field). The other
+11 registry companies are verified-working direct sources but not
+confirmed Fortune 500 members — most large, legacy Fortune 500 companies
+run Workday, iCIMS, SuccessFactors, Taleo, or a custom ATS, none of which
+this round implemented an adapter for (see "Not implemented" below and
+`scripts/report-fortune500-coverage.mjs`'s own output for the live number).
+
+**NOT implemented — still exactly as this document originally described,
+i.e. design only:**
+- SmartRecruiters, iCIMS, Workday, and "other official ATS" adapters (the
+  remaining platforms in the audit's priority list) — these are
+  significantly more heterogeneous (many require per-company auth tokens
+  or negotiated API access rather than a single public no-auth endpoint
+  the way Greenhouse/Lever/Ashby's job-board APIs work), and building them
+  for real, verified companies was out of scope for this round's time.
+- Individual official company career APIs/feeds outside the three ATS
+  platforms above.
+- Progressive/automated expansion of the registry toward the full Fortune
+  500 (today it only grows by a human manually verifying and adding an
+  entry — see `registry.json`'s own header comment for the verification
+  bar a new entry must clear).
+
+The rest of this document (below) is the original Round 16 design and
+should be read as aspirational/future context, not a description of what
+exists — cross-check any specific claim below against `services/jobs/
+sources/` before relying on it.
 
 ## Why this is a genuinely different system from what exists today
 
