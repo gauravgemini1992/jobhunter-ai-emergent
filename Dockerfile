@@ -43,8 +43,17 @@ ARG NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=/dashboard
 # args here, they are undefined during the build regardless of what's set
 # as a runtime env var on the platform, and the app silently falls back to
 # next.config.js's hardcoded defaults (same-origin CORS, frame-ancestors
-# 'self'). Confirmed live against both the validation and production
-# Render services (Sept 2026) — non-secret values, safe as build args.
+# 'self'). That gap (values set in the platform dashboard having no effect
+# on the built app) was confirmed live, pre-fix, against both the
+# validation and production Render services (Sept 2026). The fix below —
+# declaring them as ARG here, mirroring the NEXT_PUBLIC_* pattern — has NOT
+# itself been deployed or live-verified as of this commit; it follows
+# Render's documented Docker build-arg behavior (any dashboard env var is
+# passed through automatically when a matching ARG is declared, per
+# render.com/docs/docker — not limited to NEXT_PUBLIC_* names) and this
+# repo's own already-working NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY precedent
+# above. Confirm live after the next real deploy before relying on this
+# comment as proof. Non-secret values only — safe as build args.
 ARG CORS_ORIGINS
 ARG NEXT_ALLOWED_ORIGINS
 ARG ALLOW_IFRAME_EMBED
