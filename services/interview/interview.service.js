@@ -266,7 +266,21 @@ Return JSON:
     return { session_id: sessionId, ...report }
   }
 
-  async listSessions(userId) { return repos.interview.findByUser(userId, { limit: 20 }) }
+  // Round 25 — interview-engine consolidation finding: this canonical engine
+  // and services/interview/intelligence.service.js (System 2's /interview/
+  // mock/* live loop, plus its dashboard/prepare/question-bank surface —
+  // none of which has any client consumer today, verified by a repo-wide
+  // search) already write to the SAME physical collection (interview_sessions
+  // — see intelligence.service.js's own header comment and its `_col()`
+  // helper), pre-dating this consolidation. System 2 tags its documents
+  // `kind: 'mock'`; this canonical engine's own documents never set that
+  // field. Without this filter, any session ever created through System 2
+  // would surface here and in /interview/history with the wrong shape
+  // (category/current_question/cursor instead of type/questions/answers),
+  // rendering as a broken row. Excluding kind:'mock' costs nothing for users
+  // who never touched System 2 and fixes real mis-rendering risk for anyone
+  // who did — no data is deleted or migrated, it's purely a read-side filter.
+  async listSessions(userId) { return repos.interview.findByUser(userId, { limit: 20, filter: { kind: { $ne: 'mock' } } }) }
   async getSession(id, userId) { return repos.interview.findById(id, userId) }
 
   /**

@@ -8,6 +8,21 @@
 //
 // ZERO recurring cost. Same UX shape as the future OpenAI Realtime version —
 // so upgrading the provider later is a swap, not a rewrite.
+//
+// Round 25 — interview-engine consolidation: this page is KEPT FOR
+// COMPATIBILITY, not deleted, but is no longer reachable via normal
+// navigation. /interview (app/(dashboard)/interview/page.jsx) is now the
+// single canonical live-interview experience; next.config.js's redirects()
+// sends every request for this route to /interview instead. Nothing below
+// this comment changed — the component, its /api/interview/mock/* backend
+// (services/interview/intelligence.service.js), and its Mongo collection
+// (mock_interview_sessions) are all fully intact, on purpose, so this can be
+// restored instantly (delete the redirect entry) if the consolidation needs
+// to be reverted. See docs/INTERVIEW_ENGINE_CONSOLIDATION.md for the full
+// audit and the SAFE TO REMOVE / KEEP FOR COMPATIBILITY / REFACTOR LATER
+// classification — this file is KEEP FOR COMPATIBILITY, not SAFE TO REMOVE,
+// until the canonical /interview engine has server-verifiable transcription
+// and the same free-tier cost profile this page has today.
 
 import { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'

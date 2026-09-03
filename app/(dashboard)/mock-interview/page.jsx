@@ -134,8 +134,13 @@ export default function MockInterviewPage() {
             </Field>
           </div>
           <div className="mt-5 flex flex-wrap items-center gap-2 justify-end">
-            <Link href="/mock-interview/browser" className="text-[12px] uppercase tracking-widest text-primary hover:brightness-125 transition inline-flex items-center gap-1">
-              <Mic className="w-3 h-3" /> Try browser voice (free) →
+            {/* Round 25 — interview-engine consolidation: this used to link to
+                /mock-interview/browser, a second live interview engine. That
+                route now redirects to /interview (next.config.js redirects()),
+                so it points there directly — same destination, no extra hop,
+                and copy that matches what's actually behind it. */}
+            <Link href="/interview" className="text-[12px] uppercase tracking-widest text-primary hover:brightness-125 transition inline-flex items-center gap-1">
+              <Mic className="w-3 h-3" /> Try the free voice interview →
             </Link>
             <Link href="/interview" className="text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition">Back to Interview</Link>
             <Button disabled={!enabled || starting} onClick={start} className="rounded-full bg-gradient-to-r from-primary to-secondary text-black gap-1.5">

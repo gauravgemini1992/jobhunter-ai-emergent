@@ -107,6 +107,26 @@ const nextConfig = {
       { source: '/googled30c94cc773321ef.html', destination: '/gsc-verify' },
     ]
   },
+  // Interview-engine consolidation (Round 25): /interview (System 1) is now
+  // the single canonical live-interview experience. /mock-interview/browser
+  // (System 2's free browser-voice Q&A loop, app/(dashboard)/mock-interview/
+  // browser/page.jsx, backed by services/interview/intelligence.service.js
+  // and the mock_interview_sessions collection) used to be a second,
+  // independently-live interview engine reachable from the /mock-interview
+  // setup wizard. This redirect is the entire consolidation change at the
+  // routing layer: it makes the old page unreachable via normal navigation
+  // without deleting a single line of it, its API routes (/api/interview/
+  // mock/*), or its Mongo data — all three are fully intact for compatibility
+  // and rollback (see docs — INTERVIEW_ENGINE_CONSOLIDATION.md). Deliberately
+  // a temporary (307) redirect, not permanent: this is a routing decision we
+  // may revisit (e.g. once /interview absorbs System 3's server-verifiable
+  // transcription), not a permanent URL retirement, and a 307 never gets
+  // cached indefinitely by browsers/CDNs the way a 308/301 can.
+  async redirects() {
+    return [
+      { source: '/mock-interview/browser', destination: '/interview', permanent: false },
+    ]
+  },
   async headers() {
     const allowFraming = process.env.ALLOW_IFRAME_EMBED === 'true' // opt-in for Emergent preview
     // SEC hardening: default to same-origin CORS. Set CORS_ORIGINS env for explicit allow-list.
