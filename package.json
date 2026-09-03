@@ -14,6 +14,7 @@
         "test:gap-intelligence": "node scripts/smoke-test-gap-intelligence.mjs",
         "test:role-profile": "node scripts/smoke-test-role-profile.mjs",
         "test:adaptive-engine": "node scripts/smoke-test-adaptive-engine.mjs",
+        "test:media-controller": "node scripts/smoke-test-media-controller.mjs",
         "test:video-session-model": "node scripts/smoke-test-video-session-model.mjs",
         "test:video-lifecycle": "node scripts/verify-video-lifecycle.mjs",
         "test:gap-intelligence-ui-contract": "node scripts/verify-gap-intelligence-ui-contract.mjs",
