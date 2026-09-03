@@ -1,21 +1,24 @@
 'use client'
-// Phase B — useMediaController() React hook.
+// Phase B (Microphone + Camera) / Phase C (+ Screen Sharing) —
+// useMediaController() React hook.
 //
-// The Microphone + Camera FOUNDATION future phases (screen share, recording,
-// transcription, AI voice, integrity monitoring) will extend. One hook owns:
-//   - the MediaStream and its audio/video tracks
-//   - an explicit permission state machine per device kind (mic vs camera)
+// The Media FOUNDATION future phases (recording, transcription, AI voice,
+// fuller integrity monitoring) will extend. One hook owns:
+//   - the MediaStream and its audio/video tracks (mic + camera)
+//   - the screen-share MediaStream and its video track (Phase C)
+//   - an explicit permission state machine per device kind (mic/camera/screen)
 //   - device enumeration + selection
 //   - active/inactive state derived from REAL track.readyState, never assumed
 //   - mic activity (device/volume only — never claims to detect speech)
-//   - device-disconnect / track-ended recovery
+//   - device-disconnect / track-ended recovery, incl. the browser's native
+//     "Stop sharing" control for screen share
 //   - cleanup (unmount, navigation, explicit stop)
 //
 // ZERO recording. There is no MediaRecorder call anywhere in this file or in
-// packages/media/browser-media-controller.js. The stream exists only to feed
-// a <video> preview element and the level meter; stop()/unmount always stops
-// every track. See packages/media/browser-media-controller.js's header for
-// why this is a NEW foundation rather than an extension of hooks/
+// packages/media/browser-media-controller.js. Streams exist only to feed
+// <video> preview elements and the mic level meter; stop()/unmount always
+// stops every track. See packages/media/browser-media-controller.js's header
+// for why this is a NEW foundation rather than an extension of hooks/
 // useNovaVideo.js (Phase 9's existing, separately-tested, unmodified layer).
 //
 // Returns:
@@ -30,14 +33,38 @@
 //   stop()                              → stops every track, resets state
 //   selectCamera(deviceId) / selectMic(deviceId)
 //   refreshDevices()
+//   screenShare { supported, starting, stream, permission, active, stopped,
+//                 stopReason, error, lastIntegrityEvent }  — Phase C, see below
+//   requestScreenShare()                 → mints (or re-mints) the screen stream
+//   stopScreenShare()                    → stops the screen track, resets state
 //
 // PermissionState values: UNKNOWN, REQUESTING, GRANTED, DENIED, UNAVAILABLE, ERROR.
 // UNKNOWN means "we haven't asked, or the browser won't tell us" — it is NEVER
 // used as a stand-in for DENIED or GRANTED. UNAVAILABLE means "no such device
 // exists," distinct from DENIED ("a device exists but access was refused").
+//
+// Phase C — screen sharing. `screenShare.permission` reuses the SAME
+// PermissionState enum as mic/camera, but note one real difference: the
+// Permissions API has no reliable, cross-browser way to query or watch a
+// screen-share permission ahead of time (unlike 'camera'/'microphone') — the
+// browser always shows its native picker fresh on every requestScreenShare()
+// call. So `screenShare.permission` only ever changes as a DIRECT result of
+// calling requestScreenShare() (REQUESTING → GRANTED/DENIED/UNAVAILABLE/
+// ERROR), never from a passive query. `screenShare.active` / `.stopped` /
+// `.stopReason` are the separate LIFECYCLE signals the directive asked for
+// on top of that: `active` is true only while the real screen
+// MediaStreamTrack is live; once a share that was active ends, `stopped`
+// becomes true and `stopReason` records why — 'user_action' (this app's own
+// "Stop sharing" control) or 'browser_native_stop' (the browser's native
+// stop control, or the shared window/tab/source disappearing — see
+// requestScreenShare below for why these two are reliably distinguishable).
+// `lastIntegrityEvent` holds the most recent services/interview/
+// media-integrity-events.js SCREEN_SHARE_STOPPED event object (or null) —
+// built, not persisted; see that module's header for why.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMediaController, NULL_MEDIA_CONTROLLER } from '@/packages/media'
+import { buildScreenShareStoppedEvent, SCREEN_SHARE_STOP_REASONS } from '@/services/interview/media-integrity-events'
 
 export const PermissionState = Object.freeze({
   UNKNOWN: 'unknown',
@@ -62,7 +89,7 @@ function mapPermissionApiState(state) {
   return PermissionState.UNKNOWN
 }
 
-export function useMediaController() {
+export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
   const controller = useMemo(() => (typeof window !== 'undefined' ? getMediaController() : NULL_MEDIA_CONTROLLER), [])
   const caps = useMemo(() => controller.capabilities(), [controller])
 
@@ -70,6 +97,22 @@ export function useMediaController() {
   const [secureContext, setSecureContext] = useState(true)
   const [starting, setStarting] = useState(false)
   const [stream, setStream] = useState(null)
+
+  // Phase C — screen sharing state. Kept fully separate from mic/camera
+  // state above (own stream, own ref, own watcher) — a candidate can share
+  // their screen independently of camera/mic, and tearing one down must
+  // never affect the other.
+  const [screenSupported, setScreenSupported] = useState(false)
+  const [screenStarting, setScreenStarting] = useState(false)
+  const [screenStream, setScreenStream] = useState(null)
+  const [screenPermission, setScreenPermission] = useState(PermissionState.UNKNOWN)
+  const [screenActive, setScreenActive] = useState(false)
+  const [screenStopped, setScreenStopped] = useState(false)
+  const [screenStopReason, setScreenStopReason] = useState(null)
+  const [screenError, setScreenError] = useState(null)
+  const [screenIntegrityEvent, setScreenIntegrityEvent] = useState(null)
+  const screenStreamRef = useRef(null)
+  const screenWatcherRef = useRef(null)
 
   const [micPermission, setMicPermission] = useState(PermissionState.UNKNOWN)
   const [micActive, setMicActive] = useState(false)
@@ -94,6 +137,7 @@ export function useMediaController() {
   useEffect(() => {
     setSupported(controller.isSupported())
     setSecureContext(caps.secureContext)
+    setScreenSupported(!!caps.canShareScreen)
   }, [controller, caps])
 
   // Best-effort initial permission read + live updates — NEVER fakes a
@@ -205,18 +249,96 @@ export function useMediaController() {
   const selectCamera = useCallback((deviceId) => { setCameraDeviceId(deviceId) }, [])
   const selectMic = useCallback((deviceId) => { setMicDeviceId(deviceId) }, [])
 
+  // Phase C — stop the screen share. This is the app's OWN deliberate stop
+  // (the "Stop sharing" button in the UI, or cleanup on unmount/navigation).
+  // Per the MediaStreamTrack spec (confirmed empirically in Phase B),
+  // track.stop() does NOT fire the 'ended' EVENT — so calling this never
+  // triggers the watchTrackEnded handler registered in requestScreenShare
+  // below. That is exactly what makes stopReason reliable: any time THIS
+  // function runs, the reason is 'user_action'; any time the watcher fires
+  // instead, it is definitionally an external cause. No flag/guard needed.
+  const stopScreenShare = useCallback(() => {
+    if (screenWatcherRef.current) { screenWatcherRef.current.stop(); screenWatcherRef.current = null }
+    const hadStream = !!screenStreamRef.current
+    try { controller.stopStream(screenStreamRef.current) } catch {}
+    screenStreamRef.current = null
+    setScreenStream(null)
+    setScreenActive(false)
+    if (hadStream) {
+      setScreenStopped(true)
+      setScreenStopReason(SCREEN_SHARE_STOP_REASONS.USER_ACTION)
+    }
+  }, [controller])
+
+  const requestScreenShare = useCallback(async () => {
+    setScreenStarting(true)
+    setScreenPermission(PermissionState.REQUESTING)
+    setScreenError(null)
+    setScreenIntegrityEvent(null)
+    try {
+      // Tear down any prior screen stream first (switching source, or a
+      // Retry after Stop) so we never hold two capture sessions at once —
+      // same "stop() before minting" discipline as requestAccess() above.
+      stopScreenShare()
+      const { stream: s, screenTrack } = await controller.requestScreenShare({ audio: false })
+      screenStreamRef.current = s
+      setScreenStream(s)
+      setScreenStopped(false)
+      setScreenStopReason(null)
+
+      if (screenTrack) {
+        setScreenPermission(PermissionState.GRANTED)
+        setScreenActive(screenTrack.readyState === 'live')
+        screenWatcherRef.current = controller.watchTrackEnded(screenTrack, () => {
+          // Reachable ONLY for a genuine external end — the browser's native
+          // "Stop sharing" control, the shared window/tab/screen going away,
+          // or the OS reclaiming the capture. Our own stopScreenShare() above
+          // never reaches this handler (see its comment). Never described as
+          // "cheating" — see media-integrity-events.js's header.
+          screenStreamRef.current = null
+          setScreenStream(null)
+          setScreenActive(false)
+          setScreenStopped(true)
+          setScreenStopReason(SCREEN_SHARE_STOP_REASONS.BROWSER_NATIVE_STOP)
+          const event = buildScreenShareStoppedEvent({ reason: SCREEN_SHARE_STOP_REASONS.BROWSER_NATIVE_STOP })
+          setScreenIntegrityEvent(event)
+          try { onScreenShareIntegrityEvent?.(event) } catch {}
+        })
+      } else {
+        setScreenActive(false)
+      }
+      return s
+    } catch (e) {
+      const bucket = e?.code === 'NotAllowedError' || e?.code === 'PermissionDeniedError' || e?.code === 'SecurityError' ? PermissionState.DENIED
+        : e?.code === 'NotFoundError' ? PermissionState.UNAVAILABLE
+        : e?.code === 'unsupported' ? PermissionState.UNAVAILABLE
+        : PermissionState.ERROR
+      setScreenPermission(bucket)
+      setScreenError(e)
+      throw e
+    } finally {
+      setScreenStarting(false)
+    }
+  }, [controller, stopScreenShare, onScreenShareIntegrityEvent])
+
   // Cleanup on unmount / navigation — never leave a camera/mic light on.
   useEffect(() => {
     return () => {
       try { levelMeterRef.current?.stop() } catch {}
       teardownTrackWatchers()
       try { controller.stopStream(streamRef.current) } catch {}
+      // Phase C — never leave a screen-share session running past unmount.
+      try { screenWatcherRef.current?.stop() } catch {}
+      try { controller.stopStream(screenStreamRef.current) } catch {}
     }
   }, [controller, teardownTrackWatchers])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
-    const onBeforeUnload = () => { try { controller.stopStream(streamRef.current) } catch {} }
+    const onBeforeUnload = () => {
+      try { controller.stopStream(streamRef.current) } catch {}
+      try { controller.stopStream(screenStreamRef.current) } catch {}
+    }
     window.addEventListener('beforeunload', onBeforeUnload)
     window.addEventListener('pagehide', onBeforeUnload)
     return () => {
@@ -236,6 +358,19 @@ export function useMediaController() {
     camera: { permission: cameraPermission, active: cameraActive, deviceId: cameraDeviceId, error: cameraError },
     devices,
     requestAccess, stop, selectCamera, selectMic, refreshDevices,
+    // Phase C
+    screenShare: {
+      supported: screenSupported,
+      starting: screenStarting,
+      stream: screenStream,
+      permission: screenPermission,
+      active: screenActive,
+      stopped: screenStopped,
+      stopReason: screenStopReason,
+      error: screenError,
+      lastIntegrityEvent: screenIntegrityEvent,
+    },
+    requestScreenShare, stopScreenShare,
     provider_name: controller.name,
   }), [
     supported, secureContext, starting, stream,
@@ -243,6 +378,8 @@ export function useMediaController() {
     cameraPermission, cameraActive, cameraDeviceId, cameraError,
     devices,
     requestAccess, stop, selectCamera, selectMic, refreshDevices,
+    screenSupported, screenStarting, screenStream, screenPermission, screenActive, screenStopped, screenStopReason, screenError, screenIntegrityEvent,
+    requestScreenShare, stopScreenShare,
     controller,
   ])
 }

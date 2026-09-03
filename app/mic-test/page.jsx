@@ -291,17 +291,18 @@ ${log.map((l) => `[${l.ts}] ${l.msg}`).join('\n')}
         <h1 className="text-2xl md:text-3xl font-bold">Voice &amp; Media Diagnostic Suite</h1>
         <p className="text-sm text-muted-foreground mt-1">
           A complete, isolated test of every layer of the browser-native voice pipeline, plus the
-          camera/microphone foundation. Nothing else on the site runs — if this page passes,
-          /interview will work.
+          camera/microphone/screen-sharing foundation. Nothing else on the site runs — if this page
+          passes, /interview will work.
         </p>
       </div>
 
-      {/* Phase B — Camera + Microphone Foundation. A new, separate check from
-          the Speech-Recognition-specific diagnostics below: this exercises
-          hooks/useMediaController.js directly (real getUserMedia, real
-          MediaStream, no fakes), independent of whether SpeechRecognition
-          itself is supported. */}
-      <DeviceCheckPanel requestVideo requestAudio />
+      {/* Phase B — Camera + Microphone Foundation, Phase C — Screen Sharing.
+          A new, separate check from the Speech-Recognition-specific
+          diagnostics below: this exercises hooks/useMediaController.js
+          directly (real getUserMedia/getDisplayMedia, real MediaStream, no
+          fakes), independent of whether SpeechRecognition itself is
+          supported. */}
+      <DeviceCheckPanel requestVideo requestAudio allowScreenShare />
 
       {/* Verdict */}
       <div className={`rounded-xl border p-4 md:p-5 ${verdict.level === 'full' ? 'border-emerald-500/40 bg-emerald-500/10'

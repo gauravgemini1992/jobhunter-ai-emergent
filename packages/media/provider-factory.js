@@ -34,7 +34,7 @@ export function currentMediaProviderName() {
 // the controller is unavailable (SSR, unsupported browser).
 export const NULL_MEDIA_CONTROLLER = {
   name: 'none',
-  capabilities: () => ({ provider: 'none', canGetMedia: false, canEnumerateDevices: false, canQueryPermissions: false, secureContext: false, free: true }),
+  capabilities: () => ({ provider: 'none', canGetMedia: false, canEnumerateDevices: false, canQueryPermissions: false, canShareScreen: false, secureContext: false, free: true }),
   isSupported: () => false,
   queryPermission: async () => 'unavailable',
   watchPermission: () => ({ stop() {} }),
@@ -44,4 +44,5 @@ export const NULL_MEDIA_CONTROLLER = {
   attachLevelMeter: () => ({ stop() {} }),
   watchTrackEnded: () => ({ stop() {} }),
   watchDeviceChange: () => ({ stop() {} }),
+  requestScreenShare: async () => { const e = new Error('media-controller-unavailable'); e.code = 'unsupported'; e.userMessage = 'Screen sharing is not available in this environment.'; throw e },
 }

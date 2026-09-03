@@ -21,14 +21,19 @@
 // work; the older file is untouched and keeps serving /interview exactly as
 // it does today.
 //
-// ZERO recording, ZERO upload, ZERO screen capture. There is no
-// MediaRecorder, no getDisplayMedia, and no network call anywhere in this
-// file — deliberately, matching Phase 9's precedent. Phase C is the earliest
-// any of those could be added, and only via a NEW method on this same
-// contract (see the "RESERVED FOR PHASE C" marker below), never a rewrite.
+// ZERO recording, ZERO upload. There is no MediaRecorder and no network call
+// anywhere in this file — deliberately, matching Phase 9's precedent.
+//
+// UPDATE — Phase C: this file now also owns real screen capture via
+// `requestScreenShare()` (navigator.mediaDevices.getDisplayMedia()), added as
+// a new method on this SAME contract exactly as originally planned (see that
+// method's own doc comment below) — not a parallel screen-share module, and
+// still zero recording/upload/storage/third-party media vendor. Phase D
+// (real recording) remains the earliest a MediaRecorder or any upload path
+// could be added.
 //
 // Contract:
-//   controller.capabilities()                → { canGetMedia, canEnumerateDevices, canQueryPermissions, secureContext }
+//   controller.capabilities()                → { canGetMedia, canEnumerateDevices, canQueryPermissions, canShareScreen, secureContext }
 //   controller.isSupported()                 → boolean
 //   controller.queryPermission(name)         → Promise<'granted'|'denied'|'prompt'|'unavailable'>
 //                                               ('microphone'|'camera'; NEVER fakes a state —
@@ -43,11 +48,15 @@
 //                                                    reason — device unplugged, permission revoked,
 //                                                    OS-level device conflict — never faked)
 //   controller.watchDeviceChange(onChange)       → { stop() }  (navigator.mediaDevices 'devicechange')
+//   controller.requestScreenShare({ audio? })    → Promise<{ stream, screenTrack }>  (Phase C — throws
+//                                                    typed errors; see requestScreenShare's own doc
+//                                                    comment below for the getDisplayMedia() contract)
 
 function hasWindow() { return typeof window !== 'undefined' }
 function hasMediaDevices() { return hasWindow() && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) }
 function hasEnumerate() { return hasWindow() && !!(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) }
 function hasPermissionsApi() { return hasWindow() && !!navigator.permissions?.query }
+function hasDisplayMedia() { return hasWindow() && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) }
 
 // ────────────────────────────────────────────────────────────────
 // Human-readable translation for getUserMedia error names. Same spirit (and
@@ -79,6 +88,38 @@ export function classifyMediaError(err) {
   return 'error'
 }
 
+// ────────────────────────────────────────────────────────────────
+// Phase C — getDisplayMedia() error translation/classification.
+//
+// IMPORTANT, stated honestly: per the Screen Capture spec, the browser does
+// NOT distinguish "the user explicitly clicked Block/Deny" from "the user
+// closed the native picker without choosing anything" — BOTH surface as the
+// exact same `NotAllowedError`. There is no reliable way to tell "denied"
+// apart from "cancelled" from the rejection alone, in any browser. Code that
+// needs to react to this (the hook, the UI) must treat NotAllowedError as a
+// single "not sharing right now" outcome and use the SAME neutral copy for
+// both — never claim to know which one happened.
+// See: https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getDisplayMedia#exceptions
+// ────────────────────────────────────────────────────────────────
+export function translateScreenShareError(name) {
+  const n = String(name || '').toLowerCase()
+  if (n === 'notallowederror' || n === 'permissiondeniederror' || n === 'securityerror') return 'Screen sharing was cancelled. Start sharing again to continue.'
+  if (n === 'notfounderror') return 'No shareable screen, window, or tab was found.'
+  if (n === 'notreadableerror') return 'Could not capture the screen — it may be blocked by another app. Try again.'
+  if (n === 'invalidstateerror') return 'Screen sharing isn\'t available right now. Try again in a moment.'
+  if (n === 'abortederror') return 'Screen sharing setup was interrupted. Please retry.'
+  if (n === 'typeerror') return 'This browser cannot share your screen in this context (must be HTTPS or localhost).'
+  return `Could not start screen sharing (${name || 'unknown error'}). Try again.`
+}
+
+export function classifyScreenShareError(err) {
+  const name = err?.name || err?.code || 'unknown'
+  const n = String(name).toLowerCase()
+  if (n === 'notallowederror' || n === 'permissiondeniederror' || n === 'securityerror') return 'denied'
+  if (n === 'notfounderror') return 'unavailable'
+  return 'error'
+}
+
 export function createBrowserMediaController() {
   const controller = {
     name: 'browser',
@@ -89,6 +130,7 @@ export function createBrowserMediaController() {
         canGetMedia: hasMediaDevices(),
         canEnumerateDevices: hasEnumerate(),
         canQueryPermissions: hasPermissionsApi(),
+        canShareScreen: hasDisplayMedia(),
         secureContext: hasWindow() ? !!window.isSecureContext : false,
         free: true,
       }
@@ -237,15 +279,46 @@ export function createBrowserMediaController() {
     },
 
     // ────────────────────────────────────────────────────────────────
-    // RESERVED FOR PHASE C — screen sharing. Deliberately NOT implemented.
-    // When Phase C is authorized, it should add a `requestScreenShare()`
-    // method HERE, following the exact same shape as requestAccess() above
-    // (`navigator.mediaDevices.getDisplayMedia(...)` → `{stream, track}`,
-    // same typed-error translation, same stopStream()/watchTrackEnded()
-    // reuse) — never a parallel screen-share module. This comment is the
-    // extension point; Phase B intentionally leaves it unimplemented rather
-    // than stubbing a throwing method nobody asked for yet.
-    // ────────────────────────────────────────────────────────────────
+    // Phase C — real screen sharing. Same shape/discipline as requestAccess()
+    // above: a typed-error-throwing method that returns the raw stream/track
+    // so the caller (hooks/useMediaController.js) owns all state. Reuses
+    // stopStream() and watchTrackEnded() as-is — no parallel screen-share
+    // module, no separate stop/cleanup path.
+    //
+    // `audio` defaults to false deliberately (§6 of the Phase C directive):
+    // requesting system/tab audio changes the OS-level picker's behavior and
+    // browser support for it is inconsistent — establishing reliable video
+    // capture comes first. A future phase can pass `audio: true` without any
+    // change here.
+    //
+    // ZERO recording: this returns a live MediaStream only. There is still no
+    // MediaRecorder, no upload, and no network call anywhere in this file.
+    async requestScreenShare({ audio = false } = {}) {
+      if (!hasDisplayMedia()) {
+        const e = new Error('display-media-unavailable')
+        e.code = 'unsupported'
+        e.userMessage = 'Your browser does not support screen sharing. Use a recent desktop Chrome or Edge.'
+        throw e
+      }
+      try {
+        // `video: true` (rather than a constrained object) deliberately
+        // leaves source selection (entire screen / window / browser tab)
+        // entirely to the browser's own native picker — see this file's
+        // header and the hook's doc comment for why we never attempt to
+        // build a custom source picker.
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio })
+        return {
+          stream,
+          screenTrack: stream.getVideoTracks?.()[0] || null,
+        }
+      } catch (err) {
+        const e = new Error(err?.name || 'getDisplayMedia-failed')
+        e.code = err?.name || 'unknown'
+        e.cause = err
+        e.userMessage = translateScreenShareError(err?.name)
+        throw e
+      }
+    },
   }
 
   return controller
