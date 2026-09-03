@@ -1,25 +1,28 @@
 'use client'
-// Phase B (Microphone + Camera) / Phase C (+ Screen Sharing) —
-// useMediaController() React hook.
+// Phase B (Microphone + Camera) / Phase C (+ Screen Sharing) /
+// Phase D (+ Recording + Playback) — useMediaController() React hook.
 //
-// The Media FOUNDATION future phases (recording, transcription, AI voice,
-// fuller integrity monitoring) will extend. One hook owns:
+// The Media FOUNDATION future phases (transcription, AI voice, fuller
+// integrity monitoring) will extend. One hook owns:
 //   - the MediaStream and its audio/video tracks (mic + camera)
 //   - the screen-share MediaStream and its video track (Phase C)
+//   - the recording lifecycle: composing a source stream, running
+//     MediaRecorder, and producing a playable local Blob (Phase D)
 //   - an explicit permission state machine per device kind (mic/camera/screen)
 //   - device enumeration + selection
 //   - active/inactive state derived from REAL track.readyState, never assumed
 //   - mic activity (device/volume only — never claims to detect speech)
 //   - device-disconnect / track-ended recovery, incl. the browser's native
-//     "Stop sharing" control for screen share
-//   - cleanup (unmount, navigation, explicit stop)
+//     "Stop sharing" control for screen share, and recognizing when a
+//     recording's own source track ends mid-recording
+//   - cleanup (unmount, navigation, explicit stop) — including revoking
+//     every Blob object URL this hook ever creates
 //
-// ZERO recording. There is no MediaRecorder call anywhere in this file or in
-// packages/media/browser-media-controller.js. Streams exist only to feed
-// <video> preview elements and the mic level meter; stop()/unmount always
-// stops every track. See packages/media/browser-media-controller.js's header
-// for why this is a NEW foundation rather than an extension of hooks/
-// useNovaVideo.js (Phase 9's existing, separately-tested, unmodified layer).
+// LOCAL-ONLY recording (Phase D §13): there is still no upload and no
+// network call anywhere in this file or in
+// packages/media/browser-media-controller.js. A finished recording is an
+// in-memory Blob plus a short-lived `URL.createObjectURL()` reference —
+// nothing is written to disk, a database, or any storage service.
 //
 // Returns:
 //   supported            boolean — getUserMedia exists in this browser
@@ -37,6 +40,12 @@
 //                 stopReason, error, lastIntegrityEvent }  — Phase C, see below
 //   requestScreenShare()                 → mints (or re-mints) the screen stream
 //   stopScreenShare()                    → stops the screen track, resets state
+//   recording { supported, state, mode, mimeType, compositionUsed,
+//               startedAt, stoppedAt, durationMs, chunkCount, sizeBytes,
+//               blobUrl, endedEarlyReason, error }  — Phase D, see below
+//   startRecording(mode)                 → begins recording that mode's composed stream
+//   stopRecording()                      → ends recording; onstop finalizes the Blob
+//   resetRecording()                     → revokes the blob URL, returns recording to IDLE
 //
 // PermissionState values: UNKNOWN, REQUESTING, GRANTED, DENIED, UNAVAILABLE, ERROR.
 // UNKNOWN means "we haven't asked, or the browser won't tell us" — it is NEVER
@@ -61,6 +70,24 @@
 // `lastIntegrityEvent` holds the most recent services/interview/
 // media-integrity-events.js SCREEN_SHARE_STOPPED event object (or null) —
 // built, not persisted; see that module's header for why.
+//
+// Phase D — recording. `recording.state` is RecordingState (IDLE →
+// STARTING → RECORDING → STOPPING → READY, or ERROR at any point).
+// `startRecording(mode)` (mode: RECORDING_MODES.CAMERA_MIC / SCREEN_MIC /
+// CAMERA_SCREEN_MIC) verifies the required source tracks are ACTUALLY
+// active first (§5) — it never lets MediaRecorder attempt to start against
+// a stream missing a required track. `recording.state` only ever becomes
+// READY after MediaRecorder's real `onstop` has fired AND the resulting
+// Blob has non-zero size (§7) — never merely because stop() was called.
+// If a track feeding the CURRENT recording ends externally while
+// RECORDING (mic disconnected, camera/screen stopped — including the
+// browser's native screen-share stop button), the hook stops the recorder
+// itself and marks `recording.endedEarlyReason` — the Blob up to that point
+// is still finalized and still playable (§9: a recording can be valid
+// despite ending early; this is that documented behavior, not a bug). A
+// recording that never emits a non-empty Blob goes to ERROR, never READY —
+// see `recording.error` for the classified reason (see §17 of the
+// directive for the full error taxonomy this covers).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getMediaController, NULL_MEDIA_CONTROLLER } from '@/packages/media'
@@ -74,6 +101,39 @@ export const PermissionState = Object.freeze({
   UNAVAILABLE: 'unavailable',
   ERROR: 'error',
 })
+
+// Phase D — recording lifecycle state. READY means "a valid, non-empty,
+// playable Blob exists" — never set merely because MediaRecorder.stop()
+// was called (see stopRecording()/the recorder's onstop handler below).
+export const RecordingState = Object.freeze({
+  IDLE: 'idle',
+  STARTING: 'starting',
+  RECORDING: 'recording',
+  STOPPING: 'stopping',
+  READY: 'ready',
+  ERROR: 'error',
+})
+
+// Phase D §2 — the three recording modes the product needs. Each maps to a
+// specific, documented composition strategy in
+// packages/media/browser-media-controller.js's buildRecordingComposition().
+export const RECORDING_MODES = Object.freeze({
+  CAMERA_MIC: 'camera_mic',
+  SCREEN_MIC: 'screen_mic',
+  CAMERA_SCREEN_MIC: 'camera_screen_mic',
+})
+
+// Phase D §18 — local Blob recording keeps every chunk in memory for the
+// life of the recording; there is no disk spooling or streaming upload in
+// this phase (deliberately — see §13/§14 of the directive). Auto-stopping
+// at a bounded duration is the honest mitigation for THIS phase: it caps
+// worst-case memory growth and gives every recording a documented, testable
+// upper bound, rather than silently allowing unbounded growth and calling
+// that "handled." Real long-duration interviews need real upload/streaming
+// storage architecture — see the Phase D report's storage-options section;
+// this constant is not a substitute for that, it is what makes local-only
+// recording safe to ship AT ALL before that architecture exists.
+export const MAX_RECORDING_DURATION_MS = 15 * 60 * 1000 // 15 minutes
 
 // Mic-activity threshold — a DEVICE/VOLUME signal only. Chosen conservatively
 // (well above typical room-tone noise floor observed in browser mic level
@@ -127,6 +187,33 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
 
   const [devices, setDevices] = useState({ cameras: [], microphones: [] })
 
+  // Phase D — recording state. Independent of mic/camera/screen state above
+  // (recording READS those streams but owns none of their lifecycle) —
+  // stopping a recording never stops the camera/mic/screen preview, and
+  // stopping the camera/mic/screen preview mid-recording is itself one of
+  // the "source track ended" cases recording must react to honestly (§9).
+  const [recordingSupported, setRecordingSupported] = useState(false)
+  const [recordingState, setRecordingState] = useState(RecordingState.IDLE)
+  const [recordingMode, setRecordingMode] = useState(null)
+  const [recordingMimeType, setRecordingMimeType] = useState(null)
+  const [recordingCompositionUsed, setRecordingCompositionUsed] = useState(null)
+  const [recordingStartedAt, setRecordingStartedAt] = useState(null)
+  const [recordingStoppedAt, setRecordingStoppedAt] = useState(null)
+  const [recordingDurationMs, setRecordingDurationMs] = useState(0)
+  const [recordingChunkCount, setRecordingChunkCount] = useState(0)
+  const [recordingSizeBytes, setRecordingSizeBytes] = useState(0)
+  const [recordingBlobUrl, setRecordingBlobUrl] = useState(null)
+  const [recordingEndedEarlyReason, setRecordingEndedEarlyReason] = useState(null)
+  const [recordingError, setRecordingError] = useState(null)
+
+  const mediaRecorderRef = useRef(null)
+  const recordingChunksRef = useRef([])
+  const recordingCompositionCleanupRef = useRef(() => {})
+  const recordingWatchersRef = useRef([])
+  const recordingBlobUrlRef = useRef(null)
+  const recordingStartedAtRef = useRef(null)
+  const recordingTickRef = useRef(null)
+
   const streamRef = useRef(null)
   const levelMeterRef = useRef(null)
   const trackWatchersRef = useRef([])
@@ -138,6 +225,7 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     setSupported(controller.isSupported())
     setSecureContext(caps.secureContext)
     setScreenSupported(!!caps.canShareScreen)
+    setRecordingSupported(!!caps.canRecord)
   }, [controller, caps])
 
   // Best-effort initial permission read + live updates — NEVER fakes a
@@ -321,6 +409,195 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     }
   }, [controller, stopScreenShare, onScreenShareIntegrityEvent])
 
+  const teardownRecordingWatchers = useCallback(() => {
+    recordingWatchersRef.current.forEach((w) => w.stop())
+    recordingWatchersRef.current = []
+  }, [])
+
+  const clearRecordingTick = useCallback(() => {
+    if (recordingTickRef.current) { clearInterval(recordingTickRef.current); recordingTickRef.current = null }
+  }, [])
+
+  const revokeRecordingBlobUrl = useCallback(() => {
+    if (recordingBlobUrlRef.current) {
+      try { URL.revokeObjectURL(recordingBlobUrlRef.current) } catch {}
+      recordingBlobUrlRef.current = null
+    }
+  }, [])
+
+  // Phase D §7/§9 — stops the ACTIVE MediaRecorder. This only asks the
+  // recorder to stop; it does NOT itself finalize the Blob or set READY —
+  // that happens in the recorder's own `onstop` handler (registered in
+  // startRecording below), once the browser has genuinely finished
+  // flushing the final chunk. Safe to call when nothing is recording.
+  const stopRecording = useCallback(() => {
+    const recorder = mediaRecorderRef.current
+    if (!recorder || (recorder.state !== 'recording' && recorder.state !== 'paused')) return
+    setRecordingState(RecordingState.STOPPING)
+    try {
+      recorder.stop()
+    } catch (err) {
+      setRecordingState(RecordingState.ERROR)
+      setRecordingError(Object.assign(new Error('stop-failed'), { code: 'stop-failed', userMessage: 'Could not stop the recording cleanly.', cause: err }))
+    }
+  }, [])
+
+  // Phase D §5/§6/§7 — starts recording `mode`'s composed stream. Verifies
+  // required source tracks are active FIRST (via
+  // controller.buildRecordingComposition, which throws a typed
+  // 'missing-tracks' error otherwise) — MediaRecorder is never even
+  // constructed against an incomplete source.
+  const startRecording = useCallback(async (mode) => {
+    if (recordingState === RecordingState.RECORDING || recordingState === RecordingState.STARTING) return
+    setRecordingState(RecordingState.STARTING)
+    setRecordingError(null)
+    setRecordingEndedEarlyReason(null)
+    revokeRecordingBlobUrl()
+    setRecordingBlobUrl(null)
+    recordingChunksRef.current = []
+    setRecordingChunkCount(0)
+    setRecordingSizeBytes(0)
+    setRecordingStartedAt(null)
+    setRecordingStoppedAt(null)
+    setRecordingDurationMs(0)
+    setRecordingMode(mode)
+
+    try {
+      const { stream: recordingStream, compositionUsed, cleanup } = controller.buildRecordingComposition({
+        mode,
+        cameraMicStream: streamRef.current,
+        screenStream: screenStreamRef.current,
+      })
+      recordingCompositionCleanupRef.current = cleanup
+      setRecordingCompositionUsed(compositionUsed)
+
+      const mimeType = controller.getSupportedRecordingMimeType()
+      if (!mimeType) {
+        const e = new Error('no-supported-mime-type')
+        e.code = 'unsupported'
+        e.userMessage = 'This browser does not support any recordable video format.'
+        throw e
+      }
+
+      const recorder = controller.createMediaRecorder(recordingStream, mimeType)
+      mediaRecorderRef.current = recorder
+      setRecordingMimeType(mimeType)
+
+      // §6 — handle EVERY dataavailable event, never assume just one; order
+      // is guaranteed by the browser (events fire in sequence for a single
+      // recorder), so a plain push() keeps chunks deterministically ordered.
+      recorder.ondataavailable = (e) => {
+        try {
+          if (e.data && e.data.size > 0) {
+            recordingChunksRef.current.push(e.data)
+            setRecordingChunkCount((c) => c + 1)
+            setRecordingSizeBytes((s) => s + e.data.size)
+          }
+        } catch (err) {
+          setRecordingState(RecordingState.ERROR)
+          setRecordingError(Object.assign(new Error('dataavailable-failed'), { code: 'dataavailable-failed', userMessage: 'A problem occurred while recording.', cause: err }))
+        }
+      }
+
+      recorder.onerror = (e) => {
+        clearRecordingTick()
+        teardownRecordingWatchers()
+        try { recordingCompositionCleanupRef.current() } catch {}
+        recordingCompositionCleanupRef.current = () => {}
+        setRecordingState(RecordingState.ERROR)
+        setRecordingError(Object.assign(new Error('mediarecorder-error'), { code: 'recorder-error', userMessage: 'Recording failed unexpectedly.', cause: e?.error }))
+      }
+
+      // §7 — the Blob is built HERE, only after the real onstop fires
+      // (which the spec guarantees follows the final dataavailable) —
+      // never earlier, and READY is only set if the Blob is non-empty.
+      recorder.onstop = () => {
+        clearRecordingTick()
+        teardownRecordingWatchers()
+        try { recordingCompositionCleanupRef.current() } catch {}
+        recordingCompositionCleanupRef.current = () => {}
+        const stoppedAt = Date.now()
+        setRecordingStoppedAt(stoppedAt)
+        setRecordingDurationMs(stoppedAt - (recordingStartedAtRef.current || stoppedAt))
+
+        let blob
+        try {
+          blob = new Blob(recordingChunksRef.current, { type: mimeType })
+        } catch (err) {
+          setRecordingState(RecordingState.ERROR)
+          setRecordingError(Object.assign(new Error('blob-creation-failed'), { code: 'blob-creation-failed', userMessage: 'Could not finalize the recording.', cause: err }))
+          return
+        }
+        if (!blob.size) {
+          setRecordingState(RecordingState.ERROR)
+          setRecordingError(Object.assign(new Error('empty-recording'), { code: 'empty-recording', userMessage: 'The recording was empty. Try again.' }))
+          return
+        }
+        const url = URL.createObjectURL(blob)
+        recordingBlobUrlRef.current = url
+        setRecordingBlobUrl(url)
+        setRecordingState(RecordingState.READY)
+      }
+
+      // §9 — watch every real source track feeding THIS recording. If any
+      // ends externally while actually recording, stop early rather than
+      // silently keep "recording" a dead source. The Blob captured up to
+      // that point is still finalized and still playable via the SAME
+      // onstop handler above — an early-ended recording is a valid,
+      // documented outcome, not a failure, and is labeled as such via
+      // recordingEndedEarlyReason (not conflated with recordingError).
+      const tracksToWatch = recordingStream.getTracks()
+      recordingWatchersRef.current = tracksToWatch.map((t) => controller.watchTrackEnded(t, () => {
+        if (mediaRecorderRef.current?.state === 'recording') {
+          setRecordingEndedEarlyReason(t.kind === 'audio' ? 'microphone_ended' : 'video_source_ended')
+          stopRecording()
+        }
+      }))
+
+      recorder.start(1000) // 1s timeslice — proves multiple dataavailable events are handled (§6), not just a single final blob
+      recordingStartedAtRef.current = Date.now()
+      setRecordingStartedAt(recordingStartedAtRef.current)
+      setRecordingState(RecordingState.RECORDING)
+
+      // §18 — bound worst-case memory growth for this local-Blob-only
+      // phase; also drives the live duration display.
+      recordingTickRef.current = setInterval(() => {
+        const elapsed = Date.now() - (recordingStartedAtRef.current || Date.now())
+        setRecordingDurationMs(elapsed)
+        if (elapsed >= MAX_RECORDING_DURATION_MS) {
+          setRecordingEndedEarlyReason('max_duration_reached')
+          stopRecording()
+        }
+      }, 250)
+    } catch (e) {
+      try { recordingCompositionCleanupRef.current() } catch {}
+      recordingCompositionCleanupRef.current = () => {}
+      setRecordingState(RecordingState.ERROR)
+      setRecordingError(e)
+      throw e
+    }
+  }, [controller, recordingState, revokeRecordingBlobUrl, clearRecordingTick, teardownRecordingWatchers, stopRecording])
+
+  // Returns recording to IDLE and revokes the Blob object URL (§8 — "clean
+  // up object URLs when no longer needed," never leaked). Safe to call
+  // whether or not a recording exists.
+  const resetRecording = useCallback(() => {
+    revokeRecordingBlobUrl()
+    setRecordingBlobUrl(null)
+    setRecordingState(RecordingState.IDLE)
+    setRecordingMode(null)
+    setRecordingMimeType(null)
+    setRecordingCompositionUsed(null)
+    setRecordingError(null)
+    setRecordingEndedEarlyReason(null)
+    setRecordingChunkCount(0)
+    setRecordingSizeBytes(0)
+    setRecordingDurationMs(0)
+    setRecordingStartedAt(null)
+    setRecordingStoppedAt(null)
+    recordingChunksRef.current = []
+  }, [revokeRecordingBlobUrl])
+
   // Cleanup on unmount / navigation — never leave a camera/mic light on.
   useEffect(() => {
     return () => {
@@ -330,6 +607,14 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
       // Phase C — never leave a screen-share session running past unmount.
       try { screenWatcherRef.current?.stop() } catch {}
       try { controller.stopStream(screenStreamRef.current) } catch {}
+      // Phase D — never leave a MediaRecorder running, or a Blob object URL
+      // alive, past unmount (§8's "never leak Blob URLs" applies here too).
+      try { if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') mediaRecorderRef.current.stop() } catch {}
+      recordingWatchersRef.current.forEach((w) => { try { w.stop() } catch {} })
+      recordingWatchersRef.current = []
+      try { recordingCompositionCleanupRef.current() } catch {}
+      if (recordingTickRef.current) { try { clearInterval(recordingTickRef.current) } catch {} }
+      if (recordingBlobUrlRef.current) { try { URL.revokeObjectURL(recordingBlobUrlRef.current) } catch {} }
     }
   }, [controller, teardownTrackWatchers])
 
@@ -338,6 +623,8 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     const onBeforeUnload = () => {
       try { controller.stopStream(streamRef.current) } catch {}
       try { controller.stopStream(screenStreamRef.current) } catch {}
+      try { if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') mediaRecorderRef.current.stop() } catch {}
+      if (recordingBlobUrlRef.current) { try { URL.revokeObjectURL(recordingBlobUrlRef.current) } catch {} }
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     window.addEventListener('pagehide', onBeforeUnload)
@@ -371,6 +658,23 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
       lastIntegrityEvent: screenIntegrityEvent,
     },
     requestScreenShare, stopScreenShare,
+    // Phase D
+    recording: {
+      supported: recordingSupported,
+      state: recordingState,
+      mode: recordingMode,
+      mimeType: recordingMimeType,
+      compositionUsed: recordingCompositionUsed,
+      startedAt: recordingStartedAt,
+      stoppedAt: recordingStoppedAt,
+      durationMs: recordingDurationMs,
+      chunkCount: recordingChunkCount,
+      sizeBytes: recordingSizeBytes,
+      blobUrl: recordingBlobUrl,
+      endedEarlyReason: recordingEndedEarlyReason,
+      error: recordingError,
+    },
+    startRecording, stopRecording, resetRecording,
     provider_name: controller.name,
   }), [
     supported, secureContext, starting, stream,
@@ -380,6 +684,10 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     requestAccess, stop, selectCamera, selectMic, refreshDevices,
     screenSupported, screenStarting, screenStream, screenPermission, screenActive, screenStopped, screenStopReason, screenError, screenIntegrityEvent,
     requestScreenShare, stopScreenShare,
+    recordingSupported, recordingState, recordingMode, recordingMimeType, recordingCompositionUsed,
+    recordingStartedAt, recordingStoppedAt, recordingDurationMs, recordingChunkCount, recordingSizeBytes,
+    recordingBlobUrl, recordingEndedEarlyReason, recordingError,
+    startRecording, stopRecording, resetRecording,
     controller,
   ])
 }

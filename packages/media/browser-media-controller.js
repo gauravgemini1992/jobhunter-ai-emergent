@@ -21,19 +21,27 @@
 // work; the older file is untouched and keeps serving /interview exactly as
 // it does today.
 //
-// ZERO recording, ZERO upload. There is no MediaRecorder and no network call
-// anywhere in this file — deliberately, matching Phase 9's precedent.
+// ZERO recording, ZERO upload — was true through Phase C. There is still NO
+// network call anywhere in this file (recording is local-only; see Phase D's
+// directive §13/§15 — no upload endpoint exists and none is added here).
 //
-// UPDATE — Phase C: this file now also owns real screen capture via
+// UPDATE — Phase C: this file also owns real screen capture via
 // `requestScreenShare()` (navigator.mediaDevices.getDisplayMedia()), added as
-// a new method on this SAME contract exactly as originally planned (see that
-// method's own doc comment below) — not a parallel screen-share module, and
-// still zero recording/upload/storage/third-party media vendor. Phase D
-// (real recording) remains the earliest a MediaRecorder or any upload path
-// could be added.
+// a new method on this SAME contract exactly as originally planned — not a
+// parallel screen-share module.
+//
+// UPDATE — Phase D: this file now also owns real LOCAL recording via
+// `MediaRecorder`, on this SAME contract, as the last of the four capability
+// groups the Phase B header originally sketched (microphone / camera /
+// screen / recording). No upload, no persistent/cloud storage, no
+// third-party media vendor — recording produces an in-memory Blob and a
+// short-lived object URL, nothing else. See buildRecordingComposition()'s
+// doc comment for the composition strategy per recording mode, and
+// composeScreenAndCameraCanvas()'s for why only the camera+screen+mic mode
+// needs canvas compositing at all.
 //
 // Contract:
-//   controller.capabilities()                → { canGetMedia, canEnumerateDevices, canQueryPermissions, canShareScreen, secureContext }
+//   controller.capabilities()                → { canGetMedia, canEnumerateDevices, canQueryPermissions, canShareScreen, canRecord, secureContext }
 //   controller.isSupported()                 → boolean
 //   controller.queryPermission(name)         → Promise<'granted'|'denied'|'prompt'|'unavailable'>
 //                                               ('microphone'|'camera'; NEVER fakes a state —
@@ -51,12 +59,39 @@
 //   controller.requestScreenShare({ audio? })    → Promise<{ stream, screenTrack }>  (Phase C — throws
 //                                                    typed errors; see requestScreenShare's own doc
 //                                                    comment below for the getDisplayMedia() contract)
+//   controller.isRecordingSupported()            → boolean  (Phase D — window.MediaRecorder exists)
+//   controller.getSupportedRecordingMimeType(candidates?) → string | null  (first MediaRecorder.
+//                                                    isTypeSupported() match; never hardcoded)
+//   controller.buildRecordingComposition({ mode, cameraMicStream, screenStream })
+//                                             → { stream, compositionUsed, cleanup() }  (throws a
+//                                                    typed 'missing-tracks' error if the mode's
+//                                                    required sources aren't active; see its own
+//                                                    doc comment for what compositionUsed means)
+//   controller.createMediaRecorder(stream, mimeType) → MediaRecorder  (throws typed errors)
 
 function hasWindow() { return typeof window !== 'undefined' }
 function hasMediaDevices() { return hasWindow() && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) }
 function hasEnumerate() { return hasWindow() && !!(navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) }
 function hasPermissionsApi() { return hasWindow() && !!navigator.permissions?.query }
 function hasDisplayMedia() { return hasWindow() && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) }
+function hasMediaRecorder() { return hasWindow() && typeof window.MediaRecorder !== 'undefined' }
+
+// Phase D — candidate recording containers/codecs, most-preferred first.
+// Chosen at RUNTIME via MediaRecorder.isTypeSupported() (§3 of the
+// directive) — never hardcoded/assumed. vp9 first (best compression), vp8
+// as the near-universal Chromium/Firefox fallback, then a bare container
+// with no codec string, then MP4/H.264 candidates for engines that support
+// MediaRecorder but not the WebM container (contemporary Safari, in some
+// versions) — UNVERIFIED in this sandbox (Chromium-only; see the Phase D
+// report's "Real browser verification" section for exactly what has and
+// has not been confirmed).
+const RECORDING_MIME_CANDIDATES = [
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=vp8,opus',
+  'video/webm',
+  'video/mp4;codecs=h264,aac',
+  'video/mp4',
+]
 
 // ────────────────────────────────────────────────────────────────
 // Human-readable translation for getUserMedia error names. Same spirit (and
@@ -131,6 +166,7 @@ export function createBrowserMediaController() {
         canEnumerateDevices: hasEnumerate(),
         canQueryPermissions: hasPermissionsApi(),
         canShareScreen: hasDisplayMedia(),
+        canRecord: hasMediaRecorder(),
         secureContext: hasWindow() ? !!window.isSecureContext : false,
         free: true,
       }
@@ -291,8 +327,8 @@ export function createBrowserMediaController() {
     // capture comes first. A future phase can pass `audio: true` without any
     // change here.
     //
-    // ZERO recording: this returns a live MediaStream only. There is still no
-    // MediaRecorder, no upload, and no network call anywhere in this file.
+    // This returns a live MediaStream only — no upload, no network call.
+    // See the Phase D methods below for where MediaRecorder now lives.
     async requestScreenShare({ audio = false } = {}) {
       if (!hasDisplayMedia()) {
         const e = new Error('display-media-unavailable')
@@ -318,6 +354,216 @@ export function createBrowserMediaController() {
         e.userMessage = translateScreenShareError(err?.name)
         throw e
       }
+    },
+
+    // ────────────────────────────────────────────────────────────────
+    // Phase D — real local recording. LOCAL ONLY (§13): the result is an
+    // in-memory Blob + a short-lived object URL. No upload, no persistent
+    // storage, no third-party media vendor — see this file's Phase D header
+    // note and the Phase D report's storage-options section for what comes
+    // later, deliberately not now.
+    // ────────────────────────────────────────────────────────────────
+
+    isRecordingSupported() {
+      return hasMediaRecorder()
+    },
+
+    // Never hardcodes a codec (§3) — returns the first candidate the
+    // CURRENT browser actually reports as supported, or null if none are
+    // (which callers must treat as "recording unavailable here", not error
+    // out with a confusing MediaRecorder constructor exception).
+    getSupportedRecordingMimeType(candidates = RECORDING_MIME_CANDIDATES) {
+      if (!hasMediaRecorder() || typeof MediaRecorder.isTypeSupported !== 'function') return null
+      for (const type of candidates) {
+        try { if (MediaRecorder.isTypeSupported(type)) return type } catch { /* keep trying */ }
+      }
+      return null
+    },
+
+    createMediaRecorder(stream, mimeType) {
+      if (!hasMediaRecorder()) {
+        const e = new Error('media-recorder-unavailable')
+        e.code = 'unsupported'
+        e.userMessage = 'Recording is not supported in this browser.'
+        throw e
+      }
+      try {
+        return mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      } catch (err) {
+        const e = new Error(err?.name || 'mediarecorder-construction-failed')
+        e.code = err?.name || 'start-failed'
+        e.cause = err
+        e.userMessage = 'Could not start recording with the selected format.'
+        throw e
+      }
+    },
+
+    // Wraps existing tracks into a NEW MediaStream object. Deliberately does
+    // NOT create new tracks and does NOT take ownership of the tracks it is
+    // given — the caller (buildRecordingComposition, below) is always
+    // responsible for the ORIGINAL tracks' lifecycle; this just changes
+    // which tracks are grouped together for MediaRecorder's benefit.
+    bundleTracks(tracks) {
+      return new MediaStream((tracks || []).filter(Boolean))
+    },
+
+    // Phase D §11 — the ONLY recording mode that needs real compositing.
+    // Draws the screen video full-frame with the camera video as a
+    // fixed-size picture-in-picture overlay in the bottom-right corner, onto
+    // an in-memory <canvas> (never appended to the DOM — captureStream()
+    // does not require that), at a capped frame rate to bound CPU use
+    // (§18). This is the smallest approach that satisfies "screen as
+    // primary + camera as PiP" in ONE combined video track: MediaRecorder
+    // does not reliably record more than one video track passed in a single
+    // MediaStream (undefined/inconsistent across browsers), so two
+    // independent video tracks cannot simply be handed to one recorder —
+    // compositing them into a single synthetic track first is the only
+    // reliable way to get ONE combined recording with both visible.
+    //
+    // Returns a video track this caller now OWNS (must be stopped via
+    // cleanup()) — unlike bundleTracks(), which never creates new tracks.
+    composeScreenAndCameraCanvas({ screenStream, cameraStream, fps = 15, pipRatio = 0.28 }) {
+      if (!hasWindow() || typeof document === 'undefined') {
+        const e = new Error('canvas-unavailable'); e.code = 'unsupported'
+        e.userMessage = 'Combined screen + camera recording is not available in this environment.'
+        throw e
+      }
+      const screenVideoTrack = screenStream?.getVideoTracks?.()[0] || null
+      const cameraVideoTrack = cameraStream?.getVideoTracks?.()[0] || null
+      if (!screenVideoTrack) {
+        const e = new Error('no-screen-track'); e.code = 'missing-tracks'
+        e.userMessage = 'Screen sharing must be active to combine it with your camera.'
+        throw e
+      }
+
+      const screenVideoEl = document.createElement('video')
+      screenVideoEl.muted = true
+      screenVideoEl.playsInline = true
+      screenVideoEl.srcObject = new MediaStream([screenVideoTrack])
+
+      const cameraVideoEl = document.createElement('video')
+      if (cameraVideoTrack) {
+        cameraVideoEl.muted = true
+        cameraVideoEl.playsInline = true
+        cameraVideoEl.srcObject = new MediaStream([cameraVideoTrack])
+      }
+
+      const settings = screenVideoTrack.getSettings?.() || {}
+      const canvas = document.createElement('canvas')
+      canvas.width = settings.width || 1280
+      canvas.height = settings.height || 720
+      const ctx = canvas.getContext('2d')
+
+      screenVideoEl.play().catch(() => {})
+      if (cameraVideoTrack) cameraVideoEl.play().catch(() => {})
+
+      let stopped = false
+      let raf = null
+      let lastDrawTime = 0
+      const frameInterval = 1000 / fps
+
+      function draw(now) {
+        if (stopped) return
+        if (now - lastDrawTime >= frameInterval) {
+          lastDrawTime = now
+          // Screen source disappearing mid-recording (§9/§11): stop
+          // painting that layer rather than throwing — the canvas simply
+          // holds its last frame; the hook's own watchTrackEnded handling
+          // is what actually ends the recording, not this loop.
+          if (screenVideoTrack.readyState === 'live' && screenVideoEl.readyState >= 2) {
+            ctx.drawImage(screenVideoEl, 0, 0, canvas.width, canvas.height)
+          }
+          // Camera disappearing mid-recording (§11): just stop drawing the
+          // PiP overlay — never blanks or breaks the rest of the frame.
+          if (cameraVideoTrack && cameraVideoTrack.readyState === 'live' && cameraVideoEl.readyState >= 2) {
+            const pipW = Math.round(canvas.width * pipRatio)
+            const camAspect = (cameraVideoEl.videoHeight && cameraVideoEl.videoWidth) ? cameraVideoEl.videoHeight / cameraVideoEl.videoWidth : 9 / 16
+            const pipH = Math.round(pipW * camAspect)
+            const margin = Math.round(canvas.width * 0.02)
+            ctx.drawImage(cameraVideoEl, canvas.width - pipW - margin, canvas.height - pipH - margin, pipW, pipH)
+          }
+        }
+        raf = window.requestAnimationFrame(draw)
+      }
+      raf = window.requestAnimationFrame(draw)
+
+      const canvasStream = canvas.captureStream(fps)
+      const videoTrack = canvasStream.getVideoTracks()[0]
+
+      return {
+        videoTrack,
+        canvas,
+        cleanup() {
+          stopped = true
+          try { if (raf) window.cancelAnimationFrame(raf) } catch {}
+          try { videoTrack?.stop() } catch {}
+          try { screenVideoEl.pause(); screenVideoEl.srcObject = null } catch {}
+          try { cameraVideoEl.pause(); cameraVideoEl.srcObject = null } catch {}
+        },
+      }
+    },
+
+    // Phase D §2/§10/§11 — the composition-strategy decision point. Rather
+    // than assuming multiple MediaStreams/tracks can just be handed to one
+    // MediaRecorder, each mode gets the SMALLEST reliable treatment:
+    //   camera_mic        → NO composition. The existing getUserMedia
+    //                        stream already IS exactly camera video + mic
+    //                        audio — recorded as-is.
+    //   screen_mic        → bundleTracks() only. One real video track
+    //                        (screen) + one real audio track (mic) is a
+    //                        completely normal MediaStream for
+    //                        MediaRecorder; no canvas needed.
+    //   camera_screen_mic → composeScreenAndCameraCanvas() (the one case
+    //                        with TWO video sources) + bundleTracks() to add
+    //                        the mic audio track to the composited video.
+    //
+    // Never mints new getUserMedia()/getDisplayMedia() requests — recording
+    // only ever uses tracks the candidate already granted and is already
+    // previewing (cameraMicStream / screenStream are the SAME stream
+    // objects hooks/useMediaController.js is already holding).
+    //
+    // `compositionUsed` ('none' | 'bundle' | 'canvas') is returned so the
+    // hook/UI can report accurately what actually produced the recording,
+    // rather than a single opaque "started".
+    buildRecordingComposition({ mode, cameraMicStream, screenStream }) {
+      const micTrack = cameraMicStream?.getAudioTracks?.()[0] || null
+      const cameraTrack = cameraMicStream?.getVideoTracks?.()[0] || null
+      const screenTrack = screenStream?.getVideoTracks?.()[0] || null
+
+      if (mode === 'camera_mic') {
+        if (!cameraTrack || !micTrack) {
+          const e = new Error('missing-required-tracks'); e.code = 'missing-tracks'
+          e.userMessage = 'Camera and microphone must both be active before recording.'
+          throw e
+        }
+        return { stream: cameraMicStream, compositionUsed: 'none', cleanup() {} }
+      }
+
+      if (mode === 'screen_mic') {
+        if (!screenTrack || !micTrack) {
+          const e = new Error('missing-required-tracks'); e.code = 'missing-tracks'
+          e.userMessage = 'Screen sharing and microphone must both be active before recording.'
+          throw e
+        }
+        const stream = this.bundleTracks([screenTrack, micTrack])
+        // bundleTracks() creates no new tracks — nothing for cleanup to own.
+        return { stream, compositionUsed: 'bundle', cleanup() {} }
+      }
+
+      if (mode === 'camera_screen_mic') {
+        if (!cameraTrack || !screenTrack || !micTrack) {
+          const e = new Error('missing-required-tracks'); e.code = 'missing-tracks'
+          e.userMessage = 'Camera, screen sharing, and microphone must all be active before recording.'
+          throw e
+        }
+        const { videoTrack, cleanup: cleanupCanvas } = this.composeScreenAndCameraCanvas({ screenStream, cameraStream: cameraMicStream })
+        const stream = this.bundleTracks([videoTrack, micTrack])
+        return { stream, compositionUsed: 'canvas', cleanup: cleanupCanvas }
+      }
+
+      const e = new Error('unknown-recording-mode'); e.code = 'unsupported'
+      e.userMessage = 'Unknown recording mode.'
+      throw e
     },
   }
 

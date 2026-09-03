@@ -1,30 +1,42 @@
 'use client'
-// Phase B — DeviceCheckPanel. Phase C added the screen-sharing section below.
+// Phase B — DeviceCheckPanel. Phase C added the screen-sharing section;
+// Phase D added the recording + playback section below.
 //
 // The "professional interview preview" the Media Foundation needs: a real
 // camera preview bound to a real MediaStream, honest microphone/camera
 // status derived from actual track state (never a cosmetic indicator), and
 // permission-state-driven guidance copy. Built on hooks/useMediaController.js
-// — this file owns ONLY presentation, never talks to the network, never
-// records. Deliberately separate from packages/ui/nova/NovaVideoPresence.jsx
+// — this file owns ONLY presentation, never talks to the network. Recording
+// (Phase D) is LOCAL-ONLY here too — this component never uploads a Blob
+// anywhere, it only plays it back via an object URL the hook already
+// created. Deliberately separate from packages/ui/nova/NovaVideoPresence.jsx
 // (Phase 9's existing, tested, unmodified /interview video-presence layer —
 // see browser-media-controller.js's header for why).
 //
 // Permissions are requested ONLY after the candidate explicitly clicks
 // "Check my camera & microphone" (or, separately, "Share your screen")
-// below — never on page load, never silently.
+// below — never on page load, never silently. Recording likewise only ever
+// starts on an explicit "Start Recording" click (Phase D §5/§16 — never
+// silent, and the UI must clearly show RECORDING while it's active).
 //
 // Phase C — screen sharing is deliberately its OWN independent control, not
 // gated behind or bundled into the camera/mic check above: a candidate may
 // want to test one without the other, and stopping one must never affect
 // the other (enforced in the hook, not just here).
+//
+// Phase D — recording reads whichever of the camera/mic/screen-share
+// sections above are ALREADY active; it never requests its own separate
+// getUserMedia/getDisplayMedia grant. This is why the mode buttons below are
+// disabled until the sources that mode needs are actually active — an
+// honest reflection of hooks/useMediaController.js's own readiness check in
+// startRecording(), not just a UI nicety.
 
 import { useEffect, useRef, useState } from 'react'
-import { Camera, CameraOff, Mic, MicOff, ShieldCheck, AlertTriangle, Loader2, Video, ScreenShare, ScreenShareOff } from 'lucide-react'
+import { Camera, CameraOff, Mic, MicOff, ShieldCheck, AlertTriangle, Loader2, Video, ScreenShare, ScreenShareOff, Circle, Square, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { cn } from '@/packages/utils/cn'
-import { useMediaController, PermissionState } from '@/hooks/useMediaController'
+import { useMediaController, PermissionState, RecordingState, RECORDING_MODES } from '@/hooks/useMediaController'
 
 function guidanceFor(kind, permission) {
   const noun = kind === 'mic' ? 'Microphone' : 'Camera'
@@ -56,16 +68,83 @@ function screenShareStatusLabel(screenShare) {
   return '○ Not active'
 }
 
-export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, allowScreenShare = false }) {
+// Phase D — the three recording modes, their labels, and which of the
+// mic/camera/screen sections above must be ACTIVE before that mode can
+// start. Mirrors packages/media/browser-media-controller.js's
+// buildRecordingComposition() exactly — this is presentation of the same
+// requirement, not a second copy of the logic (the hook re-verifies before
+// ever constructing a MediaRecorder, so a UI bug here can't bypass it).
+const RECORDING_MODE_META = [
+  { mode: RECORDING_MODES.CAMERA_MIC, label: 'Camera + Mic', requires: ['camera', 'mic'] },
+  { mode: RECORDING_MODES.SCREEN_MIC, label: 'Screen + Mic', requires: ['screen', 'mic'] },
+  { mode: RECORDING_MODES.CAMERA_SCREEN_MIC, label: 'Camera + Screen + Mic', requires: ['camera', 'screen', 'mic'] },
+]
+
+function sourcesReadyFor(media, requires) {
+  return requires.every((r) => (r === 'camera' ? media.camera.active : r === 'mic' ? media.mic.active : media.screenShare.active))
+}
+
+function missingSourcesLabel(media, requires) {
+  const names = { camera: 'camera', mic: 'microphone', screen: 'screen share' }
+  const missing = requires.filter((r) => !(r === 'camera' ? media.camera.active : r === 'mic' ? media.mic.active : media.screenShare.active))
+  if (!missing.length) return null
+  return `Start ${missing.map((m) => names[m]).join(' and ')} above first.`
+}
+
+function recordingStatusLabel(recording) {
+  if (recording.state === RecordingState.STARTING) return 'Starting…'
+  if (recording.state === RecordingState.RECORDING) return '● RECORDING'
+  if (recording.state === RecordingState.STOPPING) return 'Stopping…'
+  if (recording.state === RecordingState.READY) return '✓ Ready'
+  if (recording.state === RecordingState.ERROR) return 'Error'
+  return 'Idle'
+}
+
+// Never a raw browser exception (§17 of the Phase D directive) — every
+// recording error already carries a `.userMessage` set at the point it was
+// thrown (packages/media/browser-media-controller.js / the hook), so this
+// only supplies a neutral fallback rather than ever showing e.message/e.name.
+function recordingGuidance(recording) {
+  if (recording.state !== RecordingState.ERROR) return null
+  return recording.error?.userMessage || 'Recording failed. Try again.'
+}
+
+function recordingEndedEarlyLabel(reason) {
+  if (reason === 'microphone_ended') return 'Recording stopped early — the microphone disconnected.'
+  if (reason === 'video_source_ended') return 'Recording stopped early — the camera or screen share stopped.'
+  if (reason === 'max_duration_reached') return 'Recording stopped automatically at the maximum length for this preview (15 minutes).'
+  return null
+}
+
+function formatDuration(ms) {
+  const totalSec = Math.floor((ms || 0) / 1000)
+  const m = Math.floor(totalSec / 60)
+  const s = totalSec % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return '0 KB'
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, allowScreenShare = false, allowRecording = false }) {
   const media = useMediaController()
   const videoElRef = useRef(null)
   const screenVideoElRef = useRef(null)
+  const recordingPlaybackElRef = useRef(null)
   // Explicit "has the candidate initiated this check" state, deliberately
   // SEPARATE from the hook's own permission/stream state. This is what lets
   // "Stop preview" honestly return the panel all the way back to its
   // pre-check state (never show a lingering "granted" status with no active
   // preview) — see §10's cleanup requirement.
   const [began, setBegan] = useState(false)
+  // Phase D — which mode the candidate has picked in the UI. Purely a
+  // selection; startRecording() re-verifies readiness itself regardless of
+  // what this says, so an out-of-date selection can never start an invalid
+  // recording.
+  const [selectedRecordingMode, setSelectedRecordingMode] = useState(RECORDING_MODES.CAMERA_MIC)
 
   useEffect(() => {
     const el = videoElRef.current
@@ -91,6 +170,20 @@ export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, all
     }
   }, [media.screenShare.stream, media.screenShare.active])
 
+  // Phase D — bind the finished recording's Blob object URL for playback.
+  // Only ever set once the hook has a real, non-empty, READY Blob — never
+  // wired up speculatively while still RECORDING/STOPPING.
+  useEffect(() => {
+    const el = recordingPlaybackElRef.current
+    if (!el) return
+    if (media.recording.state === RecordingState.READY && media.recording.blobUrl) {
+      el.src = media.recording.blobUrl
+    } else {
+      el.removeAttribute('src')
+      el.load?.()
+    }
+  }, [media.recording.state, media.recording.blobUrl])
+
   const started = began
   const micGuidance = requestAudio ? guidanceFor('mic', media.mic.permission) : null
   const camGuidance = requestVideo ? guidanceFor('camera', media.camera.permission) : null
@@ -100,6 +193,15 @@ export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, all
   const handleStop = () => { media.stop(); setBegan(false) }
   const handleShareScreen = () => { media.requestScreenShare().catch(() => {}) }
   const handleStopScreenShare = () => { media.stopScreenShare() }
+  const handleStartRecording = () => { media.startRecording(selectedRecordingMode).catch(() => {}) }
+  const handleStopRecording = () => { media.stopRecording() }
+  const handleResetRecording = () => { media.resetRecording() }
+  const handlePlaybackStop = () => {
+    const el = recordingPlaybackElRef.current
+    if (!el) return
+    el.pause()
+    el.currentTime = 0
+  }
 
   return (
     <div className="rounded-3xl border border-white/[0.08] bg-white/[0.02] p-5 md:p-6" data-testid="device-check-panel">
@@ -299,6 +401,147 @@ export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, all
                 <div className="mt-3 flex items-start gap-2 text-[12px] text-red-300" role="alert" data-testid="device-check-screenshare-guidance">
                   <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
                   <span>{screenGuidance}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {allowRecording && (
+            <div className="mt-5 pt-5 border-t border-white/[0.06]" data-testid="device-check-recording-panel">
+              <div className="flex items-center gap-2 mb-1">
+                <Circle className={cn('w-3.5 h-3.5', media.recording.state === RecordingState.RECORDING ? 'text-red-500 fill-red-500 animate-pulse' : 'text-muted-foreground')} />
+                <span className="text-sm font-medium">Recording (local preview only)</span>
+                <span
+                  className={cn(
+                    'text-sm',
+                    media.recording.state === RecordingState.RECORDING ? 'text-red-400 font-semibold'
+                      : media.recording.state === RecordingState.READY ? 'text-emerald-300 font-medium'
+                      : media.recording.state === RecordingState.ERROR ? 'text-red-300'
+                      : 'text-muted-foreground'
+                  )}
+                  data-testid="device-check-recording-status"
+                >
+                  {recordingStatusLabel(media.recording)}
+                  {media.recording.state === RecordingState.RECORDING ? ` ${formatDuration(media.recording.durationMs)}` : ''}
+                </span>
+              </div>
+              <p className="text-[12px] text-muted-foreground leading-relaxed mb-3">
+                Proves the recording pipeline end-to-end, right here in your browser. Nothing is uploaded — the recording stays on this device and disappears when you leave the page.
+              </p>
+
+              {(media.recording.state === RecordingState.IDLE || media.recording.state === RecordingState.ERROR) && (
+                <div className="flex flex-wrap items-center gap-2 mb-3">
+                  {RECORDING_MODE_META.map(({ mode, label, requires }) => {
+                    const ready = sourcesReadyFor(media, requires)
+                    const active = selectedRecordingMode === mode
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setSelectedRecordingMode(mode)}
+                        disabled={!ready}
+                        data-testid={`device-check-recording-mode-${mode}`}
+                        className={cn(
+                          'text-[11px] uppercase tracking-wide px-3 py-1.5 rounded-full border transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
+                          active ? 'border-purple-500/60 bg-purple-500/10 text-purple-200' : 'border-white/10 text-muted-foreground hover:text-foreground'
+                        )}
+                        title={ready ? undefined : missingSourcesLabel(media, requires)}
+                      >
+                        {label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              {(media.recording.state === RecordingState.IDLE || media.recording.state === RecordingState.ERROR) && (
+                <>
+                  {(() => {
+                    const meta = RECORDING_MODE_META.find((m) => m.mode === selectedRecordingMode)
+                    const ready = meta ? sourcesReadyFor(media, meta.requires) : false
+                    const missing = meta ? missingSourcesLabel(media, meta.requires) : null
+                    return (
+                      <>
+                        <Button
+                          size="sm"
+                          onClick={handleStartRecording}
+                          disabled={!media.recording.supported || !ready || media.recording.state === RecordingState.STARTING}
+                          className="bg-red-500 hover:bg-red-600 rounded-full h-8 text-[12px] gap-1.5"
+                          data-testid="device-check-recording-start"
+                        >
+                          {media.recording.state === RecordingState.STARTING ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Circle className="w-3 h-3 fill-current" />}
+                          Start Recording
+                        </Button>
+                        {!ready && missing && <div className="mt-2 text-[12px] text-muted-foreground">{missing}</div>}
+                      </>
+                    )
+                  })()}
+                  {!media.recording.supported && (
+                    <div className="mt-3 flex items-center gap-2 text-[12px] text-amber-300" role="status">
+                      <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                      Your browser does not support recording.
+                    </div>
+                  )}
+                </>
+              )}
+
+              {media.recording.state === RecordingState.RECORDING && (
+                <Button variant="outline" size="sm" onClick={handleStopRecording} className="rounded-full h-8 text-[12px] gap-1.5" data-testid="device-check-recording-stop">
+                  <Square className="w-3 h-3 fill-current" /> Stop Recording
+                </Button>
+              )}
+
+              {media.recording.state === RecordingState.STOPPING && (
+                <div className="text-[12px] text-muted-foreground flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Finalizing recording…</div>
+              )}
+
+              {media.recording.state === RecordingState.READY && (
+                <div className="space-y-2">
+                  <video
+                    ref={recordingPlaybackElRef}
+                    controls
+                    playsInline
+                    className="w-full sm:w-80 rounded-2xl border border-white/[0.08] bg-black/60"
+                    data-testid="device-check-recording-video"
+                  />
+                  <div className="flex items-center gap-2">
+                    <Button variant="ghost" size="sm" onClick={handlePlaybackStop} className="rounded-full h-8 text-[12px] gap-1.5 text-muted-foreground">
+                      <Square className="w-3 h-3" /> Stop playback
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={handleResetRecording} className="rounded-full h-8 text-[12px] gap-1.5" data-testid="device-check-recording-reset">
+                      <RotateCcw className="w-3.5 h-3.5" /> Record again
+                    </Button>
+                  </div>
+                  <div
+                    className="text-[11px] text-muted-foreground font-mono"
+                    data-testid="device-check-recording-meta"
+                    data-duration-ms={media.recording.durationMs}
+                    data-size-bytes={media.recording.sizeBytes}
+                    data-mime-type={media.recording.mimeType || ''}
+                    data-chunk-count={media.recording.chunkCount}
+                    data-composition-used={media.recording.compositionUsed || ''}
+                  >
+                    {formatDuration(media.recording.durationMs)} · {formatBytes(media.recording.sizeBytes)} · {media.recording.mimeType} · {media.recording.chunkCount} chunk{media.recording.chunkCount === 1 ? '' : 's'}
+                  </div>
+                </div>
+              )}
+
+              {media.recording.endedEarlyReason && (media.recording.state === RecordingState.READY || media.recording.state === RecordingState.ERROR) && (
+                <div className="mt-2 flex items-start gap-2 text-[12px] text-amber-300" role="status" data-testid="device-check-recording-ended-early">
+                  <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                  <span>{recordingEndedEarlyLabel(media.recording.endedEarlyReason)}</span>
+                </div>
+              )}
+
+              {recordingGuidance(media.recording) && (
+                <div className="mt-3 flex items-start gap-2 text-[12px] text-red-300" role="alert" data-testid="device-check-recording-error">
+                  <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                  <span>{recordingGuidance(media.recording)}</span>
+                </div>
+              )}
+              {media.recording.state === RecordingState.ERROR && (
+                <div className="mt-2">
+                  <Button variant="outline" size="sm" onClick={handleResetRecording} className="rounded-full h-8 text-[12px]">Try again</Button>
                 </div>
               )}
             </div>

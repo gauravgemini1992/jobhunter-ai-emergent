@@ -34,7 +34,7 @@ export function currentMediaProviderName() {
 // the controller is unavailable (SSR, unsupported browser).
 export const NULL_MEDIA_CONTROLLER = {
   name: 'none',
-  capabilities: () => ({ provider: 'none', canGetMedia: false, canEnumerateDevices: false, canQueryPermissions: false, canShareScreen: false, secureContext: false, free: true }),
+  capabilities: () => ({ provider: 'none', canGetMedia: false, canEnumerateDevices: false, canQueryPermissions: false, canShareScreen: false, canRecord: false, secureContext: false, free: true }),
   isSupported: () => false,
   queryPermission: async () => 'unavailable',
   watchPermission: () => ({ stop() {} }),
@@ -45,4 +45,10 @@ export const NULL_MEDIA_CONTROLLER = {
   watchTrackEnded: () => ({ stop() {} }),
   watchDeviceChange: () => ({ stop() {} }),
   requestScreenShare: async () => { const e = new Error('media-controller-unavailable'); e.code = 'unsupported'; e.userMessage = 'Screen sharing is not available in this environment.'; throw e },
+  isRecordingSupported: () => false,
+  getSupportedRecordingMimeType: () => null,
+  createMediaRecorder: () => { const e = new Error('media-controller-unavailable'); e.code = 'unsupported'; e.userMessage = 'Recording is not available in this environment.'; throw e },
+  bundleTracks: () => null,
+  composeScreenAndCameraCanvas: () => { const e = new Error('media-controller-unavailable'); e.code = 'unsupported'; e.userMessage = 'Recording is not available in this environment.'; throw e },
+  buildRecordingComposition: () => { const e = new Error('media-controller-unavailable'); e.code = 'unsupported'; e.userMessage = 'Recording is not available in this environment.'; throw e },
 }
