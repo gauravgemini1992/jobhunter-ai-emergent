@@ -36,12 +36,27 @@ ARG NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
 ARG NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
 ARG NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=/dashboard
 ARG NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=/dashboard
+# Same build-time requirement applies to these three: next.config.js reads
+# them inside its async headers()/experimental.serverActions config, which
+# Next.js evaluates once during `next build` to produce the static
+# routes-manifest — not per-request. Without passing them through as build
+# args here, they are undefined during the build regardless of what's set
+# as a runtime env var on the platform, and the app silently falls back to
+# next.config.js's hardcoded defaults (same-origin CORS, frame-ancestors
+# 'self'). Confirmed live against both the validation and production
+# Render services (Sept 2026) — non-secret values, safe as build args.
+ARG CORS_ORIGINS
+ARG NEXT_ALLOWED_ORIGINS
+ARG ALLOW_IFRAME_EMBED
 ENV NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY \
     NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL \
     NEXT_PUBLIC_CLERK_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_SIGN_IN_URL \
     NEXT_PUBLIC_CLERK_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_SIGN_UP_URL \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL \
-    NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL
+    NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL \
+    CORS_ORIGINS=$CORS_ORIGINS \
+    NEXT_ALLOWED_ORIGINS=$NEXT_ALLOWED_ORIGINS \
+    ALLOW_IFRAME_EMBED=$ALLOW_IFRAME_EMBED
 RUN yarn build
 
 # ---------- runner: minimal runtime image ----------
