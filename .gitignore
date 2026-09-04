@@ -65,3 +65,12 @@ jobhunter-ai-latest.tar.gz
 # clerk configuration (can include secrets)
 /.clerk/
 *.bundle
+
+# local test credentials (security cleanup, 2026-09-04 — a tracked
+# memory/test_credentials.md file was found to leak a live Clerk test
+# secret key and other test-auth material; it has been removed from
+# tracking). This class of file must never be committed again. Does not
+# match memory/PRD.md or other non-credential docs in memory/.
+memory/*credentials*
+memory/*_secrets*
+memory/*.secret.*
