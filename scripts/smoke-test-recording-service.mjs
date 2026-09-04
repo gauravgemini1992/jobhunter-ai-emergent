@@ -31,7 +31,7 @@
 // Run: node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-recording-service.mjs
 import { RecordingService, toPublicRecordingView } from '../services/interview/recording.service.js'
 import { TranscriptionService } from '../services/interview/transcription.service.js'
-import { createFreshMemoryStorageProviderForTests } from '../packages/storage/index.js'
+import { createFreshMemoryStorageProviderForTests, MAX_SIGNED_URL_TTL_SECONDS } from '../packages/storage/index.js'
 import { RECORDING_STATUS, RECORDING_VALIDITY, RECORDING_MODES, InvalidStateTransitionError, MAX_TRANSCRIBABLE_BYTES } from '../services/interview/recording-model.js'
 
 const results = []
@@ -499,6 +499,175 @@ async function main() {
     record('E.1-Q. WITH an audio artifact attached, transcribeRecording uses it instead of the (oversized, otherwise-rejected) video — the core Step 5 contract change', withAudioResult.status === RECORDING_STATUS.TRANSCRIBED, withAudioResult.status)
     const pub2 = toPublicRecordingView(withAudioResult)
     record('E.1-Q. the resulting transcript text is the one produced from the audio artifact', pub2.transcript?.text === 'used the audio artifact')
+  }
+
+  // ---------------------------------------------------------------------
+  // PHASE E.2 — durable private object storage: retrieval (Step 7),
+  // upload/deletion honesty against R2-shaped failures (Step 6/8/14).
+  // These use a hand-built fake storage that mimics r2-provider.js's own
+  // error-code shape (code: 'storage-put-failed'/'storage-delete-failed',
+  // real signed-URL return shape) rather than importing r2-provider.js
+  // itself — this file has no R2 credentials and must never depend on the
+  // network (Step 10), so the fake proves the SAME service-level contract
+  // r2-provider.js implements, without ever making a real request.
+  // ---------------------------------------------------------------------
+
+  // A fake storage that behaves like memory storage for put/get/delete/
+  // exists, but — unlike MemoryStorageProvider — actually returns a real
+  // (fake-but-well-formed) signed URL, the same shape r2-provider.js's
+  // getSignedReadUrl() returns. Lets getRecordingAccess()'s full
+  // ownership -> resolve -> sign path be exercised end-to-end.
+  function makeSigningStorage() {
+    const base = createFreshMemoryStorageProviderForTests()
+    let lastRequestedTtl = null
+    return {
+      providerName: 'fake-signing',
+      generateObjectKey: (...a) => base.generateObjectKey(...a),
+      putObject: (...a) => base.putObject(...a),
+      getObject: (...a) => base.getObject(...a),
+      objectExists: (...a) => base.objectExists(...a),
+      deleteObject: (...a) => base.deleteObject(...a),
+      async getSignedReadUrl(objectKey, { expiresInSeconds } = {}) {
+        lastRequestedTtl = expiresInSeconds
+        return { url: `https://fake-r2.example/${objectKey}?sig=fake`, expiresAt: new Date(Date.now() + expiresInSeconds * 1000).toISOString() }
+      },
+      _lastRequestedTtl: () => lastRequestedTtl,
+    }
+  }
+
+  // E.2-A/B/C/D — getRecordingAccess(): owner can access; another user
+  // cannot; unauthenticated cannot; a guessed/nonexistent recordingId
+  // cannot — all four via the SAME non-leaking 'recording-not-found' error
+  // ownership already gives every other method in this file, proving
+  // ownership really is checked BEFORE storage is ever consulted.
+  {
+    const storage = makeSigningStorage()
+    const svc = new RecordingService({ recordingRepo, interviewRepo, storageProvider: storage })
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+
+    const owner = await svc.getRecordingAccess({ userId: USER_A, recordingId: up.id, kind: 'video' })
+    record('E.2-A. the owner can obtain a signed access URL for their own recording', !!owner.url && owner.kind === 'video', JSON.stringify(owner))
+
+    const other = await rejects(svc.getRecordingAccess({ userId: USER_B, recordingId: up.id, kind: 'video' }), 'recording-not-found')
+    record('E.2-B. another user cannot obtain access to user A\'s recording', other.threw && other.matches, JSON.stringify(other))
+
+    const anon = await rejects(svc.getRecordingAccess({ userId: null, recordingId: up.id, kind: 'video' }), 'recording-not-found')
+    record('E.2-C. an unauthenticated caller cannot obtain access', anon.threw && anon.matches, JSON.stringify(anon))
+
+    const guessed = await rejects(svc.getRecordingAccess({ userId: USER_A, recordingId: 'guessed-recording-id-does-not-exist', kind: 'video' }), 'recording-not-found')
+    record('E.2-D. a guessed/nonexistent recordingId cannot be accessed, and fails with the SAME error as cross-user access (no existence leak)', guessed.threw && guessed.matches && guessed.code === other.code, JSON.stringify(guessed))
+  }
+
+  // E.2-E — a DELETED recording's object can no longer be accessed: once
+  // deleteRecording() clears storage_reference.object_key to null (Step 4's
+  // existing "no dangling reference" guarantee), getRecordingAccess()
+  // correctly refuses rather than trying to sign a URL for a key that no
+  // longer exists.
+  {
+    const storage = makeSigningStorage()
+    const svc = new RecordingService({ recordingRepo, interviewRepo, storageProvider: storage })
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    await svc.deleteRecording({ userId: USER_A, recordingId: up.id })
+    const r = await rejects(svc.getRecordingAccess({ userId: USER_A, recordingId: up.id, kind: 'video' }), 'no-video-object')
+    record('E.2-E. a deleted recording\'s object can no longer be accessed', r.threw && r.matches, JSON.stringify(r))
+  }
+
+  // E.2-F — the DEFAULT active provider (memory) has no real signed-URL
+  // concept: getRecordingAccess() must surface this as an explicit, typed
+  // 'signed-access-unsupported' error, never a confusing null/empty
+  // success payload that would look like a working access URL.
+  {
+    const { svc } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const r = await rejects(svc.getRecordingAccess({ userId: USER_A, recordingId: up.id, kind: 'video' }), 'signed-access-unsupported')
+    record('E.2-F. the memory provider honestly reports it cannot issue signed access, rather than fabricating one', r.threw && r.matches, JSON.stringify(r))
+  }
+
+  // E.2-G — the TTL requested from the storage layer is exactly
+  // MAX_SIGNED_URL_TTL_SECONDS (packages/storage's own hard cap), never an
+  // unbounded/absent value — proving RECORDING_ACCESS_TTL_SECONDS really is
+  // wired to that constant, not a separate, driftable literal.
+  {
+    const storage = makeSigningStorage()
+    const svc = new RecordingService({ recordingRepo, interviewRepo, storageProvider: storage })
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    await svc.getRecordingAccess({ userId: USER_A, recordingId: up.id, kind: 'video' })
+    record('E.2-G. the signed-access TTL requested equals the storage layer\'s own MAX_SIGNED_URL_TTL_SECONDS cap', storage._lastRequestedTtl() === MAX_SIGNED_URL_TTL_SECONDS, `requested=${storage._lastRequestedTtl()} max=${MAX_SIGNED_URL_TTL_SECONDS}`)
+  }
+
+  // E.2-H — Step 6/8 ordering fix: a FAILED re-extraction (second
+  // uploadAudioArtifact call whose putObject throws, mimicking an R2
+  // mid-upload failure) must leave the PREVIOUS, already-attached audio
+  // artifact completely intact — metadata still points at an object that
+  // genuinely still exists in storage, never a dangling reference to
+  // something already deleted in anticipation of a new object that never
+  // actually landed.
+  {
+    const { svc, storage } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const withAudio = await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes })
+    const firstAudioKey = withAudio.audio_artifact.storage_reference.object_key
+
+    // Wrap the SAME underlying storage so put fails only for this one call,
+    // while everything else (including the existing object) is untouched.
+    const failingPutStorage = {
+      providerName: storage.providerName,
+      generateObjectKey: (...a) => storage.generateObjectKey(...a),
+      putObject: async () => { throw Object.assign(new Error('R2 upload interrupted'), { code: 'storage-put-failed' }) },
+      getObject: (...a) => storage.getObject(...a),
+      objectExists: (...a) => storage.objectExists(...a),
+      deleteObject: (...a) => storage.deleteObject(...a),
+      getSignedReadUrl: (...a) => storage.getSignedReadUrl(...a),
+    }
+    const svcFailingReExtract = new RecordingService({ recordingRepo, interviewRepo, storageProvider: failingPutStorage })
+    const r = await rejects(svcFailingReExtract.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 2000, bytes: audioBytes }), 'storage-put-failed')
+    record('E.2-H. a failed re-extraction surfaces the real storage error, never a silent success', r.threw && r.matches, JSON.stringify(r))
+
+    const after = await svc.getRecording({ userId: USER_A, recordingId: up.id })
+    record('E.2-H. the previous audio artifact\'s metadata is completely unchanged after the failed re-extraction', after.audio_artifact.storage_reference.object_key === firstAudioKey, JSON.stringify(after.audio_artifact.storage_reference))
+    record('E.2-H. the previous audio artifact\'s object still genuinely exists in storage (never pre-emptively deleted)', await storage.objectExists(firstAudioKey))
+  }
+
+  // E.2-I — upload honesty with an R2-shaped error code specifically
+  // ('storage-put-failed', matching r2-provider.js's own putObject() catch
+  // block) — generalizes test K above (which used a generic 'disk-full'
+  // code) to the exact error shape the real provider throws, confirming
+  // uploadRecording()'s catch block needs no provider-specific branching.
+  {
+    const r2ShapedFailingStorage = { providerName: 'r2', generateObjectKey: () => 'interviews/x/video/y.bin', putObject: async () => { throw Object.assign(new Error('Failed to upload object to R2: connection reset'), { code: 'storage-put-failed' }) } }
+    const svcR2Fail = new RecordingService({ recordingRepo, interviewRepo, storageProvider: r2ShapedFailingStorage })
+    const r = await rejects(svcR2Fail.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes }), 'storage-put-failed')
+    record('E.2-I. an R2-shaped upload failure is never converted into a false UPLOADED state', r.threw && r.matches, JSON.stringify(r))
+    const allA = await recordingRepo.findByUser(USER_A, { limit: 200 })
+    const failedOne = allA.filter((d) => d.error_code === 'storage-put-failed').pop()
+    record('E.2-I. the record is marked FAILED with the real R2 error code attached', !!failedOne && failedOne.status === RECORDING_STATUS.FAILED, JSON.stringify(failedOne))
+  }
+
+  // E.2-J — deletion honesty (Step 8/14): when the storage layer's delete
+  // call genuinely fails, deleteRecording() must NEVER report DELETED — the
+  // record must stay exactly where it was (UPLOADED), so a retry remains
+  // possible and no orphaned-but-claimed-deleted object is ever produced.
+  {
+    const { svc, storage } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const failingDeleteStorage = {
+      providerName: storage.providerName,
+      generateObjectKey: (...a) => storage.generateObjectKey(...a),
+      putObject: (...a) => storage.putObject(...a),
+      getObject: (...a) => storage.getObject(...a),
+      objectExists: (...a) => storage.objectExists(...a),
+      deleteObject: async () => { throw Object.assign(new Error('Failed to delete object from R2: bucket unavailable'), { code: 'storage-delete-failed' }) },
+      getSignedReadUrl: (...a) => storage.getSignedReadUrl(...a),
+    }
+    const svcFailingDelete = new RecordingService({ recordingRepo, interviewRepo, storageProvider: failingDeleteStorage })
+    const r = await rejects(svcFailingDelete.deleteRecording({ userId: USER_A, recordingId: up.id }), 'storage-delete-failed')
+    record('E.2-J. a storage-layer deletion failure surfaces as an explicit error, never a silent success', r.threw && r.matches, JSON.stringify(r))
+    const after = await svc.getRecording({ userId: USER_A, recordingId: up.id })
+    record('E.2-J. the recording is NEVER marked DELETED when the underlying object deletion actually failed', after.status !== RECORDING_STATUS.DELETED, after.status)
+    record('E.2-J. the object itself genuinely still exists (deletion never silently "succeeded" while orphaning nothing but claiming everything)', await storage.objectExists(up.storage_reference.object_key))
+    // Retry, this time against storage that actually works — must succeed cleanly.
+    const retryDel = await svc.deleteRecording({ userId: USER_A, recordingId: up.id })
+    record('E.2-J. a retried deletion against working storage succeeds cleanly after the earlier failure', retryDel.status === RECORDING_STATUS.DELETED, retryDel.status)
   }
 
   const failed = results.filter((r) => !r.pass)

@@ -1347,7 +1347,7 @@ async function handler(request, { params }) {
         return cors(NextResponse.json({ error: e.message, code: e.code || 'upload-failed' }, { status: e.code === 'session-not-found' ? 404 : clientCodes.includes(e.code) ? 400 : 500 }))
       }
     }
-    const rec = route.match(/^\/interview\/recordings\/([^/]+)(?:\/(transcribe|audio))?$/)
+    const rec = route.match(/^\/interview\/recordings\/([^/]+)(?:\/(transcribe|audio|access))?$/)
     if (rec) {
       const [, recordingId, sub] = rec
       if (!sub && method === 'GET') {
@@ -1392,6 +1392,30 @@ async function handler(request, { params }) {
         const b = await request.json().catch(() => ({}))
         try { return cors(NextResponse.json(toPublicRecordingView(await recordingService.transcribeRecording({ userId, recordingId, language: b.language })))) }
         catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'recording-not-found' ? 404 : ['unsupported-language', 'transcription-too-large', 'AUDIO_TOO_LARGE', 'invalid-state-transition'].includes(e.code) ? 400 : 500 })) }
+      }
+      // Phase E.2 — Step 7: server-authorized retrieval. Returns ONLY a
+      // short-lived signed access URL (recordingService.getRecordingAccess
+      // never returns the raw object_key/bucket) — same auth-gate position,
+      // same ownership-through-recordingService discipline as every other
+      // route here. Like the 'audio' route above, this is NOT called
+      // anywhere in the production /interview experience yet (explicit
+      // non-integration carried forward from Phase E/E.1). With
+      // STORAGE_PROVIDER left at its default ('memory') in every
+      // environment today, this route always resolves to the honest
+      // 'signed-access-unsupported' 501 below — it becomes actually usable
+      // only once a real signed-URL-capable provider (r2) is configured.
+      if (sub === 'access' && method === 'GET') {
+        const u = new URL(request.url)
+        const kind = u.searchParams.get('kind') || 'video'
+        try { return cors(NextResponse.json(await recordingService.getRecordingAccess({ userId, recordingId, kind }))) }
+        catch (e) {
+          const status = e.code === 'recording-not-found' ? 404
+            : e.code === 'invalid-artifact-kind' ? 400
+            : ['no-video-object', 'no-audio-artifact'].includes(e.code) ? 404
+            : e.code === 'signed-access-unsupported' ? 501
+            : 500
+          return cors(NextResponse.json({ error: e.message, code: e.code }, { status }))
+        }
       }
     }
     const recBySession = route.match(/^\/interview\/([^/]+)\/recordings$/)

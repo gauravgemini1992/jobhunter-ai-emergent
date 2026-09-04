@@ -24,12 +24,23 @@ export function createMemoryStorageProvider() {
     // client's filename is NEVER used to build this key (see
     // services/interview/recording-model.js#sanitizeClientFilename, which
     // is used only for a log label, never for a storage path).
-    generateObjectKey({ userId, interviewSessionId }) {
+    //
+    // Phase E.2 — Step 4 changed this signature from
+    // {userId, interviewSessionId} to {recordingId, kind}: once storage
+    // becomes durable and real (see r2-provider.js), a key containing a raw
+    // Clerk userId would be a "Clerk ID used as a public path" — exactly
+    // what Step 4 says never to do, since it would let a leaked/logged key
+    // reveal which user a recording belongs to without a database lookup.
+    // recordingId is a server-generated identifier already required to
+    // exist (this is only ever called from recording.service.js AFTER the
+    // recording document itself was created), and carries no user identity
+    // on its own. This provider's own storage is in-process and never
+    // leaves the Node process, so the change is made here purely to keep
+    // both providers implementing the identical contract, not because this
+    // provider itself had a leak risk.
+    generateObjectKey({ recordingId, kind }) {
       const rand = crypto.randomUUID()
-      // Namespaced by userId/session so a future real object-storage
-      // adapter (bucket-per-tenant or prefix-per-tenant) can enforce
-      // isolation at the storage layer too, not just in Mongo.
-      return `recordings/${userId}/${interviewSessionId}/${rand}.bin`
+      return `interviews/${recordingId}/${kind}/${rand}.bin`
     },
 
     async putObject(objectKey, bytes, { contentType } = {}) {
@@ -55,9 +66,13 @@ export function createMemoryStorageProvider() {
 
     // No real signed-URL concept for an in-process store — deliberately
     // returns null rather than fabricating a fake URL that would look real.
-    // Step 3/11: "do not expose raw internal storage keys" and "no public
-    // recording URLs" — this provider structurally cannot produce one.
-    async getSignedReadUrl() { return null },
+    // Step 3/11 (Phase E) / Step 7 (Phase E.2): "do not expose raw internal
+    // storage keys" and "no public recording URLs" — this provider
+    // structurally cannot produce one. Accepts the same (objectKey, opts)
+    // shape r2-provider.js's real implementation does, purely so callers
+    // never need to branch on which provider is active; both arguments are
+    // ignored here.
+    async getSignedReadUrl(_objectKey, _opts) { return null },
 
     // Test/debug only — never exposed through any API route.
     _debugSize() { return store.size },

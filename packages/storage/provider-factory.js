@@ -6,15 +6,26 @@
 // STORAGE_PROVIDER is left unset in every environment today (dev, this
 // sandbox, and — per the Phase D/E rules — production too, since no cloud
 // storage account has been created). 'memory' is therefore always what
-// actually runs right now. 'r2'/'s3'/'b2' are named here ONLY so the
+// actually runs right now. 's3'/'b2' remain named here ONLY so the
 // registry shape is ready to receive a real adapter later without any
 // caller code changing — selecting one today throws a clear
 // 'storage-not-configured' error rather than pretending to talk to a cloud
-// provider that was never wired up. Building unverifiable adapter code
-// against credentials that don't exist would violate the same honesty rule
-// Phase D's testing was held to (never claim REAL BROWSER/REAL PROVIDER
-// verification for something that was never actually exercised).
+// provider that was never wired up.
+//
+// Phase E.2 — 'r2' graduated from that same stub to a REAL implementation
+// (r2-provider.js), per the Step 2 decision (S3-compatible API, zero
+// egress — see the final report's cost analysis). It is real code, but it
+// is not "live" anywhere: STORAGE_PROVIDER stays unset in this sandbox and
+// in production today, so getStorageProvider() still returns the memory
+// provider by default. Selecting r2 without real R2_* env vars throws
+// immediately at construction (createR2StorageProvider's own config
+// check) — the same honesty rule Phase D's testing was held to (never
+// claim REAL BROWSER/REAL PROVIDER verification for something that was
+// never actually exercised) extended to this provider: it is exercised for
+// real only by the opt-in scripts/verify-real-r2-storage.mjs smoke test,
+// gated on R2_SMOKE_TEST_ENABLED=true and real credentials (Step 11).
 import { createMemoryStorageProvider } from './memory-storage-provider.js'
+import { createR2StorageProvider } from './r2-provider.js'
 
 let singleton = null
 
@@ -44,7 +55,8 @@ export function getStorageProvider() {
     if (!singleton) singleton = createMemoryStorageProvider()
     return singleton
   }
-  if (['r2', 's3', 'b2'].includes(name)) return buildUnconfiguredProvider(name)
+  if (name === 'r2') return createR2StorageProvider() // throws 'storage-not-configured' if R2_* env vars are absent — see that file's own header
+  if (['s3', 'b2'].includes(name)) return buildUnconfiguredProvider(name)
   const e = new Error(`Unknown STORAGE_PROVIDER: ${name}`)
   e.code = 'unknown-storage-provider'
   throw e

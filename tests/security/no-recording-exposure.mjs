@@ -17,6 +17,9 @@ const ROOT = new URL('../../', import.meta.url).pathname
 const ROUTE_FILE = ROOT + 'app/api/[[...path]]/route.js'
 const SERVICE_FILE = ROOT + 'services/interview/recording.service.js'
 const STORAGE_FILE = ROOT + 'packages/storage/memory-storage-provider.js'
+// Phase E.2
+const R2_FILE = ROOT + 'packages/storage/r2-provider.js'
+const FACTORY_FILE = ROOT + 'packages/storage/provider-factory.js'
 
 const findings = []
 let total = 0
@@ -29,6 +32,9 @@ function check(name, pass, detail) {
 const route = readFileSync(ROUTE_FILE, 'utf8')
 const service = readFileSync(SERVICE_FILE, 'utf8')
 const storage = readFileSync(STORAGE_FILE, 'utf8')
+// Phase E.2
+const r2 = readFileSync(R2_FILE, 'utf8')
+const factory = readFileSync(FACTORY_FILE, 'utf8')
 
 // ---- 1. Missing authentication: every new recording route must be
 // textually positioned AFTER the "Auth gate" (`const { userId } = await
@@ -91,7 +97,12 @@ check('every recording route response is built via toPublicRecordingView(...)', 
 {
   // Matches either a one-liner (`async getSignedReadUrl() { return null },`)
   // or a multi-line method body — whichever style the file currently uses.
-  const fnMatch = storage.match(/async getSignedReadUrl\(\)\s*\{[^}]*\}/)
+  // Phase E.2: memory-storage-provider.js's getSignedReadUrl() now accepts
+  // (_objectKey, _opts) — the same shape r2-provider.js's REAL signed-URL
+  // implementation uses — purely so callers never branch on provider; the
+  // memory provider still structurally always returns null. The regex is
+  // widened to `\([^)]*\)` so it matches regardless of the parameter list.
+  const fnMatch = storage.match(/async getSignedReadUrl\([^)]*\)\s*\{[^}]*\}/)
   check('memory-storage-provider.getSignedReadUrl() returns null, never a fabricated URL string', !!fnMatch && /return null/.test(fnMatch[0]), fnMatch ? fnMatch[0] : 'method not found')
 }
 
@@ -107,6 +118,98 @@ check('recording.service.js contains no admin-bypass short-circuit around owners
   const dangerous = /\{\s*userId\s*,\s*\.\.\./
   check('recording.service.js contains no client-spreadable-object-after-userId pattern', !dangerous.test(service))
   check('route.js\'s new recording routes never read a body/form "userId" field', !/form\.get\(['"]userId['"]\)|body\.userId|b\.userId/.test(route.slice(route.indexOf("'/interview/recordings/upload'"), route.indexOf("Career Roadmap"))))
+}
+
+// ---------------------------------------------------------------------
+// PHASE E.2 — Step 12: durable private object storage security checks.
+// ---------------------------------------------------------------------
+
+// ---- 8. No public object URLs / no public-read ACL: r2-provider.js must
+// never set an ACL (Cloudflare R2 buckets are private by default; setting
+// any ACL, especially 'public-read', would defeat that). ----
+// (Matches an actual ACL assignment, e.g. `ACL: 'public-read'` — not the
+// header comment's own explanatory sentence saying "this code never
+// requests public-read", which legitimately contains that substring.)
+check('r2-provider.js never sets an object/bucket ACL (buckets stay private by default)', !/ACL\s*:\s*['"]/.test(r2))
+
+// ---- 9. No storage credentials in source: accessKeyId/secretAccessKey
+// must always be READ from env, never assigned a literal string anywhere
+// in the storage package (which would mean a real key got committed). A
+// literal here looks like `accessKeyId = 'AKIA...'` / `secretAccessKey:
+// "some-literal"` — as opposed to `env.R2_ACCESS_KEY_ID`, which is fine. ----
+{
+  const literalCredentialAssignment = /(?:accessKeyId|secretAccessKey)\s*[:=]\s*['"][^'"]+['"]/
+  check('r2-provider.js never hardcodes an access key or secret (always reads from env.R2_*)', !literalCredentialAssignment.test(r2))
+  check('provider-factory.js never hardcodes an access key or secret', !literalCredentialAssignment.test(factory))
+  check('r2-provider.js reads its credentials from env.R2_ACCESS_KEY_ID / env.R2_SECRET_ACCESS_KEY', /env\.R2_ACCESS_KEY_ID/.test(r2) && /env\.R2_SECRET_ACCESS_KEY/.test(r2))
+}
+
+// ---- 10. No client-supplied object keys / storage references: neither the
+// route file nor the service ever derives a storage object key or
+// storage_reference from client-controlled input (request body, form
+// field, or query string) — generateObjectKey() is only ever called with a
+// server-generated recordingId + a literal 'video'/'audio' kind, never a
+// client-supplied value, and the route file never reads an object-key- or
+// storage-reference-shaped field off the incoming request. ----
+{
+  const clientSuppliedObjectKey = /form\.get\(['"]object_?[Kk]ey['"]\)|body\.object_?[Kk]ey|b\.object_?[Kk]ey|u\.searchParams\.get\(['"]object_?[Kk]ey['"]\)/
+  const clientSuppliedStorageRef = /form\.get\(['"]storage_reference['"]\)|body\.storage_reference|b\.storage_reference/
+  check('route.js never reads a client-supplied object key from the request', !clientSuppliedObjectKey.test(route))
+  check('route.js never reads a client-supplied storage_reference from the request', !clientSuppliedStorageRef.test(route))
+  // Every generateObjectKey(...) call site in the service must be of the
+  // exact server-derived shape — never passed a bare identifier that could
+  // have come straight from request input.
+  const callSites = service.match(/generateObjectKey\(\{[^}]*\}\)/g) || []
+  check('generateObjectKey() is only ever called with a server-derived {recordingId, kind} shape', callSites.length >= 2 && callSites.every((c) => /recordingId:\s*(created\.id|record\.id)/.test(c) && /kind:\s*'(video|audio)'/.test(c)), JSON.stringify(callSites))
+}
+
+// ---- 11. Ownership before retrieval: getRecordingAccess() must call
+// _requireOwnedRecording BEFORE it ever calls getSignedReadUrl — textual
+// order proxies call order here since the function is a single linear
+// async body with no branching that could reorder these two awaits. ----
+{
+  const fnMatch = service.match(/async getRecordingAccess\([\s\S]*?\n  \}\n/)
+  const fnBody = fnMatch ? fnMatch[0] : ''
+  const ownIdx = fnBody.indexOf('_requireOwnedRecording(')
+  const signIdx = fnBody.indexOf('getSignedReadUrl(')
+  check('getRecordingAccess() exists', !!fnMatch, fnMatch ? undefined : 'method not found')
+  check('getRecordingAccess() checks ownership (_requireOwnedRecording) BEFORE ever calling getSignedReadUrl', ownIdx !== -1 && signIdx !== -1 && ownIdx < signIdx)
+  check('getRecordingAccess() never returns the raw object_key or bucket to its caller', !/return \{[^}]*object_key/.test(fnBody) && !/return \{[^}]*bucket/.test(fnBody))
+}
+
+// ---- 12. Ownership before deletion (belt-and-braces re-check specific to
+// this phase's deleteRecording, which now also deletes durable R2
+// objects): _requireOwnedRecording must appear before either deleteObject
+// call. ----
+{
+  const fnMatch = service.match(/async deleteRecording\([\s\S]*?\n  \}\n/)
+  const fnBody = fnMatch ? fnMatch[0] : ''
+  const ownIdx = fnBody.indexOf('_requireOwnedRecording(')
+  const delIdx = fnBody.indexOf('deleteObject(')
+  check('deleteRecording() checks ownership (_requireOwnedRecording) BEFORE ever calling deleteObject', ownIdx !== -1 && delIdx !== -1 && ownIdx < delIdx)
+}
+
+// ---- 13. No predictable object identifiers: both storage providers must
+// derive their object key's unique component from crypto.randomUUID(),
+// never a sequential counter or a value built solely from Date.now(). ----
+{
+  const genKeyMemory = storage.match(/generateObjectKey\(\{[^}]*\}\)\s*\{[^}]*\}/)
+  const genKeyR2 = r2.match(/generateObjectKey\(\{[^}]*\}\)\s*\{[^}]*\}/)
+  check('memory-storage-provider.generateObjectKey() uses crypto.randomUUID(), not a predictable sequence', !!genKeyMemory && /crypto\.randomUUID\(\)/.test(genKeyMemory[0]))
+  check('r2-provider.generateObjectKey() uses crypto.randomUUID(), not a predictable sequence', !!genKeyR2 && /crypto\.randomUUID\(\)/.test(genKeyR2[0]))
+}
+
+// ---- 14. No permanent signed URLs: r2-provider.js must define a hard TTL
+// ceiling and actually clamp every request to it — a caller passing a huge
+// expiresInSeconds must never be able to mint an effectively-permanent URL. ----
+{
+  check('r2-provider.js exports a hard MAX_SIGNED_URL_TTL_SECONDS ceiling', /export const MAX_SIGNED_URL_TTL_SECONDS\s*=\s*\d+/.test(r2))
+  const fnMatch = r2.match(/async getSignedReadUrl\([\s\S]*?\n    \},/)
+  const fnBody = fnMatch ? fnMatch[0] : ''
+  // A short bounded window (rather than `[^)]*`) so a nested call like
+  // `Number(expiresInSeconds)` inside the Math.min(...) argument list
+  // (which contains its own closing paren) doesn't break the match.
+  check('r2-provider.getSignedReadUrl() actually clamps the requested TTL to MAX_SIGNED_URL_TTL_SECONDS', /Math\.min\([\s\S]{0,80}?MAX_SIGNED_URL_TTL_SECONDS\)/.test(fnBody), fnBody || 'method not found')
 }
 
 console.log(`\n=== RESULT: ${total - findings.length}/${total} checks passed ===`)

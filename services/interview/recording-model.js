@@ -293,8 +293,46 @@ export function buildRecordingRecord({
       object_key: objectKey || null,
       encrypted: false, // the recording bytes themselves are not encrypted in this phase — see final report's known limitations
     },
+    // -----------------------------------------------------------------
+    // STEP 9 — RETENTION DESIGN RECORD (Phase E.2)
+    // -----------------------------------------------------------------
+    // The shape below (retain_days / auto_delete_at / policy_version) is
+    // DESIGNED, not ACTIVATED — every field is null, and nothing in this
+    // codebase reads retain_days or auto_delete_at to actually expire or
+    // delete anything today. Step 9 explicitly asks for the options to be
+    // documented, and the actual product policy to be left as an open
+    // decision gate rather than invented here. The options considered:
+    //
+    //   1. Candidate-controlled deletion — the candidate (the recording's
+    //      owner) can delete their own recording/transcript at any time
+    //      via the existing deleteRecording() (already implemented,
+    //      already ownership-checked). This is available TODAY,
+    //      independent of any retention policy decision.
+    //   2. Employer/review-window retention — keep a recording available
+    //      for some fixed window after an interview (e.g. "while the
+    //      hiring process for this role is open") so an employer/reviewer
+    //      can revisit it, then auto-expire. Requires a real business
+    //      decision about what "the hiring process is open" means and how
+    //      it's tracked — not something this phase invents.
+    //   3. Automatic expiration — a flat retention window from upload
+    //      (e.g. "N days after recording"), independent of any hiring
+    //      workflow state, implemented as a scheduled job that reads
+    //      retain_days/auto_delete_at and calls the existing
+    //      deleteRecording() path (so it reuses the same
+    //      video+audio+metadata deterministic deletion Step 8 already
+    //      implements — no new deletion code path would be needed).
+    //
+    // None of these has been chosen. retain_days is deliberately left
+    // null rather than defaulted to some invented number (e.g. "90 days")
+    // — Step 9 explicitly says not to invent a business retention period.
+    // Turning this on in a future phase means: (a) product picks one of
+    // the above (or a combination), (b) a scheduled job is added that
+    // acts on retain_days/auto_delete_at through deleteRecording(), and
+    // (c) this comment is updated to record that decision the same way
+    // Step 5's encryption decision is recorded in r2-provider.js.
+    // -----------------------------------------------------------------
     retention_policy: {
-      retain_days: null, // not decided in this phase — see cost/storage analysis
+      retain_days: null, // not decided in this phase — see the retention design record above and the final report's cost analysis
       auto_delete_at: null,
       policy_version: null,
     },

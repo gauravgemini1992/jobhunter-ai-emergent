@@ -19,6 +19,7 @@
         "test:recording-controller": "node scripts/smoke-test-recording-controller.mjs",
         "test:recording-model": "node scripts/smoke-test-recording-model.mjs",
         "test:recording-service": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-recording-service.mjs",
+        "verify:r2-storage-manual": "node --import ./scripts/lib/register-at-alias.mjs scripts/verify-real-r2-storage.mjs",
         "verify:recording-upload-boundary": "node --import ./scripts/lib/register-at-alias.mjs scripts/verify-real-blob-upload-boundary.mjs",
         "measure:audio-extraction": "node scripts/measure-real-audio-extraction.mjs",
         "verify:audio-transcription-readiness": "node --import ./scripts/lib/register-at-alias.mjs scripts/verify-real-audio-transcription-readiness.mjs",
@@ -44,6 +45,8 @@
         "test:search-quality": "node tests/jobs/search-quality.mjs"
     },
     "dependencies": {
+        "@aws-sdk/client-s3": "^3.1126.0",
+        "@aws-sdk/s3-request-presigner": "^3.1126.0",
         "@clerk/nextjs": "6.12.7",
         "@hookform/resolvers": "5.1.1",
         "@radix-ui/react-accordion": "1.2.11",

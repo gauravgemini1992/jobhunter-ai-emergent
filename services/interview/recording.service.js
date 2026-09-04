@@ -12,7 +12,7 @@
 // real OpenAI key — see that file's header for what "SERVICE-LEVEL
 // VERIFIED" means and does not mean.
 import { repos } from '@/repositories'
-import { getStorageProvider } from '@/packages/storage/index.js'
+import { getStorageProvider, MAX_SIGNED_URL_TTL_SECONDS } from '@/packages/storage/index.js'
 import { transcriptionService } from './transcription.service.js'
 import { encryptText, decryptText } from '@/services/security/encryption.js'
 import {
@@ -21,6 +21,16 @@ import {
   // Phase E.1
   validateAudioArtifactMetadata, validateAudioArtifactBytes, buildAudioArtifactRecord,
 } from './recording-model.js'
+
+// Phase E.2 — Step 7: how long a signed access URL returned by
+// getRecordingAccess() below is valid for. Deliberately the SAME value as
+// the storage provider's own hard cap (MAX_SIGNED_URL_TTL_SECONDS) rather
+// than some shorter/independent number — this service has no reason to
+// request less than the provider already allows, and defining it as a
+// separate literal here would just be a second place Step 7's "short-lived,
+// never permanent" requirement could drift out of sync with the provider's
+// own enforced ceiling.
+const RECORDING_ACCESS_TTL_SECONDS = MAX_SIGNED_URL_TTL_SECONDS
 
 // Ownership-check failures are deliberately reported with the SAME message
 // whether the interview session doesn't exist at all or belongs to another
@@ -126,7 +136,12 @@ export class RecordingService {
       assertValidTransition(created.status, RECORDING_STATUS.UPLOADING)
       created = await this._recordingRepo.update(created.id, userId, { status: RECORDING_STATUS.UPLOADING })
 
-      const objectKey = this._storage.generateObjectKey({ userId, interviewSessionId })
+      // Phase E.2 — Step 4: the object key is derived from the server-
+      // generated recording id, never from the Clerk userId or the
+      // interview session id directly (a raw Clerk id used as a storage
+      // path segment is exactly what Step 4 forbids, once storage becomes
+      // durable and could leak a key in a log or an error message).
+      const objectKey = this._storage.generateObjectKey({ recordingId: created.id, kind: 'video' })
       const putResult = await this._storage.putObject(objectKey, bytes, { contentType: mimeType })
 
       assertValidTransition(RECORDING_STATUS.UPLOADING, RECORDING_STATUS.UPLOADED)
@@ -173,25 +188,47 @@ export class RecordingService {
     validateAudioArtifactMetadata({ mimeType, durationMs })
     validateAudioArtifactBytes({ byteLength: bytes?.length })
 
-    // Step 10 test J ("repeated extraction") — a re-extraction replaces the
-    // PREVIOUS audio artifact's object, not just its metadata pointer; the
-    // old object is removed so re-running extraction never accumulates
-    // orphaned storage objects. Best-effort: a failure to delete the old
-    // object must never block attaching the new, valid one.
-    if (record.audio_artifact?.storage_reference?.object_key) {
-      await this._storage.deleteObject(record.audio_artifact.storage_reference.object_key).catch(() => {})
-    }
-
+    // Phase E.2 — Step 6/8 ordering fix: WRITE the new object first, and
+    // only delete the PREVIOUS artifact's object AFTER the new one has
+    // durably landed and the metadata update has succeeded. The old code
+    // deleted the previous object before attempting the new putObject —
+    // harmless against the in-memory provider (which never fails), but a
+    // real network-backed provider (R2) can genuinely fail mid-upload
+    // (Step 14: "upload interrupted", "provider unavailable"). Deleting
+    // first would leave the DB record still pointing at
+    // record.audio_artifact.storage_reference.object_key for an object
+    // that storage had already discarded — a dangling reference a later
+    // transcribeRecording() call would discover as a confusing
+    // 'object-not-found', not the honest 'storage-put-failed'/network
+    // error a caller of THIS method should see instead. Reordering to
+    // write-then-delete keeps a re-extraction failure fully inert: the
+    // previous artifact (metadata AND object) stays exactly as it was.
+    //
     // A brand-new, independent object key — never the recording's own
     // object_key, so the original video's stored bytes are never at risk
-    // of being overwritten by an audio-artifact write.
-    const objectKey = this._storage.generateObjectKey({ userId, interviewSessionId: record.interview_session_id })
+    // of being overwritten by an audio-artifact write. Same recordingId-
+    // based derivation as uploadRecording() above (Step 4) — no userId,
+    // no interviewSessionId in the path.
+    const objectKey = this._storage.generateObjectKey({ recordingId: record.id, kind: 'audio' })
     const putResult = await this._storage.putObject(objectKey, bytes, { contentType: mimeType })
     const audioArtifact = buildAudioArtifactRecord({
       mimeType, sizeBytes: bytes.length, durationMs, checksum: putResult.checksum,
       objectKey, storageProvider: this._storage.providerName,
     })
-    return this._recordingRepo.update(recordingId, userId, { audio_artifact: audioArtifact })
+    const updated = await this._recordingRepo.update(recordingId, userId, { audio_artifact: audioArtifact })
+
+    // Step 10 test J ("repeated extraction") — now that the NEW artifact is
+    // durably stored and the metadata points at it, the PREVIOUS artifact's
+    // object (if any) is removed so re-running extraction never accumulates
+    // orphaned storage objects. Best-effort: a failure to delete the old
+    // object must never undo or block the successful attach of the new one
+    // (the metadata update above has already succeeded) — it can only ever
+    // leave one harmless orphaned object behind, never a dangling pointer.
+    if (record.audio_artifact?.storage_reference?.object_key) {
+      await this._storage.deleteObject(record.audio_artifact.storage_reference.object_key).catch(() => {})
+    }
+
+    return updated
   }
 
   /**
@@ -273,6 +310,40 @@ export class RecordingService {
 
   async getRecording({ userId, recordingId }) {
     return this._requireOwnedRecording(recordingId, userId)
+  }
+
+  /**
+   * Phase E.2 — Step 7: server-authorized retrieval. Ownership is checked
+   * HERE, before the storage layer is ever consulted — this is what makes
+   * "guessed object key cannot be accessed" and "another user cannot
+   * access" true by construction: a caller can only ever reach a real
+   * signed URL for an object_key that THIS check already resolved via
+   * their own authenticated userId, never one supplied by the client.
+   * Never returns the raw object_key/bucket (only a short-lived URL) —
+   * the record's own storage_reference/audio_artifact.storage_reference is
+   * never handed back here, matching toPublicRecordingView's own
+   * withholding discipline.
+   * @param {{ userId: string, recordingId: string, kind?: 'video'|'audio' }} params
+   */
+  async getRecordingAccess({ userId, recordingId, kind = 'video' }) {
+    if (kind !== 'video' && kind !== 'audio') {
+      throw Object.assign(new Error(`Unrecognized artifact kind: ${kind}`), { code: 'invalid-artifact-kind' })
+    }
+    const record = await this._requireOwnedRecording(recordingId, userId)
+    const ref = kind === 'audio' ? record.audio_artifact?.storage_reference : record.storage_reference
+    if (!ref?.object_key) {
+      throw Object.assign(new Error(`No ${kind} artifact is available for this recording.`), { code: kind === 'audio' ? 'no-audio-artifact' : 'no-video-object' })
+    }
+    // Step 7 — "if the current phase can avoid signed URLs entirely, that
+    // is also acceptable": the memory provider (this repo's only ACTIVE
+    // provider today) has no real URL concept and honestly returns null —
+    // surfaced here as an explicit, typed, non-fabricated state rather
+    // than a confusing null payload reaching a caller.
+    const signed = await this._storage.getSignedReadUrl(ref.object_key, { expiresInSeconds: RECORDING_ACCESS_TTL_SECONDS })
+    if (!signed) {
+      throw Object.assign(new Error('This storage provider does not support direct signed access.'), { code: 'signed-access-unsupported' })
+    }
+    return { url: signed.url, expiresAt: signed.expiresAt, kind }
   }
 
   async listRecordingsForSession({ userId, interviewSessionId }) {
