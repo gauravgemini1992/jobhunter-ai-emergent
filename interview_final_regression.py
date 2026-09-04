@@ -5,6 +5,7 @@ FINAL Pre-Founder-Acceptance Regression Check
 """
 
 import requests
+import os
 import json
 import time
 from typing import Dict, Tuple, Optional, Any
@@ -13,7 +14,7 @@ from typing import Dict, Tuple, Optional, Any
 BASE_URL = "https://monorepo-init-1.preview.emergentagent.com"
 API_BASE = f"{BASE_URL}/api"
 CLERK_API_BASE = "https://api.clerk.com/v1"
-CLERK_SECRET_KEY = "sk_test_lTDVafLFyGWJEOQIBN7mOIq9i2DLLi1OcOBdHKFoHD"
+CLERK_SECRET_KEY = os.getenv("CLERK_SECRET_KEY")  # security cleanup: was hardcoded; now read from env (see git history / security cleanup report if context is needed)
 CLERK_TEST_EMAIL = "qa+clerk_test@notcookedjobs.dev"
 
 def clerk_api_request(method: str, path: str, body: Optional[Dict] = None) -> tuple[bool, Any]:

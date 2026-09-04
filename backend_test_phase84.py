@@ -6,13 +6,14 @@ Only UI files changed in 8.2 - this verifies backend surface is unchanged and he
 """
 
 import requests
+import os
 import json
 import time
 from typing import Dict, Tuple
 
 # Configuration
 BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
-CLERK_SECRET_KEY = "sk_test_lTDVafLFyGWJEOQIBN7mOIq9i2DLLi1OcOBdHKFoHD"
+CLERK_SECRET_KEY = os.getenv("CLERK_SECRET_KEY")  # security cleanup: was hardcoded; now read from env (see git history / security cleanup report if context is needed)
 CLERK_TEST_USER_ID = "user_3HusZfTgsUmPPRXhB4evlDiZmDh"
 
 # Test results

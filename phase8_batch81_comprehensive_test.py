@@ -14,7 +14,7 @@ from typing import Dict, List, Tuple, Optional
 # Configuration
 BASE_URL = os.getenv("NEXT_PUBLIC_BASE_URL", "https://monorepo-init-1.preview.emergentagent.com")
 API_URL = f"{BASE_URL}/api"
-CLERK_SECRET_KEY = "sk_test_lTDVafLFyGWJEOQIBN7mOIq9i2DLLi1OcOBdHKFoHD"
+CLERK_SECRET_KEY = os.getenv("CLERK_SECRET_KEY")  # security cleanup: was hardcoded; now read from env (see git history / security cleanup report if context is needed)
 CLERK_TEST_USER_ID = "user_3HusZfTgsUmPPRXhB4evlDiZmDh"
 CLERK_API_BASE = "https://api.clerk.com/v1"
 

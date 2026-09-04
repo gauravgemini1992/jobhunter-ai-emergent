@@ -5,12 +5,13 @@ Tests all requirements from the review request
 """
 
 import requests
+import os
 import json
 import time
 
 BASE_URL = "https://monorepo-init-1.preview.emergentagent.com/api"
 CLERK_API_URL = "https://api.clerk.com/v1"
-CLERK_SECRET_KEY = "sk_test_lTDVafLFyGWJEOQIBN7mOIq9i2DLLi1OcOBdHKFoHD"
+CLERK_SECRET_KEY = os.getenv("CLERK_SECRET_KEY")  # security cleanup: was hardcoded; now read from env (see git history / security cleanup report if context is needed)
 TEST_EMAIL = "qa+clerk_test@notcookedjobs.dev"
 
 results = {"passed": 0, "failed": 0, "tests": []}
