@@ -45,6 +45,7 @@ import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { cn } from '@/packages/utils/cn'
 import { useNovaVoice } from '@/hooks/useNovaVoice'
 import { useNovaVideo } from '@/hooks/useNovaVideo'
+import { useInterviewRecording } from '@/hooks/useInterviewRecording'
 import {
   VideoConsentGate, CameraPreviewTile, VideoControlsBar, NetworkStatusChip,
   VideoCountdown, PauseResumeButton, VideoDiagnosticsNote,
@@ -91,6 +92,12 @@ export default function InterviewPage() {
   // useNovaVoice-driven speech-to-text/text-to-speech flow below is
   // completely unchanged by its presence. See hooks/useNovaVideo.js.
   const video = useNovaVideo()
+  // Phase F.1 — canonical interview recording. Deliberately a SEPARATE,
+  // independent camera+mic stream from `video` above (never shares or
+  // modifies useNovaVideo/browser-video-provider.js) — see
+  // hooks/useInterviewRecording.js's header for the full rationale. Only
+  // ever engaged when videoMode is true; audio/text mode never touches it.
+  const recording = useInterviewRecording()
 
   // Phases: setup → welcome → live → completed
   const [phase, setPhase] = useState('setup')
@@ -207,6 +214,15 @@ export default function InterviewPage() {
         // Continue anyway — user can retry the mic or switch to text
       }
     }
+    // Phase F.1 — start the real recording ONLY for video-mode interviews,
+    // via the separate stream/hook above. A failure here (permission
+    // denied, no device, unsupported browser) is reported as a soft
+    // warning only and NEVER blocks the interview — the candidate proceeds
+    // exactly as if recording were unavailable.
+    if (videoMode) {
+      const started = await recording.requestAndStart()
+      if (!started) toast.error('Could not start recording this session. Your interview will continue without a saved recording.')
+    }
     setPhase('live')
     setTranscript('')
     durationRef.current = { start: null, elapsed: 0 }
@@ -260,10 +276,14 @@ export default function InterviewPage() {
     cameraWasOnBeforePauseRef.current = video.cameraOn
     if (video.cameraOn) video.toggleCamera()
     if (voice.isListening) stopMic()
+    // Phase F.1 — mute (never stop) the separate recording stream's tracks
+    // directly; a no-op if no recording was ever started.
+    recording.setMuted(true)
   }
   const resumeInterview = () => {
     setPaused(false)
     if (cameraWasOnBeforePauseRef.current && !video.cameraOn) video.toggleCamera()
+    recording.setMuted(false)
   }
 
   // ---- Live Phase — question orchestration ---------------------------------
@@ -416,6 +436,20 @@ export default function InterviewPage() {
       // Privacy default: the camera has no reason to stay on once the
       // interview is over. Stops every track (see useNovaVideo.stopPreview).
       if (videoMode) video.stopPreview()
+      // Phase F.1 — finalize and upload the SEPARATE recording stream (if
+      // one was started this session). Runs after the interview's own
+      // completion is already shown, and NEVER blocks or fails it — a
+      // recording/upload problem is a soft warning only, never an error
+      // that hides the readiness report the candidate already earned.
+      if (recording.active) {
+        recording.stopAndFinalize()
+          .then((finalized) => recording.uploadArtifacts(finalized, { interviewSessionId: session.id }))
+          .then((result) => {
+            if (!result?.ok) toast.error('Your interview report is ready, but saving the recording did not complete.')
+          })
+          .catch(() => {})
+          .finally(() => { try { recording.reset() } catch {} })
+      }
       if (voice.canSpeak && !voice.isMuted) {
         voice.speak(`That is a wrap. Your interview readiness is ${d.readiness_score} percent. Let us review together.`).catch(() => {})
       }
@@ -435,6 +469,13 @@ export default function InterviewPage() {
     if (voice.isListening) stopMic()
     voice.cancelSpeak()
     if (videoMode) video.stopPreview()
+    // Phase F.1 — defensive/idempotent hygiene only. restart() is only ever
+    // reachable from the 'welcome' phase (before any recording could have
+    // started) or the 'completed' phase (after complete() has already
+    // stopped/finalized/uploaded it) — never mid-interview — so this is
+    // never an active-recording teardown, just releasing any lingering
+    // stream/blob state. Safe to call even if nothing was ever started.
+    recording.reset()
     setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setCurrentIdx(0); setAskedIndices([]); setFollowUp(null); setTranscript(''); setAskedFollowUpFor({}); setNovaSpokenForQid(null); setTextMode(false)
     setVideoModeRaw(false); setShowCountdown(false); setPaused(false)
   }

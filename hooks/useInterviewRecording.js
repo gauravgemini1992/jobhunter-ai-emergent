@@ -1,0 +1,232 @@
+'use client'
+// Phase F.1 — Canonical Interview Media Integration.
+//
+// Thin, upload-aware wrapper around the already-proven, already-tested
+// hooks/useMediaController.js (Phases B–E.1), giving the canonical
+// /interview page exactly the four operations it needs to record a
+// video-mode session and hand the finished artifacts to the already-proven,
+// already-tested services/interview/recording.service.js upload routes:
+//
+//   requestAndStart({ interviewSessionId })  → opens a SECOND, independent
+//     camera+mic MediaStream (via useMediaController's own requestAccess())
+//     and starts a real MediaRecorder (mode: camera_mic) plus a parallel,
+//     independent audio-only extraction. Deliberately independent of
+//     hooks/useNovaVideo.js's own preview stream — see this repo's Phase F.1
+//     plan for why (useNovaVideo/browser-video-provider.js/
+//     NovaVideoPresence.jsx are never modified or shared with this hook).
+//   setMuted(muted)                          → mutes/unmutes THIS hook's own
+//     tracks directly (there is no pause API on useMediaController — muting
+//     via track.enabled is its own documented, watcher-safe pattern; see
+//     that file's header).
+//   stopAndFinalize()                        → stops the recorder(s) and
+//     resolves once the underlying hook has genuinely finished producing a
+//     Blob (RecordingState.READY) or given up (RecordingState.ERROR) for
+//     both the video and (if used) the parallel audio-only artifact.
+//   uploadArtifacts(finalized, opts)          → uploads the finalized video
+//     (and, if present, audio) Blob through the EXISTING, unmodified
+//     provider-neutral routes (/interview/recordings/upload,
+//     /interview/recordings/:id/audio) — never a new upload path, never a
+//     new storage provider, and MemoryStorageProvider stays the default
+//     (STORAGE_PROVIDER is never read or set here).
+//   reset()                                  → releases this hook's own
+//     stream and clears its recording state. Used by the interview page's
+//     restart() for hygiene only — restart() is never reachable while a
+//     recording could be active (see the Phase F.1 plan's call-site
+//     analysis), so this is never an emergency teardown.
+//
+// SAFETY / SCOPE (Phase F.1, user-confirmed):
+//   - Recording only ever starts when the interview page explicitly calls
+//     requestAndStart() — that happens only in videoMode. Audio/text-mode
+//     interviews never call any function in this file.
+//   - No fake/mock recording: every Blob here comes from a real
+//     getUserMedia() stream and a real MediaRecorder, via the same,
+//     unmodified packages/media/browser-media-controller.js Phase D/E.1
+//     code already covered by scripts/smoke-test-recording-service.mjs and
+//     the media-controller/recording-controller/recording-model test suites.
+//   - Upload failures are ALWAYS soft: they are reported back to the caller
+//     (so the page can show a toast) but never thrown into the interview's
+//     own completion flow — a broken recording upload must never prevent a
+//     candidate from finishing or seeing their interview report.
+//   - This file never talks to Mongo, never reads/sets STORAGE_PROVIDER or
+//     any R2_* variable, and never constructs a storage provider directly —
+//     it only calls the existing authenticated fetch() routes, which already
+//     enforce ownership and ignore any client-supplied userId
+//     (services/interview/recording.service.js never reads req.body.userId).
+
+import { useCallback, useRef } from 'react'
+import { useMediaController, RECORDING_MODES, RecordingState } from '@/hooks/useMediaController'
+
+// How long stopAndFinalize() will wait for MediaRecorder's real `onstop` to
+// fire and produce a Blob before giving up. Generous relative to real
+// measured finalize latency (near-instant in practice — onstop fires as soon
+// as the browser flushes the final chunk) but bounded so a pathological
+// browser/tab-state can never hang the interview-completion flow forever.
+const FINALIZE_POLL_MS = 50
+const FINALIZE_TIMEOUT_MS = 8000
+
+const TERMINAL_STATES = new Set([RecordingState.READY, RecordingState.ERROR, RecordingState.IDLE])
+
+async function postMultipart(url, fields) {
+  const form = new FormData()
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === null || value === undefined) continue
+    form.append(key, value)
+  }
+  const res = await fetch(url, { method: 'POST', body: form })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err = new Error(data?.error || `upload failed (${res.status})`)
+    err.code = data?.code || 'upload-failed'
+    err.status = res.status
+    throw err
+  }
+  return data
+}
+
+export function useInterviewRecording() {
+  const media = useMediaController()
+
+  // Kept in sync on every render so the polling loop in stopAndFinalize()
+  // (which runs outside of React's render cycle) can read the LATEST
+  // recording state without a stale closure.
+  const recordingRef = useRef(media.recording)
+  recordingRef.current = media.recording
+
+  const streamRef = useRef(media.stream)
+  streamRef.current = media.stream
+
+  // Returns true on success, false on ANY failure (permission denied, no
+  // device, unsupported browser, recorder start failure). Callers must
+  // treat false as "continue the interview without recording" — never as a
+  // reason to block or fail the interview itself.
+  const requestAndStart = useCallback(async () => {
+    try {
+      await media.requestAccess({ video: true, audio: true })
+      await media.startRecording(RECORDING_MODES.CAMERA_MIC, { extractAudio: true })
+      return true
+    } catch (e) {
+      return false
+    }
+  }, [media])
+
+  // Mutes/unmutes this hook's OWN stream directly. Safe to call even if no
+  // recording ever started (stream is null → no-op).
+  const setMuted = useCallback((muted) => {
+    const stream = streamRef.current
+    if (!stream) return
+    stream.getTracks().forEach((t) => { t.enabled = !muted })
+  }, [])
+
+  // Stops the recorder(s) and waits for real finalization. Resolves with a
+  // snapshot of the finalized artifacts (never rejects — a finalize failure
+  // is reported via `ok: false` / `error`, not a thrown exception, so callers
+  // never need a try/catch around this to keep the interview moving).
+  const stopAndFinalize = useCallback(() => {
+    const startingState = recordingRef.current
+    if (!startingState || startingState.state === RecordingState.IDLE) {
+      return Promise.resolve({ ok: false, reason: 'not-recording', video: null, audio: null })
+    }
+
+    media.stopRecording()
+
+    return new Promise((resolve) => {
+      const startedAt = Date.now()
+      const check = () => {
+        const r = recordingRef.current
+        const videoTerminal = TERMINAL_STATES.has(r.state)
+        // Audio extraction is only "in play" if it was ever started
+        // (mimeType gets set once startAudioExtraction() runs); if it was
+        // never used, treat it as trivially done.
+        const audioInPlay = r.audio?.mimeType != null
+        const audioTerminal = !audioInPlay || TERMINAL_STATES.has(r.audio.state)
+        const timedOut = Date.now() - startedAt > FINALIZE_TIMEOUT_MS
+
+        if ((videoTerminal && audioTerminal) || timedOut) {
+          resolve({
+            ok: r.state === RecordingState.READY,
+            timedOut: timedOut && !(videoTerminal && audioTerminal),
+            video: {
+              state: r.state,
+              blobUrl: r.blobUrl,
+              mimeType: r.mimeType,
+              durationMs: r.durationMs,
+              compositionUsed: r.compositionUsed,
+              endedEarlyReason: r.endedEarlyReason,
+              error: r.error,
+            },
+            audio: audioInPlay ? {
+              state: r.audio.state,
+              blobUrl: r.audio.blobUrl,
+              mimeType: r.audio.mimeType,
+              error: r.audio.error,
+            } : null,
+          })
+          return
+        }
+        setTimeout(check, FINALIZE_POLL_MS)
+      }
+      check()
+    })
+  }, [media])
+
+  // Uploads a finalized snapshot (as returned by stopAndFinalize()) through
+  // the EXISTING recording.service.js routes. Never throws — every failure
+  // is captured on the returned result so the caller can show a soft
+  // warning without disrupting the interview-completion flow.
+  const uploadArtifacts = useCallback(async (finalized, { interviewSessionId, endedEarlyReason } = {}) => {
+    if (!finalized?.ok || !finalized.video?.blobUrl) {
+      return { ok: false, reason: 'no-finalized-video' }
+    }
+    try {
+      const videoBlob = await fetch(finalized.video.blobUrl).then((r) => r.blob())
+      const uploaded = await postMultipart('/api/interview/recordings/upload', {
+        file: new File([videoBlob], 'interview-recording', { type: finalized.video.mimeType || videoBlob.type }),
+        interviewSessionId,
+        mode: RECORDING_MODES.CAMERA_MIC,
+        compositionUsed: finalized.video.compositionUsed,
+        mimeType: finalized.video.mimeType || videoBlob.type,
+        durationMs: finalized.video.durationMs,
+        endedEarlyReason: endedEarlyReason || finalized.video.endedEarlyReason,
+      })
+
+      let audioUploaded = null
+      if (finalized.audio?.state === RecordingState.READY && finalized.audio.blobUrl) {
+        try {
+          const audioBlob = await fetch(finalized.audio.blobUrl).then((r) => r.blob())
+          audioUploaded = await postMultipart(`/api/interview/recordings/${uploaded.id}/audio`, {
+            file: new File([audioBlob], 'interview-audio', { type: finalized.audio.mimeType || audioBlob.type }),
+            mimeType: finalized.audio.mimeType || audioBlob.type,
+            durationMs: finalized.video.durationMs,
+          })
+        } catch (audioErr) {
+          // The audio artifact is additive — a failure here never undoes or
+          // blocks the already-successful video upload (mirrors
+          // useMediaController's own "audio extraction never affects the
+          // video recording" discipline).
+          return { ok: true, recording: uploaded, audio: null, audioError: audioErr }
+        }
+      }
+      return { ok: true, recording: audioUploaded || uploaded, audio: audioUploaded }
+    } catch (e) {
+      return { ok: false, error: e }
+    }
+  }, [])
+
+  // Releases this hook's own stream/recording state. Used only by the
+  // interview page's restart() (never reachable mid-recording — see the
+  // Phase F.1 plan) and safe to call even if nothing was ever started.
+  const reset = useCallback(() => {
+    media.stop()
+    media.resetRecording()
+  }, [media])
+
+  return {
+    active: !!media.stream,
+    recording: media.recording,
+    requestAndStart,
+    setMuted,
+    stopAndFinalize,
+    uploadArtifacts,
+    reset,
+  }
+}
