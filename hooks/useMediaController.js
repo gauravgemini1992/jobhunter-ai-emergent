@@ -42,10 +42,20 @@
 //   stopScreenShare()                    → stops the screen track, resets state
 //   recording { supported, state, mode, mimeType, compositionUsed,
 //               startedAt, stoppedAt, durationMs, chunkCount, sizeBytes,
-//               blobUrl, endedEarlyReason, error }  — Phase D, see below
-//   startRecording(mode)                 → begins recording that mode's composed stream
-//   stopRecording()                      → ends recording; onstop finalizes the Blob
-//   resetRecording()                     → revokes the blob URL, returns recording to IDLE
+//               blobUrl, endedEarlyReason, error,
+//               audio: { supported, state, mimeType, chunkCount, sizeBytes,
+//                        blobUrl, error } }  — Phase D (video), Phase E.1 (audio)
+//   startRecording(mode, { extractAudio? })  → begins recording that mode's composed
+//                                             stream; when extractAudio is true, ALSO
+//                                             starts a second, independent, audio-only
+//                                             MediaRecorder in parallel (Phase E.1 — see
+//                                             recording.audio below). Opt-in and
+//                                             backward-compatible: omitting the option
+//                                             (or passing extractAudio: false) is byte-
+//                                             for-byte the same Phase D behavior as before.
+//   stopRecording()                      → ends recording (and the audio-only recorder,
+//                                             if one is running); onstop finalizes the Blob(s)
+//   resetRecording()                     → revokes the blob URL(s), returns recording to IDLE
 //
 // PermissionState values: UNKNOWN, REQUESTING, GRANTED, DENIED, UNAVAILABLE, ERROR.
 // UNKNOWN means "we haven't asked, or the browser won't tell us" — it is NEVER
@@ -88,9 +98,34 @@
 // recording that never emits a non-empty Blob goes to ERROR, never READY —
 // see `recording.error` for the classified reason (see §17 of the
 // directive for the full error taxonomy this covers).
+//
+// Phase E.1 — parallel audio-only extraction (`recording.audio`, opt-in via
+// startRecording(mode, { extractAudio: true })). PROBLEM: a 20-minute Phase D
+// video recording measures ~90MB+ (real-browser-measured, see scripts/
+// measure-real-audio-extraction.mjs), far past the transcription provider's
+// 25MB per-file limit (services/interview/recording-model.js's
+// MAX_TRANSCRIBABLE_BYTES). SOLUTION CHOSEN (and why): rather than upload the
+// full video and transcode it server-side (would require adding ffmpeg or an
+// equivalent heavyweight media-processing dependency — explicitly avoided
+// unless proven necessary, and it was not), this hook can ALSO run a second,
+// completely independent MediaRecorder against ONLY the microphone track
+// (`streamRef.current.getAudioTracks()[0]`, wrapped via the controller's
+// existing, unmodified `bundleTracks()` — the same primitive
+// buildRecordingComposition already uses) using the SAME opus codec Phase D's
+// combined recording already negotiates, just without the video track. Real
+// measurement showed this audio-only artifact is consistently ~20% of the
+// combined recording's size (~0.92MB/min vs ~4.58MB/min), so a 20-minute
+// audio-only artifact projects to ~18.4MB — comfortably under the 25MB
+// limit, with no chunking, no ffmpeg, and no server-side processing required.
+// The audio-only recorder is entirely independent of the main recorder: it
+// has its own state, its own Blob/URL, and its own error handling — a
+// failure here (e.g. no audio track present, or no supported audio MIME
+// type in this browser) never affects the main video recording's own
+// state, error, or Blob in any way. The ORIGINAL video recording remains
+// authoritative and is never replaced, altered, or blocked by this.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { getMediaController, NULL_MEDIA_CONTROLLER } from '@/packages/media'
+import { getMediaController, NULL_MEDIA_CONTROLLER, AUDIO_MIME_CANDIDATES } from '@/packages/media'
 import { buildScreenShareStoppedEvent, SCREEN_SHARE_STOP_REASONS } from '@/services/interview/media-integrity-events'
 
 export const PermissionState = Object.freeze({
@@ -206,6 +241,19 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
   const [recordingEndedEarlyReason, setRecordingEndedEarlyReason] = useState(null)
   const [recordingError, setRecordingError] = useState(null)
 
+  // Phase E.1 — parallel audio-only extraction state. Deliberately a fully
+  // separate set of state variables (not fields bolted onto the video
+  // recording state above) so an audio-extraction failure can never be
+  // confused with, or accidentally overwrite, the video recording's own
+  // state/error — see this file's header comment for the full rationale.
+  const [audioRecordingSupported, setAudioRecordingSupported] = useState(false)
+  const [audioRecordingState, setAudioRecordingState] = useState(RecordingState.IDLE)
+  const [audioRecordingMimeType, setAudioRecordingMimeType] = useState(null)
+  const [audioRecordingChunkCount, setAudioRecordingChunkCount] = useState(0)
+  const [audioRecordingSizeBytes, setAudioRecordingSizeBytes] = useState(0)
+  const [audioRecordingBlobUrl, setAudioRecordingBlobUrl] = useState(null)
+  const [audioRecordingError, setAudioRecordingError] = useState(null)
+
   const mediaRecorderRef = useRef(null)
   const recordingChunksRef = useRef([])
   const recordingCompositionCleanupRef = useRef(() => {})
@@ -213,6 +261,12 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
   const recordingBlobUrlRef = useRef(null)
   const recordingStartedAtRef = useRef(null)
   const recordingTickRef = useRef(null)
+
+  // Phase E.1 — the audio-only MediaRecorder's own refs, independent of the
+  // video recorder's refs above (own chunks array, own Blob URL ref).
+  const audioMediaRecorderRef = useRef(null)
+  const audioRecordingChunksRef = useRef([])
+  const audioRecordingBlobUrlRef = useRef(null)
 
   const streamRef = useRef(null)
   const levelMeterRef = useRef(null)
@@ -226,6 +280,9 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     setSecureContext(caps.secureContext)
     setScreenSupported(!!caps.canShareScreen)
     setRecordingSupported(!!caps.canRecord)
+    // Same underlying capability (window.MediaRecorder) — audio-only
+    // extraction needs nothing beyond what video recording already needs.
+    setAudioRecordingSupported(!!caps.canRecord)
   }, [controller, caps])
 
   // Best-effort initial permission read + live updates — NEVER fakes a
@@ -425,12 +482,121 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     }
   }, [])
 
+  // Phase E.1 — same revoke discipline, for the audio-only Blob URL.
+  const revokeAudioRecordingBlobUrl = useCallback(() => {
+    if (audioRecordingBlobUrlRef.current) {
+      try { URL.revokeObjectURL(audioRecordingBlobUrlRef.current) } catch {}
+      audioRecordingBlobUrlRef.current = null
+    }
+  }, [])
+
+  // Phase E.1 — stops the audio-only recorder, if one is running. Safe to
+  // call when none is (mirrors stopRecording()'s own guard). Deliberately
+  // does NOT touch the video recorder's state in any way.
+  const stopAudioRecording = useCallback(() => {
+    const recorder = audioMediaRecorderRef.current
+    if (!recorder || (recorder.state !== 'recording' && recorder.state !== 'paused')) return
+    try {
+      recorder.stop()
+    } catch (err) {
+      setAudioRecordingState(RecordingState.ERROR)
+      setAudioRecordingError(Object.assign(new Error('audio-stop-failed'), { code: 'audio-stop-failed', userMessage: 'Could not stop the audio extraction cleanly.', cause: err }))
+    }
+  }, [])
+
+  // Phase E.1 — starts a SECOND, independent MediaRecorder wrapping only the
+  // current microphone track, reusing the controller's existing generic
+  // bundleTracks()/getSupportedRecordingMimeType()/createMediaRecorder() —
+  // none of which needed any modification for this (see this file's header
+  // and browser-media-controller.js's AUDIO_MIME_CANDIDATES comment). Any
+  // failure here is captured on audioRecordingError/audioRecordingState only
+  // — it never throws out of startRecording() and never touches the video
+  // recording's own state.
+  const startAudioExtraction = useCallback(() => {
+    revokeAudioRecordingBlobUrl()
+    setAudioRecordingBlobUrl(null)
+    audioRecordingChunksRef.current = []
+    setAudioRecordingChunkCount(0)
+    setAudioRecordingSizeBytes(0)
+    setAudioRecordingError(null)
+    setAudioRecordingMimeType(null)
+
+    const audioTrack = streamRef.current?.getAudioTracks?.()[0]
+    if (!audioTrack) {
+      setAudioRecordingState(RecordingState.ERROR)
+      setAudioRecordingError(Object.assign(new Error('no-audio-track'), { code: 'no-audio-track', userMessage: 'No microphone track was available to extract audio from.' }))
+      return
+    }
+
+    try {
+      const audioOnlyStream = controller.bundleTracks([audioTrack])
+      const audioMimeType = controller.getSupportedRecordingMimeType(AUDIO_MIME_CANDIDATES)
+      if (!audioMimeType) {
+        const e = new Error('no-supported-audio-mime-type')
+        e.code = 'unsupported'
+        e.userMessage = 'This browser does not support any recordable audio-only format.'
+        throw e
+      }
+      const audioRecorder = controller.createMediaRecorder(audioOnlyStream, audioMimeType)
+      audioMediaRecorderRef.current = audioRecorder
+      setAudioRecordingMimeType(audioMimeType)
+      setAudioRecordingState(RecordingState.RECORDING)
+
+      audioRecorder.ondataavailable = (e) => {
+        try {
+          if (e.data && e.data.size > 0) {
+            audioRecordingChunksRef.current.push(e.data)
+            setAudioRecordingChunkCount((c) => c + 1)
+            setAudioRecordingSizeBytes((s) => s + e.data.size)
+          }
+        } catch (err) {
+          setAudioRecordingState(RecordingState.ERROR)
+          setAudioRecordingError(Object.assign(new Error('audio-dataavailable-failed'), { code: 'audio-dataavailable-failed', userMessage: 'A problem occurred while extracting audio.', cause: err }))
+        }
+      }
+      audioRecorder.onerror = (e) => {
+        setAudioRecordingState(RecordingState.ERROR)
+        setAudioRecordingError(Object.assign(new Error('audio-mediarecorder-error'), { code: 'audio-recorder-error', userMessage: 'Audio extraction failed unexpectedly.', cause: e?.error }))
+      }
+      audioRecorder.onstop = () => {
+        let blob
+        try {
+          blob = new Blob(audioRecordingChunksRef.current, { type: audioMimeType })
+        } catch (err) {
+          setAudioRecordingState(RecordingState.ERROR)
+          setAudioRecordingError(Object.assign(new Error('audio-blob-creation-failed'), { code: 'audio-blob-creation-failed', userMessage: 'Could not finalize the extracted audio.', cause: err }))
+          return
+        }
+        if (!blob.size) {
+          setAudioRecordingState(RecordingState.ERROR)
+          setAudioRecordingError(Object.assign(new Error('empty-audio'), { code: 'empty-audio', userMessage: 'Audio extraction produced no audio.' }))
+          return
+        }
+        const url = URL.createObjectURL(blob)
+        audioRecordingBlobUrlRef.current = url
+        setAudioRecordingBlobUrl(url)
+        setAudioRecordingState(RecordingState.READY)
+      }
+
+      audioRecorder.start(1000) // same 1s timeslice as the video recorder — proven, not novel
+    } catch (e) {
+      setAudioRecordingState(RecordingState.ERROR)
+      setAudioRecordingError(e)
+    }
+  }, [controller, revokeAudioRecordingBlobUrl])
+
   // Phase D §7/§9 — stops the ACTIVE MediaRecorder. This only asks the
   // recorder to stop; it does NOT itself finalize the Blob or set READY —
   // that happens in the recorder's own `onstop` handler (registered in
   // startRecording below), once the browser has genuinely finished
   // flushing the final chunk. Safe to call when nothing is recording.
   const stopRecording = useCallback(() => {
+    // Phase E.1 — the audio-only recorder (if extractAudio was used) is
+    // stopped independently, before the video-recorder guard below returns
+    // early for any reason: an audio-only extraction should never be left
+    // running just because the video recorder object itself is in a state
+    // this function ignores.
+    stopAudioRecording()
     const recorder = mediaRecorderRef.current
     if (!recorder || (recorder.state !== 'recording' && recorder.state !== 'paused')) return
     setRecordingState(RecordingState.STOPPING)
@@ -440,14 +606,14 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
       setRecordingState(RecordingState.ERROR)
       setRecordingError(Object.assign(new Error('stop-failed'), { code: 'stop-failed', userMessage: 'Could not stop the recording cleanly.', cause: err }))
     }
-  }, [])
+  }, [stopAudioRecording])
 
   // Phase D §5/§6/§7 — starts recording `mode`'s composed stream. Verifies
   // required source tracks are active FIRST (via
   // controller.buildRecordingComposition, which throws a typed
   // 'missing-tracks' error otherwise) — MediaRecorder is never even
   // constructed against an incomplete source.
-  const startRecording = useCallback(async (mode) => {
+  const startRecording = useCallback(async (mode, { extractAudio = false } = {}) => {
     if (recordingState === RecordingState.RECORDING || recordingState === RecordingState.STARTING) return
     setRecordingState(RecordingState.STARTING)
     setRecordingError(null)
@@ -461,6 +627,20 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     setRecordingStoppedAt(null)
     setRecordingDurationMs(0)
     setRecordingMode(mode)
+
+    // Phase E.1 — always reset audio-extraction state at the start of a new
+    // recording (whether or not THIS recording uses extractAudio), so a
+    // previous recording's audio Blob/URL/error never lingers into a new
+    // one. Set back to IDLE here; startAudioExtraction() below (only called
+    // when extractAudio is true) moves it to RECORDING itself.
+    revokeAudioRecordingBlobUrl()
+    setAudioRecordingBlobUrl(null)
+    audioRecordingChunksRef.current = []
+    setAudioRecordingChunkCount(0)
+    setAudioRecordingSizeBytes(0)
+    setAudioRecordingError(null)
+    setAudioRecordingMimeType(null)
+    setAudioRecordingState(RecordingState.IDLE)
 
     try {
       const { stream: recordingStream, compositionUsed, cleanup } = controller.buildRecordingComposition({
@@ -559,6 +739,13 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
       setRecordingStartedAt(recordingStartedAtRef.current)
       setRecordingState(RecordingState.RECORDING)
 
+      // Phase E.1 — start the independent audio-only recorder AFTER the
+      // video recorder has successfully started, so an audio-extraction
+      // failure (caught entirely inside startAudioExtraction) can never
+      // prevent or roll back a video recording that already started
+      // successfully.
+      if (extractAudio) startAudioExtraction()
+
       // §18 — bound worst-case memory growth for this local-Blob-only
       // phase; also drives the live duration display.
       recordingTickRef.current = setInterval(() => {
@@ -576,7 +763,7 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
       setRecordingError(e)
       throw e
     }
-  }, [controller, recordingState, revokeRecordingBlobUrl, clearRecordingTick, teardownRecordingWatchers, stopRecording])
+  }, [controller, recordingState, revokeRecordingBlobUrl, clearRecordingTick, teardownRecordingWatchers, stopRecording, revokeAudioRecordingBlobUrl, startAudioExtraction])
 
   // Returns recording to IDLE and revokes the Blob object URL (§8 — "clean
   // up object URLs when no longer needed," never leaked). Safe to call
@@ -596,7 +783,19 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     setRecordingStartedAt(null)
     setRecordingStoppedAt(null)
     recordingChunksRef.current = []
-  }, [revokeRecordingBlobUrl])
+
+    // Phase E.1 — reset the audio-only extraction state alongside the video
+    // recording state (harmless/no-op if extractAudio was never used — the
+    // audio state is already IDLE in that case).
+    revokeAudioRecordingBlobUrl()
+    setAudioRecordingBlobUrl(null)
+    setAudioRecordingState(RecordingState.IDLE)
+    setAudioRecordingMimeType(null)
+    setAudioRecordingChunkCount(0)
+    setAudioRecordingSizeBytes(0)
+    setAudioRecordingError(null)
+    audioRecordingChunksRef.current = []
+  }, [revokeRecordingBlobUrl, revokeAudioRecordingBlobUrl])
 
   // Cleanup on unmount / navigation — never leave a camera/mic light on.
   useEffect(() => {
@@ -615,6 +814,10 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
       try { recordingCompositionCleanupRef.current() } catch {}
       if (recordingTickRef.current) { try { clearInterval(recordingTickRef.current) } catch {} }
       if (recordingBlobUrlRef.current) { try { URL.revokeObjectURL(recordingBlobUrlRef.current) } catch {} }
+      // Phase E.1 — never leave the audio-only recorder running, or its Blob
+      // URL alive, past unmount either.
+      try { if (audioMediaRecorderRef.current && audioMediaRecorderRef.current.state !== 'inactive') audioMediaRecorderRef.current.stop() } catch {}
+      if (audioRecordingBlobUrlRef.current) { try { URL.revokeObjectURL(audioRecordingBlobUrlRef.current) } catch {} }
     }
   }, [controller, teardownTrackWatchers])
 
@@ -625,6 +828,9 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
       try { controller.stopStream(screenStreamRef.current) } catch {}
       try { if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') mediaRecorderRef.current.stop() } catch {}
       if (recordingBlobUrlRef.current) { try { URL.revokeObjectURL(recordingBlobUrlRef.current) } catch {} }
+      // Phase E.1
+      try { if (audioMediaRecorderRef.current && audioMediaRecorderRef.current.state !== 'inactive') audioMediaRecorderRef.current.stop() } catch {}
+      if (audioRecordingBlobUrlRef.current) { try { URL.revokeObjectURL(audioRecordingBlobUrlRef.current) } catch {} }
     }
     window.addEventListener('beforeunload', onBeforeUnload)
     window.addEventListener('pagehide', onBeforeUnload)
@@ -673,6 +879,19 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
       blobUrl: recordingBlobUrl,
       endedEarlyReason: recordingEndedEarlyReason,
       error: recordingError,
+      // Phase E.1 — parallel audio-only extraction, opt-in via
+      // startRecording(mode, { extractAudio: true }). Independent of every
+      // field above: this can be READY/ERROR/IDLE regardless of the video
+      // recording's own state.
+      audio: {
+        supported: audioRecordingSupported,
+        state: audioRecordingState,
+        mimeType: audioRecordingMimeType,
+        chunkCount: audioRecordingChunkCount,
+        sizeBytes: audioRecordingSizeBytes,
+        blobUrl: audioRecordingBlobUrl,
+        error: audioRecordingError,
+      },
     },
     startRecording, stopRecording, resetRecording,
     provider_name: controller.name,
@@ -687,6 +906,8 @@ export function useMediaController({ onScreenShareIntegrityEvent } = {}) {
     recordingSupported, recordingState, recordingMode, recordingMimeType, recordingCompositionUsed,
     recordingStartedAt, recordingStoppedAt, recordingDurationMs, recordingChunkCount, recordingSizeBytes,
     recordingBlobUrl, recordingEndedEarlyReason, recordingError,
+    audioRecordingSupported, audioRecordingState, audioRecordingMimeType, audioRecordingChunkCount,
+    audioRecordingSizeBytes, audioRecordingBlobUrl, audioRecordingError,
     startRecording, stopRecording, resetRecording,
     controller,
   ])

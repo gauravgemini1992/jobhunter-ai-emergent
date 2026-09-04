@@ -64,8 +64,25 @@ check('every recording route response is built via toPublicRecordingView(...)', 
 {
   const fnMatch = service.match(/export function toPublicRecordingView\([\s\S]*?\n}/)
   const fnBody = fnMatch ? fnMatch[0] : ''
-  check('toPublicRecordingView destructures storage_reference out of the raw record before spreading the rest', /const \{ storage_reference, transcript, \.\.\.rest \}/.test(fnBody))
+  check('toPublicRecordingView destructures storage_reference out of the raw record before spreading the rest', /const \{ storage_reference, transcript, audio_artifact, \.\.\.rest \}/.test(fnBody))
   check('toPublicRecordingView never re-includes object_key or bucket in its returned storage_reference', fnBody.includes('storage_reference ?') && !/object_key: storage_reference\.object_key/.test(fnBody) && !/bucket: storage_reference\.bucket/.test(fnBody))
+  // Phase E.1 — the derived audio artifact's own storage_reference must be
+  // withheld the identical way the original recording's is above (same
+  // object_key/bucket exposure risk, same fix).
+  check('toPublicRecordingView never re-includes the audio artifact\'s object_key or bucket', !/object_key: audio_artifact\.storage_reference\.object_key/.test(fnBody) && !/bucket: audio_artifact\.storage_reference\.bucket/.test(fnBody))
+  check('toPublicRecordingView withholds the audio artifact\'s storage_reference to provider/encrypted only', /audio_artifact\.storage_reference \? \{ provider: audio_artifact\.storage_reference\.provider, encrypted: audio_artifact\.storage_reference\.encrypted \}/.test(fnBody))
+}
+
+// ---- 4b. Phase E.1 — the new uploadAudioArtifact() method must follow the
+// SAME ownership + trusted-userId discipline as every other method in this
+// file (Step 6: "client userId override", "recording ownership"). ----
+{
+  const fnMatch = service.match(/async uploadAudioArtifact\([\s\S]*?\n  \}\n/)
+  const fnBody = fnMatch ? fnMatch[0] : ''
+  check('uploadAudioArtifact() exists', !!fnMatch, fnMatch ? undefined : 'method not found — check the closing-brace pattern still matches')
+  check('uploadAudioArtifact() requires ownership via _requireOwnedRecording (not a direct repo read)', /_requireOwnedRecording\(/.test(fnBody))
+  check('uploadAudioArtifact() never spreads a client object after userId (client-userId-override pattern)', !/\{\s*userId\s*,\s*\.\.\./.test(fnBody))
+  check('uploadAudioArtifact() generates its own object key rather than reusing the recording\'s stored one', /generateObjectKey\(/.test(fnBody) && !/record\.storage_reference\.object_key/.test(fnBody))
 }
 
 // ---- 5. No public recording URLs: the storage provider must not

@@ -93,6 +93,23 @@ const RECORDING_MIME_CANDIDATES = [
   'video/mp4',
 ]
 
+// Phase E.1 — candidate containers for a SEPARATE, audio-only MediaRecorder
+// (see buildRecordingComposition's sibling concept below and hooks/
+// useMediaController.js's startRecording(mode, { extractAudio }) for the
+// caller). Opus-in-WebM first — the exact same audio codec Phase D's own
+// combined recording already negotiates via the candidates above, so this
+// introduces no new codec, only a smaller container scope (audio track
+// only, via bundleTracks() below — no new track, no new codec, no new
+// dependency). Real-browser measurement (scripts/measure-real-audio-
+// extraction.mjs, Phase E.1 Step 2) confirmed 'audio/webm;codecs=opus' is
+// what a real fake-device Chromium actually picks here.
+export const AUDIO_MIME_CANDIDATES = [
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/ogg;codecs=opus',
+  'audio/mp4',
+]
+
 // ────────────────────────────────────────────────────────────────
 // Human-readable translation for getUserMedia error names. Same spirit (and
 // largely the same mapping) as browser-video-provider.js's translateMediaError

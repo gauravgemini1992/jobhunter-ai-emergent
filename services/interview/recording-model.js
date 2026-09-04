@@ -114,6 +114,15 @@ export const ALL_COMPOSITION_MODES = Object.freeze(Object.values(COMPOSITION_MOD
 // to reject anything else outright, before it ever reaches storage.
 export const ACCEPTED_RECORDING_MIME_PREFIXES = Object.freeze([
   'video/webm', 'video/mp4', 'audio/webm', 'audio/mp4', 'audio/mpeg', 'audio/wav',
+  // Phase E.1 — 'audio/ogg' added because packages/media/browser-media-
+  // controller.js's AUDIO_MIME_CANDIDATES includes 'audio/ogg;codecs=opus'
+  // as a fallback candidate for browsers that support Opus-in-Ogg but not
+  // Opus-in-WebM for a bare audio-only MediaRecorder. Real-browser
+  // measurement (scripts/measure-real-audio-extraction.mjs) showed Chromium
+  // picks 'audio/webm;codecs=opus' first, so this fallback is currently
+  // unverified in a real browser — see the Phase E.1 report's browser-
+  // compatibility-limitations section.
+  'audio/ogg',
 ])
 
 export function isAcceptedMimeType(mimeType) {
@@ -300,5 +309,78 @@ export function buildRecordingRecord({
     status: RECORDING_STATUS.UPLOAD_PENDING,
     error_code: null,
     deletion_status: 'not_deleted',
+    // Phase E.1 — a DERIVED, OPTIONAL transcription input, distinct from
+    // the original recording above in every respect: it has its own
+    // storage_reference (own object_key — never reuses the video's), its
+    // own mime_type/size_bytes/duration_ms/checksum, and its presence or
+    // absence never changes recording_metadata, storage_reference, status,
+    // or validity above. null until (if ever) uploadAudioArtifact() is
+    // called (services/interview/recording.service.js). The original video
+    // recording remains the authoritative interview artifact at all times;
+    // this field exists purely so transcribeRecording() has something
+    // small enough to feed the 25MB-limited provider (see
+    // MAX_TRANSCRIBABLE_BYTES below) without ever replacing or deleting
+    // the original.
+    audio_artifact: null,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Phase E.1 — audio artifact validation + record shape (Step 5/7). Mirrors
+// the discipline of validateUploadMetadata/validateUploadBytes above:
+// metadata is checked first (cheap, no I/O), then the ACTUAL bytes received
+// are checked separately, never trusting a client-declared size. Every
+// failure is a typed error with a stable .code — 'AUDIO_TOO_LARGE' is
+// spelled exactly as the directive's own Step 7 names it (the one
+// deliberate departure from this file's usual kebab-case codes, so a caller
+// can match on the literal string the directive specifies).
+// ---------------------------------------------------------------------------
+
+/** Metadata-only checks — no I/O, run before the bytes are even read. */
+export function validateAudioArtifactMetadata({ mimeType, durationMs }) {
+  if (!isAcceptedMimeType(mimeType)) throw fail('unsupported-audio-mime', `Unsupported audio artifact MIME type: ${mimeType}`)
+  if (durationMs != null && (!Number.isFinite(Number(durationMs)) || Number(durationMs) < 0)) {
+    throw fail('invalid-audio-duration', 'Audio artifact durationMs must be a non-negative number.')
+  }
+  return true
+}
+
+/**
+ * Validate the ACTUAL audio bytes received. Never silently truncates or
+ * chunks an oversized artifact (Step 7's explicit instruction) — an
+ * over-limit audio artifact is rejected outright with AUDIO_TOO_LARGE, the
+ * same way an oversized video upload is rejected outright by
+ * validateUploadBytes above, never partially accepted.
+ */
+export function validateAudioArtifactBytes({ byteLength }) {
+  const size = Number(byteLength) || 0
+  if (size <= 0) throw fail('empty-audio-artifact', 'The extracted audio artifact is empty.')
+  if (size > MAX_TRANSCRIBABLE_BYTES) {
+    throw fail('AUDIO_TOO_LARGE', `Audio artifact (${Math.round(size / 1024 / 1024)}MB) exceeds the transcription provider's ${Math.round(MAX_TRANSCRIBABLE_BYTES / 1024 / 1024)}MB per-file limit.`)
+  }
+  return true
+}
+
+/**
+ * Build the audio_artifact sub-record attached to an existing recording via
+ * services/interview/recording.service.js#uploadAudioArtifact(). Deliberately
+ * mirrors buildRecordingRecord()'s storage_reference shape (provider/bucket/
+ * object_key/encrypted) so both artifacts are read the same way by
+ * transcribeRecording(), but is otherwise a SEPARATE object — attaching one
+ * never mutates recording_metadata or storage_reference above.
+ */
+export function buildAudioArtifactRecord({ mimeType, sizeBytes, durationMs, checksum, objectKey, storageProvider }) {
+  return {
+    mime_type: mimeType,
+    size_bytes: sizeBytes,
+    duration_ms: durationMs ?? null,
+    checksum: checksum || null,
+    storage_reference: {
+      provider: storageProvider || null,
+      bucket: null,
+      object_key: objectKey || null,
+      encrypted: false,
+    },
+    uploaded_at: new Date().toISOString(),
   }
 }

@@ -20,6 +20,8 @@
         "test:recording-model": "node scripts/smoke-test-recording-model.mjs",
         "test:recording-service": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-recording-service.mjs",
         "verify:recording-upload-boundary": "node --import ./scripts/lib/register-at-alias.mjs scripts/verify-real-blob-upload-boundary.mjs",
+        "measure:audio-extraction": "node scripts/measure-real-audio-extraction.mjs",
+        "verify:audio-transcription-readiness": "node --import ./scripts/lib/register-at-alias.mjs scripts/verify-real-audio-transcription-readiness.mjs",
         "test:video-session-model": "node scripts/smoke-test-video-session-model.mjs",
         "test:video-lifecycle": "node scripts/verify-video-lifecycle.mjs",
         "test:gap-intelligence-ui-contract": "node scripts/verify-gap-intelligence-ui-contract.mjs",

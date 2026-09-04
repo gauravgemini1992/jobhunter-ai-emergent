@@ -3,4 +3,4 @@
 // index.js and packages/video/index.js).
 
 export { getMediaController, currentMediaProviderName, NULL_MEDIA_CONTROLLER } from './provider-factory.js'
-export { translateMediaError, classifyMediaError, translateScreenShareError, classifyScreenShareError } from './browser-media-controller.js'
+export { translateMediaError, classifyMediaError, translateScreenShareError, classifyScreenShareError, AUDIO_MIME_CANDIDATES } from './browser-media-controller.js'

@@ -18,6 +18,8 @@ import { encryptText, decryptText } from '@/services/security/encryption.js'
 import {
   RECORDING_STATUS, assertValidTransition, validateUploadMetadata, validateUploadBytes,
   buildRecordingRecord, sanitizeClientFilename, MAX_TRANSCRIBABLE_BYTES,
+  // Phase E.1
+  validateAudioArtifactMetadata, validateAudioArtifactBytes, buildAudioArtifactRecord,
 } from './recording-model.js'
 
 // Ownership-check failures are deliberately reported with the SAME message
@@ -47,11 +49,23 @@ function decryptTranscript(value) {
 // (not a route-layer afterthought) so every call site uses it.
 export function toPublicRecordingView(record) {
   if (!record) return null
-  const { storage_reference, transcript, ...rest } = record
+  const { storage_reference, transcript, audio_artifact, ...rest } = record
   return {
     ...rest,
     storage_reference: storage_reference ? { provider: storage_reference.provider, encrypted: storage_reference.encrypted } : null, // object_key/bucket withheld
     transcript: transcript ? decryptTranscript(transcript) : null,
+    // Phase E.1 — same withholding discipline as storage_reference above:
+    // the audio artifact's own object_key/bucket must never reach a
+    // response either. Only presence + harmless descriptive fields are
+    // exposed; a null audio_artifact (no extraction was ever attached)
+    // stays null rather than becoming a misleading empty object.
+    audio_artifact: audio_artifact ? {
+      mime_type: audio_artifact.mime_type,
+      size_bytes: audio_artifact.size_bytes,
+      duration_ms: audio_artifact.duration_ms,
+      uploaded_at: audio_artifact.uploaded_at,
+      storage_reference: audio_artifact.storage_reference ? { provider: audio_artifact.storage_reference.provider, encrypted: audio_artifact.storage_reference.encrypted } : null,
+    } : null,
   }
 }
 
@@ -135,34 +149,106 @@ export class RecordingService {
   }
 
   /**
+   * Phase E.1 — Step 3/4/5: attach a derived, transcription-ready audio
+   * artifact to an already-uploaded recording. This is ADDITIVE ONLY — it
+   * never reads, alters, or replaces the original recording's own
+   * storage_reference/recording_metadata/status; it only ever writes the
+   * separate audio_artifact field (see buildAudioArtifactRecord's own doc
+   * comment in recording-model.js). Ownership is enforced the identical way
+   * uploadRecording() enforces it above: _requireOwnedRecording resolves to
+   * null (and throws recording-not-found) for both "doesn't exist" and
+   * "belongs to someone else," so no existence leak either way — this
+   * covers Step 6's "cross-user recording access" and "client userId
+   * override" checks structurally, the same as every other method here.
+   * @param {{ userId: string, recordingId: string, mimeType: string, durationMs?: number, bytes: Buffer }} params
+   */
+  async uploadAudioArtifact({ userId, recordingId, mimeType, durationMs, bytes }) {
+    if (!userId) throw Object.assign(new Error('Authentication required.'), { code: 'unauthorized' })
+    const record = await this._requireOwnedRecording(recordingId, userId)
+    if (record.status === RECORDING_STATUS.DELETED) {
+      throw Object.assign(new Error('Cannot attach an audio artifact to a deleted recording.'), { code: 'invalid-state-for-audio-upload' })
+    }
+    // Metadata first (cheap, no I/O), THEN the actual received bytes —
+    // same ordering discipline as uploadRecording() above.
+    validateAudioArtifactMetadata({ mimeType, durationMs })
+    validateAudioArtifactBytes({ byteLength: bytes?.length })
+
+    // Step 10 test J ("repeated extraction") — a re-extraction replaces the
+    // PREVIOUS audio artifact's object, not just its metadata pointer; the
+    // old object is removed so re-running extraction never accumulates
+    // orphaned storage objects. Best-effort: a failure to delete the old
+    // object must never block attaching the new, valid one.
+    if (record.audio_artifact?.storage_reference?.object_key) {
+      await this._storage.deleteObject(record.audio_artifact.storage_reference.object_key).catch(() => {})
+    }
+
+    // A brand-new, independent object key — never the recording's own
+    // object_key, so the original video's stored bytes are never at risk
+    // of being overwritten by an audio-artifact write.
+    const objectKey = this._storage.generateObjectKey({ userId, interviewSessionId: record.interview_session_id })
+    const putResult = await this._storage.putObject(objectKey, bytes, { contentType: mimeType })
+    const audioArtifact = buildAudioArtifactRecord({
+      mimeType, sizeBytes: bytes.length, durationMs, checksum: putResult.checksum,
+      objectKey, storageProvider: this._storage.providerName,
+    })
+    return this._recordingRepo.update(recordingId, userId, { audio_artifact: audioArtifact })
+  }
+
+  /**
    * Step 5/6/7 — retrieve the stored recording, run transcription, verify
    * the result, and persist it. Never transitions FAILED -> TRANSCRIBED
    * without passing through this method's own successful transcription
    * call in between (enforced structurally by assertValidTransition, not
    * by convention).
+   *
+   * Phase E.1 — Step 5: prefers a derived audio_artifact when one is
+   * attached (small enough for the 25MB provider limit even at a full
+   * 20-minute recording — see scripts/measure-real-audio-extraction.mjs),
+   * falling back to the original video bytes when none exists (byte-for-
+   * byte the same behavior Phase E originally shipped) — so every existing
+   * caller/test that never attaches an audio artifact is completely
+   * unaffected by this change.
    */
   async transcribeRecording({ userId, recordingId, language }) {
     const record = await this._requireOwnedRecording(recordingId, userId)
     assertValidTransition(record.status, RECORDING_STATUS.TRANSCRIBING) // throws if e.g. DELETED or already TRANSCRIBING
     await this._recordingRepo.update(recordingId, userId, { status: RECORDING_STATUS.TRANSCRIBING })
 
+    // Choose the transcription SOURCE — never mutates either artifact, just
+    // picks which one's bytes to read. The original recording's own fields
+    // (record.storage_reference / record.recording_metadata) are read here
+    // only in the fallback branch and are otherwise left completely alone.
+    const usingAudioArtifact = !!record.audio_artifact
+    const sourceRef = usingAudioArtifact ? record.audio_artifact.storage_reference : record.storage_reference
+    const sourceSizeBytes = usingAudioArtifact ? record.audio_artifact.size_bytes : record.recording_metadata.size_bytes
+    const sourceChecksum = usingAudioArtifact ? record.audio_artifact.checksum : record.recording_metadata.checksum
+    const sourceMimeType = usingAudioArtifact ? record.audio_artifact.mime_type : record.recording_metadata.mime_type
+
     try {
-      if (record.recording_metadata.size_bytes > MAX_TRANSCRIBABLE_BYTES) {
-        throw Object.assign(new Error('Recording exceeds the transcription provider size limit.'), { code: 'transcription-too-large' })
+      if (sourceSizeBytes > MAX_TRANSCRIBABLE_BYTES) {
+        // Step 7 — explicit, never a silent truncation/chunk. AUDIO_TOO_LARGE
+        // is spelled exactly as the directive's own Step 7 names it; the
+        // video-fallback path keeps Phase E's original 'transcription-too-large'
+        // code unchanged, for backward compatibility with existing callers.
+        throw Object.assign(
+          new Error(usingAudioArtifact ? 'Audio artifact exceeds the transcription provider size limit.' : 'Recording exceeds the transcription provider size limit.'),
+          { code: usingAudioArtifact ? 'AUDIO_TOO_LARGE' : 'transcription-too-large' },
+        )
       }
-      const stored = await this._storage.getObject(record.storage_reference.object_key)
-      // Step 7 #4 — recording checksum/object identity must be stable: the
-      // bytes fetched back from storage must hash to the same checksum
-      // recorded at upload time, or the transcript would be generated from
+      const stored = await this._storage.getObject(sourceRef.object_key)
+      // Step 7 #4 — checksum/object identity must be stable: the bytes
+      // fetched back from storage must hash to the same checksum recorded
+      // at upload time, or the transcript would be generated from
       // something other than the artifact the record claims to describe.
-      if (stored.checksum !== record.recording_metadata.checksum) {
-        throw Object.assign(new Error('Stored recording checksum does not match the recorded metadata — refusing to transcribe an unverifiable artifact.'), { code: 'checksum-mismatch' })
+      // Applies identically whichever artifact is the source.
+      if (stored.checksum !== sourceChecksum) {
+        throw Object.assign(new Error('Stored artifact checksum does not match the recorded metadata — refusing to transcribe an unverifiable artifact.'), { code: 'checksum-mismatch' })
       }
 
       const result = await this._transcription.transcribe({
         bytes: stored.bytes,
-        filename: `${recordingId}.webm`,
-        mimeType: record.recording_metadata.mime_type,
+        filename: `${recordingId}${usingAudioArtifact ? '-audio' : ''}.webm`,
+        mimeType: sourceMimeType,
         language,
         userId,
       })
@@ -196,18 +282,26 @@ export class RecordingService {
 
   /** Step 4/9 — deterministic deletion: both the stored bytes AND the
    * metadata record's status move together; a recording can never be left
-   * "deleted" in one place and "available" in the other. */
+   * "deleted" in one place and "available" in the other.
+   *
+   * Phase E.1 — Step 10 test I ("cleanup"): the derived audio_artifact, if
+   * one was ever attached, is deleted right alongside the original — never
+   * left behind as an orphaned object once its parent recording is gone. */
   async deleteRecording({ userId, recordingId }) {
     const record = await this._requireOwnedRecording(recordingId, userId)
     assertValidTransition(record.status, RECORDING_STATUS.DELETED)
     if (record.storage_reference?.object_key) {
       await this._storage.deleteObject(record.storage_reference.object_key)
     }
+    if (record.audio_artifact?.storage_reference?.object_key) {
+      await this._storage.deleteObject(record.audio_artifact.storage_reference.object_key)
+    }
     return this._recordingRepo.update(recordingId, userId, {
       status: RECORDING_STATUS.DELETED,
       deletion_status: 'deleted',
       transcript: null,
       storage_reference: { provider: record.storage_reference?.provider || null, bucket: null, object_key: null, encrypted: false },
+      audio_artifact: null,
     })
   }
 }

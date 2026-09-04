@@ -9,6 +9,8 @@ import {
   validateUploadMetadata, validateUploadBytes, sanitizeClientFilename,
   isAcceptedMimeType, isSupportedLanguageRequest, SUPPORTED_LANGUAGES, AUTO_LANGUAGE,
   buildRecordingRecord, RECORDING_MODES, MAX_UPLOAD_BYTES, MAX_TRANSCRIBABLE_BYTES,
+  // Phase E.1
+  validateAudioArtifactMetadata, validateAudioArtifactBytes, buildAudioArtifactRecord,
 } from '../services/interview/recording-model.js'
 
 const results = []
@@ -97,6 +99,38 @@ record('an unsupported language code is rejected', !isSupportedLanguageRequest('
     'storage_reference' in rec && 'recording_metadata' in rec && 'retention_policy' in rec && 'transcript' in rec && 'deletion_status' in rec)
 }
 record('MAX_TRANSCRIBABLE_BYTES matches OpenAI\'s documented 25MB Whisper limit', MAX_TRANSCRIBABLE_BYTES === 25 * 1024 * 1024)
+
+// =============================================================================
+// PHASE E.1 — pure audio-artifact validation + record-shape functions.
+// =============================================================================
+record('validateAudioArtifactMetadata accepts a real audio MIME + non-negative duration', (() => { try { validateAudioArtifactMetadata({ mimeType: 'audio/webm;codecs=opus', durationMs: 1000 }); return true } catch { return false } })())
+record('validateAudioArtifactMetadata accepts a null duration (unknown yet)', (() => { try { validateAudioArtifactMetadata({ mimeType: 'audio/webm', durationMs: null }); return true } catch { return false } })())
+{
+  const r = throws(() => validateAudioArtifactMetadata({ mimeType: 'application/x-msdownload', durationMs: 1000 }))
+  record('validateAudioArtifactMetadata rejects an unsupported MIME type', r.threw && r.code === 'unsupported-audio-mime', JSON.stringify(r))
+}
+{
+  const r = throws(() => validateAudioArtifactMetadata({ mimeType: 'audio/webm', durationMs: -5 }))
+  record('validateAudioArtifactMetadata rejects a negative duration', r.threw && r.code === 'invalid-audio-duration', JSON.stringify(r))
+}
+record('validateAudioArtifactBytes accepts a real non-empty, in-limit size', (() => { try { validateAudioArtifactBytes({ byteLength: 1000 }); return true } catch { return false } })())
+{
+  const r = throws(() => validateAudioArtifactBytes({ byteLength: 0 }))
+  record('validateAudioArtifactBytes rejects an empty (0-byte) artifact', r.threw && r.code === 'empty-audio-artifact', JSON.stringify(r))
+}
+{
+  const r = throws(() => validateAudioArtifactBytes({ byteLength: MAX_TRANSCRIBABLE_BYTES + 1 }))
+  record('validateAudioArtifactBytes rejects an oversized artifact with the literal AUDIO_TOO_LARGE code (never silently truncated)', r.threw && r.code === 'AUDIO_TOO_LARGE', JSON.stringify(r))
+}
+record('validateAudioArtifactBytes accepts exactly the limit (boundary is inclusive)', (() => { try { validateAudioArtifactBytes({ byteLength: MAX_TRANSCRIBABLE_BYTES }); return true } catch { return false } })())
+{
+  const art = buildAudioArtifactRecord({ mimeType: 'audio/webm;codecs=opus', sizeBytes: 4200, durationMs: 12000, checksum: 'abc123', objectKey: 'recordings/u1/s1/audio.bin', storageProvider: 'memory' })
+  record('buildAudioArtifactRecord preserves mime/size/duration/checksum', art.mime_type === 'audio/webm;codecs=opus' && art.size_bytes === 4200 && art.duration_ms === 12000 && art.checksum === 'abc123')
+  record('buildAudioArtifactRecord\'s storage_reference mirrors the video record\'s own shape (provider/bucket/object_key/encrypted)', art.storage_reference.provider === 'memory' && art.storage_reference.bucket === null && art.storage_reference.object_key === 'recordings/u1/s1/audio.bin' && art.storage_reference.encrypted === false)
+  record('buildAudioArtifactRecord stamps a real uploaded_at timestamp', typeof art.uploaded_at === 'string' && !Number.isNaN(Date.parse(art.uploaded_at)))
+}
+record('buildRecordingRecord\'s own audio_artifact field starts null (never replaces the original recording)', buildRecordingRecord({ interviewSessionId: 's1', mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', sizeBytes: 1000 }).audio_artifact === null)
+record('isAcceptedMimeType also accepts audio/ogg (Phase E.1\'s fallback audio candidate)', isAcceptedMimeType('audio/ogg;codecs=opus'))
 
 const failed = results.filter((r) => !r.pass)
 console.log(`\n=== RESULT: ${results.length - failed.length}/${results.length} checks passed ===`)

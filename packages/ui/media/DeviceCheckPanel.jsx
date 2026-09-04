@@ -145,6 +145,8 @@ export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, all
   // what this says, so an out-of-date selection can never start an invalid
   // recording.
   const [selectedRecordingMode, setSelectedRecordingMode] = useState(RECORDING_MODES.CAMERA_MIC)
+  // Phase E.1 — test-only opt-in toggle, see handleStartRecording below.
+  const [extractAudioEnabled, setExtractAudioEnabled] = useState(false)
 
   useEffect(() => {
     const el = videoElRef.current
@@ -193,7 +195,15 @@ export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, all
   const handleStop = () => { media.stop(); setBegan(false) }
   const handleShareScreen = () => { media.requestScreenShare().catch(() => {}) }
   const handleStopScreenShare = () => { media.stopScreenShare() }
-  const handleStartRecording = () => { media.startRecording(selectedRecordingMode).catch(() => {}) }
+  // Phase E.1 — test-only toggle for the opt-in parallel audio-only
+  // extraction (hooks/useMediaController.js's startRecording(mode, {
+  // extractAudio })). This debug page is the same REAL BROWSER test
+  // infrastructure Phase D/E's own scripts already drive — never part of
+  // the production /interview experience — so wiring this here (rather
+  // than inventing a separate page) keeps Step 2/8's real-browser
+  // measurement and readiness proof exercising the ACTUAL production hook
+  // code, not a reimplementation of it.
+  const handleStartRecording = () => { media.startRecording(selectedRecordingMode, { extractAudio: extractAudioEnabled }).catch(() => {}) }
   const handleStopRecording = () => { media.stopRecording() }
   const handleResetRecording = () => { media.resetRecording() }
   const handlePlaybackStop = () => {
@@ -455,6 +465,18 @@ export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, all
               )}
 
               {(media.recording.state === RecordingState.IDLE || media.recording.state === RecordingState.ERROR) && (
+                <label className="flex items-center gap-2 mb-3 text-[12px] text-muted-foreground cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={extractAudioEnabled}
+                    onChange={(e) => setExtractAudioEnabled(e.target.checked)}
+                    data-testid="device-check-recording-extract-audio-toggle"
+                  />
+                  Also extract audio-only (Phase E.1 — transcription-ready artifact)
+                </label>
+              )}
+
+              {(media.recording.state === RecordingState.IDLE || media.recording.state === RecordingState.ERROR) && (
                 <>
                   {(() => {
                     const meta = RECORDING_MODE_META.find((m) => m.mode === selectedRecordingMode)
@@ -523,6 +545,28 @@ export function DeviceCheckPanel({ requestVideo = true, requestAudio = true, all
                   >
                     {formatDuration(media.recording.durationMs)} · {formatBytes(media.recording.sizeBytes)} · {media.recording.mimeType} · {media.recording.chunkCount} chunk{media.recording.chunkCount === 1 ? '' : 's'}
                   </div>
+                </div>
+              )}
+
+              {/* Phase E.1 — the independent audio-only extraction's own state,
+                  exposed the same way the video recording's meta is above, for
+                  real-browser Playwright tests to read (see
+                  tests/e2e/audio-extraction.spec.js). Rendered whenever
+                  extraction was ever attempted this recording (not just when
+                  READY), so a real-browser test can also observe an ERROR
+                  state — e.g. no microphone track available. */}
+              {media.recording.audio.state !== RecordingState.IDLE && (
+                <div
+                  className="mt-2 text-[11px] text-muted-foreground font-mono"
+                  data-testid="device-check-recording-audio-meta"
+                  data-state={media.recording.audio.state}
+                  data-size-bytes={media.recording.audio.sizeBytes}
+                  data-mime-type={media.recording.audio.mimeType || ''}
+                  data-chunk-count={media.recording.audio.chunkCount}
+                  data-blob-url={media.recording.audio.blobUrl || ''}
+                  data-error-code={media.recording.audio.error?.code || ''}
+                >
+                  audio: {media.recording.audio.state} · {formatBytes(media.recording.audio.sizeBytes)} · {media.recording.audio.mimeType || media.recording.audio.error?.code || ''}
                 </div>
               )}
 

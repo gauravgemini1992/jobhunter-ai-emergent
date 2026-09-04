@@ -1347,7 +1347,7 @@ async function handler(request, { params }) {
         return cors(NextResponse.json({ error: e.message, code: e.code || 'upload-failed' }, { status: e.code === 'session-not-found' ? 404 : clientCodes.includes(e.code) ? 400 : 500 }))
       }
     }
-    const rec = route.match(/^\/interview\/recordings\/([^/]+)(?:\/(transcribe))?$/)
+    const rec = route.match(/^\/interview\/recordings\/([^/]+)(?:\/(transcribe|audio))?$/)
     if (rec) {
       const [, recordingId, sub] = rec
       if (!sub && method === 'GET') {
@@ -1358,11 +1358,40 @@ async function handler(request, { params }) {
         try { return cors(NextResponse.json(toPublicRecordingView(await recordingService.deleteRecording({ userId, recordingId })))) }
         catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'recording-not-found' ? 404 : e.code === 'invalid-state-transition' ? 409 : 500 })) }
       }
+      // Phase E.1 — Step 5/6: upload a DERIVED, transcription-ready audio
+      // artifact against an already-uploaded recording. Same auth-gate
+      // position, same formData()-parsing shape, and same
+      // ownership-through-recordingService discipline as
+      // '/interview/recordings/upload' above — this route is NOT called
+      // anywhere in the production /interview experience (Step 13 of Phase
+      // E's own "explicit non-integration" carried forward unchanged; see
+      // the Phase E.1 report's own non-integration statement).
+      if (sub === 'audio' && method === 'POST') {
+        const rl3 = checkLimit(userId, 'upload'); if (rl3) return cors(rl3)
+        try {
+          const form = await request.formData()
+          const file = form.get('file')
+          if (!file || typeof file === 'string') return cors(NextResponse.json({ error: 'file is required', code: 'missing-file' }, { status: 400 }))
+          const arrayBuffer = await file.arrayBuffer()
+          const bytes = Buffer.from(arrayBuffer)
+          const record = await recordingService.uploadAudioArtifact({
+            userId,
+            recordingId,
+            mimeType: file.type || form.get('mimeType') || '',
+            durationMs: form.get('durationMs') != null ? Number(form.get('durationMs')) : null,
+            bytes,
+          })
+          return cors(NextResponse.json(toPublicRecordingView(record)))
+        } catch (e) {
+          const clientCodes = ['unsupported-audio-mime', 'invalid-audio-duration', 'empty-audio-artifact', 'AUDIO_TOO_LARGE', 'invalid-state-for-audio-upload']
+          return cors(NextResponse.json({ error: e.message, code: e.code || 'audio-upload-failed' }, { status: e.code === 'recording-not-found' ? 404 : clientCodes.includes(e.code) ? 400 : 500 }))
+        }
+      }
       if (sub === 'transcribe' && method === 'POST') {
         const rl2 = checkLimit(userId, 'ai_light'); if (rl2) return cors(rl2)
         const b = await request.json().catch(() => ({}))
         try { return cors(NextResponse.json(toPublicRecordingView(await recordingService.transcribeRecording({ userId, recordingId, language: b.language })))) }
-        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'recording-not-found' ? 404 : ['unsupported-language', 'transcription-too-large', 'invalid-state-transition'].includes(e.code) ? 400 : 500 })) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'recording-not-found' ? 404 : ['unsupported-language', 'transcription-too-large', 'AUDIO_TOO_LARGE', 'invalid-state-transition'].includes(e.code) ? 400 : 500 })) }
       }
     }
     const recBySession = route.match(/^\/interview\/([^/]+)\/recordings$/)

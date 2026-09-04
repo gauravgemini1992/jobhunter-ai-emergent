@@ -32,7 +32,7 @@
 import { RecordingService, toPublicRecordingView } from '../services/interview/recording.service.js'
 import { TranscriptionService } from '../services/interview/transcription.service.js'
 import { createFreshMemoryStorageProviderForTests } from '../packages/storage/index.js'
-import { RECORDING_STATUS, RECORDING_VALIDITY, RECORDING_MODES, InvalidStateTransitionError } from '../services/interview/recording-model.js'
+import { RECORDING_STATUS, RECORDING_VALIDITY, RECORDING_MODES, InvalidStateTransitionError, MAX_TRANSCRIBABLE_BYTES } from '../services/interview/recording-model.js'
 
 const results = []
 function record(name, pass, detail) {
@@ -328,6 +328,177 @@ async function main() {
     record('Cross-tenant: user B reading user A\'s recording id is rejected, not leaked', r.threw && r.matches, JSON.stringify(r))
     const rDel = await rejects(svc.deleteRecording({ userId: USER_B, recordingId: up.id }), 'recording-not-found')
     record('Cross-tenant: user B deleting user A\'s recording id is rejected', rDel.threw && rDel.matches, JSON.stringify(rDel))
+  }
+
+  // =========================================================================
+  // PHASE E.1 — Step 10's own A-Q coverage, for services/interview/
+  // recording.service.js#uploadAudioArtifact() and the audio-preferring
+  // transcribeRecording(). Uses the SAME real, unmodified service code and
+  // fake repos/storage/provider infrastructure as everything above — only
+  // the letters are Phase E.1's own list (distinct from Phase E's A-R
+  // above, which covers video upload/transcription, not audio extraction).
+  // A/K/L/M/C (real browser MediaRecorder behavior across recording modes)
+  // are proven separately and for real in tests/e2e/audio-extraction.spec.js
+  // — Playwright/Chromium is not available in this plain-Node script.
+  // =========================================================================
+  const audioBytes = Buffer.from('fake-opus-audio-bytes-'.repeat(40)) // ~920 bytes, non-zero, cheap — a real small audio artifact, unlike the larger `bytes` fixture used for video above
+
+  // E.1-B — empty audio artifact -> rejected
+  {
+    const { svc } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const r = await rejects(svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: Buffer.alloc(0) }), 'empty-audio-artifact')
+    record('E.1-B. an empty (0-byte) audio artifact is rejected', r.threw && r.matches, JSON.stringify(r))
+  }
+
+  // E.1-D — unsupported audio output MIME -> rejected
+  {
+    const { svc } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const r = await rejects(svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'application/x-msdownload', durationMs: 1000, bytes: audioBytes }), 'unsupported-audio-mime')
+    record('E.1-D. an unsupported audio artifact MIME type is rejected', r.threw && r.matches, JSON.stringify(r))
+  }
+
+  // E.1-E — oversized audio artifact -> rejected outright, never silently
+  // truncated or chunked (Step 7's explicit instruction) — AUDIO_TOO_LARGE,
+  // spelled exactly as the directive names it.
+  {
+    const { svc } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const oversizedAudio = { length: MAX_TRANSCRIBABLE_BYTES + 1 }
+    const r = await rejects(svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: oversizedAudio }), 'AUDIO_TOO_LARGE')
+    record('E.1-E. an oversized audio artifact is rejected with the explicit AUDIO_TOO_LARGE code, never silently truncated', r.threw && r.matches, JSON.stringify(r))
+  }
+
+  // E.1-F — duration is preserved end-to-end through upload -> public view.
+  {
+    const { svc } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const withAudio = await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm;codecs=opus', durationMs: 63000, bytes: audioBytes })
+    const pub = toPublicRecordingView(withAudio)
+    record('E.1-F. the audio artifact\'s duration is preserved through upload and the public view', pub.audio_artifact?.duration_ms === 63000, JSON.stringify(pub.audio_artifact))
+  }
+
+  // E.1-G — the ORIGINAL video recording is completely untouched by
+  // attaching an audio artifact: same storage_reference, same checksum,
+  // same bytes still fetchable.
+  {
+    const { svc, storage } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const videoObjectKeyBefore = up.storage_reference.object_key
+    const videoChecksumBefore = up.recording_metadata.checksum
+    const withAudio = await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes })
+    record('E.1-G. the original recording\'s own object_key is unchanged after attaching an audio artifact', withAudio.storage_reference.object_key === videoObjectKeyBefore)
+    record('E.1-G. the original recording\'s own checksum is unchanged after attaching an audio artifact', withAudio.recording_metadata.checksum === videoChecksumBefore)
+    const stillStoredVideo = await storage.getObject(videoObjectKeyBefore)
+    record('E.1-G. the original video bytes are still fetchable, byte-for-byte, from storage', stillStoredVideo.bytes.equals(bytes))
+  }
+
+  // E.1-H — audio artifact checksum is verified at transcription time;
+  // a tampered/corrupted stored object must be caught, never silently used.
+  {
+    const provider = makeFakeProvider({ result: { text: 'audio transcript', language: 'en' } })
+    const transcription = new TranscriptionService({ providerFactory: () => provider })
+    const { svc, storage } = freshService({ transcription })
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const withAudio = await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes })
+    record('E.1-H. uploadAudioArtifact records a real checksum for the audio bytes', typeof withAudio.audio_artifact.checksum === 'string' && withAudio.audio_artifact.checksum.length === 64)
+    // Corrupt the stored object's checksum surface by overwriting it under
+    // the same key with different bytes, then confirm transcribeRecording
+    // refuses to proceed on the mismatch rather than transcribing whatever
+    // now happens to be at that key.
+    await storage.putObject(withAudio.audio_artifact.storage_reference.object_key, Buffer.from('tampered-bytes'), { contentType: 'audio/webm' })
+    const r = await rejects(svc.transcribeRecording({ userId: USER_A, recordingId: up.id, language: 'en' }), 'checksum-mismatch')
+    record('E.1-H. a tampered audio artifact fails the checksum check and is never transcribed', r.threw && r.matches, JSON.stringify(r))
+  }
+
+  // E.1-I — cleanup: deleting a recording that has an attached audio
+  // artifact must also remove the audio artifact's own stored object, never
+  // leaving it orphaned in storage.
+  {
+    const { svc, storage } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const withAudio = await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes })
+    const audioObjectKey = withAudio.audio_artifact.storage_reference.object_key
+    record('E.1-I. the audio artifact object exists in storage before deletion', await storage.objectExists(audioObjectKey))
+    const deleted = await svc.deleteRecording({ userId: USER_A, recordingId: up.id })
+    record('E.1-I. deleting the recording also clears the audio_artifact field', deleted.audio_artifact === null, JSON.stringify(deleted.audio_artifact))
+    record('E.1-I. deleting the recording also removes the audio artifact\'s stored object (no orphan left behind)', !(await storage.objectExists(audioObjectKey)))
+  }
+
+  // E.1-J — repeated extraction: uploading a second audio artifact for the
+  // same recording must not orphan the first one's stored object.
+  {
+    const { svc, storage } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const first = await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes })
+    const firstObjectKey = first.audio_artifact.storage_reference.object_key
+    const second = await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 2000, bytes: Buffer.concat([audioBytes, audioBytes]) })
+    record('E.1-J. a second extraction attaches a NEW object key, not the same one', second.audio_artifact.storage_reference.object_key !== firstObjectKey)
+    record('E.1-J. the first extraction\'s stored object is cleaned up, not left orphaned', !(await storage.objectExists(firstObjectKey)))
+    record('E.1-J. the second (latest) extraction\'s object is what is actually stored', await storage.objectExists(second.audio_artifact.storage_reference.object_key))
+  }
+
+  // E.1-N — language metadata is preserved identically whether transcribing
+  // from the audio artifact or the video fallback (transcription.service.js
+  // treats the bytes generically either way).
+  {
+    const provider = makeFakeProvider({ result: { text: 'multilingual audio transcript', language: 'de' } })
+    const transcription = new TranscriptionService({ providerFactory: () => provider })
+    const { svc } = freshService({ transcription })
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes })
+    const done = await svc.transcribeRecording({ userId: USER_A, recordingId: up.id, language: 'de' })
+    const pub = toPublicRecordingView(done)
+    record('E.1-N. all required transcription-input language metadata survives when transcribing from the audio artifact', pub.transcript?.requestedLanguage === 'de' && pub.transcript?.detectedLanguage === null && done.status === RECORDING_STATUS.TRANSCRIBED)
+  }
+
+  // E.1-O — security ownership: user B cannot attach an audio artifact to
+  // user A's recording (same non-leaking error as every other cross-tenant
+  // check in this file).
+  {
+    const { svc } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const r = await rejects(svc.uploadAudioArtifact({ userId: USER_B, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes }), 'recording-not-found')
+    record('E.1-O. user B cannot attach an audio artifact to user A\'s recording', r.threw && r.matches, JSON.stringify(r))
+  }
+
+  // E.1-P — client userId override: an extraneous client-shaped identity
+  // field passed alongside a legitimate call is fully ignored (mirrors C
+  // above, for uploadAudioArtifact specifically).
+  {
+    const { svc } = freshService()
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes })
+    const withAudio = await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes, extraneousClientClaimedUserId: 'attacker_id' })
+    record('E.1-P. an extraneous client-shaped identity field never influences audio-artifact ownership', withAudio.userId === USER_A)
+  }
+
+  // E.1-Q — transcription input contract: transcribeRecording ACTUALLY uses
+  // the audio artifact's bytes, not the video's, when one is attached. Proven
+  // decisively: the video bytes are deliberately made too large to
+  // transcribe, while the audio artifact is small — if the service used the
+  // video bytes it would throw 'transcription-too-large'; using the audio
+  // artifact succeeds.
+  {
+    const provider = makeFakeProvider({ result: { text: 'used the audio artifact', language: 'en' } })
+    const transcription = new TranscriptionService({ providerFactory: () => provider })
+    const { svc } = freshService({ transcription })
+    const oversizedVideoBytes = { length: MAX_TRANSCRIBABLE_BYTES + 1 }
+    // uploadRecording's own 300MB ceiling is well above the 25MB
+    // transcription ceiling, so this oversized-for-transcription (but
+    // upload-legal) fake video is accepted at upload time, exactly the
+    // real-world "20-minute recording, ~90MB+" scenario this whole phase
+    // exists to solve.
+    const up = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes: oversizedVideoBytes })
+    const withoutAudio = await rejects(svc.transcribeRecording({ userId: USER_A, recordingId: up.id, language: 'en' }), 'transcription-too-large')
+    record('E.1-Q. without an audio artifact, transcribeRecording still correctly falls back to (and rejects) the oversized video', withoutAudio.threw && withoutAudio.matches, JSON.stringify(withoutAudio))
+
+    const up2 = await svc.uploadRecording({ userId: USER_A, interviewSessionId: sessionA.id, mode: RECORDING_MODES.CAMERA_MIC, mimeType: 'video/webm', bytes: oversizedVideoBytes })
+    await svc.uploadAudioArtifact({ userId: USER_A, recordingId: up2.id, mimeType: 'audio/webm', durationMs: 1000, bytes: audioBytes })
+    const withAudioResult = await svc.transcribeRecording({ userId: USER_A, recordingId: up2.id, language: 'en' })
+    record('E.1-Q. WITH an audio artifact attached, transcribeRecording uses it instead of the (oversized, otherwise-rejected) video — the core Step 5 contract change', withAudioResult.status === RECORDING_STATUS.TRANSCRIBED, withAudioResult.status)
+    const pub2 = toPublicRecordingView(withAudioResult)
+    record('E.1-Q. the resulting transcript text is the one produced from the audio artifact', pub2.transcript?.text === 'used the audio artifact')
   }
 
   const failed = results.filter((r) => !r.pass)
