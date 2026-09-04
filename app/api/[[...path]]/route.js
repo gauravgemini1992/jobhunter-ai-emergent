@@ -18,6 +18,7 @@ import { coverLetterService } from '@/services/intelligence/cover-letter.service
 import { resumeReviewService } from '@/services/intelligence/resume-review.service'
 import { careerIntelligenceService } from '@/services/intelligence/career-intelligence.service'
 import { interviewIntelligenceService } from '@/services/interview/interview.service'
+import { recordingService, toPublicRecordingView } from '@/services/interview/recording.service'
 import { careerRoadmapService } from '@/services/intelligence/career-roadmap.service'
 import { opportunityIntelligenceService } from '@/services/intelligence/opportunity.service'
 import { feedbackService } from '@/services/feedback/feedback.service'
@@ -1310,6 +1311,65 @@ async function handler(request, { params }) {
       // Phase 9 — records that the browser resolved camera/mic permission for
       // a video-mode session. No AI call, no rate limit needed (cheap write).
       if (sub === 'video-presence' && method === 'POST') { const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.recordVideoPresence({ userId, sessionId: id, cameraGranted: !!b.cameraGranted, microphoneGranted: !!b.microphoneGranted }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
+    }
+
+    // ---- Phase E — Interview Recording Upload + Server-Verifiable
+    // Transcription. Thin wiring only — all ownership/validation/
+    // state-machine logic lives in services/interview/recording.service.js
+    // and recording-model.js (see that file's header for the full decision
+    // note). Every route below sits AFTER the "Auth gate" above, so
+    // `userId` here is always Clerk's trusted server-derived identity —
+    // never taken from the request body, and a client-supplied `userId` in
+    // any of these request bodies is silently ignored by
+    // recording.service.js (it never reads req.body.userId at all).
+    if (route === '/interview/recordings/upload' && method === 'POST') {
+      const rl = checkLimit(userId, 'upload'); if (rl) return cors(rl)
+      try {
+        const form = await request.formData()
+        const file = form.get('file')
+        if (!file || typeof file === 'string') return cors(NextResponse.json({ error: 'file is required', code: 'missing-file' }, { status: 400 }))
+        const arrayBuffer = await file.arrayBuffer()
+        const bytes = Buffer.from(arrayBuffer)
+        const record = await recordingService.uploadRecording({
+          userId,
+          interviewSessionId: form.get('interviewSessionId'),
+          mode: form.get('mode'),
+          compositionUsed: form.get('compositionUsed') || null,
+          mimeType: file.type || form.get('mimeType') || '',
+          durationMs: form.get('durationMs') != null ? Number(form.get('durationMs')) : null,
+          endedEarlyReason: form.get('endedEarlyReason') || null,
+          bytes,
+          clientFilename: file.name,
+        })
+        return cors(NextResponse.json(toPublicRecordingView(record)))
+      } catch (e) {
+        const clientCodes = ['missing-session-id', 'invalid-mode', 'invalid-composition', 'unsupported-mime', 'invalid-duration', 'invalid-ended-early-reason', 'empty-upload', 'upload-too-large', 'session-not-found']
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'upload-failed' }, { status: e.code === 'session-not-found' ? 404 : clientCodes.includes(e.code) ? 400 : 500 }))
+      }
+    }
+    const rec = route.match(/^\/interview\/recordings\/([^/]+)(?:\/(transcribe))?$/)
+    if (rec) {
+      const [, recordingId, sub] = rec
+      if (!sub && method === 'GET') {
+        try { return cors(NextResponse.json(toPublicRecordingView(await recordingService.getRecording({ userId, recordingId })))) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'recording-not-found' ? 404 : 500 })) }
+      }
+      if (!sub && method === 'DELETE') {
+        try { return cors(NextResponse.json(toPublicRecordingView(await recordingService.deleteRecording({ userId, recordingId })))) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'recording-not-found' ? 404 : e.code === 'invalid-state-transition' ? 409 : 500 })) }
+      }
+      if (sub === 'transcribe' && method === 'POST') {
+        const rl2 = checkLimit(userId, 'ai_light'); if (rl2) return cors(rl2)
+        const b = await request.json().catch(() => ({}))
+        try { return cors(NextResponse.json(toPublicRecordingView(await recordingService.transcribeRecording({ userId, recordingId, language: b.language })))) }
+        catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'recording-not-found' ? 404 : ['unsupported-language', 'transcription-too-large', 'invalid-state-transition'].includes(e.code) ? 400 : 500 })) }
+      }
+    }
+    const recBySession = route.match(/^\/interview\/([^/]+)\/recordings$/)
+    if (recBySession && method === 'GET') {
+      const [, sessionId] = recBySession
+      try { return cors(NextResponse.json({ items: (await recordingService.listRecordingsForSession({ userId, interviewSessionId: sessionId })).map(toPublicRecordingView) })) }
+      catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'session-not-found' ? 404 : 500 })) }
     }
 
     // ---- Career Roadmap ----

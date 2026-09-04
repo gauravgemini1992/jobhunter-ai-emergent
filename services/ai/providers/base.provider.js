@@ -13,6 +13,14 @@ export class BaseAIProvider {
   get defaultModel() { return null }
   supportsJsonMode() { return true }
   supportsStreaming() { return false }
+  // Phase E — batch audio/video transcription (Whisper-family). Not every
+  // OpenAI-SDK-shaped client actually implements /audio/transcriptions
+  // (Gemini's OpenAI-compat endpoint is chat-completions only, confirmed by
+  // reading its provider — it has no transcribe-capable surface), so this
+  // defaults to false here and only OpenAIProvider overrides it, rather
+  // than assuming every provider in the registry can transcribe.
+  supportsTranscription() { return false }
+  async transcribe() { throw Object.assign(new Error(`${this.name} does not support transcription.`), { code: 'unsupported' }) }
 
   /**
    * Generate a chat completion.
