@@ -139,20 +139,79 @@ export function checkSourceIdentityLive() {
 // CLI ENTRY POINT — for the operator, not for this session.
 // ----------------------------------------------------------------------------
 // Lets the operator run this exact, already-tested (18/18,
-// smoke-test-preflight-identity.mjs) check against their own real
-// SOURCE_MONGO_URL/SOURCE_DB_NAME, with zero risk: this file never imports
-// `mongodb` and never opens a socket, so invoking it this way is exactly as
-// safe as the smoke test that already exercises it with fake values. Prints
-// PASS/FAIL and, on failure, the reason plus non-secret details only (a
-// hostname or a database name — never credentials, since checkSourceIdentityStatic()
-// never even parses the URI's userinfo). See
+// smoke-test-preflight-identity.mjs) check against their own real source,
+// with zero risk: this file never opens a socket, so invoking it this way
+// is exactly as safe as the smoke test that already exercises it with fake
+// values. Prints PASS/FAIL and, on failure, the reason plus non-secret
+// details only (a hostname or a database name — never credentials, since
+// checkSourceIdentityStatic() never even parses the URI's userinfo). See
 // PHASE_6C_PRODUCTION_BACKUP_OPERATOR_GUIDE.md section E for how this fits
 // into the real backup procedure.
+//
+// Two ways to supply the URI, in order of preference:
+//   --config=<path>   Reads a one-line `uri: "..."` file — the SAME file
+//                      and format PHASE_6C_PRODUCTION_BACKUP_OPERATOR_
+//                      GUIDE.md section D already has the operator create
+//                      for mongodump/mongorestore's own --config flag.
+//                      The real credential never has to be typed into a
+//                      shell prompt or a command line for this check.
+//   SOURCE_MONGO_URL   Environment-variable fallback, kept for scripting/
+//   (env var)          testing convenience — the operator guide itself no
+//                      longer instructs using this for the real value.
+// The database name is never sensitive, so --db=<name> or SOURCE_DB_NAME
+// are equally fine either way.
 import { fileURLToPath } from 'node:url'
+import { readFileSync } from 'node:fs'
+
+/**
+ * Reads a `uri: "mongodb://..."` line from a small config file — the same
+ * format documented in PHASE_6C_PRODUCTION_BACKUP_OPERATOR_GUIDE.md
+ * section D. Never logs the file's contents; throws a plain, non-secret
+ * error (path + reason only) if the expected line isn't found.
+ */
+function readUriFromConfigFile(configPath) {
+  let content
+  try {
+    content = readFileSync(configPath, 'utf8')
+  } catch (e) {
+    throw new Error(`Could not read ${configPath}: ${e.code || e.message}`)
+  }
+  const match = content.match(/^\s*uri:\s*"([^"]*)"\s*$/m)
+  if (!match || !match[1]) {
+    throw new Error(`No "uri: \"...\"" line found in ${configPath} — expected the one-line format from PHASE_6C_PRODUCTION_BACKUP_OPERATOR_GUIDE.md section D.`)
+  }
+  return match[1]
+}
+
+function parseCliFlags(argv) {
+  const out = {}
+  for (const arg of argv) {
+    const configMatch = arg.match(/^--config=(.+)$/)
+    if (configMatch) out.configPath = configMatch[1]
+    const dbMatch = arg.match(/^--db=(.+)$/)
+    if (dbMatch) out.dbName = dbMatch[1]
+  }
+  return out
+}
 
 function runCli() {
-  const uri = process.env.SOURCE_MONGO_URL
-  const dbName = process.env.SOURCE_DB_NAME
+  const flags = parseCliFlags(process.argv.slice(2))
+
+  let uri
+  if (flags.configPath) {
+    try {
+      uri = readUriFromConfigFile(flags.configPath)
+    } catch (e) {
+      console.log(`[FAIL] Could not read --config file: ${e.message}`)
+      console.log('STOP. Do not run mongodump until this passes.')
+      process.exitCode = 1
+      return
+    }
+  } else {
+    uri = process.env.SOURCE_MONGO_URL
+  }
+  const dbName = flags.dbName || process.env.SOURCE_DB_NAME
+
   const result = checkSourceIdentityStatic({ uri, dbName })
 
   if (result.ok) {

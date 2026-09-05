@@ -38,6 +38,7 @@
         "test:preflight-identity": "node scripts/migration/smoke-test-preflight-identity.mjs",
         "backup:check-source-identity": "node scripts/migration/preflight-source-identity.mjs",
         "backup:disposable-restore-target": "node scripts/migration/disposable-restore-target.mjs",
+        "backup:verify-encrypted-field": "node scripts/migration/verify-encrypted-field-integrity.mjs",
         "test:security-tenant-isolation": "node tests/security/tenant-isolation.mjs",
         "production:readiness": "bash scripts/pre-deploy/13-production-readiness-gate.sh",
         "test:e2e": "playwright test",

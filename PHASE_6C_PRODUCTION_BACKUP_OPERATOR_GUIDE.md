@@ -18,12 +18,14 @@ DATA_MIGRATION_RUNBOOK.md` (collection classification, index plan),
 backup precedes and must not be confused with), `PRODUCTION_DATA_
 MIGRATION_PLAN.md`, `PRODUCTION_CUTOVER_PLAN.md`, `PRODUCTION_ENV_
 CONTRACT.md`, and `docs/DEPLOYMENT.md`. Where a step below depends on one
-of those documents, it says so rather than re-deriving it. Two small
-pieces of tooling were added this round specifically to support this
-guide — `scripts/migration/preflight-source-identity.mjs` (now with a CLI
-you can run directly — section E) and `scripts/migration/disposable-
-restore-target.mjs` (a throwaway local restore target — section I); both
-are new, both are described where they're used, and neither connects to
+of those documents, it says so rather than re-deriving it. Three small
+pieces of tooling were added specifically to support this guide —
+`scripts/migration/preflight-source-identity.mjs` (a CLI you can run
+directly — section E), `scripts/migration/disposable-restore-target.mjs`
+(a throwaway local restore target — section I), and `scripts/migration/
+verify-encrypted-field-integrity.mjs` (proves an encrypted field survived
+the round trip without ever displaying it — section I); all three are new,
+all three are described where they're used, and none of them connects to
 anything beyond your own machine.
 
 **Reinforcing a rule from earlier in this engagement, because it matters
@@ -123,11 +125,15 @@ after is harmless, but is not a substitute for section D's method.
 ```bash
 mongodump --version
 mongorestore --version
+bsondump --version
 ```
 
-Expect a `100.x.x` version string — Database Tools have been versioned
-independently of the MongoDB server since server 4.4. If either command
-is not found:
+Expect a `100.x.x` version string from all three — `bsondump` ships in the
+same Database Tools package as `mongodump`/`mongorestore` and isn't used
+until section I, but it's worth confirming now while you're already
+checking. `zcat` (used alongside it in section I) is a standard part of
+any Linux/macOS install and essentially never needs a separate check. If
+any of the three is not found:
 
 - **Do not** install from a random third-party package or an apt
   repository of unknown provenance.
@@ -189,10 +195,20 @@ Save, close the editor, then lock the file down immediately:
 chmod 600 source.mongodump.yaml
 ```
 
+This same file is also what sections E and G read from directly — the
+production credential lives in exactly this one permission-locked place
+for the entire procedure, and is never typed into a command line or a
+shell prompt again after this section. Section F refers to it as
+`./source.mongodump.yaml` because section F's commands already `cd
+~/ncj-production-backups` first; sections E and G run from your repository
+checkout instead, so they reference it by the absolute path
+`$HOME/ncj-production-backups/source.mongodump.yaml` — use `$HOME`, not
+`~`, inside those commands (see section E for why).
+
 Never copy this file anywhere else, never rename it into anything that
 might get backed up or synced automatically, and never `git add` it (it's
 outside the repo anyway, per section B). Delete it once you're fully done
-with sections F–I:
+with sections E through I:
 
 ```bash
 rm -f source.mongodump.yaml
@@ -232,22 +248,42 @@ gets logged anywhere, and never screenshot a terminal that has it visible.
 Before running `mongodump` for real, run the connection-free check this
 engagement already built and tested (18/18 passing,
 `scripts/migration/smoke-test-preflight-identity.mjs`) against your real
-values:
+values — reading straight from the same config file section D already had
+you create, so the credential is never typed into this command or set as
+a literal shell value at all:
 
 ```bash
 cd /path/to/your/checkout/of/jobhunter-ai-emergent
-SOURCE_MONGO_URL="mongodb://REPLACE_WITH_YOUR_REAL_SOURCE_MONGO_URL" \
-SOURCE_DB_NAME="monorepo-init-1-jobhunter_ai" \
-yarn backup:check-source-identity
+yarn backup:check-source-identity \
+  --config=$HOME/ncj-production-backups/source.mongodump.yaml \
+  --db=monorepo-init-1-jobhunter_ai
 ```
 
-This specific step is fine to run with the value as an environment
-variable rather than section D's config-file pattern — `VAR=value node
-script.mjs` sets an ordinary process environment variable, which (like
-the chmod-600 file in section D) is gated by your machine's normal
-per-user permissions, not exposed in `ps aux`'s command-line listing the
-way a `--uri=` flag is. This check never touches the network and never
-writes the value anywhere; it's pure string/URL parsing.
+`preflight-source-identity.mjs` now accepts this `--config=<file>` flag
+(the same one-line `uri: "..."` format `mongodump`/`mongorestore` already
+use) precisely so this check never needs its own copy of the credential —
+it reads the `uri:` line straight out of the file and never prints it
+back. On failure it reports only a reason code plus a non-secret hostname
+or database name (see the list below); on success, only `[PASS]`. This
+check still never touches the network and never writes the value
+anywhere — it's pure string/URL parsing against whatever `--config`
+points at, exactly as before, just without ever needing an environment
+variable holding the real value.
+
+Use `$HOME/...` here, not `~/...`: unlike the bare `cd
+~/ncj-production-backups` in section B (where the tilde is the very first
+character of its own argument and bash expands it normally), a tilde
+inside a `--flag=~/path`-style argument like `--config=~/...` is **not**
+reliably expanded by bash — it can end up passed through literally,
+producing a broken, non-existent path. `$HOME` is an ordinary variable
+expansion and works correctly in every argument position, so this guide
+uses it consistently anywhere a path appears inside a `--flag=value`.
+
+(The script still also accepts `SOURCE_MONGO_URL`/`SOURCE_DB_NAME`
+environment variables, kept for scripting/testing convenience — but this
+guide no longer instructs setting the real value that way for this step,
+now that `--config` avoids the credential ever appearing directly in this
+command, in this shell's environment, or in your history.)
 
 Expect: `[PASS] Source identity check passed...`. **If you see `[FAIL]`
 for any reason, stop — do not proceed to section F.** What each reason
@@ -329,15 +365,35 @@ section F:
 **1. Counts, cross-checked against a fresh, independent read of the live
 source.**
 
+This step uses `scripts/migration/verify-migration.mjs` — the same
+already-tested, read-only tool trusted throughout this engagement. That
+file's own header requires its connection to come from a plain
+`SOURCE_MONGO_URL` environment variable, and half a dozen other documents
+across this engagement rely on it as the stable, already-tested tool — so
+rather than add a `--config` flag and a new file-reading code path to it
+(a change to shared, trusted tooling that this specific step doesn't
+actually need), this guide gets the same safety property a different way:
+pull the value out of the same config file from section D with a command
+substitution, so the only thing you type — the only thing that reaches
+your shell history — is the extraction logic, never the value itself:
+
 ```bash
 cd /path/to/your/checkout/of/jobhunter-ai-emergent
-SOURCE_MONGO_URL="mongodb://REPLACE_WITH_YOUR_REAL_SOURCE_MONGO_URL" \
+SOURCE_MONGO_URL=$(grep '^uri:' "$HOME/ncj-production-backups/source.mongodump.yaml" | sed -E 's/^uri: *"?//; s/"?$//') \
 SOURCE_DB_NAME="monorepo-init-1-jobhunter_ai" \
 yarn migration:verify
 ```
 
-This is the same already-tested, read-only tool trusted throughout this
-engagement, run in **source-only audit mode** (no `DEST_*` configured, so
+`SOURCE_MONGO_URL` here is a prefix assignment — it exists only inside
+this one command's environment, never exported into your shell for later
+commands to inherit. For the life of that one process it's exposed the
+same way section D's config file already is (readable only by your own
+user or root, via `/proc/<pid>/environ`), never via `ps aux`'s
+command-line listing the way a literal `--uri=...` argument would be, and
+it never touches shell history because the text you actually typed never
+contained the real value — only the `grep`/`sed` extraction of it.
+
+This runs in **source-only audit mode** (no `DEST_*` configured, so
 `--i-understand-this-reads-production-data` is not required — that flag
 is only enforced once a destination is also configured). It prints
 per-collection document counts, ownership counts, and orphan/duplicate
@@ -466,12 +522,52 @@ yarn migration:verify
 ```
 
 Compare its counts against section G's — they should match exactly.
-Optionally, spot-check with `mongosh "<local URI>"` that `_id` and the
-application-level `id` field survived on a document or two, and that a
-`resumes.encrypted_text` value round-tripped byte-for-byte. This is safe
-to inspect directly on this disposable copy — it's not production
-traffic, and an encrypted ciphertext string is not PII, since it's
-unreadable without a key nothing in this guide ever touches.
+
+**Encrypted and other sensitive fields — verify without ever displaying
+them.** Treat resume text, interview transcripts, encrypted ciphertext,
+emails, and phone numbers as sensitive data even in their encrypted form
+and even on this disposable copy — encryption changes who can read a
+value, not whether it should be printed to a terminal or a log. This
+guide does not ask you to eyeball a ciphertext value directly (with
+`mongosh` or anything else, and this is why section H also tells you not
+to run `bsondump` against a raw dump file). Instead, run the new tool
+built for exactly this check:
+
+```bash
+yarn backup:verify-encrypted-field \
+  --dump-file="$BACKUP_DIR/monorepo-init-1-jobhunter_ai/resumes.bson.gz" \
+  --restored-uri="<the same local URI from Terminal 1>" \
+  --restored-db=ncj_restoretest_dryrun \
+  --collection=resumes \
+  --field=encrypted_text
+```
+
+This finds the first `resumes` document with a non-empty `encrypted_text`
+in the dump file itself — not a second read of the real source, since
+what this step needs to prove is specifically "did mongodump/mongorestore
+round-trip this value correctly," and comparing the dump against the
+restored copy proves exactly that without a second connection to Emergent
+— computes a SHA-256 hash of the value on each side, and prints only the
+document's `id`, the two hashes, and `[PASS] ... MATCH` or `[FAIL] ...
+MISMATCH`. The ciphertext itself is never printed, logged, or written
+anywhere by this tool: a SHA-256 hash reveals nothing about the value it
+was computed from, so two matching hashes prove byte-for-byte equality
+without ever exposing the content, encrypted or not. No decryption
+happens anywhere in this check, and `RESUME_ENCRYPTION_KEY` is never
+read, needed, or relevant here (section A item 7).
+
+If the first `resumes` document in your archive happens not to have a
+populated `encrypted_text` (an older or unusual record), point
+`--collection`/`--field` at any other collection/field you want the same
+proof for instead — the tool takes both as arguments rather than assuming
+`resumes` specifically.
+
+`_id` and the application-level `id` field are not sensitive — spot-check
+those directly with `mongosh "<local URI>"` on this disposable copy if
+you want a second, manual confirmation that documents carried over. It's
+only sensitive field *values* — ciphertext, resume text, transcripts,
+contact details — that this guide keeps out of your terminal and out of
+any log.
 
 When satisfied, go back to Terminal 1 and press Ctrl+C — it tears the
 disposable instance down completely; nothing from it persists anywhere.
@@ -498,8 +594,9 @@ assumed:
 - [ ] `_id` preservation spot-checked and passes (section I)
 - [ ] Application-level `id` preservation spot-checked and passes
       (section I)
-- [ ] Encrypted-field integrity spot-checked and passes — byte-identical
-      ciphertext, source vs. restored copy (section I)
+- [ ] Encrypted-field integrity verified and passes — `yarn
+      backup:verify-encrypted-field` reports `[PASS] ... MATCH` (section
+      I); the ciphertext itself was never displayed anywhere
 - [ ] Indexes/metadata present as expected on inspection (section H)
 - [ ] No credential or PII appears anywhere in your terminal scrollback,
       log files, or the manifest/checksum files themselves
