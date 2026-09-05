@@ -64,10 +64,21 @@ if [ -f "$MIG_SCRIPT" ]; then
   else
     fail "$MIG_SCRIPT is missing its required safety flag or SOURCE_MONGO_URL requirement — this script must never run against a destination without both"
   fi
-  if grep -qE "\.deleteMany\(|\.drop\(|\.remove\(|\.updateMany\(|\.insertMany\(|\.insertOne\(|\.updateOne\(|\.deleteOne\(" "$MIG_SCRIPT"; then
-    fail "$MIG_SCRIPT contains a write/delete operation — this script must remain strictly read-only"
+  # Exclude comment lines (// ...) before checking — this file's own NO_WRITE
+  # header comment documents write-method names as prose (e.g. "a stray
+  # `.updateOne(...)` fails loudly"), which is not an actual write call. Only
+  # a live, non-comment occurrence is the real hazard — same class of false
+  # positive as check 12b above, and already fixed this same way in check 15
+  # of 13-production-readiness-gate.sh for this identical file; backported
+  # here for consistency (Production readiness check #16 on commit a26c2f4
+  # failed on exactly this false positive — 12d flagged verify-migration.mjs
+  # line 16's documentation comment as a live write call, while check 15's
+  # already-correct comment-exclusion logic proves the file itself is clean).
+  MIG_WRITE_HIT=$(grep -vE "^\s*(//|#|\*)" "$MIG_SCRIPT" | grep -E "\.deleteMany\(|\.drop\(|\.remove\(|\.updateMany\(|\.insertMany\(|\.insertOne\(|\.updateOne\(|\.deleteOne\(")
+  if [ -n "$MIG_WRITE_HIT" ]; then
+    fail "$MIG_SCRIPT contains a write/delete operation outside a comment — this script must remain strictly read-only: $MIG_WRITE_HIT"
   else
-    pass "$MIG_SCRIPT contains no write/delete database operations"
+    pass "$MIG_SCRIPT contains no write/delete database operations outside comments"
   fi
 else
   fail "$MIG_SCRIPT not found"
