@@ -392,6 +392,60 @@ from this document's own existence.
 
 ---
 
+## N. Pre-flight rehearsal (2026-09-05 round)
+
+The exact command shapes in sections C and K were rehearsed end to end,
+entirely against local, ephemeral, disposable `mongodb-memory-server`
+instances seeded with Phase 6B's synthetic fixture set — never against
+Emergent, never against Atlas, never with a real credential. This is
+evidence about the *mechanism*, not about production itself: the real
+source's server version, network reachability, and actual data shape
+remain unconfirmed until section 5's pre-flight identity check is
+authorized and run for real.
+
+- **Tooling installed for this rehearsal, official builds only**, direct
+  from MongoDB Inc.'s own CDN (`fastdl.mongodb.org` /
+  `downloads.mongodb.com`), matching this environment's OS/architecture
+  (Ubuntu 24.04, x86_64): `mongodump`/`mongorestore` 100.18.0 and
+  `mongosh` 2.10.0. Per the official compatibility table, 100.18.0
+  supports MongoDB server 4.2 through 9.0 — a wide enough range that
+  compatibility with Emergent's actual (unconfirmed) server version is
+  very likely, but not itself proof of it.
+- **Rehearsed and confirmed working exactly as documented**: an
+  unfiltered `mongodump --gzip` of a 49-collection, 139-document synthetic
+  database, producing one `.bson.gz` + `.metadata.json.gz` pair per
+  collection; a SHA-256 manifest over every dump file; `mongorestore
+  --gzip --nsInclude/--nsFrom/--nsTo` into a **second, separate** disposable
+  instance (never the same instance as the "source"); all 49 collections
+  and all 139 documents restored with exactly matching per-collection
+  counts; the source instance independently confirmed untouched by the
+  restore step; a real encrypted-text field
+  (`resumes.encrypted_text`) byte-for-byte identical between source and
+  restored copy; both the Mongo `_id` and the application-level `id` on
+  the same sampled document preserved exactly; and the existing
+  `scripts/migration/verify-migration.mjs`, unmodified, run in source-only
+  audit mode against the restored copy, completing cleanly.
+- **One bug found and fixed during this rehearsal — in the throwaway test
+  script, not in this plan's documented commands.** The first rehearsal
+  attempt passed `mongorestore` the dump's per-database subdirectory
+  instead of the top-level dump directory `mongodump`'s `--out` had
+  created; `mongorestore` silently skipped every file ("don't know what
+  to do with file ... skipping", 0 documents restored) because a
+  per-database subdirectory alone gives it no enclosing database name to
+  infer a source namespace from. Section C's `--out` and section K's
+  restore command were already written using the correct top-level
+  directory throughout and required no change — this was exactly the
+  kind of mistake a pre-flight rehearsal against disposable data exists
+  to catch before it could ever be made against a real archive.
+- Both disposable instances, the synthetic dump directory, and the
+  throwaway rehearsal script itself were torn down/deleted after this
+  check; nothing from it persists in this repository. `mongodump`,
+  `mongorestore`, and `mongosh` remain installed in this cloud sandbox's
+  own workspace for any future rehearsal, but are configured with no
+  credential and connected to nothing.
+
+---
+
 **Reminder, per the standing instruction covering this entire phase:
 Phase 6C has not been executed. No production database has been touched.
 No production data has been read, copied, or changed. No backup has been
