@@ -183,6 +183,20 @@ the repository/service code read in Phase 5):
   `userId` (whose action triggered the entry) but have no children of their
   own and nothing depends on them existing first.
 
+**Caveat on "user-owned" and `userId`**: this application has no local
+`users` collection write path anywhere in the current codebase (Phase 5
+finding) — Clerk is the sole identity store, and every `userId` field
+above is a raw Clerk user-ID string, not a foreign key into a local
+document. "Migrate `users` before its dependents" in the ordering below is
+therefore not a real constraint for *this* codebase the way it would be
+in a schema with a genuine `users` table — `users` is OPTIONAL and can be
+migrated (or not) independently of everything else without breaking any
+actual reference. It's kept as step 2 below only for parity with
+`verify-migration.mjs`'s existing `userId`→`users` check (section 11)
+and because a future support tool outside this repository might expect
+the collection to exist (section 4's flagged reconsideration) — not
+because any in-repo code resolves `userId` against it.
+
 **Explicit order:**
 
 1. **Global config** (`pricing_plans`, `feature_registry`, `coupons`,
@@ -363,8 +377,8 @@ independently verified this round) before assuming a blind copy is safe.
 
 **`coupons`**: not auto-seeded, currently 0 documents in the source, so
 there is nothing to reconcile today. Provision the collection (via its
-existing index definitions — section 6/index plan below) so it's ready
-for the first admin-created coupon at the destination.
+existing index definitions — section 20, index plan) so it's ready for
+the first admin-created coupon at the destination.
 
 **`seo_pages`**: the largest collection in the source (1,369 documents),
 purely public content with no user ownership. Straightforward `mongodump`/
@@ -484,10 +498,13 @@ itself is proven, not just the plan:
   authenticated sessions" and "never insert fixtures into production"
   constraints, because this fixture goes into the disposable dry-run
   database, never production.
-- Indexes: confirm every index in section 11 below is created on the
-  dry-run target exactly as specified, using `db.collection.getIndexes()`
-  to compare against the specification table, not by assuming
-  `mongorestore --preserveUUID`/index-copy worked silently.
+- Indexes: confirm every index in section 20 (index plan) is created on
+  the dry-run target exactly as specified, using
+  `db.collection.getIndexes()` to compare against the specification
+  table — do not assume `mongorestore`'s index copy silently worked;
+  section 20 recommends re-invoking the application's own
+  `ensureIndexes()` after promotion specifically because index-copy-on-
+  restore is not the mechanism this plan relies on.
 - Counts: full `verify-migration.mjs` run in its existing full mode
   (`SOURCE_*` = the real source read-only, `DEST_*` = the dry-run target)
   — this is exactly the tool's intended use case and requires no
@@ -540,6 +557,24 @@ exists to compare:
 | Interview history | Count check on `interview_sessions`/`interview_recordings`; encrypted-transcript functional check (section 9) | Equal counts; transcripts decrypt |
 | Resume history | Count check on `resumes`/`resume_versions`/`ats_reports`; encrypted-field functional check (section 9) | Equal counts; resumes decrypt |
 | Audit history | Count check on `admin_audit_log`/`audit_logs`/`encryption_audit` | Equal counts |
+
+**Caveat on the orphan-detection row specifically**: because of the
+Clerk-only-identity fact restated in section 5, `verify-migration.mjs`'s
+existing `userId`→`users` check will report **close to 100% of every
+user-owned collection's documents as "orphaned"** against an empty or
+near-empty `users` collection — on both source and destination, before
+and after migration. That is expected and structural, **not a
+data-integrity problem**: do not treat a high orphan percentage as a
+migration bug, do not attempt to "fix" it by fabricating `users`
+documents, and do not block promotion on it. The pass criterion already
+stated above ("orphan count at destination equals orphan count at
+source") remains the correct check — it still catches a *new* orphan
+introduced by the copy itself (e.g. a `userId` value that silently
+changed in transit), it just doesn't mean what its name implies about
+real user existence. The `resumeId` / `applicationId` /
+`interview_session_id` extensions (section 10) are genuine foreign-key
+checks against collections that really do exist and are not affected by
+this caveat — only the original `userId`→`users` leg is.
 
 **Deterministic collection-level fingerprints without exposing document
 contents**: extend `verify-migration.mjs` with a per-collection fingerprint
@@ -614,16 +649,53 @@ mechanism plus checkpointing:
    (see below) and stop — **do not** auto-promote. Promotion (an atomic
    `renameCollection` from `<name>__staging_<run_id>` to `<name>`,
    dropping/archiving whatever the destination already had under that
-   name — relevant for `pricing_plans`/`feature_registry`/`system_config`,
-   which already have bootstrap data there) is a separate, explicit,
-   individually-approved step, run only after every MUST-MIGRATE and
-   GLOBAL-CONFIG collection in a batch has independently passed
-   verification. This directly satisfies "never overwrite unexpectedly."
+   name) is a separate, explicit, individually-approved step, run only
+   after every MUST-MIGRATE and GLOBAL-CONFIG collection in a batch has
+   independently passed verification. This directly satisfies "never
+   overwrite unexpectedly" — **except for `pricing_plans`,
+   `feature_registry`, and `system_config`, which never use this
+   rename-based promotion at all; see the carve-out immediately below.**
 5. On FAIL: halt that collection, leave the staging collection in place for
    inspection, and do not proceed to promotion for it — other collections
    already queued can still complete their own copy+verify step
    independently (they don't share state), but nothing promotes until a
    human has looked at the failure.
+
+**Carve-out — `pricing_plans`, `feature_registry`, `system_config` never
+use rename-to-promote.** Step 4's generic promotion is safe for every
+collection where the destination's existing data is empty or itself
+disposable. It is **not** safe for these three, because — as section 1
+and section 8 already establish — the destination's copies are not empty
+placeholders; they are live, independently-evolving, self-seeded
+documents that can carry destination-only state a source dump does not
+have and must not overwrite. Concretely: `syncPlans()`
+(`services/payments/providers/razorpay/sync-plans.js`) writes a
+destination-specific `razorpay_plan_id` / `razorpay_plan_synced_at` /
+`razorpay_plan_mode` onto a live `pricing_plans` document the first time
+that plan is synced to the destination's *own* Razorpay account. A naive
+rename-promotion from a source-side dump would silently erase or replace
+that linkage — the source's dump either has no `razorpay_plan_id` at all,
+or (worse) carries the *source/Emergent* environment's own distinct
+Razorpay plan ID, pointing at the wrong Razorpay account entirely. The
+practical failure mode is a subscription created after such a promotion
+resolving to, or reporting billing history against, the wrong Razorpay
+plan — a silent financial-data-integrity bug, not a loud one. The same
+reasoning protects `seedPlans()`'s own merge logic (its `patch` covers
+only *missing* top-level fields and never overwrites an existing one —
+see `services/entitlements/plan.registry.js`) and whatever admin
+customization sections 7/8 already describe for `feature_registry`/
+`system_config`. **For these three collections specifically, the
+migration tool must never call `--promote=<name>`.** Staging is still
+used to get the source's data somewhere inspectable (steps 1–2 run
+unchanged), but the "verify" and "promote" steps are replaced by the
+document-level reconciliation section 7 (`system_config`) and section 8
+(`pricing_plans`/`feature_registry`) already specify — a per-document
+`findByCode()`-or-equivalent check, upserting only what's missing or
+explicitly approved, never a bulk overwrite. The staging collection for
+these three is inspected, then dropped, never renamed into place.
+`coupons` and `seo_pages` are not self-seeded and are unaffected by this
+carve-out — the generic promote mechanism in steps 4–5 is correct for
+both.
 
 **Checkpointing/resume**: the manifest (a JSON file, no credentials or PII
 in it — only collection names, timestamps, counts, hashes, and PASS/FAIL
@@ -694,11 +766,22 @@ that document doesn't cover at the collection level:
   exists and is connected to the destination Atlas database (per this
   task's brief), the "freeze" that matters is on the **source** — the
   Emergent-hosted application must stop taking writes before the final
-  incremental copy, or the copy will be stale the moment it finishes. The
-  exact mechanism (maintenance-mode flag via `system_config.maintenance_mode`,
-  or a platform-level pause) needs the user's access to Emergent to arrange
-  and is flagged here as a requirement, not assumed away — same caveat
-  `PRODUCTION_CUTOVER_PLAN.md`'s own CUTOVER section 1 already makes.
+  incremental copy, or the copy will be stale the moment it finishes.
+  **Verified this round: `system_config.maintenance_mode` is defined and
+  defaults to `false` (`services/config/system.config.service.js`) but is
+  not read or enforced anywhere else in the codebase** — a repo-wide
+  search finds it nowhere but its own key/default definition, meaning no
+  middleware, route, or page currently blocks or 503s writes when it is
+  set to `true`. Setting this flag today would have **zero effect** on
+  source write traffic. Until enforcement code exists, the freeze must
+  rely on a platform-level pause instead (suspending/stopping the Emergent
+  deployment, or blocking traffic to it at the platform or DNS level) —
+  the flag should not be relied on as the freeze mechanism as currently
+  written. This needs the user's access to Emergent to arrange and is
+  flagged here as a requirement, not assumed away — same caveat
+  `PRODUCTION_CUTOVER_PLAN.md`'s own CUTOVER section 1 already makes about
+  needing a real freeze mechanism; this adds the specific, code-verified
+  reason the obvious application-level flag doesn't work.
 - **Final incremental copy**: re-run the full migration tool (section 13)
   one more time immediately before cutover, to capture any writes that
   landed on the source between the dry-run/first-pass migration and now.
@@ -744,6 +827,26 @@ established** — this is not a new rule invented here, it restates
 Emergent until its own separate checklist is fully satisfied. Every
 rollback row above assumes Emergent is still there to roll back to; none of
 this plan's steps put that assumption at risk.
+
+**Open gap, stated plainly rather than papered over**: every row above
+restores by pointing DNS back at Emergent — which is a clean rollback only
+for the read side. It does not address **real writes the new production
+service accepts between cutover and a later-discovered rollback trigger**.
+If a user signs up, updates a resume, or completes a payment on the new
+system on day 3 of the observation window and day-4 monitoring then finds
+a reason to roll back, DNS-back-to-Emergent silently loses that write —
+Emergent's database was never receiving traffic during the window, so it
+has no way to know about it. This plan does not have a validated solution
+to this; a plausible direction (dual-write-back to Emergent during the
+observation window, or a reverse-sync job) is exactly the kind of
+invented-sounding fix this review should not silently bless without
+proving it, and none of section 6/13/14's existing mechanisms are built
+for a reverse direction. **This is recorded here as a real, unresolved
+risk for whoever runs cutover to make an explicit, informed decision
+about** — for example, accepting a bounded data-loss window during
+OBSERVATION as a deliberate tradeoff, shortening the window, or building a
+reverse-sync mechanism before cutover — **not as something this
+documentation edit has solved.**
 
 ## 16. Go/no-go checklist
 
@@ -827,6 +930,48 @@ to run through before Phase 6B (building the tool) and Phase 6C
 - RESUME_ENCRYPTION_KEY equality — explicitly unverified (section 9/16),
   listed here again because it is the single highest-consequence unknown
   in this entire plan.
+- **Staging-collection cleanup/idempotency**: section 13 leaves a FAILED
+  collection's `<name>__staging_<run_id>` in place for inspection but
+  defines no explicit cleanup step for after that inspection, nor for
+  staging collections left behind by an earlier aborted run before a
+  retry creates a new `run_id`. At this application's current data volume
+  this is a low-stakes storage/clutter issue, not a correctness one (a
+  stale staging collection is never read by the application — only real
+  collection names are), but it should be closed before Phase 6B builds
+  the tool: either an explicit `--cleanup-staging` mode, or a documented
+  manual step, so abandoned staging collections don't silently accumulate
+  in the destination database.
+- **Backup freshness relative to cutover timing**: section 6's `mongodump`
+  snapshot is taken once, before migration begins; section 14's "final
+  incremental copy" re-runs the migration *tool* right before cutover but
+  does not re-run the *backup*. In practice this is low-risk because the
+  rollback mechanism (section 15) restores by pointing back at the
+  still-live, untouched source, not by restoring from the section-6 backup
+  file — but if that backup is ever actually needed as a restore point
+  (e.g. the source itself is damaged), it will reflect the source's state
+  as of section 6's step 1, not as of cutover. Worth a fresh `mongodump`
+  immediately before the final freeze if the gap between the two has been
+  more than a few hours.
+- **Cron/job-ingestion target reconciliation during cutover**: the hourly
+  GitHub Action that drives `ingestAll()`
+  (`services/jobs/sources/company-source.service.js`, writing
+  `ingested_company_jobs`/`company_source_sync_state`) targets whichever
+  URL it's configured with, independent of this migration. Since both
+  collections are classified REGENERATE (never migrated — see section 4),
+  there's nothing for the ingestion job to conflict with at the data
+  level; the only thing worth confirming at cutover time is which host
+  (Emergent or the new destination) that GitHub Action's target URL points
+  at, so ingestion isn't accidentally still hitting a frozen/decommissioned
+  source after cutover, or split across both during the observation
+  window.
+- **`system_config.maintenance_mode` is not enforced by any application
+  code** (verified this round — see section 14) — the single most
+  concrete, code-confirmed finding this review resolved rather than left
+  open; restated here because it changes section 14's freeze plan, not
+  just this list.
+- **Post-cutover rollback write loss** (section 15) — recorded there in
+  full; restated here only as a pointer because it's the single largest
+  unresolved risk in this entire runbook and belongs in both places.
 
 ## 19. Post-migration validation
 
@@ -844,6 +989,204 @@ plus:
 - Continued monitoring through the full OBSERVATION window
   `PRODUCTION_CUTOVER_PLAN.md` already specifies (minimum 7 days) before
   any Emergent-shutdown conversation begins.
+
+## 20. Index plan
+
+**This section was missing from the original draft of this runbook** —
+sections 8 and 10 both referenced it ("section 6/index plan below",
+"section 11 below") before it existed. Both references have been
+corrected to point here. Nothing below was executed to produce this
+table; it is a direct transcription of `ensureIndexes()`
+(`repositories/mongo/mongo.client.js`, lines 130–177), cross-referenced
+against the 57-collection classification in section 4.
+
+**How these actually get created at the destination — read this before
+the table.** Every index below is defined in code and created
+idempotently (`createIndex` is a no-op if the index already exists) the
+first time any process calls `getDb()` after boot — which the Render
+production service has already done against the destination, per section
+1. **The destination already has every index below, right now**, on
+whatever collection names currently exist there; migration does not need
+to create any of them from scratch. The one thing migration *can* get
+wrong is a rename-based promotion (section 13) landing data onto a real
+collection name while relying on `mongorestore`'s own index copy (which
+reproduces the *source's* indexes as they existed in the dump, not
+necessarily the destination code's current set). **Recommended action,
+stated once here rather than in every row**: after each batch of
+promotions in section 13, explicitly re-invoke the application's own
+`ensureIndexes(db)` against the destination database, rather than relying
+on `mongorestore` alone to have carried the right indexes across the
+rename. This is a zero-new-code action — it reuses the exact function
+already running in production — and it guarantees the destination's real
+collections end up with the current, code-defined index set regardless of
+what the source's own indexes looked like.
+
+**Headline facts confirmed while building this table** (restated from
+Phase 5, now placed in full context): exactly **one** unique constraint
+exists anywhere in this schema (`payment_events.eventId`, unique+sparse,
+named `uniq_eventId`), and **zero** TTL indexes exist anywhere in this
+schema — nothing in this database ever auto-expires. Of the 57 in-scope
+collections, **32 carry a custom index definition today (84 individual
+index specifications in total)**; the remaining **25 rely on MongoDB's
+default `_id` index only**, which requires no special handling from
+either `mongodump`/`mongorestore` or `ensureIndexes()`.
+
+**Pre-existing code bug, confirmed again while building this table (not
+introduced by, and not fixable within, this migration)**: `ensureIndexes()`'s
+plan array indexes a collection literally named `activity` — but
+`packages/config/constants.js`'s `COLLECTIONS.ACTIVITY` constant, and
+every real write path in the application, use `'activity_log'`. The
+result: the real, live `activity_log` collection (classified MUST
+MIGRATE) has never had a custom index built on either environment, while
+an index silently sits on a dead collection nothing writes to. A straight
+source→destination copy (or a destination `ensureIndexes()` re-run)
+faithfully reproduces this same bug on the destination — consistent, but
+not a fix. **Recommendation: file this as its own code-fix ticket**
+(change `'activity'` to `'activity_log'` in the `plans` array) — separate
+from, and not blocking, this migration; `activity_log` functions
+correctly today, just via full collection scans instead of an index.
+
+### MUST MIGRATE
+
+| Collection | Index | Unique? | Sparse? | TTL? | Purpose | Action |
+|---|---|---|---|---|---|---|
+| `activity_log` | *(none — see bug note above)* | – | – | – | – | **Do not copy the `activity` index onto this collection.** No action needed today; track the code-fix ticket separately. |
+| `admin_audit_log` | `{createdAt:-1}` | No | No | No | Sort audit entries by recency | Recreate automatically (`ensureIndexes`) |
+| `admin_audit_log` | `{userId:1}` | No | No | No | Filter by acting user | Recreate automatically |
+| `admin_audit_log` | `{action:1}` | No | No | No | Filter by action type | Recreate automatically |
+| `admin_users` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `ai_usage` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `ats_reports` | `{userId:1, createdAt:-1}` | No | No | No | Per-user report list, sorted by recency | Recreate automatically |
+| `audit_logs` | `{userId:1, created_at:-1}` | No | No | No | Per-user audit trail, sorted | Recreate automatically |
+| `audit_logs` | `{event:1, created_at:-1}` | No | No | No | Filter by event type, sorted | Recreate automatically |
+| `career_profiles` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `feature_usage` | `{userId:1, feature:1, bucket:1}` | No | No | No | Per-user/feature/bucket usage lookup | Recreate automatically |
+| `feature_usage` | `{userId:1, feature:1}` | No | No | No | Per-user/feature usage lookup | Recreate automatically |
+| `interview_sessions` | `{userId:1, updated_at:-1}` | No | No | No | Per-user session list, sorted | Recreate automatically |
+| `interview_sessions` | `{userId:1, category:1}` | No | No | No | Filter by category | Recreate automatically |
+| `interview_sessions` | `{userId:1, target_role:1}` | No | No | No | Filter by target role | Recreate automatically |
+| `interview_sessions` | `{userId:1, applicationId:1}` | No | No | No | Link session to an application | Recreate automatically |
+| `interview_sessions` | `{id:1}` | No | No | No | Lookup by application-level `id` | Recreate automatically |
+| `notifications` | `{userId:1, createdAt:-1}` | No | No | No | Per-user notification list, sorted | Recreate automatically |
+| `notifications` | `{userId:1, read:1}` | No | No | No | Filter read/unread | Recreate automatically |
+| `notifications` | `{userId:1, dedupeKey:1}` | No | No | No | De-duplicate notifications | Recreate automatically |
+| `nova_briefings` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `nova_recommendation_state` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `resumes` | `{userId:1, createdAt:-1}` | No | No | No | Per-user resume list, sorted | Recreate automatically |
+| `studio_sessions` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `usage_history` | `{userId:1, feature:1, created_at:-1}` | No | No | No | Per-user/feature usage history | Recreate automatically |
+| `usage_history` | `{created_at:-1}` | No | No | No | Sort by recency | Recreate automatically |
+| `user_preferences` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+
+### GLOBAL CONFIG
+
+| Collection | Index | Unique? | Sparse? | TTL? | Purpose | Action |
+|---|---|---|---|---|---|---|
+| `coupons` | `{code:1}` | No | No | No | Lookup coupon by code | Recreate automatically |
+| `coupons` | `{active:1}` | No | No | No | Filter active coupons | Recreate automatically |
+| `feature_registry` | `{code:1}` | No | No | No | Lookup feature by code | Recreate automatically |
+| `feature_registry` | `{displayOrder:1}` | No | No | No | Sort for display | Recreate automatically |
+| `pricing_plans` | `{code:1}` | No | No | No | Lookup plan by code (used by `findByCode()`) | Recreate automatically |
+| `pricing_plans` | `{active:1}` | No | No | No | Filter active plans | Recreate automatically |
+| `pricing_plans` | `{display_order:1}` | No | No | No | Sort for display | Recreate automatically |
+| `pricing_plans` | `{razorpay_plan_id:1}` | No | No | No | Lookup by Razorpay plan id | Recreate automatically; **the field itself is never overwritten by migration — see the section 13 carve-out** |
+| `seo_pages` | `{category:1, slug:1}` | No | No | No | Page lookup by category+slug | Recreate automatically |
+| `seo_pages` | `{updatedAt:-1}` | No | No | No | Sort by recency | Recreate automatically |
+| `system_config` | `{key:1}` | No | No | No | Lookup config value by key | Recreate automatically |
+
+### OPTIONAL
+
+| Collection | Index | Unique? | Sparse? | TTL? | Purpose | Action |
+|---|---|---|---|---|---|---|
+| `client_errors` | `{createdAt:-1}` | No | No | No | Sort by recency | Recreate automatically |
+| `client_errors` | `{userId:1}` | No | No | No | Filter by user | Recreate automatically |
+| `client_perf` | `{createdAt:-1}` | No | No | No | Sort by recency | Recreate automatically |
+| `client_perf` | `{name:1}` | No | No | No | Filter by metric name | Recreate automatically |
+| `client_perf` | `{path:1}` | No | No | No | Filter by route path | Recreate automatically |
+| `nova_analytics_events` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `perf_samples` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `visits` | `{createdAt:-1}` | No | No | No | Sort by recency | Recreate automatically |
+| `visits` | `{path:1}` | No | No | No | Filter by route path | Recreate automatically |
+| `visits` | `{userId:1}` | No | No | No | Filter by user | Recreate automatically |
+| `visits` | `{anonId:1}` | No | No | No | Filter by anonymous visitor id | Recreate automatically |
+| `users` | *(none — default `_id` only)* | – | – | – | – | Consistent with the no-write-path finding (sections 4/5) |
+
+### REGENERATE
+
+| Collection | Index | Unique? | Sparse? | TTL? | Purpose | Action |
+|---|---|---|---|---|---|---|
+| `ats_report_cache` | `{'report.engine_version':1}` | No | No | No | Cache lookup by engine version | Not migrated; recreated automatically once the destination writes to it |
+| `ingested_company_jobs` | *(none — default `_id` only)* | – | – | – | – | Not migrated — see section 4 |
+| `company_source_sync_state` | *(none — default `_id` only)* | – | – | – | – | Not migrated — see section 4 |
+
+### SKIP
+
+| Collection | Index | Unique? | Sparse? | TTL? | Purpose | Action |
+|---|---|---|---|---|---|---|
+| `activity` | `{userId:1, createdAt:-1}` | No | No | No | *(dead collection — see bug note above; nothing writes here)* | Not migrated; this index exists today only because of the `activity`/`activity_log` naming bug |
+| `jobs` | *(none — default `_id` only)* | – | – | – | – | Not migrated — legacy, superseded by `favorite_jobs`/`saved_searches`/`job_view_history` |
+| `mock_interview_sessions` | *(none — default `_id` only)* | – | – | – | – | Not migrated — Round 25 consolidation (`next.config.js`) |
+| `resume_analyses` | *(none — default `_id` only)* | – | – | – | – | Not migrated — Phase 5 closure |
+
+### EMPTY — PROVISION ONLY
+
+| Collection | Index | Unique? | Sparse? | TTL? | Purpose | Action |
+|---|---|---|---|---|---|---|
+| `ai_feedback` | `{userId:1, createdAt:-1}` | No | No | No | Per-user feedback, sorted | Recreate automatically |
+| `ai_feedback` | `{feature:1}` | No | No | No | Filter by feature | Recreate automatically |
+| `ai_feedback` | `{rating:1}` | No | No | No | Filter by rating | Recreate automatically |
+| `ai_feedback` | `{provider:1}` | No | No | No | Filter by AI provider | Recreate automatically |
+| `ai_feedback` | `{createdAt:-1}` | No | No | No | Sort by recency | Recreate automatically |
+| `application_documents` | `{applicationId:1, createdAt:-1}` | No | No | No | Documents for one application, sorted | Recreate automatically |
+| `application_documents` | `{userId:1, createdAt:-1}` | No | No | No | Per-user documents, sorted | Recreate automatically |
+| `application_documents` | `{id:1}` | No | No | No | Lookup by application-level `id` | Recreate automatically |
+| `application_reminders` | `{userId:1, due_at:1}` | No | No | No | Per-user reminders by due date | Recreate automatically |
+| `application_reminders` | `{userId:1, state:1}` | No | No | No | Filter by reminder state | Recreate automatically |
+| `application_reminders` | `{applicationId:1, due_at:1}` | No | No | No | Reminders for one application, by due date | Recreate automatically |
+| `application_reminders` | `{id:1}` | No | No | No | Lookup by application-level `id` | Recreate automatically |
+| `application_timeline` | `{applicationId:1, at:-1}` | No | No | No | Timeline for one application, sorted | Recreate automatically |
+| `application_timeline` | `{userId:1, at:-1}` | No | No | No | Per-user timeline, sorted | Recreate automatically |
+| `application_timeline` | `{userId:1, type:1}` | No | No | No | Filter by event type | Recreate automatically |
+| `applications` | `{userId:1, createdAt:-1}` | No | No | No | Per-user application list, sorted | Recreate automatically |
+| `applications` | `{userId:1, status:1}` | No | No | No | Filter by pipeline status | Recreate automatically |
+| `career_roadmaps` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `coach_conversations` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `company_matches` | `{userId:1, companySlug:1}` | No | No | No | Per-user match lookup by company | Recreate automatically |
+| `encryption_audit` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `favorite_jobs` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `interview_recordings` | *(none — default `_id` only)* | – | – | – | – | **Re-check this row the first time a real recording exists** — currently 0 real documents, so absence of a custom index has never been exercised under real load |
+| `job_view_history` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `nova_conversations` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `offers` | `{userId:1, createdAt:-1}` | No | No | No | Per-user offer list, sorted | Recreate automatically |
+| `offers` | `{userId:1, status:1}` | No | No | No | Filter by offer status | Recreate automatically |
+| `offers` | `{applicationId:1, createdAt:-1}` | No | No | No | Offers for one application, sorted | Recreate automatically |
+| `offers` | `{id:1}` | No | No | No | Lookup by application-level `id` | Recreate automatically |
+| `payment_events` | `{eventId:1}` | **Yes** | **Yes** | No | Prevent duplicate webhook/event processing | **The one DB-level uniqueness constraint in this entire schema (named `uniq_eventId`). Zero tolerance for a duplicate `eventId` surviving promotion — see sections 11/15.** |
+| `payment_events` | `{event:1, created_at:-1}` | No | No | No | Filter by event type, sorted | Recreate automatically |
+| `payment_events` | `{provider:1}` | No | No | No | Filter by payment provider | Recreate automatically |
+| `payments` | `{userId:1, createdAt:-1}` | No | No | No | Per-user payment list, sorted | Recreate automatically |
+| `payments` | `{provider_payment_id:1}` | No | No | No | Lookup by provider's payment id | Recreate automatically |
+| `payments` | `{provider_order_id:1}` | No | No | No | Lookup by provider's order id | Recreate automatically |
+| `payments` | `{status:1}` | No | No | No | Filter by payment status | Recreate automatically |
+| `referral_rewards` | `{userId:1, created_at:-1}` | No | No | No | Per-user reward history, sorted | Recreate automatically |
+| `referrals` | `{referrer_user_id:1}` | No | No | No | Lookup by referring user | Recreate automatically |
+| `referrals` | `{referred_user_id:1}` | No | No | No | Lookup by referred user | Recreate automatically |
+| `referrals` | `{code:1}` | No | No | No | Lookup by referral code | Recreate automatically |
+| `resume_versions` | `{userId:1, resumeId:1, created_at:-1}` | No | No | No | Versions for one resume, sorted | Recreate automatically |
+| `resume_versions` | `{id:1}` | No | No | No | Lookup by application-level `id` | Recreate automatically |
+| `resume_versions` | `{userId:1, status:1}` | No | No | No | Filter by version status | Recreate automatically |
+| `roadmap_items` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `saved_searches` | *(none — default `_id` only)* | – | – | – | – | Nothing to do |
+| `subscription_logs` | `{userId:1, created_at:-1}` | No | No | No | Per-user subscription log, sorted | Recreate automatically |
+| `subscription_logs` | `{subscription_id:1}` | No | No | No | Lookup by subscription | Recreate automatically |
+| `subscriptions` | `{userId:1, status:1}` | No | No | No | Per-user active/inactive lookup | Recreate automatically |
+| `subscriptions` | `{userId:1, createdAt:-1}` | No | No | No | Per-user subscription list, sorted | Recreate automatically |
+| `subscriptions` | `{plan_code:1}` | No | No | No | Lookup by plan code (references `pricing_plans.code`, not an `_id`/`id` FK — see section 5) | Recreate automatically |
+| `subscriptions` | `{provider_subscription_id:1}` | No | No | No | Lookup by provider's subscription id | Recreate automatically |
+| `subscriptions` | `{provider_payment_id:1}` | No | No | No | Lookup by provider's payment id | Recreate automatically |
+
+No index has been created, dropped, or altered — on any database — in the
+course of producing this table.
 
 ---
 
