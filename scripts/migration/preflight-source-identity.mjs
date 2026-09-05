@@ -134,3 +134,54 @@ export function checkSourceIdentityLive() {
     'which never connects to anything.'
   )
 }
+
+// ----------------------------------------------------------------------------
+// CLI ENTRY POINT — for the operator, not for this session.
+// ----------------------------------------------------------------------------
+// Lets the operator run this exact, already-tested (18/18,
+// smoke-test-preflight-identity.mjs) check against their own real
+// SOURCE_MONGO_URL/SOURCE_DB_NAME, with zero risk: this file never imports
+// `mongodb` and never opens a socket, so invoking it this way is exactly as
+// safe as the smoke test that already exercises it with fake values. Prints
+// PASS/FAIL and, on failure, the reason plus non-secret details only (a
+// hostname or a database name — never credentials, since checkSourceIdentityStatic()
+// never even parses the URI's userinfo). See
+// PHASE_6C_PRODUCTION_BACKUP_OPERATOR_GUIDE.md section E for how this fits
+// into the real backup procedure.
+import { fileURLToPath } from 'node:url'
+
+function runCli() {
+  const uri = process.env.SOURCE_MONGO_URL
+  const dbName = process.env.SOURCE_DB_NAME
+  const result = checkSourceIdentityStatic({ uri, dbName })
+
+  if (result.ok) {
+    console.log(`[PASS] Source identity check passed — host and database name are unambiguous and match the expected source (${EXPECTED_SOURCE_DB_NAME}).`)
+    console.log('This does NOT prove the URI is reachable or the credential is valid — only that its SHAPE is the intended source, not a known non-source database, not localhost, not ambiguous. A live connectivity check is a separate, later step this tool deliberately does not perform (see checkSourceIdentityLive()).')
+  } else {
+    console.log(`[FAIL] Source identity check failed: ${result.reason}`)
+    if (result.details) console.log('Details (non-secret — host/database names only):', JSON.stringify(result.details))
+    console.log('STOP. Do not run mongodump until this passes. See PHASE_6C_PRODUCTION_BACKUP_OPERATOR_GUIDE.md section E.')
+  }
+
+  // Informational only: a real backup command that only ever references
+  // SOURCE_MONGO_URL/SOURCE_DB_NAME (per the operator guide's section F)
+  // can't accidentally pick these up regardless — this just makes the
+  // isolation property visible and explicit rather than assumed.
+  const presentForbiddenVars = Object.fromEntries(
+    NEVER_READ_FOR_BACKUP_SOURCE.filter((k) => k in process.env).map((k) => [k, process.env[k]])
+  )
+  const isolation = assertNoDestinationOrAppVarsUsedAsSource(presentForbiddenVars)
+  if (!isolation.ok) {
+    console.log(`[INFO] Note: this shell also has the following non-source variable(s) set: ${isolation.usedForbiddenKeys.join(', ')}. That's fine on its own — just don't copy one of these into the backup command (section F) by mistake.`)
+  }
+
+  process.exitCode = result.ok ? 0 : 1
+}
+
+// Only run when this file is executed directly (`node preflight-source-identity.mjs`
+// or `yarn test:preflight-identity-live`) — never when imported by the smoke
+// test or any other module, so importing this file never has a side effect.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  runCli()
+}
