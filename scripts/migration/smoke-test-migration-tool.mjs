@@ -11,7 +11,7 @@
 // Exit code 2 = harness error (couldn't even start the disposable mongods).
 
 import { MongoMemoryServer } from 'mongodb-memory-server'
-import { MongoClient } from 'mongodb'
+import { MongoClient, ObjectId } from 'mongodb'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { writeFileSync, mkdtempSync, rmSync } from 'node:fs'
@@ -323,6 +323,65 @@ async function main() {
       record('R. Unexpected extra field on a document does NOT block migration', result.status === 'PROMOTED')
       const promotedDoc = await destDb.collection('notifications').findOne({ _id: fixtures.notifications[0]._id })
       record('R. The extra field itself is preserved byte-for-byte (schemaless passthrough)', JSON.stringify(promotedDoc?.some_future_field_not_yet_known) === JSON.stringify({ nested: true, value: 42 }))
+    }
+
+    // =====================================================================
+    // S. OPTIONAL telemetry collections with legitimate anonymous/no-owner
+    // documents — 2026-09 follow-up fix to validateDocument()'s ownership
+    // carve-outs (visits: userId-OR-anonId via ALTERNATE_OWNERSHIP_FIELDS;
+    // nova_analytics_events: userId genuinely optional via the new
+    // OPTIONAL_OWNERSHIP set; perf_samples: never user-owned at all, added
+    // to NEVER_USER_OWNED). None of these three is reached by test A above
+    // — they are OPTIONAL-bucket and are NOT part of FULL_MIGRATION_ORDER
+    // (a separate, pre-existing gap noted in this file's own header on
+    // that constant — runFullMigration() silently never attempts any
+    // OPTIONAL-bucket collection, regardless of this fix), so each needs
+    // its own direct migrateOneCollection() call to be exercised at all.
+    // =====================================================================
+    {
+      const { sourceDb, destDb, runId } = await freshDbPair(sourceClient, destClient, 'optional-ownership')
+      const manifestPath = manifestPathFor('optional-ownership')
+      const fixtures = buildFixtureSet()
+      await seedFixtures(sourceDb, fixtures)
+      const manifest = Manifest.newManifest(runId, {})
+
+      // fixtures.visits has anonId but no userId (buildFixtureSet's own
+      // "OPTIONAL bucket (no userId requirement)" fixture) — the exact
+      // shape a real anonymous visitor's document takes.
+      const visitsResult = await Migrate.migrateOneCollection(sourceDb, destDb, 'visits', manifest, manifestPath, { runId })
+      record('S. visits: a document with anonId but no userId is accepted (anonymous visitor)', visitsResult.status === 'PROMOTED', JSON.stringify(visitsResult).slice(0, 200))
+
+      const novaResult = await Migrate.migrateOneCollection(sourceDb, destDb, 'nova_analytics_events', manifest, manifestPath, { runId })
+      record('S. nova_analytics_events: a document with neither userId nor anonId is accepted (anonymous beacon)', novaResult.status === 'PROMOTED', JSON.stringify(novaResult).slice(0, 200))
+
+      const perfResult = await Migrate.migrateOneCollection(sourceDb, destDb, 'perf_samples', manifest, manifestPath, { runId })
+      record('S. perf_samples: a document with no userId field at all is accepted (schema has none)', perfResult.status === 'PROMOTED', JSON.stringify(perfResult).slice(0, 200))
+    }
+    {
+      // S (negative control). A visits document with NEITHER userId NOR
+      // anonId must still fail closed — proving the fix narrowly accepts
+      // "has at least one of userId/anonId", never "accepts anything".
+      const { sourceDb, destDb, runId } = await freshDbPair(sourceClient, destClient, 'optional-ownership-neg')
+      const manifestPath = manifestPathFor('optional-ownership-neg')
+      await sourceDb.collection('visits').insertOne({ _id: new ObjectId(), id: 'bad-visit-no-identity', path: '/synthetic-bad', createdAt: new Date().toISOString() })
+      const manifest = Manifest.newManifest(runId, {})
+      const result = await Migrate.migrateOneCollection(sourceDb, destDb, 'visits', manifest, manifestPath, { runId })
+      record('S (negative). visits document with NEITHER userId nor anonId still fails closed', result.status === 'FAILED' && /alternate ownership fields/.test(result.reason || ''), result.reason)
+    }
+    {
+      // S (control, cross-check). An ordinary user-owned collection with a
+      // missing userId must still fail exactly as before — this fix must
+      // not have loosened validation for anything beyond the three named
+      // collections above. (Test Q elsewhere in this file already covers
+      // 'resumes' the same way; this repeats the assertion on a different
+      // collection for visibility right next to the new carve-outs.)
+      const { sourceDb, destDb, runId } = await freshDbPair(sourceClient, destClient, 'optional-ownership-control')
+      const manifestPath = manifestPathFor('optional-ownership-control')
+      const fixtures = withMissingUserId(buildFixtureSet(), 'notifications')
+      await seedFixtures(sourceDb, fixtures)
+      const manifest = Manifest.newManifest(runId, {})
+      const result = await Migrate.migrateOneCollection(sourceDb, destDb, 'notifications', manifest, manifestPath, { runId })
+      record('S (control). An ordinary user-owned collection (notifications) missing userId still fails closed', result.status === 'FAILED' && /SCHEMA_VIOLATION/.test(result.reason || ''), result.reason)
     }
 
     // =====================================================================

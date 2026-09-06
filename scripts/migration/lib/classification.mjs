@@ -113,6 +113,27 @@ export const MIGRATION_ORDER_STEPS = [
 // Flattened order, preserving step boundaries — the sequence migrate.mjs's
 // "migrate all" mode walks through. Collections classified REGENERATE/SKIP
 // are not part of any step and will never appear here.
+//
+// KNOWN GAP (found 2026-09, not fixed here — flagged for a deliberate
+// decision rather than silently edited into "the runbook"): none of the 5
+// steps above include the OPTIONAL-bucket collections (client_errors,
+// client_perf, nova_analytics_events, perf_samples, visits) or `users`.
+// `users` is harmless (it's in NEVER_USER_OWNED and, separately, IS listed
+// in ORDER_STEP_2 above) but the telemetry collections are not listed
+// anywhere in MIGRATION_ORDER_STEPS at all. Since isMigratable() DOES
+// include the OPTIONAL bucket, this means migrate.mjs's own
+// runFullMigration() — which walks FULL_MIGRATION_ORDER, not
+// isMigratable() — will silently never attempt any of them, even though
+// the tool is fully willing to migrate them individually via `migrate.mjs
+// stage --collection=visits` etc. scripts/migration/verify-emergent-
+// import.mjs works around this defensively (filters FULL_MIGRATION_ORDER
+// down to what's present, then appends anything migratable-but-unlisted
+// at the end), which is why the real Emergent-export verification run
+// correctly includes these collections despite this gap. Whoever reviews
+// the production migration gate (see the migration-gate design doc) should
+// decide whether to add a formal "Step 6: OPTIONAL telemetry" here (and
+// update the runbook to match) or keep relying on the defensive append —
+// either is safe; leaving the gap unlabelled is not.
 export const FULL_MIGRATION_ORDER = MIGRATION_ORDER_STEPS.flatMap(s => s.collections)
 
 export function orderIndexOf(name) {

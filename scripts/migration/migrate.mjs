@@ -55,13 +55,21 @@ const DISPOSABLE_NAME_PATTERN = /(^|_)dryrun(_|$)/i
 // Collections that structurally have no `userId` field at all, even though
 // their classification bucket isn't GLOBAL_CONFIG — `admin_users` describes
 // admin identities themselves (not user-owned data), and `users` (if ever
-// migrated) IS the identity, not a pointer to one. GLOBAL_CONFIG collections
-// (coupons/feature_registry/pricing_plans/seo_pages/system_config) are
-// excluded separately in isUserOwnedCollection() below, by bucket rather
-// than by name, since that whole bucket is non-user-owned by definition
-// (runbook section 4) — listing them here individually would silently miss
-// a new global-config collection added to that bucket later.
-const NEVER_USER_OWNED = new Set(['admin_users', 'users'])
+// migrated) IS the identity, not a pointer to one. `perf_samples` (Web
+// Vitals telemetry written by the `/log/perf` handler in
+// app/api/[[...path]]/route.js) is the third confirmed case: its document
+// literal is route/ttfb/lcp/cls/fid/load/nav_type/ua/createdAt only — there
+// is no userId field in this schema at all, ever, by design (confirmed
+// against the real 2026-09-06 export: 0 of 66 documents have one). This is
+// a different situation from `nova_analytics_events` below, which DOES
+// carry a real userId on most documents and only sometimes legitimately
+// omits it. GLOBAL_CONFIG collections (coupons/feature_registry/
+// pricing_plans/seo_pages/system_config) are excluded separately in
+// isUserOwnedCollection() below, by bucket rather than by name, since that
+// whole bucket is non-user-owned by definition (runbook section 4) —
+// listing them here individually would silently miss a new global-config
+// collection added to that bucket later.
+const NEVER_USER_OWNED = new Set(['admin_users', 'users', 'perf_samples'])
 
 export function looksLikeProduction(uri, dbName) {
   if (dbName && KNOWN_PRODUCTION_DB_NAMES.has(dbName)) return true
@@ -135,11 +143,39 @@ function isUserOwnedCollection(name) {
 // against repositories/mongo/mongo.client.js's ensureIndexes() index keys
 // and runbook section 5's relationship analysis) — `referrals` is the one
 // confirmed case: it references two users (referrer_user_id,
-// referred_user_id) and carries no `userId` field at all.
-const ALTERNATE_OWNERSHIP_FIELDS = { referrals: ['referrer_user_id', 'referred_user_id'] }
+// referred_user_id) and carries no `userId` field at all. `visits`
+// (services/analytics/visits.service.js's VisitsService.record()) is a
+// second, differently-shaped case: EVERY document gets both `userId` (the
+// signed-in visitor, or null when anonymous) and `anonId` (a salted
+// SHA-256 hash of the request IP, computed unconditionally, logged-in or
+// not). Confirmed against the real 2026-09-06 export: all 649 documents
+// have a non-empty anonId, 316 also have a userId, 0 have neither. Listing
+// both fields here means "has at least one of these", which already
+// matches that contract exactly — no new branching logic needed.
+const ALTERNATE_OWNERSHIP_FIELDS = {
+  referrals: ['referrer_user_id', 'referred_user_id'],
+  visits: ['userId', 'anonId'],
+}
+
+// Collections where `userId`, when present, identifies the document's
+// owner exactly like any other user-owned collection — but where a
+// genuinely anonymous/pre-auth document (userId === null, with no
+// alternate identity field to fall back to) is an explicit, intentional,
+// documented part of the schema, not a data-quality problem to reject.
+// `nova_analytics_events` is the confirmed case: NovaAnalyticsMongoRepository
+// .track() in repositories/mongo/nova-state.mongo.repo.js writes
+// `userId: userId || null` by design (a "fire-and-forget, capped" client
+// analytics beacon per that file's own comment, which can fire before
+// sign-in) and writes nothing else that could identify the visitor.
+// Confirmed against the real export: 237 of 262 documents have a real
+// userId, 25 legitimately have none, and none of the 262 has an anonId or
+// any other identity-shaped field. Unlike `visits`, there is nothing to
+// fall back to, so the correct rule is "don't require an ownership field
+// on this collection at all" — never "accept a different field name".
+const OPTIONAL_OWNERSHIP = new Set(['nova_analytics_events'])
 
 function validateDocument(name, doc) {
-  if (isUserOwnedCollection(name)) {
+  if (isUserOwnedCollection(name) && !OPTIONAL_OWNERSHIP.has(name)) {
     const altFields = ALTERNATE_OWNERSHIP_FIELDS[name]
     if (altFields) {
       const hasAny = altFields.some(f => doc[f] !== undefined && doc[f] !== null && doc[f] !== '')
