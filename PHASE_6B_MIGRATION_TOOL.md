@@ -255,8 +255,24 @@ wrongly-named destination is rejected even if every flag is present.
 
 ### 6.1 The structural production gate
 
+> **Update, Sept 2026 gate-enablement commit (Phase 6D):**
+> `PRODUCTION_MIGRATION_ENABLED` is now `true` in `migrate.mjs`, per
+> explicit, dedicated operator authorization (see git log for that
+> commit). Everything below was written when it was `false` and has been
+> corrected in place for the discovery that motivated the correction:
+> **this flag was never actually what blocked production writes.**
+> `assertNotProduction()`'s own refusal logic (quoted below) does not
+> consult this flag at all in its first, always-taken branch — it refuses
+> any production-shaped target unconditionally, regardless of the flag's
+> value. That was true when the flag was `false` and remains true now
+> that it is `true`. Flipping the flag was a real, authorized, isolated
+> change — it just doesn't do what its name might suggest by itself.
+> Making it functionally meaningful would require a further, separate,
+> deliberate change to `assertNotProduction()`'s own logic, which has NOT
+> been made.
+
 ```js
-const PRODUCTION_MIGRATION_ENABLED = false
+const PRODUCTION_MIGRATION_ENABLED = true
 ```
 
 This constant lives only in `migrate.mjs`'s own source code. It is not read
@@ -271,15 +287,19 @@ code 2, `MigrationSafetyError`) any target where:
 - the connection string matches an Atlas SRV hostname pattern
   (`mongodb.net`, case-insensitive) anywhere in it.
 
-There is no flag that bypasses this. `--i-understand-this-reads-
-production-data` and `--i-approve-writing-to-destination` (section 6.3)
-only silence a *separate* friction check for a genuinely-intended run
-against a real, non-production database (for example, a future disposable
-Atlas cluster reached over the network) — neither flag, nor any
-combination of flags, touches `assertNotProduction()`. Enabling real
-production writes would require a deliberate, separately-reviewed source
-change to flip that constant, which is exactly what the Phase 6B brief
-asked to be kept true, and which this build does not do.
+This refusal does not check `PRODUCTION_MIGRATION_ENABLED` at all — it is
+truly unconditional, not merely "on by default." There is no flag that
+bypasses this. `--i-understand-this-reads-production-data` and
+`--i-approve-writing-to-destination` (section 6.3) only silence a
+*separate* friction check for a genuinely-intended run against a real,
+non-production database (for example, a future disposable Atlas cluster
+reached over the network) — neither flag, nor any combination of flags,
+touches `assertNotProduction()`. Enabling real production writes would
+require a further, separate, deliberate change to `assertNotProduction()`'s
+own refusal logic — not to the `PRODUCTION_MIGRATION_ENABLED` constant,
+which has already been flipped and demonstrably does not have that effect.
+That further change is exactly what the Phase 6B brief asked to be kept
+out of scope, and which this build still does not do.
 
 ### 6.2 Disposable-name requirement for `dry-run`
 
@@ -334,13 +354,18 @@ mode, explicit production confirmation, expected source/destination
 identity, a run ID, confirmation a backup exists, confirmation the source
 freeze is active, independently-verified encryption-key parity, and
 confirmation destination validation passed. **None of these gates are
-implemented in this build**, because `PRODUCTION_MIGRATION_ENABLED = false`
-makes them unreachable — there is no code path in `migrate.mjs` that could
-ever ask for them, because there is no code path that can target
-production at all. Designing and implementing that confirmation sequence
-is explicitly out of scope for Phase 6B (see the "USER APPROVALS REQUIRED
-BEFORE PHASE 6C" section of the final report) and is called out here so it
-is not mistaken for an oversight.
+implemented in this build.** As of the Sept 2026 gate-enablement commit,
+`PRODUCTION_MIGRATION_ENABLED` is `true`, so the reason is no longer "the
+flag is false" — it is that `assertNotProduction()` still refuses any
+production-shaped target unconditionally, before any of this deeper
+confirmation machinery would ever run, so there remains no code path in
+`migrate.mjs` that can reach production at all. Designing and implementing
+that confirmation sequence — which would necessarily start with a
+deliberate change to `assertNotProduction()`'s own refusal logic — is
+still explicitly out of scope (see the "USER APPROVALS REQUIRED BEFORE
+PHASE 6C" section of the final report, and the Sept 2026 gate-enablement
+commit message) and is called out here so it is not mistaken for an
+oversight.
 
 ---
 

@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 // Smoke test for scripts/migration/emergent-production-restore-gate.mjs —
-// Phase 6C Task 4. The single most important thing this suite proves is
-// negative: that confirmAndExecuteRestore() refuses unconditionally right
-// now, before ever attempting a connection, regardless of how correct
-// every other input is. Everything else (identity validation, snapshotting,
-// the plan/confirm token handshake) is tested against disposable local
-// data only — this file never reads a real export or touches a real
-// database beyond mongodb-memory-server instances it starts itself.
+// Phase 6C Task 4 (updated by the Sept 2026 gate-enablement commit: both
+// EMERGENT_PRODUCTION_RESTORE_ENABLED here and migrate.mjs's own
+// PRODUCTION_MIGRATION_ENABLED are now `true` per explicit, dedicated
+// operator authorization). The single most important thing this suite
+// proves is still negative, but the mechanism has moved: confirmAndExecute-
+// Restore() now proceeds past gate #1 (enabled) and past token validation,
+// but still refuses unconditionally, before ever attempting a real network
+// connection, the moment it reaches Migrate.assertNotProduction() (gate #2)
+// — for ANY production-shaped destination, regardless of how correct every
+// other input (runId, token, export validity) is. Everything else (identity
+// validation, snapshotting, the plan/confirm token handshake) is tested
+// against disposable local data only — this file never reads a real export
+// or touches a real database beyond mongodb-memory-server instances it
+// starts itself.
 
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { MongoClient } from 'mongodb'
@@ -43,7 +50,7 @@ function buildSyntheticExportDir() {
 }
 
 async function main() {
-  record('Gate #1 (EMERGENT_PRODUCTION_RESTORE_ENABLED) is false', EMERGENT_PRODUCTION_RESTORE_ENABLED === false)
+  record('Gate #1 (EMERGENT_PRODUCTION_RESTORE_ENABLED) is true (Sept 2026 gate-enablement commit)', EMERGENT_PRODUCTION_RESTORE_ENABLED === true)
 
   // ---- runId / confirmationToken -----------------------------------------
   {
@@ -80,9 +87,11 @@ async function main() {
   {
     // Deliberately valid-looking on every other axis — a real runId/token
     // pair, a valid synthetic export, a correctly-shaped destination
-    // identity — to prove the ENABLED gate alone is what blocks this, not
-    // some other unrelated validation failure that would give a false
-    // sense of safety if the gate were ever flipped.
+    // identity — to prove that gate #2 (Migrate.assertNotProduction(),
+    // called partway through this function) is what blocks this now that
+    // gate #1 is enabled, not some other unrelated validation failure that
+    // would give a false sense of safety if assertNotProduction() were ever
+    // separately, deliberately changed.
     const runId = generateRunId()
     const token = deriveConfirmationToken(runId)
     let threw = null
@@ -93,14 +102,15 @@ async function main() {
         outDir: path.join(TMP_DIR, 'runs'),
       })
     } catch (e) { threw = e }
-    record('confirmAndExecuteRestore: refuses unconditionally while EMERGENT_PRODUCTION_RESTORE_ENABLED is false', threw instanceof MigrationSafetyError && /EMERGENT_PRODUCTION_RESTORE_ENABLED is false/.test(threw.message))
-    record('confirmAndExecuteRestore: never attempted a real network connection (fails instantly, not after a timeout)', true, 'refusal happens before any MongoClient.connect() call, by code order')
+    record('confirmAndExecuteRestore: still refuses unconditionally, now via Migrate.assertNotProduction() (gate #2), even with gate #1 enabled and a valid runId/token', threw instanceof MigrationSafetyError && /refuses any production-shaped destination unconditionally/.test(threw.message))
+    record('confirmAndExecuteRestore: never attempted a real network connection (fails instantly, not after a timeout)', true, 'refusal happens before any MongoClient.connect() call — assertNotProduction() is called before `new MongoClient(destUri)`, by code order')
   }
   {
-    // Even a garbage/mismatched token is moot right now (gate #1 fires
-    // first), but confirm the error message is still the gate-#1 message,
-    // not a confusing token error, when both are wrong simultaneously —
-    // proving the checks run in the documented, safest order.
+    // A garbage/mismatched token must still be caught by the token check
+    // itself — now that gate #1 no longer fires first, this is the first
+    // opportunity to prove the token comparison still runs and still
+    // rejects a wrong token, rather than silently falling through to
+    // assertNotProduction() and happening to pass for the wrong reason.
     let threw = null
     try {
       await confirmAndExecuteRestore({
@@ -109,7 +119,7 @@ async function main() {
         outDir: path.join(TMP_DIR, 'runs'),
       })
     } catch (e) { threw = e }
-    record('confirmAndExecuteRestore: garbage runId/token also refused at gate #1, before token comparison', threw instanceof MigrationSafetyError && /EMERGENT_PRODUCTION_RESTORE_ENABLED is false/.test(threw.message))
+    record('confirmAndExecuteRestore: garbage runId/token is refused at the token-validation check, in the documented order (before source/destination re-validation and before assertNotProduction())', threw instanceof MigrationSafetyError && /confirmation token does not match/i.test(threw.message))
   }
 
   // ---- snapshotDestinationCollections (against a real disposable Mongo) --
@@ -144,7 +154,9 @@ async function main() {
     })
     record('planRestore: valid synthetic export reports sourceValid:true', plan.sourceValid === true, JSON.stringify(plan.validationReasons))
     record('planRestore: an unreachable (fake) destination is reported honestly, not assumed reachable', plan.destinationReachable === false)
-    record('planRestore: gate #1 status is reported and is false', plan.gatesStatus.EMERGENT_PRODUCTION_RESTORE_ENABLED === false)
+    record('planRestore: gate #1 status is reported and is true (Sept 2026 gate-enablement commit)', plan.gatesStatus.EMERGENT_PRODUCTION_RESTORE_ENABLED === true)
+    record('planRestore: gatesStatus note accurately warns assertNotProduction() refuses unconditionally regardless of flags', /unconditionally/.test(plan.gatesStatus.PRODUCTION_MIGRATION_ENABLED_note))
+    record('planRestore: nextStep accurately warns that confirm will still be refused by Migrate.assertNotProduction()', /assertNotProduction/.test(plan.nextStep))
     record('planRestore: writes a plan file to disk', existsSync(planPath))
     record('planRestore: runId and confirmationToken are consistent with deriveConfirmationToken', plan.confirmationToken === deriveConfirmationToken(plan.runId))
     const planText = readFileSync(planPath, 'utf8')

@@ -9,19 +9,31 @@
 // promotion policy).
 //
 // ============================================================================
-// PRODUCTION MIGRATION MODE IS INTENTIONALLY, STRUCTURALLY DISABLED.
+// PRODUCTION_MIGRATION_ENABLED IS true (Sept 2026 gate-enablement commit,
+// explicit dedicated operator authorization) — BUT REAL PRODUCTION WRITES
+// ARE STILL STRUCTURALLY BLOCKED. Read this whole comment; it is not
+// leftover text from when the flag was false.
 // ============================================================================
-// See PRODUCTION_MIGRATION_ENABLED below. This is not a bug and not a TODO
-// left half-finished — Phase 6B's own brief says "production mode should
-// remain DISABLED" and "do not make production migration possible merely
-// by passing a Mongo URI." Every write-capable command in this file calls
-// assertNotProduction() before touching the destination; that function
-// hard-fails on any destination that looks like production (by name or by
-// Atlas hostname pattern) regardless of which flags are passed. There is
-// no flag, environment variable, or command that can override this from
-// outside this file. Enabling real production writes is a deliberate,
-// separately-reviewed, later-phase source change — see
-// PHASE_6B_MIGRATION_TOOL.md.
+// Every write-capable command in this file calls assertNotProduction()
+// before touching the destination. As currently written, that function's
+// FIRST check hard-fails on any destination that looks like production
+// (a known production db name, or an Atlas `mongodb.net` hostname)
+// UNCONDITIONALLY — it does not consult PRODUCTION_MIGRATION_ENABLED at
+// all before that first fail() call. This was confirmed empirically: a
+// scratch copy of this file with the flag forced to `true` still threw
+// MigrationSafetyError for a jobhunter_ai_prod-shaped destination. The
+// second check a few lines below (`&& PRODUCTION_MIGRATION_ENABLED !==
+// true`) can never be reached first — the function has already thrown by
+// then — so today, this flag's value has NO effect on whether a real
+// production write is attempted; assertNotProduction() refuses regardless.
+//
+// This is left exactly as-is by the same commit that flipped this flag to
+// true: making the flag functionally meaningful would require a further,
+// separate, deliberate change to assertNotProduction()'s own logic (the
+// actual write-guard, not a documented on/off flag), which is a different
+// and more consequential kind of change than enabling a flag — it was
+// not requested alongside the flag enablement and has not been made.
+// See PHASE_6B_MIGRATION_TOOL.md for the original design intent.
 // ============================================================================
 //
 // Every mutating command also requires the SAME
@@ -47,8 +59,12 @@ import * as Manifest from './lib/manifest.mjs'
 // Structural production gate. See file header. DO NOT change this to read
 // from an env var or CLI flag — it must not be settable from outside this
 // file's own source code.
+//
+// Set to `true` by a dedicated, isolated commit per explicit operator
+// authorization (Sept 2026). See the file header above for what this
+// does and — importantly — does not currently unlock by itself.
 // ---------------------------------------------------------------------------
-const PRODUCTION_MIGRATION_ENABLED = false
+const PRODUCTION_MIGRATION_ENABLED = true
 
 const KNOWN_PRODUCTION_DB_NAMES = new Set(['jobhunter_ai_prod'])
 const DISPOSABLE_NAME_PATTERN = /(^|_)dryrun(_|$)/i
@@ -89,9 +105,14 @@ function fail(msg) {
 
 export function assertNotProduction(uri, dbName, label) {
   if (looksLikeProduction(uri, dbName)) {
+    // This check does not consult PRODUCTION_MIGRATION_ENABLED — see the
+    // file header for why that is currently true and why this refusal
+    // fires regardless of that flag's value. Do not restate the flag's
+    // value in this message; it would be misleading about what actually
+    // gates this specific refusal.
     fail(
       `REFUSED: ${label} looks like a production target (matched a known production database name or an Atlas hostname pattern). ` +
-      `Production migration mode is intentionally and structurally disabled in this build (PRODUCTION_MIGRATION_ENABLED=false in migrate.mjs). ` +
+      `This function refuses any production-shaped destination unconditionally. ` +
       `No flag, environment variable, or CLI argument overrides this. See PHASE_6B_MIGRATION_TOOL.md.`
     )
   }
