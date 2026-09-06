@@ -83,6 +83,34 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+# Phase 6C/6D — the Phase 6 migration/verification tooling under
+# scripts/migration (check-destination-connectivity.mjs, migrate.mjs, the
+# Emergent-export adapter, etc.) is a set of standalone CLI scripts that
+# nothing in app/ or services/ ever imports — Next.js's `output: "standalone"`
+# file tracer only follows imports actually reachable from a page/API route,
+# so it has no way to know these files exist and silently never includes
+# them in .next/standalone (confirmed empirically: a real `yarn build` in
+# this repo produces a .next/standalone with no `scripts/` directory at
+# all, the same "tracer can't see it" gap already documented three times
+# over in next.config.js's outputFileTracingIncludes comments — except
+# that setting only helps files reachable via a *traced* runtime
+# fs.readFileSync path, not entirely untraced top-level CLI tooling like
+# this, which needs its own explicit COPY here instead). This line is
+# additive only: it does not change what Next.js serves, does not run
+# anything, and copies no credentials (there are none in this directory —
+# every script here reads its Mongo URI from an environment variable that
+# must already exist in the target shell, exactly like the app's own
+# MONGO_URL already does).
+COPY --from=builder --chown=nextjs:nodejs /app/scripts/migration ./scripts/migration
+# Build-time proof (Task 4C/6D item 11) that the copy above actually
+# landed where the operator runbook expects it. Fails the image build
+# loudly, immediately, if this ever regresses (e.g. someone renames
+# scripts/migration later and forgets to update the COPY line above) —
+# far earlier and more reliably than discovering it the next time someone
+# opens a Render Shell to run a verification command.
+RUN test -f ./scripts/migration/check-destination-connectivity.mjs \
+    && echo "OK: scripts/migration/check-destination-connectivity.mjs present in runtime image" \
+    || (echo "FATAL: scripts/migration was not copied into the runtime image — see the COPY line above this RUN step in the Dockerfile" && exit 1)
 
 USER nextjs
 EXPOSE 3000
