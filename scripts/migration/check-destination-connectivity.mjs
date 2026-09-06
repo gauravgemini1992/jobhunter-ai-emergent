@@ -42,6 +42,7 @@
 import { MongoClient } from 'mongodb'
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { tmpdir } from 'node:os'
 import { checkDestinationIdentityStatic, EXPECTED_DESTINATION_DB_NAME } from './lib/destination-identity.mjs'
 import { ALL_KNOWN_COLLECTIONS, isMigratable, classify } from './lib/classification.mjs'
 import { sanitizeMongoErrorMessage, scanForSecrets } from './lib/redact.mjs'
@@ -135,6 +136,32 @@ export async function pingAndCountDestination({ uri, dbName, collections = REPOR
   }
 }
 
+// Where --report actually lands. Exported (not inlined into runCli) so a
+// test can call it directly, the same way pingAndCountDestination() above
+// is exported so its live-connection behavior can be tested without going
+// through the CLI/identity gate.
+//
+// Why this exists: in the deployed production image this script runs from
+// /app (the Dockerfile's WORKDIR), which is root-owned — the Dockerfile
+// only chowns specific subpaths (public, .next/standalone, .next/static,
+// scripts/migration) to the nextjs runtime user, never /app itself. A
+// *relative* --report path resolved the ordinary way (path.resolve(), i.e.
+// against process.cwd()) therefore hits EACCES the first time anyone runs
+// this in Render Shell with the exact --report=<relative name> form the
+// operator runbook originally documented — confirmed live, Sept 2026. An
+// *absolute* path (e.g. --report=/tmp/destination-check.json) never had
+// this problem, since path.resolve() on an already-absolute path is a
+// no-op; this function preserves that behavior unchanged and only changes
+// where a *relative* one lands, to somewhere every user in this container
+// (root during build, nextjs at runtime, whatever runs the test suite)
+// can actually write: the OS temp directory. This does not make /app
+// writable, and does not change the read-only guarantees above it in this
+// file at all — it only affects where the final, already-secret-scanned
+// report text gets written.
+export function resolveReportPath(reportArg) {
+  return path.isAbsolute(reportArg) ? reportArg : path.join(tmpdir(), reportArg)
+}
+
 function parseArgs(argv) {
   const out = { flags: new Set() }
   for (const arg of argv) {
@@ -223,8 +250,9 @@ async function runCli() {
   }
 
   if (args.report) {
-    writeFileSync(path.resolve(args.report), reportText, 'utf8')
-    console.log(`\nFull report written to: ${args.report}`)
+    const reportPath = resolveReportPath(args.report)
+    writeFileSync(reportPath, reportText, 'utf8')
+    console.log(`\nFull report written to: ${reportPath}`)
   }
 
   process.exitCode = 0

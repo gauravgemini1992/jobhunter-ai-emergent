@@ -28,14 +28,14 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, unlinkSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { MongoClient } from 'mongodb'
 
 import {
   checkDestinationIdentityStatic, IDENTITY_FAILURE, EXPECTED_DESTINATION_DB_NAME,
 } from './lib/destination-identity.mjs'
-import { pingAndCountDestination } from './check-destination-connectivity.mjs'
+import { pingAndCountDestination, resolveReportPath } from './check-destination-connectivity.mjs'
 import { scanForSecrets } from './lib/redact.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -182,6 +182,102 @@ async function main() {
     record('CLI: passes the identity gate for a correctly-shaped (fake) prod-like host', /identity check passed/.test(stdout))
     record('CLI: an unreachable host fails cleanly and quickly (no hang)', code !== 0 && elapsedMs < 15000, `${elapsedMs}ms`)
     record('CLI: unreachable-host failure output contains no credential-shaped text', scanForSecrets(stdout).filter((f) => f.name !== 'phone_number_like').length === 0)
+  }
+
+  // =========================================================================
+  // Layer 4 — the EACCES regression (found live in Render Shell, Sept
+  // 2026): production runs this script from /app, which is root-owned —
+  // the Dockerfile only chowns specific subpaths (public, .next/standalone,
+  // .next/static, scripts/migration) to the nextjs runtime user, never
+  // /app itself. A *relative* --report path resolved the ordinary way
+  // (path.resolve(), i.e. against process.cwd()) hits EACCES the moment
+  // anyone runs this with the --report=<relative-name> form the operator
+  // runbook originally documented.
+  //
+  // This suite runs as root in every environment it's known to run in, and
+  // root bypasses directory-permission checks entirely — so a write
+  // attempt made directly from this (root) test process could never
+  // actually observe the EACCES a non-root production user hits, fix or
+  // no fix. To reproduce it for real rather than merely asserting a path
+  // string, the write attempt itself runs in a child process dropped to
+  // the 'nobody' system account (uid/gid 65534, present on every Debian
+  // base image this repo's Dockerfile and CI both use — confirmed present
+  // in this sandbox), with its cwd pointed at a fresh, root-owned,
+  // default-permission directory standing in for /app.
+  // =========================================================================
+  {
+    // mkdtempSync (TMP_DIR's own creation, above) defaults to mode 0700 —
+    // fine for every other use of TMP_DIR in this file, but it would block
+    // the 'nobody' user below from even traversing down to fakeAppDir
+    // regardless of fakeAppDir's own mode, since directory traversal needs
+    // execute permission on every ancestor, not just the final directory.
+    // Widened here, deliberately, only because this file's own cleanup
+    // (rmSync at the very end) is the only thing that still needs write
+    // access to TMP_DIR, and that cleanup runs as root, which is
+    // unaffected by this widening either way.
+    chmodSync(TMP_DIR, 0o755)
+    const fakeAppDir = path.join(TMP_DIR, 'fake-app-root-owned')
+    mkdirSync(fakeAppDir)
+    chmodSync(fakeAppDir, 0o755) // root-owned, world-readable/traversable, NOT world-writable — same shape as /app in the deployed image
+
+    // A tiny worker, written to disk so it can be run as a different uid.
+    // It imports the REAL resolveReportPath from the real file (via an
+    // absolute file:// URL) rather than reimplementing its logic, so this
+    // test tracks the actual behavior of the function that ships, not a
+    // hand-copied duplicate that could silently drift out of sync with it.
+    const workerPath = path.join(fakeAppDir, 'report-write-worker.mjs')
+    const targetModuleUrl = new URL('./check-destination-connectivity.mjs', import.meta.url).href
+    writeFileSync(workerPath, [
+      `import { writeFileSync } from 'node:fs'`,
+      `import path from 'node:path'`,
+      `import { resolveReportPath } from ${JSON.stringify(targetModuleUrl)}`,
+      `const [, , mode, relArg] = process.argv`,
+      `try {`,
+      `  const target = mode === 'new' ? resolveReportPath(relArg) : path.resolve(relArg)`,
+      `  writeFileSync(target, 'regression-test-report-content', 'utf8')`,
+      `  console.log('WROTE:' + target)`,
+      `} catch (e) {`,
+      `  console.log('ERROR:' + (e.code || '') + ':' + e.message)`,
+      `}`,
+    ].join('\n'), 'utf8')
+
+    const relativeReportName = `ncj-dest-check-regression-${process.pid}.json`
+    const runWorker = async (mode) => {
+      try {
+        const { stdout } = await execFileAsync('node', [workerPath, mode, relativeReportName], {
+          cwd: fakeAppDir, uid: 65534, gid: 65534,
+        })
+        return stdout.trim()
+      } catch (e) {
+        return ((e.stdout || '') + (e.stderr || '')).trim() || `SPAWN_ERROR:${e.message}`
+      }
+    }
+
+    const oldBehavior = await runWorker('old')
+    record(
+      "Regression control: the OLD cwd-relative resolution genuinely fails EACCES under a non-writable cwd as a non-root user (proves this test would have caught the real bug)",
+      /^ERROR:EACCES/.test(oldBehavior), oldBehavior
+    )
+
+    const newBehavior = await runWorker('new')
+    const expectedPath = path.join(tmpdir(), relativeReportName)
+    record(
+      'Fix: resolveReportPath() succeeds writing a RELATIVE --report path from that same non-writable cwd, as that same non-root user',
+      newBehavior === `WROTE:${expectedPath}`, newBehavior
+    )
+    record(
+      'Fix: the report file actually landed at the resolved tmpdir() path, with the real content',
+      existsSync(expectedPath) && readFileSync(expectedPath, 'utf8') === 'regression-test-report-content'
+    )
+    if (existsSync(expectedPath)) unlinkSync(expectedPath)
+
+    // The operator runbook's --report=/tmp/destination-check.json form
+    // already worked before this fix (path.resolve() on an absolute path
+    // is a no-op) and must keep working identically after it.
+    record(
+      'resolveReportPath() leaves an already-absolute path completely unchanged',
+      resolveReportPath('/tmp/some-explicit-name.json') === '/tmp/some-explicit-name.json'
+    )
   }
 
   await server.stop()
