@@ -1,0 +1,10 @@
+{
+    "name": "ncj-migration-tools",
+    "version": "1.0.0",
+    "private": true,
+    "description": "Runtime dependencies for the scripts/migration/*.mjs CLI tooling (Emergent-export restore gate, disposable-restore-target, and friends). Deliberately separate from the root package.json: nothing under app/ or services/ imports these packages (grep-confirmed), so Next.js's `output: standalone` file tracer never has a reason to include them in .next/standalone/node_modules no matter which section of the root package.json they live in. This sub-package is installed independently (see the Dockerfile's migration-deps stage) and its node_modules is copied alongside the already-committed scripts/migration source tree, exactly the same way that source tree itself already gets an explicit COPY for the same tracer-blind-spot reason. mongodb is pinned to the EXACT same version as the root app (not a caret range) so migration's own `import { MongoClient } from 'mongodb'` resolves to the identical, already-verified driver build the rest of this codebase was tested against, instead of silently picking up whatever newer mongodb version mongodb-memory-server-core's own dependency range would otherwise hoist here. mongodb-memory-server-core still gets its own required ^7.x mongodb nested privately under its own node_modules where that pin doesn't reach -- that's correct, expected dependency isolation, not a conflict.",
+    "dependencies": {
+        "mongodb": "6.6.0",
+        "mongodb-memory-server": "^11.2.0"
+    }
+}

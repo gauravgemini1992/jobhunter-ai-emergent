@@ -21,6 +21,52 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY package.json yarn.lock ./
 RUN yarn install --frozen-lockfile
 
+# ---------- migration-deps: dependencies private to the scripts/migration CLI ----------
+# `mongodb-memory-server` (imported directly by emergent-production-restore-gate.mjs
+# and disposable-restore-target.mjs, not just by their smoke tests) used to live in
+# the root package.json and, for a while, was moved from devDependencies to
+# dependencies there (commit aeaa4c5) in an attempt to fix exactly the runtime
+# failure this stage exists to close. That move didn't work, and couldn't have:
+# `output: "standalone"` doesn't copy the full node_modules into
+# .next/standalone — it copies only what Next's file tracer finds reachable from
+# an actually-traced app route/page, plus anything named in
+# next.config.js's serverExternalPackages (which is how the app's own `mongodb`
+# usage gets included). scripts/migration is never on that traced graph at all —
+# it's plain CLI tooling, added to the runtime image via its own explicit COPY
+# below for the same reason (see that COPY's comment) — so neither the
+# dependencies/devDependencies split nor serverExternalPackages could ever put
+# mongodb-memory-server where the tracer can't see it needs to look. The real fix
+# is this: give scripts/migration its own tiny, explicit, independently-installed
+# dependency set, exactly as self-contained as the source-file COPY already
+# treats it, rather than hoping Next's app-focused tracing incidentally covers it.
+#
+# `mongodb` is pinned here to the EXACT same version as the root app (6.6.0, not
+# a caret range) so migration's own `import { MongoClient } from 'mongodb'`
+# resolves to the identical driver build the rest of this codebase (notably
+# lib/destination-identity.mjs's host-parsing, which depends on this driver
+# version's own `.options.hosts`/`.options.srvHost` shape) was already tested
+# against — not whatever newer mongodb version mongodb-memory-server-core's own
+# ^7.x dependency range would otherwise hoist here. mongodb-memory-server-core
+# still resolves its own required ^7.x mongodb privately, nested under its own
+# node_modules, where that pin doesn't reach — confirmed via a real local
+# install: top-level node_modules/mongodb stays 6.6.0, and
+# node_modules/mongodb-memory-server-core/node_modules/mongodb carries the 7.x
+# copy on its own. That's correct dependency isolation, not a conflict.
+#
+# This also means `yarn install` here downloads a real mongod binary (mongodb-
+# memory-server-core's postinstall step, cached under node_modules/.cache, ~210MB
+# uncompressed) — needed at RUNTIME, not just install time: the migration tool
+# actually launches a disposable local mongod process to stage the Emergent
+# export into before migrate.mjs's existing pipeline takes over (see
+# lib/emergent-export-adapter.mjs's header). Baking it into the image at build
+# time means the live migration run never depends on a fresh ~200MB download
+# from a third-party CDN at the moment someone is actually running it against
+# production — deliberately traded for a larger image instead.
+FROM node:22-bookworm-slim AS migration-deps
+WORKDIR /app/scripts/migration
+COPY scripts/migration/package.json scripts/migration/yarn.lock ./
+RUN yarn install --frozen-lockfile
+
 # ---------- builder: produce the standalone build ----------
 FROM node:22-bookworm-slim AS builder
 WORKDIR /app
@@ -102,6 +148,11 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 # must already exist in the target shell, exactly like the app's own
 # MONGO_URL already does).
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/migration ./scripts/migration
+# The migration CLI's own node_modules (mongodb-memory-server and its
+# resolved dependency tree, including the cached mongod binary) — see the
+# migration-deps stage above for why this can't come from Next's standalone
+# tracer or from the app's own node_modules the way `mongodb` itself does.
+COPY --from=migration-deps --chown=nextjs:nodejs /app/scripts/migration/node_modules ./scripts/migration/node_modules
 # Build-time proof (Task 4C/6D item 11) that the copy above actually
 # landed where the operator runbook expects it. Fails the image build
 # loudly, immediately, if this ever regresses (e.g. someone renames
@@ -111,6 +162,16 @@ COPY --from=builder --chown=nextjs:nodejs /app/scripts/migration ./scripts/migra
 RUN test -f ./scripts/migration/check-destination-connectivity.mjs \
     && echo "OK: scripts/migration/check-destination-connectivity.mjs present in runtime image" \
     || (echo "FATAL: scripts/migration was not copied into the runtime image — see the COPY line above this RUN step in the Dockerfile" && exit 1)
+# Build-time proof that the migration CLI's actual runtime dependency graph
+# resolves in THIS image — not just that the source files exist (the check
+# above) or that mongodb-memory-server was installed somewhere in some build
+# stage. See verify-runtime-deps.mjs's own header for exactly what this does
+# and does not exercise, and why disposable-restore-target.mjs is
+# deliberately not part of it. This is exactly the failure mode a prior
+# deploy hit live in Render Shell (ERR_MODULE_NOT_FOUND: mongodb-memory-server)
+# — this check exists so that regression fails the BUILD instead of surfacing
+# the next time an operator opens a shell to run a real migration.
+RUN node ./scripts/migration/verify-runtime-deps.mjs
 
 USER nextjs
 EXPOSE 3000
