@@ -1,50 +1,49 @@
 #!/usr/bin/env node
-// Phase 6C/6D — the production migration enablement gate (Task 4; gate
-// #1 enabled per explicit, dedicated operator authorization, Sept 2026).
-//
-// THIS FILE ENABLING GATE #1 DOES NOT, BY ITSELF, MAKE A REAL RESTORE
-// POSSIBLE. Read this whole header before reading the code — the state
-// below is more layered than "flip two flags", and the layering is load-
-// bearing, not decorative.
+// Phase 6C/6D — the production migration enablement gate (Task 4; gate #1
+// enabled Sept 2026; gate #2 made genuinely capability-gated — rather than
+// unconditional — by a SEPARATE, later, explicit operator authorization,
+// also Sept 2026, naming assertNotProduction() specifically).
 //
 // A real restore requires ALL THREE of the following to independently be
-// true, and this file only ever controls the first one:
+// true, and this file only ever controls the first one directly:
 //
 //   1. EMERGENT_PRODUCTION_RESTORE_ENABLED (below, in THIS file) — TRUE,
-//      as of the dedicated, isolated commit that made this change (see
-//      git log for that commit's message and date). Enabled on explicit,
-//      specific operator authorization, separate from every other change
-//      in this codebase.
-//   2. Migrate.PRODUCTION_MIGRATION_ENABLED (in migrate.mjs) — also TRUE
-//      as of that same commit, per the same explicit authorization.
-//      HOWEVER: migrate.mjs's assertNotProduction() — the actual function
-//      every write-capable path in that file calls before touching a
+//      as of the dedicated, isolated commit that made this change. Enabled
+//      on explicit, specific operator authorization, separate from every
+//      other change in this codebase.
+//   2. Migrate.PRODUCTION_MIGRATION_ENABLED (in migrate.mjs) — also TRUE.
+//      migrate.mjs's assertNotProduction() — the actual function every
+//      write-capable path in that file calls before touching a
 //      destination — refuses ANY destination matching a known production
-//      db name or an Atlas (`mongodb.net`) hostname UNCONDITIONALLY, in
-//      its very first check, with no dependency on this flag's value at
-//      all. This was confirmed empirically (a scratch copy of migrate.mjs
-//      with the flag forced to `true` still threw MigrationSafetyError
-//      for a jobhunter_ai_prod-shaped destination). In other words: gate
-//      #2, as the code is written today, is not actually "a flag" — it is
-//      a hard, unconditional stop, independent of its own documented
-//      on/off flag. Making PRODUCTION_MIGRATION_ENABLED's value
-//      functionally meaningful would require a further, SEPARATE,
-//      deliberate change to assertNotProduction()'s own logic — a change
-//      to the actual write-guard, not to a documented flag — which this
-//      commit deliberately does not make. Do not assume flipping the
-//      flag above changed real behavior; it did not, and this comment
-//      exists so nobody has to rediscover that the hard way.
+//      db name or an Atlas (`mongodb.net`) hostname BY DEFAULT, with one
+//      narrow, capability-gated exception: a value minted by
+//      Migrate.authorizeProductionMigrationWrite(), which independently
+//      re-derives and re-checks the flag, the token, and a real plan file
+//      on disk (see migrate.mjs's own header and that function's comment
+//      for the full mechanism). This is not a flag anyone can set — it is
+//      a capability that can only exist as the output of every other
+//      check already having passed.
 //   3. A confirmation token that can only be produced by first running
-//      this file's own `plan` step for THIS specific run (see below) —
-//      never a static flag that could be copy-pasted from an old runbook.
+//      this file's own `plan` step for THIS specific run (see below), and
+//      that can only be spent ONCE — confirmed by an atomic, exclusive-
+//      create marker file at authorization time. Never a static value
+//      that could be copy-pasted from an old runbook or reused twice.
 //
-// So: with gate #1 now true, confirmAndExecuteRestore() proceeds past its
-// first check into token validation and source/destination re-validation
-// — but any destination that looks like production still hits gate #2's
-// unconditional refusal in Migrate.assertNotProduction(), by design,
-// regardless of any flag. That is intentional layered defense, not an
-// oversight — see the smoke test file for this file, which proves this
-// exact refusal-at-gate-2 behavior against a real production-shaped URI.
+// So: with gate #1 true, confirmAndExecuteRestore() proceeds past its
+// first check into token validation and source/destination re-validation,
+// then mints a gate-#2 authorization by calling
+// Migrate.authorizeProductionMigrationWrite() with the exact runId/token/
+// destination/outDir it was given — that call independently re-verifies
+// everything from scratch (see migrate.mjs) and is the ONLY place in this
+// entire codebase that can ever produce a value Migrate.assertNotProduction()
+// will accept for a production-shaped destination. Every OTHER caller of
+// assertNotProduction() anywhere in this codebase (migrate.mjs's own CLI)
+// passes no authorization and is refused exactly as unconditionally as
+// before this file's gate #2 change — proven by this repo's regression
+// suite, re-run green after this change. That is intentional layered
+// defense: two independent gates, in two different files, neither
+// trusting the other's say-so — not a generic bypass, and not weakened by
+// this change from what it was structurally guaranteed to do before.
 //
 // WHAT THIS FILE REUSES, UNCHANGED, FROM EXISTING TOOLING (per the
 // standing instruction to reuse the existing Phase 6B pipeline rather than
@@ -95,7 +94,6 @@
 
 import { MongoMemoryServer } from 'mongodb-memory-server'
 import { MongoClient } from 'mongodb'
-import { randomBytes, createHash } from 'node:crypto'
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import path from 'node:path'
 
@@ -107,19 +105,23 @@ import * as Manifest from './lib/manifest.mjs'
 import { FULL_MIGRATION_ORDER, CONFIG_RECONCILE_ONLY } from './lib/classification.mjs'
 import { applyIndexPlan } from './lib/index-plan.mjs'
 import { sanitizeMongoErrorMessage, scanForSecrets } from './lib/redact.mjs'
+// generateRunId/deriveConfirmationToken/planFilePath/
+// EMERGENT_PRODUCTION_RESTORE_ENABLED live in this shared, dependency-free
+// module — not defined here — specifically so migrate.mjs can also import
+// them (to independently re-verify a token, re-read a plan file, and
+// re-check gate #1 in authorizeProductionMigrationWrite()) without
+// creating a circular import back into THIS file, which itself imports
+// migrate.mjs. Re-exported below so every existing import of these names
+// from this file keeps working unchanged.
+import { generateRunId, deriveConfirmationToken, planFilePath, EMERGENT_PRODUCTION_RESTORE_ENABLED } from './lib/restore-token.mjs'
+export { generateRunId, deriveConfirmationToken, EMERGENT_PRODUCTION_RESTORE_ENABLED }
 
-// ---------------------------------------------------------------------------
-// GATE #1 OF 3. See file header. Never read from an env var or CLI flag —
-// exactly the same discipline migrate.mjs's own PRODUCTION_MIGRATION_ENABLED
-// comment insists on, for the same reason: it must not be settable from
-// outside this file's own source code.
-//
-// Set to `true` by a dedicated, isolated commit per explicit operator
-// authorization (Sept 2026) — see this file's header for what this does
-// and does not unlock by itself (gate #2's assertNotProduction() remains
-// an unconditional, independent stop regardless of this value).
-// ---------------------------------------------------------------------------
-export const EMERGENT_PRODUCTION_RESTORE_ENABLED = true
+// GATE #1 OF 3 (EMERGENT_PRODUCTION_RESTORE_ENABLED) now lives in
+// ./lib/restore-token.mjs (imported above, re-exported from this file) —
+// see that module's comment for why, and this file's header for what
+// gate #1 does and does not unlock by itself. It is independently
+// re-checked (not just relied upon via this file's own use of it below)
+// inside migrate.mjs's authorizeProductionMigrationWrite().
 
 const MUTATING_METHOD_PATTERN = /^(insert|update|delete|replace|drop|remove|bulkWrite|rename|create|findOneAndUpdate|findOneAndDelete|findOneAndReplace)/i
 function readOnly(target, label) {
@@ -135,17 +137,9 @@ function readOnly(target, label) {
   })
 }
 
-export function generateRunId() {
-  return `emergent-restore-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(4).toString('hex')}`
-}
-
-// Deterministic FROM the runId, but not guessable without having seen the
-// `plan` step's own output — this is what makes the confirmation
-// meaningful (proof a human read THIS run's plan) rather than a static
-// flag that could be copy-pasted from an old runbook forever.
-export function deriveConfirmationToken(runId) {
-  return createHash('sha256').update(`emergent-prod-restore:${runId}`).digest('hex').slice(0, 20)
-}
+// generateRunId() / deriveConfirmationToken() now live in
+// ./lib/restore-token.mjs (imported above, re-exported from this file) —
+// see that module's header for why they were moved out of this file.
 
 // Confirms the export directory really is an Emergent export (reuses the
 // adapter's own parsing/classification — never re-implemented here) AND
@@ -222,26 +216,37 @@ export async function planRestore({ exportDir, destUri, destDbName, outDir }) {
     }
   }
 
+  // Non-secret destination identity ONLY (host + dbName — never destUri,
+  // which can carry embedded credentials) recorded in the plan so
+  // Migrate.authorizeProductionMigrationWrite() can later confirm that
+  // whatever is presented at confirm time is the SAME destination that
+  // was actually reviewed here at plan time — not merely a destination
+  // with the same (very common) db name. See that function's own comment
+  // for why this binding exists.
+  const destIdentity = checkDestinationIdentityStatic({ uri: destUri, dbName: destDbName })
+
   const plan = {
     generatedAt: new Date().toISOString(),
     runId,
     confirmationToken,
     sourceValid: validation.ok,
     validationReasons: validation.reasons,
+    destDbName,
+    destinationHost: destIdentity.ok ? destIdentity.details.host : null,
     destinationReachable: !!destinationSnapshot?.reachable,
     destinationError,
     destinationCounts: destinationSnapshot?.perCollection ?? null,
     gatesStatus: {
       EMERGENT_PRODUCTION_RESTORE_ENABLED,
-      PRODUCTION_MIGRATION_ENABLED_note: "migrate.mjs's own separate gate is not exported/introspectable from outside that file, by the same design discipline as this file's own gate — as of the Sept 2026 gate-enablement commit its value is also true, per the same explicit operator authorization. That said, migrate.mjs's assertNotProduction() — the function every write path actually calls — refuses any production-shaped destination unconditionally, independent of this flag's value; see this file's own header comment for the empirical confirmation. A destination matching jobhunter_ai_prod or an Atlas hostname will still be refused at that check even with both flags true.",
+      PRODUCTION_MIGRATION_ENABLED_note: "migrate.mjs's own separate gate is not exported/introspectable from outside that file, by the same design discipline as this file's own gate — its value is also true, per explicit operator authorization. migrate.mjs's assertNotProduction() — the function every write path actually calls — refuses any production-shaped destination by default; the one exception is a capability minted by Migrate.authorizeProductionMigrationWrite() for THIS exact runId AND this exact destination host/db, which independently re-verifies both flags, the token, and this plan file fresh off disk (and can only be spent once). See migrate.mjs's own header for the full mechanism.",
     },
     nextStep: validation.ok
-      ? `Review this file, then run: node scripts/migration/emergent-production-restore-gate.mjs confirm --run-id=${runId} --confirmation-token=${confirmationToken} --i-approve-writing-to-production — note this will still be refused by Migrate.assertNotProduction() for any production-shaped destination regardless of the gates above, unless that function is separately, deliberately changed.`
+      ? `Review this file, then run: node scripts/migration/emergent-production-restore-gate.mjs confirm --run-id=${runId} --confirmation-token=${confirmationToken} --dest-uri=<the SAME destination reviewed above> --dest-db=${destDbName} --i-approve-writing-to-production — this confirmationToken is single-use, only valid for a limited time from when this plan was generated (see migrate.mjs's CONFIRMATION_TTL_MS), and only valid against the exact destination host recorded above — confirm will independently re-verify all of this before authorizing anything.`
       : 'Fix the validation problems above before anything else. Do not proceed to confirm.',
   }
 
   mkdirSync(outDir, { recursive: true })
-  const planPath = path.join(outDir, `plan-${runId}.json`)
+  const planPath = planFilePath(outDir, runId)
   const planText = JSON.stringify(plan, null, 2)
   const findings = scanForSecrets(planText).filter((f) => f.name !== 'phone_number_like')
   if (findings.length > 0) throw new Error(`Plan failed its own secret scan before being written: ${JSON.stringify(findings)}`)
@@ -251,11 +256,14 @@ export async function planRestore({ exportDir, destUri, destDbName, outDir }) {
 }
 
 // ---------------------------------------------------------------------------
-// `confirm` — GATED. Every check in this function runs and is reported
-// even though, today, the very first one always refuses — so a future
-// reviewer can see exactly what this function would have done, without it
-// ever having a path to actually do it while EMERGENT_PRODUCTION_RESTORE_
-// ENABLED is false.
+// `confirm` — GATED, in the documented order: gate #1 (this file's own
+// EMERGENT_PRODUCTION_RESTORE_ENABLED) -> token shape match -> source/
+// destination re-validation -> gate #2 (Migrate.authorizeProductionMigrationWrite(),
+// which independently re-verifies everything again from scratch and is
+// the only place that can mint a value Migrate.assertNotProduction() will
+// accept) -> only then a real MongoClient connects. Every one of these is
+// still fully exercised and reported even when it refuses, so a reviewer
+// can see exactly what this function would have done at every step.
 // ---------------------------------------------------------------------------
 export async function confirmAndExecuteRestore({ runId, confirmationToken, exportDir, destUri, destDbName, outDir }) {
   if (EMERGENT_PRODUCTION_RESTORE_ENABLED !== true) {
@@ -276,10 +284,21 @@ export async function confirmAndExecuteRestore({ runId, confirmationToken, expor
   if (!validation.ok) {
     throw new Migrate.MigrationSafetyError(`REFUSED: destination/source re-validation failed at confirm time: ${validation.reasons.join('; ')}`)
   }
-  // Defense in depth: this independently, separately refuses any
-  // production-shaped destination regardless of everything above. Never
-  // bypassed, never will be by this file.
-  Migrate.assertNotProduction(destUri, destDbName, 'EMERGENT PRODUCTION RESTORE DESTINATION')
+  // Defense in depth: gate #2. Migrate.assertNotProduction() independently
+  // refuses any production-shaped destination by default, regardless of
+  // everything above — this call does not get to skip that. The one
+  // exception is a real authorization minted by
+  // Migrate.authorizeProductionMigrationWrite() (Phase 6D), which
+  // independently re-derives and re-checks the token, the plan file on
+  // disk, and single-use consumption itself rather than trusting this
+  // function's own checks above — see migrate.mjs's file header and that
+  // function's own comment for the full mechanism. This is the only call
+  // site anywhere in this codebase that ever constructs a real
+  // authorization; every other caller of assertNotProduction() (the CLI's
+  // own SOURCE/DEST checks) passes none, and is refused exactly as
+  // unconditionally as before this commit.
+  const authorization = Migrate.authorizeProductionMigrationWrite({ runId, confirmationToken, destUri, destDbName, outDir })
+  Migrate.assertNotProduction(destUri, destDbName, 'EMERGENT PRODUCTION RESTORE DESTINATION', authorization)
 
   const destClient = new MongoClient(destUri)
   let rawServer
@@ -399,7 +418,7 @@ async function runCli() {
   }
 
   console.log('Usage: emergent-production-restore-gate.mjs <plan|confirm|abort> ...')
-  console.log(`\nCurrent gate status: EMERGENT_PRODUCTION_RESTORE_ENABLED=${EMERGENT_PRODUCTION_RESTORE_ENABLED} (this file). migrate.mjs's separate PRODUCTION_MIGRATION_ENABLED gate is also true as of the same Sept 2026 authorization. Even so, migrate.mjs's assertNotProduction() unconditionally refuses any production-shaped destination regardless of either flag — see this file's header comment. 'confirm' against a real production destination will still be refused there unless that function is separately, deliberately changed.`)
+  console.log(`\nCurrent gate status: EMERGENT_PRODUCTION_RESTORE_ENABLED=${EMERGENT_PRODUCTION_RESTORE_ENABLED} (this file). migrate.mjs's separate PRODUCTION_MIGRATION_ENABLED gate is also true. migrate.mjs's assertNotProduction() refuses any production-shaped destination by default; 'confirm' can only get past that by presenting a fresh, unconsumed, matching plan via Migrate.authorizeProductionMigrationWrite() — run 'plan' first and use its exact runId/confirmationToken promptly. See this file's header comment for the full mechanism.`)
   process.exitCode = 2
 }
 

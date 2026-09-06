@@ -9,31 +9,127 @@
 // promotion policy).
 //
 // ============================================================================
-// PRODUCTION_MIGRATION_ENABLED IS true (Sept 2026 gate-enablement commit,
-// explicit dedicated operator authorization) — BUT REAL PRODUCTION WRITES
-// ARE STILL STRUCTURALLY BLOCKED. Read this whole comment; it is not
-// leftover text from when the flag was false.
+// PHASE 6D — CAPABILITY-GATED PRODUCTION WRITES (Sept 2026, explicit
+// dedicated operator authorization for this specific change to
+// assertNotProduction()'s own logic — a separate, later authorization
+// than the one that flipped PRODUCTION_MIGRATION_ENABLED to `true`).
 // ============================================================================
-// Every write-capable command in this file calls assertNotProduction()
-// before touching the destination. As currently written, that function's
-// FIRST check hard-fails on any destination that looks like production
-// (a known production db name, or an Atlas `mongodb.net` hostname)
-// UNCONDITIONALLY — it does not consult PRODUCTION_MIGRATION_ENABLED at
-// all before that first fail() call. This was confirmed empirically: a
-// scratch copy of this file with the flag forced to `true` still threw
-// MigrationSafetyError for a jobhunter_ai_prod-shaped destination. The
-// second check a few lines below (`&& PRODUCTION_MIGRATION_ENABLED !==
-// true`) can never be reached first — the function has already thrown by
-// then — so today, this flag's value has NO effect on whether a real
-// production write is attempted; assertNotProduction() refuses regardless.
+// assertNotProduction(uri, dbName, label, authorization) still refuses any
+// destination that looks like production (a known production db name, or
+// an Atlas `mongodb.net` hostname) BY DEFAULT — that has not changed, and
+// every existing call site in this file (the CLI's own SOURCE/DEST checks
+// below) still calls it with no 4th argument, so ordinary CLI usage is
+// refused exactly as unconditionally as before this commit. PROVEN, not
+// just asserted: those exact call sites are covered by this repo's own
+// regression suite and were re-run green after this change.
 //
-// This is left exactly as-is by the same commit that flipped this flag to
-// true: making the flag functionally meaningful would require a further,
-// separate, deliberate change to assertNotProduction()'s own logic (the
-// actual write-guard, not a documented on/off flag), which is a different
-// and more consequential kind of change than enabling a flag — it was
-// not requested alongside the flag enablement and has not been made.
-// See PHASE_6B_MIGRATION_TOOL.md for the original design intent.
+// The one and only exception: a 4th-argument `authorization` value minted
+// by authorizeProductionMigrationWrite() (below), which is the single
+// function in this entire codebase capable of producing a value
+// assertNotProduction() will accept. It is not a flag, not a string, not
+// anything a caller could construct by guessing, copying, or reflecting —
+// membership is tracked in a module-private WeakSet, keyed by OBJECT
+// REFERENCE IDENTITY rather than by any property or shape an object
+// carries. (An earlier version of this change tagged the returned object
+// with a Symbol that was never exported from this module instead, on the
+// theory that code outside this module could never name the Symbol and
+// therefore could never construct an object that satisfies the check. An
+// adversarial review correctly broke that design: Object.getOwnPropertySymbols()
+// on any legitimately-returned authorization reveals the "private" Symbol
+// to any code holding that object, which can then attach it to an
+// unlimited number of forged look-alikes from then on — a Symbol prevents
+// accidental collisions, not deliberate reconstruction. A WeakSet has no
+// such hole: the only way to pass the membership check is to present the
+// EXACT object authorizeProductionMigrationWrite() created and added,
+// which is only possible by having actually called it and had every check
+// below succeed — there is no property to copy, no shape to imitate, and
+// no serialization that reconstructs membership. See
+// AUTHORIZED_PRODUCTION_WRITES's own comment below for the mechanism.)
+// The value is returned ONLY after independently, from scratch,
+// re-verifying every one of the following (never trusting the caller's
+// say-so, or the caller's caller's say-so, for any of them):
+//   - EMERGENT_PRODUCTION_RESTORE_ENABLED (gate #1, defined in the shared
+//     lib/restore-token.mjs and imported below) is exactly `true` —
+//     re-checked HERE, inside this function, rather than merely trusted
+//     because the sole caller (emergent-production-restore-gate.mjs's
+//     confirmAndExecuteRestore()) already checks it too. An earlier
+//     version of this change relied on the caller alone for gate #1; an
+//     adversarial review correctly flagged that as a property of the
+//     current call graph rather than an invariant this function itself
+//     enforced, which is why it is imported and re-checked directly here.
+//   - PRODUCTION_MIGRATION_ENABLED (gate #2, this file) is exactly `true`
+//   - the supplied confirmationToken is exactly what deriveConfirmationToken
+//     produces for the supplied runId
+//   - destination identity passes checkDestinationIdentityStatic()
+//   - a plan file genuinely written by planRestore() for THIS runId exists
+//     on disk, and its own recorded runId/confirmationToken match what's
+//     being presented now
+//   - that plan's recorded destination — BOTH the db name and the host,
+//     never merely the db name alone — is the exact same destination
+//     being confirmed against right now. An adversarial review found that
+//     an earlier version never recorded or re-checked the destination
+//     host at all, so a plan reviewed and approved against one host could
+//     be replayed at confirm time against an entirely different host that
+//     merely happened to share the same (very common) db name of
+//     'jobhunter_ai_prod' — this check closes that gap.
+//   - that plan is not older than CONFIRMATION_TTL_MS (see
+//     lib/restore-token.mjs) — a stale plan is refused
+//   - that plan's confirmation token has not already been spent — checked
+//     via an atomic, exclusive-create marker file, so even a concurrent or
+//     retried attempt cannot reuse one successful authorization twice
+//
+// A SECOND round of adversarial review (same Sept 2026 engagement, after
+// the above was already fixed and re-tested) found two further gaps, both
+// closed before this reached its final form:
+//   - checkDestinationIdentityStatic() (lib/destination-identity.mjs)
+//     itself used to parse connection strings by hand with `new URL()`.
+//     The reviewer proved, with a real socket connection, that this can
+//     disagree with the real MongoDB driver's own parser about which host
+//     a URI actually points at, for a URI whose authority section
+//     contains more than one unescaped '@' (a real, documented connection-
+//     string footgun, e.g. an unescaped '@' in a password) — meaning a
+//     human could review and approve one host while the write silently
+//     went to a different one, with the plan-vs-confirm binding above
+//     agreeing with itself the whole time. Fixed by parsing with the real
+//     driver (`new MongoClient(uri)`, which parses synchronously and
+//     performs no I/O) instead of a hand-rolled, independently-drifting
+//     parser — see that file's own header for detail. This also closes a
+//     related, smaller gap the same review found: the old host comparison
+//     ignored port, so a plan for host:27017 could authorize a write
+//     against a different service on host:27018; the driver-based host
+//     identity now includes port.
+//   - the authorization object returned by authorizeProductionMigrationWrite()
+//     used to carry only `{ runId }` — proving WeakSet membership proved
+//     "this is a real authorization," but nothing re-checked WHICH
+//     destination it was actually for at the point assertNotProduction()
+//     accepts it. The reviewer proved a real, genuine authorization minted
+//     for one destination was accepted for a completely different,
+//     never-planned one. Not reachable through this codebase's one actual
+//     call site (which always passes the same destUri/destDbName to both
+//     functions in one scope) — but assertNotProduction() must not depend
+//     on that being true forever. Fixed by having the authorization object
+//     itself carry `destDbName`/`destinationHost`, and having
+//     assertNotProduction() independently re-derive the current
+//     destination's identity and compare it against those fields every
+//     time, not just check WeakSet membership.
+//
+// The ONLY caller of authorizeProductionMigrationWrite() anywhere in this
+// codebase is emergent-production-restore-gate.mjs's
+// confirmAndExecuteRestore() — and only after ITS OWN gate #1
+// (EMERGENT_PRODUCTION_RESTORE_ENABLED) and token/identity re-validation
+// have already passed. This is deliberate defense in depth: gate #1 lives
+// in the caller and is unchanged by this commit; gate #2 (this file) is
+// re-checked independently by the callee regardless of what the caller
+// believes; neither gate trusts the other. No env var, CLI flag, or
+// generic "--force"/"--unsafe"/"ALLOW_PRODUCTION=true"-shaped override
+// exists or was added — every one of these checks is either a `const` in
+// this file's own source, an independent re-derivation, or a real read
+// from a file that only planRestore() can have written.
+//
+// See PHASE_6B_MIGRATION_TOOL.md section 6.1 for the full history of this
+// gate (including why it was unconditional before this commit) and
+// authorizeProductionMigrationWrite()'s own comment below for the
+// mechanism in detail.
 // ============================================================================
 //
 // Every mutating command also requires the SAME
@@ -49,11 +145,22 @@
 import { MongoClient } from 'mongodb'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { classify, isMigratable, requiresDocLevelReconcile, FULL_MIGRATION_ORDER, MIGRATION_ORDER_STEPS } from './lib/classification.mjs'
 import { applyIndexPlan } from './lib/index-plan.mjs'
 import { fingerprintSample } from './lib/fingerprint.mjs'
 import { sanitizeMongoErrorMessage } from './lib/redact.mjs'
 import * as Manifest from './lib/manifest.mjs'
+// Shared with emergent-production-restore-gate.mjs — NOT imported from
+// that file directly, to avoid a circular import (it imports this file).
+// See lib/restore-token.mjs's header for the full reasoning. Importing
+// EMERGENT_PRODUCTION_RESTORE_ENABLED (gate #1) from here — rather than
+// from emergent-production-restore-gate.mjs, where it conceptually
+// "belongs" — is what lets authorizeProductionMigrationWrite() below
+// independently re-check BOTH gates itself, instead of trusting its sole
+// caller to have already checked gate #1.
+import { deriveConfirmationToken, planFilePath, consumedMarkerPath, CONFIRMATION_TTL_MS, EMERGENT_PRODUCTION_RESTORE_ENABLED } from './lib/restore-token.mjs'
+import { checkDestinationIdentityStatic } from './lib/destination-identity.mjs'
 
 // ---------------------------------------------------------------------------
 // Structural production gate. See file header. DO NOT change this to read
@@ -103,17 +210,47 @@ function fail(msg) {
   throw new MigrationSafetyError(msg)
 }
 
-export function assertNotProduction(uri, dbName, label) {
+// Non-exported. Membership in a WeakSet is checked by OBJECT REFERENCE
+// IDENTITY, not by any property, shape, or value the object carries — this
+// is deliberately NOT a Symbol-tagged plain object (an earlier version of
+// this change used one, and an adversarial review correctly broke it:
+// Object.getOwnPropertySymbols() on any legitimately-returned authorization
+// reveals the "private" Symbol to any code holding that object, letting it
+// mint an unlimited number of forged look-alikes from then on — Symbols
+// prevent accidental collisions, not deliberate reconstruction). A WeakSet
+// has no such hole: the only way to pass the `.has()` check below is to
+// present the EXACT object authorizeProductionMigrationWrite() created and
+// added, which is only possible by having actually called it and had every
+// check succeed. There is no property to copy, no shape to imitate, and no
+// serialization (JSON or otherwise) that reconstructs membership.
+const AUTHORIZED_PRODUCTION_WRITES = new WeakSet()
+
+export function assertNotProduction(uri, dbName, label, authorization) {
   if (looksLikeProduction(uri, dbName)) {
-    // This check does not consult PRODUCTION_MIGRATION_ENABLED — see the
-    // file header for why that is currently true and why this refusal
-    // fires regardless of that flag's value. Do not restate the flag's
-    // value in this message; it would be misleading about what actually
-    // gates this specific refusal.
+    if (authorization !== null && typeof authorization === 'object' && AUTHORIZED_PRODUCTION_WRITES.has(authorization)) {
+      // WeakSet membership alone proves this object was genuinely minted
+      // by authorizeProductionMigrationWrite() — but says nothing about
+      // WHICH destination it was minted for, because membership doesn't
+      // carry that information. Re-check it explicitly, right here, at
+      // the point of actual use: an adversarial review proved that an
+      // authorization minted for destination A was otherwise accepted
+      // for an entirely unrelated destination B, since nothing compared
+      // the two. Not reachable through this codebase's one real call
+      // site today (confirmAndExecuteRestore always passes the same
+      // destUri/destDbName to both functions in one scope) — but this
+      // function must never depend on its only caller currently behaving
+      // that way. Re-deriving the identity here (rather than trusting a
+      // value passed in) means this check can't be fooled by anything
+      // other than the real destination actually matching.
+      const currentIdentity = checkDestinationIdentityStatic({ uri, dbName })
+      if (currentIdentity.ok && authorization.destDbName === dbName && authorization.destinationHost === currentIdentity.details.host) {
+        return // Authorized for THIS exact destination — see authorizeProductionMigrationWrite() below.
+      }
+    }
     fail(
       `REFUSED: ${label} looks like a production target (matched a known production database name or an Atlas hostname pattern). ` +
-      `This function refuses any production-shaped destination unconditionally. ` +
-      `No flag, environment variable, or CLI argument overrides this. See PHASE_6B_MIGRATION_TOOL.md.`
+      `This function refuses any production-shaped destination unless presented with a valid, single-use authorization minted by authorizeProductionMigrationWrite() for this exact run. ` +
+      `No flag, environment variable, or CLI argument overrides this by itself. See PHASE_6B_MIGRATION_TOOL.md.`
     )
   }
   // Belt-and-suspenders: even if a future edit flips the constant above,
@@ -121,6 +258,125 @@ export function assertNotProduction(uri, dbName, label) {
   if (looksLikeProduction(uri, dbName) && PRODUCTION_MIGRATION_ENABLED !== true) {
     fail('REFUSED: production gate is not exactly `true`.')
   }
+}
+
+// ---------------------------------------------------------------------------
+// GATE #2's REAL enforcement point (Phase 6D). See the file header for the
+// full design. This function is the only place in the codebase that can
+// mint a value assertNotProduction() will accept for a production-shaped
+// destination — and it does so only by independently re-deriving and
+// re-checking everything itself against real state (BOTH boolean gates, a
+// real re-derived token, and a real plan file read fresh off disk,
+// including the exact destination host/db it was written for), never by
+// trusting any of its own arguments — or its sole caller's prior checks —
+// at face value. A bug in the CALLER (wrong runId typed, stale token
+// reused, right db name but a DIFFERENT host passed at confirm time than
+// was reviewed at plan time) is therefore caught HERE regardless, not
+// merely assumed away because the caller "should" have already checked.
+//
+// Called from exactly one place in the whole codebase:
+// emergent-production-restore-gate.mjs's confirmAndExecuteRestore(). Gate
+// #1 (EMERGENT_PRODUCTION_RESTORE_ENABLED) is re-checked independently
+// HERE too — it is imported from lib/restore-token.mjs, not from that
+// file, specifically so this function does not have to trust that its
+// caller checked it first (an earlier version of this change relied on
+// the caller for gate #1 alone; an adversarial review correctly flagged
+// that as a claim about the current call graph rather than an invariant
+// this function itself enforced — fixed by importing gate #1 from the
+// same dependency-free module as everything else this function verifies).
+// ---------------------------------------------------------------------------
+export function authorizeProductionMigrationWrite({ runId, confirmationToken, destUri, destDbName, outDir }) {
+  if (EMERGENT_PRODUCTION_RESTORE_ENABLED !== true) {
+    fail('REFUSED: cannot authorize a production write — EMERGENT_PRODUCTION_RESTORE_ENABLED is not exactly `true`.')
+  }
+  if (PRODUCTION_MIGRATION_ENABLED !== true) {
+    fail('REFUSED: cannot authorize a production write — PRODUCTION_MIGRATION_ENABLED is not exactly `true`.')
+  }
+  if (typeof runId !== 'string' || !runId) {
+    fail('REFUSED: cannot authorize a production write — a real runId is required.')
+  }
+  if (typeof confirmationToken !== 'string' || !confirmationToken) {
+    fail('REFUSED: cannot authorize a production write — a real confirmationToken is required.')
+  }
+  if (typeof outDir !== 'string' || !outDir) {
+    fail('REFUSED: cannot authorize a production write — outDir (where the plan file lives) is required.')
+  }
+  // Recompute from scratch — never trust that the supplied token was ever
+  // actually checked against this runId by anything upstream.
+  if (confirmationToken !== deriveConfirmationToken(runId)) {
+    fail('REFUSED: cannot authorize a production write — confirmation token does not match this runId.')
+  }
+
+  // Identity of the destination being asked about RIGHT NOW — never the
+  // one recorded in the plan, until the comparison below confirms they
+  // are the same. Never derived from userinfo/credentials (see
+  // lib/destination-identity.mjs's own header) — only host + dbName.
+  const identity = checkDestinationIdentityStatic({ uri: destUri, dbName: destDbName })
+  if (!identity.ok) {
+    fail(`REFUSED: cannot authorize a production write — destination identity check failed: ${identity.reason}${identity.details ? ` (${JSON.stringify(identity.details)})` : ''}.`)
+  }
+
+  const planPath = planFilePath(outDir, runId)
+  if (!existsSync(planPath)) {
+    fail(`REFUSED: cannot authorize a production write — no plan file found for runId '${runId}' at the expected location. A production write may only be authorized by a plan that planRestore() actually generated for THIS run; this is not a path that can be satisfied by any other file, flag, or argument.`)
+  }
+  let plan
+  try {
+    plan = JSON.parse(readFileSync(planPath, 'utf8'))
+  } catch (e) {
+    fail(`REFUSED: cannot authorize a production write — the plan file for runId '${runId}' could not be read or parsed: ${e.message}`)
+  }
+  if (plan.runId !== runId || plan.confirmationToken !== confirmationToken) {
+    fail('REFUSED: cannot authorize a production write — the plan file on disk does not match the supplied runId/confirmationToken.')
+  }
+  if (plan.sourceValid !== true) {
+    fail('REFUSED: cannot authorize a production write — the plan on disk did not report sourceValid:true.')
+  }
+  // Bind confirm to the EXACT destination that was reviewed at plan time —
+  // never the raw connection string (which can carry credentials; the
+  // plan file deliberately never contains destUri at all), only the
+  // non-secret host + dbName lib/destination-identity.mjs already extracts
+  // for exactly this purpose. Without this check, a plan reviewed for one
+  // host could be replayed at confirm time against a completely different
+  // host that merely happens to share the same (very common) db name —
+  // exactly the gap an adversarial review found and this closes.
+  if (plan.destDbName !== destDbName || plan.destinationHost !== identity.details.host) {
+    fail(`REFUSED: cannot authorize a production write — this plan was generated for a different destination (db '${plan.destDbName}' at host '${plan.destinationHost}') than the one being confirmed against (db '${destDbName}' at host '${identity.details.host}'). Re-run \`plan\` against the destination you actually intend to confirm.`)
+  }
+  const generatedAtMs = new Date(plan.generatedAt).getTime()
+  const planAgeMs = Date.now() - generatedAtMs
+  if (!Number.isFinite(generatedAtMs) || planAgeMs < 0 || planAgeMs > CONFIRMATION_TTL_MS) {
+    fail(`REFUSED: cannot authorize a production write — the plan for runId '${runId}' is stale or has an invalid timestamp (generatedAt: ${plan.generatedAt}). A plan is only valid for ${Math.round(CONFIRMATION_TTL_MS / 60000)} minutes after it was generated. Re-run \`plan\` and confirm promptly with its fresh output.`)
+  }
+
+  // Single-use: an exclusive-create write. If a marker already exists,
+  // this throws EEXIST, and that failure IS the refusal — there is no
+  // window where two concurrent/retried calls could both observe "not yet
+  // consumed" and both proceed, the way an in-memory flag or a plain
+  // existsSync()-then-write check could race.
+  const consumedPath = consumedMarkerPath(outDir, runId)
+  try {
+    writeFileSync(consumedPath, JSON.stringify({ consumedAt: new Date().toISOString(), destDbName }, null, 2), { flag: 'wx' })
+  } catch (e) {
+    if (e && e.code === 'EEXIST') {
+      fail(`REFUSED: cannot authorize a production write — the plan for runId '${runId}' has already been used to authorize a write once. A confirmation token is single-use; re-run \`plan\` for a fresh runId.`)
+    }
+    throw e
+  }
+
+  // A fresh, frozen object whose PRESENCE in AUTHORIZED_PRODUCTION_WRITES
+  // (checked by reference identity — see that WeakSet's own comment for
+  // why that's what makes it unforgeable) is what proves this was really
+  // minted here. destDbName/destinationHost are carried on the object
+  // itself, in addition to that WeakSet membership, so assertNotProduction()
+  // can independently re-confirm WHICH destination this authorization is
+  // for at its point of use, every time — not just that it is some
+  // genuine authorization for some destination or other. Object.freeze()
+  // means neither of these fields can be mutated after the fact by
+  // whatever code happens to be holding the object.
+  const authorization = Object.freeze({ runId, destDbName, destinationHost: identity.details.host })
+  AUTHORIZED_PRODUCTION_WRITES.add(authorization)
+  return authorization
 }
 
 function extractHost(uri) {

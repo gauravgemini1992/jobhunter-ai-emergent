@@ -110,6 +110,49 @@ async function main() {
     record('Correct, unambiguous jobhunter_ai_prod identity passes', r.ok === true)
   }
 
+  // ---- Sept 2026 second-round adversarial review: proved with a REAL
+  // socket connection that a hand-rolled `new URL(uri).hostname` parse
+  // (this function's original implementation) can name a DIFFERENT host
+  // than the one the real MongoDB driver actually connects to, whenever a
+  // URI's authority section contains more than one unescaped '@' — a
+  // real, documented MongoDB connection-string footgun (e.g. an
+  // unescaped '@' in a password), not just a contrived attack string.
+  // This function now parses with the real driver itself instead (see
+  // this file's own header) specifically so it can never again disagree
+  // with the driver about which host a URI actually points at. ----------
+  {
+    const doubleAtUri = 'mongodb://attacker-looks-like-user@reviewed-host.example.invalid@evil-actual-host.example.invalid/jobhunter_ai_prod'
+    const naiveUrlHost = new URL(doubleAtUri).hostname
+    record('(setup) this exact URI really does make a naive new URL().hostname parse disagree with the real MongoDB driver, so the test below exercises a genuine discrepancy, not a hypothetical one', naiveUrlHost === 'evil-actual-host.example.invalid')
+    const r = checkDestinationIdentityStatic({ uri: doubleAtUri, dbName: EXPECTED_DESTINATION_DB_NAME })
+    record("Double-'@' authority (mongodb://): reported host identity matches the REAL driver's own parse (reviewed-host), never a naive new URL() parse (which would wrongly report evil-actual-host)", r.ok === true && r.details.host.includes('reviewed-host.example.invalid') && !r.details.host.includes('evil-actual-host.example.invalid'))
+  }
+  {
+    // Same exploit shape for mongodb+srv:// — a fully separate code path
+    // in lib/destination-identity.mjs from the direct-host-list case
+    // above, and real production connection strings (Atlas) use this SRV
+    // form, so this is the more realistic of the two variants.
+    const doubleAtSrvUri = 'mongodb+srv://attacker-looks-like-user@reviewed-srv-host.example.invalid@evil-actual-srv-host.example.invalid/jobhunter_ai_prod'
+    const r = checkDestinationIdentityStatic({ uri: doubleAtSrvUri, dbName: EXPECTED_DESTINATION_DB_NAME })
+    record("Double-'@' authority (mongodb+srv://): reported host identity matches the real driver's srvHost (reviewed-srv-host), never the naive-parse host (evil-actual-srv-host)", r.ok === true && r.details.host.includes('reviewed-srv-host.example.invalid') && !r.details.host.includes('evil-actual-srv-host.example.invalid'))
+  }
+  {
+    // A related, lower-severity finding from the same review: the
+    // original host comparison ignored port entirely, so a plan approved
+    // for one port could authorize a write against a different service on
+    // the very same hostname. Port is now part of the reported identity.
+    const portA = checkDestinationIdentityStatic({ uri: 'mongodb://same-host.example.invalid:27017', dbName: EXPECTED_DESTINATION_DB_NAME })
+    const portB = checkDestinationIdentityStatic({ uri: 'mongodb://same-host.example.invalid:27018', dbName: EXPECTED_DESTINATION_DB_NAME })
+    record('Same hostname, different port: reported host identity differs (port is part of destination identity, not ignored)', portA.ok === true && portB.ok === true && portA.details.host !== portB.details.host)
+  }
+  {
+    // A multi-host seed list's identity must reflect EVERY host, not just
+    // the first one — silently reducing a seed list to "its first host"
+    // would under-report what a real write could actually reach.
+    const seedList = checkDestinationIdentityStatic({ uri: 'mongodb://host-a.example.invalid:27017,host-b.example.invalid:27018', dbName: EXPECTED_DESTINATION_DB_NAME })
+    record('Multi-host seed list: reported identity mentions every host, not just the first', seedList.ok === true && seedList.details.host.includes('host-a.example.invalid') && seedList.details.host.includes('host-b.example.invalid'))
+  }
+
   // =========================================================================
   // Layer 2 — pingAndCountDestination(), a real connection to a disposable
   // local mongodb-memory-server instance, called directly.

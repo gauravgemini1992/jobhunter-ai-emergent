@@ -466,7 +466,7 @@ async function main() {
         DEST_MONGO_URL: destServer.getUri(), DEST_DB_NAME: 'jobhunter_ai_prod', // the REAL prod name, but pointed at our disposable local mongod — harmless even if the gate somehow failed
         RUN_ID: `prodgate-${Date.now()}`, MANIFEST_PATH: manifestPathFor('prodgate-name'),
       }
-      const refused = await runCliExpectFailure(['stage', '--collection=resumes', '--i-understand-this-reads-production-data', '--i-approve-writing-to-destination'], env, /refuses any production-shaped destination unconditionally/)
+      const refused = await runCliExpectFailure(['stage', '--collection=resumes', '--i-understand-this-reads-production-data', '--i-approve-writing-to-destination'], env, /valid, single-use authorization/)
       record('Production gate: DEST_DB_NAME="jobhunter_ai_prod" is refused unconditionally', refused)
     }
     {
@@ -476,7 +476,7 @@ async function main() {
         DEST_MONGO_URL: 'mongodb+srv://fake:fake@fake-cluster.mongodb.net/', DEST_DB_NAME: `dryrun_prodgate2_${Date.now()}`,
         RUN_ID: `prodgate2-${Date.now()}`, MANIFEST_PATH: manifestPathFor('prodgate-host'),
       }
-      const refused = await runCliExpectFailure(['stage', '--collection=resumes', '--i-understand-this-reads-production-data', '--i-approve-writing-to-destination'], env, /refuses any production-shaped destination unconditionally/)
+      const refused = await runCliExpectFailure(['stage', '--collection=resumes', '--i-understand-this-reads-production-data', '--i-approve-writing-to-destination'], env, /valid, single-use authorization/)
       record('Production gate: an Atlas-shaped (*.mongodb.net) DEST_MONGO_URL is refused unconditionally (never even dialed)', refused)
     }
     {
