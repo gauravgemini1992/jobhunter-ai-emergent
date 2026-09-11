@@ -47,26 +47,36 @@
 //
 //   Optional flags (same meaning as run-local-production-restore.mjs):
 //     --dest-db=<name>        default: jobhunter_ai_prod (or $DEST_DB_NAME)
-//     --out-dir=<dir>         default: a fresh OS-temp-dir directory (see
+//     --out-dir=<dir>         default: the persistent Render Disk directory
+//                             lib/render-persistent-state.mjs resolves (see
 //                             below) -- NOT run-local-production-restore.mjs's
 //                             own cwd-relative ".emergent-restore-runs"
 //                             default, which this script deliberately never
 //                             relies on, since Render's cwd (the deployed
-//                             app root) is not writable.
+//                             app root) is neither writable nor durable
+//                             across separate Shell invocations.
 //     --work-dir=<dir>        default: a fresh OS-temp-dir directory --
 //                             where the download/extraction happens.
-//                             Never inside this repo's working tree.
+//                             Never inside this repo's working tree. Never
+//                             needs to be durable: a `plan` re-run always
+//                             re-downloads and re-verifies the export from
+//                             scratch, unlike the run-state/plan directory.
 //
 // WHY --out-dir GETS ITS OWN DEFAULT HERE: run-local-production-restore.mjs's
 // runPlanMode() defaults --out-dir to ".emergent-restore-runs" resolved
 // against process.cwd() -- correct on a Mac, where cwd is a writable
 // checkout, but on Render process.cwd() is the deployed app root, which is
-// not writable (mkdir there fails EACCES). run-local-production-restore.mjs
-// itself is NOT changed -- its own default, and Mac behavior, stay exactly
-// as they were. This script simply always resolves a concrete, writable
-// --out-dir itself (an explicit --out-dir still overrides it) before ever
-// calling into the shared plan logic, exactly like it already does for
-// --work-dir above.
+// not writable (mkdir there fails EACCES) and, separately, not shared
+// across separate Shell invocations even if it were. This script resolves
+// a concrete, durable --out-dir itself via
+// lib/render-persistent-state.mjs's resolveRestoreStateDir() -- which
+// defaults to notcookedjobs-production's persistent Render Disk, mounted
+// at /mnt/migration, and throws rather than silently using ephemeral
+// storage if that disk isn't present (see that file's own header for why
+// this matters for more than just reliability). An explicit --out-dir
+// still overrides this default completely, exactly as before.
+// run-local-production-restore.mjs itself is NOT changed -- its own
+// default, and Mac behavior, stay exactly as they were.
 //
 // EXPORT VALIDATION, WITHOUT mongodb-memory-server: the shared plan logic's
 // Step 1 normally runs verify-emergent-import.mjs, which proves an export
@@ -109,6 +119,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { runPlanMode } from './run-local-production-restore.mjs'
+import { resolveRestoreStateDir } from './lib/render-persistent-state.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -228,14 +239,22 @@ async function main() {
   const sourceUrl = args['source-url']
   const expectedSha256 = args['sha256']
   const workDir = args['work-dir'] ? path.resolve(args['work-dir']) : mkdtempSync(path.join(tmpdir(), 'ncj-render-restore-'))
-  // Same reasoning as workDir above, kept as its own variable/mkdtemp call
-  // (not reused from workDir) so a run's checkpoint/plan state is never
-  // mixed into the same directory as the throwaway download/extraction
-  // files -- an explicit --out-dir (e.g. a Mac-style invocation, or a
-  // future cross-run resume directory) always wins; only the *default*
-  // changes here, never the shared plan logic's own handling of an
-  // explicitly-passed --out-dir.
-  const stateDir = args['out-dir'] ? path.resolve(args['out-dir']) : mkdtempSync(path.join(tmpdir(), 'ncj-render-restore-runs-'))
+  // Deliberately a SEPARATE directory from workDir (never reused) so a
+  // run's checkpoint/plan state -- which MUST be durable -- is never mixed
+  // into the same directory as the throwaway download/extraction files --
+  // which never need to be, since a `plan` re-run always re-downloads and
+  // re-verifies from scratch. Resolved via the shared
+  // resolveRestoreStateDir() (lib/render-persistent-state.mjs) so this
+  // script and run-render-production-confirm.mjs can never independently
+  // drift on where "the expected location" is -- both default to the same
+  // persistent Render Disk directory, and both throw the same clear error
+  // rather than silently falling back to ephemeral storage if it isn't
+  // present. An explicit --out-dir always overrides this default, exactly
+  // as before. Resolved inside the try block below (Step 0), not here, so
+  // a disk-mount failure gets the same clean [STOPPED] formatting as every
+  // other failure in this script, and fails FAST -- before spending any
+  // time downloading a potentially large archive.
+  let stateDir
 
   if (!sourceUrl) {
     console.error('REFUSED: --source-url is required (a direct-download HTTPS URL for the validated export archive). This script never guesses or defaults it.')
@@ -252,6 +271,10 @@ async function main() {
   const archivePath = path.join(workDir, 'export-archive.download')
 
   try {
+    banner('Step 0: resolve the durable run-state directory (before spending any time on download)')
+    stateDir = resolveRestoreStateDir(args['out-dir'])
+    console.log(`  run-state/checkpoint directory (plan.json, validation/destination reports live here): ${stateDir}`)
+
     banner(`Step A: download (to a throwaway work dir, never this repo -- ${workDir})`)
     await downloadToFile(sourceUrl, archivePath)
     console.log(`  downloaded bytes: ${statSync(archivePath).size}`)
