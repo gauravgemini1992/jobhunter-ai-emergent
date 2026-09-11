@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import {
   reviveDates, looksLikeIsoDate, isPlainObject, checkDocumentShape,
   loadEmergentExportDir, planImport, importIntoDatabase, migratableCollectionsAbsentFromExport,
+  migratableCollectionsAbsentFromNames, categorizeAbsentCollections,
 } from './lib/emergent-export-adapter.mjs'
 import { scanForSecrets } from './lib/redact.mjs'
 
@@ -145,6 +146,23 @@ async function main() {
     const absent = migratableCollectionsAbsentFromExport(loaded)
     record('6. migratableCollectionsAbsentFromExport reports a known migratable collection missing from the export', absent.includes('admin_users'))
     record('6. migratableCollectionsAbsentFromExport never reports a collection that IS present', !absent.includes('resumes'))
+    record('6. migratableCollectionsAbsentFromNames(Object.keys(exportData)) agrees exactly with migratableCollectionsAbsentFromExport(exportData)', JSON.stringify(migratableCollectionsAbsentFromNames(Object.keys(loaded)).sort()) === JSON.stringify(absent.slice().sort()))
+
+    // =======================================================================
+    // 6b. categorizeAbsentCollections — the fixture above is missing every
+    //     migratable collection except resumes (MUST_MIGRATE)/pricing_plans
+    //     (GLOBAL_CONFIG)/visits (OPTIONAL), so its absent list spans all
+    //     four categories.
+    // =======================================================================
+    const categorized = categorizeAbsentCollections(absent)
+    record('6b. A missing MUST_MIGRATE collection (admin_users) lands in worthChecking', categorized.worthChecking.includes('admin_users'))
+    record('6b. A missing MUST_MIGRATE collection is never in optional/safeToLeaveUntouched/expectedEmpty', !categorized.optional.includes('admin_users') && !categorized.safeToLeaveUntouched.includes('admin_users') && !categorized.expectedEmpty.includes('admin_users'))
+    record('6b. A missing OPTIONAL collection (client_perf) lands in optional, valid by definition', categorized.optional.includes('client_perf'))
+    record('6b. A missing OPTIONAL collection is never in worthChecking', !categorized.worthChecking.includes('client_perf'))
+    record('6b. A missing GLOBAL_CONFIG collection (coupons) lands in safeToLeaveUntouched, not worthChecking', categorized.safeToLeaveUntouched.includes('coupons') && !categorized.worthChecking.includes('coupons'))
+    record('6b. A missing EMPTY_PROVISION_ONLY collection (ai_feedback) lands in expectedEmpty, as before', categorized.expectedEmpty.includes('ai_feedback'))
+    const allCategorized = [...categorized.expectedEmpty, ...categorized.optional, ...categorized.safeToLeaveUntouched, ...categorized.worthChecking]
+    record('6b. The four categories exactly partition the absent list (no name dropped, none duplicated)', JSON.stringify(allCategorized.slice().sort()) === JSON.stringify(absent.slice().sort()))
   }
 
   // =========================================================================

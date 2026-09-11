@@ -47,7 +47,8 @@ import { writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 import {
-  loadEmergentExportDir, planImport, migratableCollectionsAbsentFromExport, ENC_MARKER_PREFIX,
+  loadEmergentExportDir, planImport, migratableCollectionsAbsentFromExport,
+  categorizeAbsentCollections, ENC_MARKER_PREFIX,
 } from './lib/emergent-export-adapter.mjs'
 import { validateDocument } from './migrate.mjs'
 import { specsFor } from './lib/index-plan.mjs'
@@ -127,6 +128,14 @@ async function main() {
     const exportData = loadEmergentExportDir(args.export)
     const plan = planImport(exportData)
     const absentButMigratable = migratableCollectionsAbsentFromExport(exportData)
+    // Splits absentButMigratable by how concerning each absence actually
+    // is (see categorizeAbsentCollections()'s own comment in
+    // lib/emergent-export-adapter.mjs): a missing OPTIONAL collection is
+    // valid by definition, and a missing GLOBAL_CONFIG collection is
+    // structurally safe (never staged/imported/reconciled this run, so the
+    // destination's existing value is simply left alone) -- only a missing
+    // MUST_MIGRATE collection is genuinely worth a human's attention.
+    const absentByCategory = categorizeAbsentCollections(absentButMigratable)
 
     console.log(`Found ${Object.keys(exportData).length} file(s) in export.`)
     console.log(`  To import (MUST_MIGRATE/GLOBAL_CONFIG/OPTIONAL/EMPTY_PROVISION_ONLY): ${plan.toImport.map(c => c.name).join(', ')}`)
@@ -137,6 +146,12 @@ async function main() {
     const totalMalformed = Object.values(exportData).reduce((sum, e) => sum + e.malformed.length, 0)
     if (totalMalformed > 0) {
       console.log(`  ⚠️  ${totalMalformed} malformed document(s) found across the export -- would be excluded from import, see report file for detail.`)
+    }
+    if (absentByCategory.worthChecking.length) {
+      console.log(`  ⚠️  MISSING and not expected to be empty -- verify before proceeding: ${absentByCategory.worthChecking.join(', ')}`)
+    }
+    if (absentByCategory.optional.length || absentByCategory.safeToLeaveUntouched.length) {
+      console.log(`  Missing but safe to proceed: ${[...absentByCategory.optional, ...absentByCategory.safeToLeaveUntouched].join(', ')} (OPTIONAL collections are optional by definition; GLOBAL_CONFIG collections are simply never touched this run when absent -- their existing destination values are left alone, not overwritten or fabricated).`)
     }
 
     console.log('\nValidating required fields per collection (migrate.mjs\'s own validateDocument(), the exact function stageCollection() runs during the real, gated migration)...')
@@ -186,6 +201,7 @@ async function main() {
       excludedByClassification: plan.excluded,
       unknownCollections: plan.unknown,
       migratableCollectionsAbsentFromExport: absentButMigratable,
+      absentCollectionsByCategory: absentByCategory,
       perCollection,
       resumeTextShape,
     }

@@ -105,7 +105,8 @@ import { fileURLToPath } from 'node:url'
 import { planRestore } from './emergent-production-restore-gate.mjs'
 import { sanitizeMongoErrorMessage } from './lib/redact.mjs'
 import { loadManifest, STATUS } from './lib/manifest.mjs'
-import { classify, isMigratable, ALL_KNOWN_COLLECTIONS } from './lib/classification.mjs'
+import { classify } from './lib/classification.mjs'
+import { migratableCollectionsAbsentFromNames, categorizeAbsentCollections } from './lib/emergent-export-adapter.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -242,8 +243,10 @@ function resolveExportDir(exportArg) {
 }
 
 // Prints a structure summary before anything in this run touches Atlas.
-// Reuses lib/classification.mjs's classify()/isMigratable()/
-// ALL_KNOWN_COLLECTIONS exactly as-is -- nothing about classification is
+// Reuses lib/classification.mjs's classify() and
+// lib/emergent-export-adapter.mjs's migratableCollectionsAbsentFromNames()/
+// categorizeAbsentCollections() exactly as-is -- nothing about
+// classification, or about how concerning a given absence is, is
 // re-derived or duplicated here, only formatted. Cheap and metadata-only:
 // reads file NAMES already collected by resolveExportDir(), never file
 // contents (the real, thorough, already-tested content-level pass is
@@ -267,14 +270,19 @@ function reportExportStructure(jsonFileNames) {
     console.log(`    UNRECOGNIZED file names, not in any known bucket (verify these are expected -- the real import step will ignore them): ${unknown.join(', ')}`)
   }
 
-  const presentSet = new Set(present)
-  const missingMigratable = ALL_KNOWN_COLLECTIONS.filter((name) => isMigratable(name) && !presentSet.has(name))
-  const missingExpectedEmpty = missingMigratable.filter((name) => classify(name) === 'EMPTY_PROVISION_ONLY')
-  const missingWorthChecking = missingMigratable.filter((name) => classify(name) !== 'EMPTY_PROVISION_ONLY')
-  console.log(`    missing but EMPTY_PROVISION_ONLY (expected -- provisioned empty at runtime, never exported): ${missingExpectedEmpty.length} collections`)
-  if (missingWorthChecking.length) {
-    console.log(`    MISSING and not expected to be empty -- verify before proceeding: ${missingWorthChecking.join(', ')}`)
-  } else {
+  const missingMigratable = migratableCollectionsAbsentFromNames(present)
+  const { expectedEmpty, optional, safeToLeaveUntouched, worthChecking } = categorizeAbsentCollections(missingMigratable)
+  console.log(`    missing but EMPTY_PROVISION_ONLY (expected -- provisioned empty at runtime, never exported): ${expectedEmpty.length} collections`)
+  if (optional.length) {
+    console.log(`    missing but OPTIONAL (absence is valid by definition, not a sign of an incomplete export): ${optional.join(', ')}`)
+  }
+  if (safeToLeaveUntouched.length) {
+    console.log(`    missing GLOBAL_CONFIG collection(s) -- safe to proceed: never staged/imported/reconciled when absent, so the destination's existing values are left completely untouched, not overwritten or fabricated: ${safeToLeaveUntouched.join(', ')}`)
+  }
+  if (worthChecking.length) {
+    console.log(`    MISSING and not expected to be empty -- verify before proceeding: ${worthChecking.join(', ')}`)
+  }
+  if (!optional.length && !safeToLeaveUntouched.length && !worthChecking.length) {
     console.log('    no unexpected gaps: every MUST_MIGRATE/GLOBAL_CONFIG/OPTIONAL collection is present')
   }
 }

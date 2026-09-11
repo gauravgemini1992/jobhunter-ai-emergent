@@ -33,6 +33,7 @@ import { validateDocument } from './migrate.mjs'
 import { specsFor } from './lib/index-plan.mjs'
 import { ENC_MARKER_PREFIX } from './lib/emergent-export-adapter.mjs'
 import { scanForSecrets } from './lib/redact.mjs'
+import { MUST_MIGRATE } from './lib/classification.mjs'
 
 const execFileAsync = promisify(execFile)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -188,6 +189,86 @@ async function main() {
       record('5. Catches: duplicate _id in notifications', byName.notifications?.duplicateIds === 1)
       record('5. Catches: unknown collection, and never imports it', report.unknownCollections.some(c => c.name === 'totally_made_up_collection_name') && !report.perCollection.some(r => r.collection === 'totally_made_up_collection_name'))
       record('5. Catches: resume_text not shaped like ciphertext', report.resumeTextShape?.find(r => r.id === 'r_SYNTH2')?.looksEncrypted === false)
+    }
+  }
+
+  // =========================================================================
+  // 5b. CLI integration: the exact real-world shape that motivated this
+  //     categorization -- every MUST_MIGRATE collection present (so
+  //     worthChecking is genuinely empty, not just untested), 4 of 5
+  //     GLOBAL_CONFIG present (coupons absent), 4 of 6 OPTIONAL present
+  //     (client_perf/users absent) -- mirroring the real 24-of-27 export a
+  //     live Render run reported. Exit code must stay 0: an absent OPTIONAL
+  //     or GLOBAL_CONFIG collection is never, by itself, a reason to fail.
+  // =========================================================================
+  {
+    const files = {}
+    for (const name of MUST_MIGRATE) {
+      // Plain userId satisfies validateDocument() for every MUST_MIGRATE
+      // collection, admin_users included (NEVER_USER_OWNED means it isn't
+      // REQUIRED there, but an extra field is never itself a violation).
+      files[name] = [{ _id: `${name}_SYNTH1`, userId: 'user_SYNTH1', createdAt: '2026-01-01T00:00:00.000Z' }]
+    }
+    files.pricing_plans = [{ _id: 'pp_SYNTH1', code: 'free_synth', createdAt: '2026-01-01T00:00:00.000Z' }]
+    files.feature_registry = [{ _id: 'fr_SYNTH1', code: 'flag_synth', createdAt: '2026-01-01T00:00:00.000Z' }]
+    files.seo_pages = [{ _id: 'seo_SYNTH1', createdAt: '2026-01-01T00:00:00.000Z' }]
+    files.system_config = [{ _id: 'sc_SYNTH1', key: 'key_synth', createdAt: '2026-01-01T00:00:00.000Z' }]
+    // coupons (GLOBAL_CONFIG) deliberately absent -- the real scenario.
+    files.client_errors = [{ _id: 'ce_SYNTH1', userId: 'user_SYNTH1' }]
+    files.nova_analytics_events = [{ _id: 'nae_SYNTH1' }] // OPTIONAL_OWNERSHIP in migrate.mjs -- no userId required
+    files.visits = [{ _id: 'v_SYNTH1', userId: 'user_SYNTH1', anonId: 'anon_SYNTH1' }]
+    // client_perf and users (OPTIONAL) deliberately absent -- the real scenario.
+
+    const dir = writeExportDir('export-realistic-24-of-27', files)
+    const reportPath = path.join(TMP_DIR, 'report-realistic.json')
+    let exitCode = null, stdout = '', stderr = ''
+    try {
+      const r = await execFileAsync(process.execPath, [VALIDATOR_CLI, `--export=${dir}`, `--report=${reportPath}`], { timeout: 30000 })
+      exitCode = 0; stdout = r.stdout; stderr = r.stderr
+    } catch (e) {
+      exitCode = typeof e.code === 'number' ? e.code : -1
+      stdout = e.stdout || ''; stderr = e.stderr || ''
+    }
+    record('5b. CLI exits 0 on a complete-MUST_MIGRATE export missing only OPTIONAL/GLOBAL_CONFIG collections (the exact shape that used to read as "verify before proceeding")', exitCode === 0, `exitCode=${exitCode} ${(stdout + stderr).slice(-2000)}`)
+
+    let report = null
+    try { report = JSON.parse(readFileSync(reportPath, 'utf8')) } catch { /* checked below */ }
+    record('5b. Report file was written and is valid JSON', !!report)
+    if (report) {
+      const cat = report.absentCollectionsByCategory
+      record('5b. worthChecking is EMPTY -- every MUST_MIGRATE collection is present', Array.isArray(cat?.worthChecking) && cat.worthChecking.length === 0)
+      record('5b. safeToLeaveUntouched includes the absent GLOBAL_CONFIG collection (coupons)', !!cat?.safeToLeaveUntouched.includes('coupons'))
+      record('5b. optional includes both absent OPTIONAL collections (client_perf, users)', !!cat?.optional.includes('client_perf') && !!cat?.optional.includes('users'))
+      record('5b. worthChecking never includes an OPTIONAL or GLOBAL_CONFIG name', !cat?.worthChecking.includes('coupons') && !cat?.worthChecking.includes('client_perf') && !cat?.worthChecking.includes('users'))
+    }
+  }
+
+  // =========================================================================
+  // 5c. CLI integration: a genuinely missing MUST_MIGRATE collection still
+  //     surfaces in worthChecking. This does NOT fail the run -- exit code
+  //     stays governed only by required-field/duplicate/resume-shape/unknown
+  //     checks, exactly as before this fix. The reporting layer flags it for
+  //     a human to review; it is deliberately not a new hard-failure mode
+  //     that could block a legitimate run for a reason not yet vetted.
+  // =========================================================================
+  {
+    const dir = writeExportDir('export-missing-must-migrate', {
+      pricing_plans: [{ _id: 'pp_SYNTH2', code: 'free_synth2' }],
+      // Every MUST_MIGRATE collection (resumes included) is absent here.
+    })
+    const reportPath = path.join(TMP_DIR, 'report-missing-must-migrate.json')
+    let exitCode = null
+    try {
+      await execFileAsync(process.execPath, [VALIDATOR_CLI, `--export=${dir}`, `--report=${reportPath}`], { timeout: 30000 })
+      exitCode = 0
+    } catch (e) {
+      exitCode = typeof e.code === 'number' ? e.code : -1
+    }
+    record('5c. CLI still exits 0 when only a MUST_MIGRATE collection is absent (absence alone is a reporting concern here, not a new hard-failure mode)', exitCode === 0)
+    let report = null
+    try { report = JSON.parse(readFileSync(reportPath, 'utf8')) } catch { /* checked below */ }
+    if (report) {
+      record('5c. resumes (MUST_MIGRATE, absent) surfaces in worthChecking for a human to review', !!report.absentCollectionsByCategory?.worthChecking.includes('resumes'))
     }
   }
 

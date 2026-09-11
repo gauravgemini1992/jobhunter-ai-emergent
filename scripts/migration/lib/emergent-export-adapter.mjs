@@ -174,13 +174,64 @@ export function planImport(exportData) {
   return { toImport, excluded, unknown }
 }
 
+// Lower-level form of the same check: given just the set of collection
+// NAMES known to be present (never needing parsed documents), returns
+// every MUST_MIGRATE/GLOBAL_CONFIG/OPTIONAL/EMPTY_PROVISION_ONLY collection
+// missing from that set. migratableCollectionsAbsentFromExport() below (for
+// callers that already have a parsed exportData object) delegates to this
+// exact function, and so does run-local-production-restore.mjs's own
+// reportExportStructure() (which only ever has raw *.json file NAMES, at a
+// point before anything is parsed) — "what's absent" is therefore computed
+// identically everywhere it's asked, never re-derived per call site.
+export function migratableCollectionsAbsentFromNames(presentNames) {
+  const presentSet = presentNames instanceof Set ? presentNames : new Set(presentNames)
+  return ALL_KNOWN_COLLECTIONS.filter(name => isMigratable(name) && !presentSet.has(name))
+}
+
 // Every MUST_MIGRATE/GLOBAL_CONFIG/OPTIONAL/EMPTY_PROVISION_ONLY collection
 // that the export doesn't contain at all (e.g. because it has zero
 // documents in production, per the earlier MongoDB Viewer inventory) — not
 // an error, just worth reporting so "26 files in, 26 files accounted for"
 // doesn't get confused with "every known collection was present."
 export function migratableCollectionsAbsentFromExport(exportData) {
-  return ALL_KNOWN_COLLECTIONS.filter(name => isMigratable(name) && !(name in exportData))
+  return migratableCollectionsAbsentFromNames(Object.keys(exportData))
+}
+
+// Splits an absent-but-migratable collection name list (from either helper
+// above) by how concerning each absence actually is, using
+// lib/classification.mjs's own bucket semantics — never a private
+// re-derivation of what each bucket means:
+//   - expectedEmpty (EMPTY_PROVISION_ONLY): never exported by design --
+//     always expected to be absent. (Pre-existing distinction, unchanged.)
+//   - optional (OPTIONAL): the bucket's own name says it -- the runbook
+//     classifies these as optional, so their absence is valid BY
+//     DEFINITION, not a sign of an incomplete export.
+//   - safeToLeaveUntouched (GLOBAL_CONFIG): absence here is structurally
+//     safe regardless of whether a collection with this name would use
+//     doc-level reconcile (lib/classification.mjs's CONFIG_RECONCILE_ONLY,
+//     which — as of this comment — is pricing_plans/feature_registry/
+//     system_config only, NOT coupons or seo_pages) or the standard
+//     promote path if it WERE present in a future export -- planImport()
+//     (above) and the real restore's orderedToImport
+//     (emergent-production-restore-gate.mjs's confirmAndExecuteRestore())
+//     are both driven ONLY by which *.json files actually exist this run.
+//     A collection with no file is never staged, verified, promoted, or
+//     reconciled -- its existing destination data (if any) is left
+//     exactly as it already is. Nothing is fabricated or invented for it;
+//     it's simply never touched.
+//   - worthChecking (MUST_MIGRATE): the one bucket where absence is
+//     genuinely worth a human's attention before proceeding -- the runbook
+//     says these MUST be present in a legitimate, complete export.
+export function categorizeAbsentCollections(names) {
+  const out = { expectedEmpty: [], optional: [], safeToLeaveUntouched: [], worthChecking: [] }
+  for (const name of names) {
+    const bucket = classify(name)
+    if (bucket === 'EMPTY_PROVISION_ONLY') out.expectedEmpty.push(name)
+    else if (bucket === 'OPTIONAL') out.optional.push(name)
+    else if (bucket === 'GLOBAL_CONFIG') out.safeToLeaveUntouched.push(name)
+    else out.worthChecking.push(name) // only MUST_MIGRATE remains among migratable buckets
+  }
+  return out
 }
 
 // Inserts exactly the collections named in `plan.toImport` into `db`
