@@ -79,6 +79,21 @@ import { createHash } from 'node:crypto'
 
 import { resolveRestoreStateDir, DEFAULT_DISK_MOUNT, RUNS_SUBDIR } from './lib/render-persistent-state.mjs'
 import { planFilePath, consumedMarkerPath, deriveConfirmationToken } from './lib/restore-token.mjs'
+// Sept 2026: run-render-production-confirm.mjs now runs a plan-integrity
+// check (Step 0a, lib/plan-integrity.mjs) before anything else -- refusing
+// outright if no integrity record exists for the runId being confirmed.
+// GATE_CLI's own bare `plan` CLI (this file's "Process A", see the header
+// note on why) never runs Step G (which only run-render-production-
+// restore.mjs's real plan flow does), so every real-plan fixture below
+// now needs this simulated explicitly, exactly like Step F already is
+// (persistExportForFreshPlan/persistValidatedExport) -- otherwise Section
+// 2B's happy path would refuse at Step 0a instead of reaching a real
+// network attempt, and Sections 3b/3c would "pass" for the wrong reason
+// (missing integrity record) rather than the scenario each actually
+// claims to test (tampering / staleness). See
+// smoke-test-render-confirm-no-manual-token.mjs for the dedicated,
+// exhaustive suite covering Step 0a itself.
+import { writePlanIntegrityRecord } from './lib/plan-integrity.mjs'
 
 const execFileAsync = promisify(execFile)
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -302,6 +317,12 @@ async function main() {
 
     if (!plan) throw new Error('cannot continue Section 2B -- Process A did not produce a plan file')
 
+    // Step G simulation (see the top-of-file import comment): GATE_CLI's
+    // bare `plan` never does this itself.
+    writePlanIntegrityRecord({
+      stateDir: resolvedDir, runId: plan.runId, planFilePath: planFilePath(resolvedDir, plan.runId), keyMaterial: FAKE_PROD_URI,
+    })
+
     // ---- Process B: confirm, in a SEPARATE, LATER node invocation ----
     let confirmExit = null, confirmOutput = ''
     try {
@@ -368,6 +389,11 @@ async function main() {
     ], { env: childEnv, timeout: 30000 })
     const plan = readTheOnlyPlanFile(resolvedDir)
     const pPath = planFilePath(resolvedDir, plan.runId)
+    // Step G simulation over the ORIGINAL bytes -- simulates a genuinely
+    // real, properly-recorded plan, THEN tampered with, as distinct from a
+    // plan that was simply never recorded at all (Section 3e in
+    // smoke-test-render-confirm-no-manual-token.mjs covers that case).
+    writePlanIntegrityRecord({ stateDir: resolvedDir, runId: plan.runId, planFilePath: pPath, keyMaterial: FAKE_PROD_URI })
     const tampered = { ...plan, destDbName: 'a_totally_different_db' }
     writeFileSync(pPath, JSON.stringify(tampered, null, 2), 'utf8')
 
@@ -382,6 +408,15 @@ async function main() {
       exit = typeof e.code === 'number' ? e.code : -1
       output = (e.stdout || '') + (e.stderr || '')
     }
+    // Now caught at Step 0a (plan-integrity, Sept 2026) rather than
+    // migrate.mjs's own deep destDbName-binding check -- any post-hoc edit
+    // to the plan file, regardless of which field, breaks the whole-file
+    // HMAC before that deeper, field-specific check is ever reached. That
+    // deeper check remains fully intact and independently proven by
+    // smoke-test-emergent-production-restore-gate.mjs, which calls
+    // authorizeProductionMigrationWrite() directly, bypassing Step 0a
+    // entirely. Still "REFUSED" either way -- the assertion below doesn't
+    // need to change, only this comment explaining which layer it is now.
     record('3b. Tampered plan (destDbName altered on disk after planning): confirm refuses, even via the new durable-disk path', exit !== 0 && /different destination|REFUSED/i.test(output))
   }
   {
@@ -398,6 +433,13 @@ async function main() {
     const pPath = planFilePath(resolvedDir, plan.runId)
     const stale = { ...plan, generatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString() } // 2 hours ago
     writeFileSync(pPath, JSON.stringify(stale, null, 2), 'utf8')
+    // Step G simulation computed over the FINAL (already-backdated) bytes
+    // -- self-consistent, so Step 0a passes cleanly and this test
+    // genuinely isolates and exercises the deep TTL check, rather than
+    // Step 0a's tamper detection (which a record written over the
+    // ORIGINAL, not-yet-backdated bytes would trigger instead -- a
+    // different scenario, covered by 3b above).
+    writePlanIntegrityRecord({ stateDir: resolvedDir, runId: plan.runId, planFilePath: pPath, keyMaterial: FAKE_PROD_URI })
 
     let exit = null, output = ''
     try {
@@ -411,6 +453,7 @@ async function main() {
       output = (e.stdout || '') + (e.stderr || '')
     }
     record('3c. Expired plan (generatedAt backdated past CONFIRMATION_TTL_MS): confirm refuses, even via the new durable-disk path', exit !== 0 && /stale|invalid timestamp/i.test(output))
+    record('3c. ...Step 0a itself passed cleanly (proves this is genuinely the TTL check, not a tamper false-positive)', /OK -- plan file matches its recorded integrity hash/.test(output))
   }
 
   // =========================================================================

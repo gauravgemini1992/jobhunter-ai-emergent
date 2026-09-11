@@ -124,6 +124,7 @@ import { runPlanMode } from './run-local-production-restore.mjs'
 import { resolveRestoreStateDir } from './lib/render-persistent-state.mjs'
 import { extractArchive, removeMacosMetadata, resolveExtractedRoot } from './lib/archive-extract.mjs'
 import { listPlanFileNames, persistExportForFreshPlan } from './lib/render-export-persistence.mjs'
+import { writePlanIntegrityRecord } from './lib/plan-integrity.mjs'
 
 function parseArgs(argv) {
   const out = {}
@@ -272,6 +273,28 @@ async function main() {
       sha256: actualSha256,
     })
     for (const line of stepFResult.lines) console.log(`  ${line}`)
+
+    // Step G runs whenever this invocation genuinely wrote a fresh plan
+    // file (stepFResult.plan set, exactly one new plan file) -- the same
+    // condition Step F itself uses, deliberately NOT narrowed to
+    // status === 'persisted' only: a plan with sourceValid:false still gets
+    // a real plan-<runId>.json on disk, and recording its integrity is just
+    // as harmless and consistent as recording one for a source-valid plan.
+    // A separate, later `confirm` for this runId would be refused anyway
+    // (wrong reasons: sourceValid/destination), never because this record
+    // is missing.
+    if (stepFResult.plan && stepFResult.newPlanFiles.length === 1) {
+      banner('Step G: record a tamper-evidence hash for the plan file this run just wrote')
+      const stepGPlanFilePath = path.join(stateDir, stepFResult.newPlanFiles[0])
+      const stepGRunId = stepFResult.plan.runId
+      writePlanIntegrityRecord({
+        stateDir,
+        runId: stepGRunId,
+        planFilePath: stepGPlanFilePath,
+        keyMaterial: process.env.MONGO_URL,
+      })
+      console.log(`  integrity record written for runId=${stepGRunId} (a later \`confirm\` for this runId will refuse if the plan file has changed since).`)
+    }
   } catch (e) {
     console.error(`\n[STOPPED] ${e?.message || e}`)
     process.exitCode = process.exitCode || 1

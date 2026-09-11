@@ -4,10 +4,17 @@
 // that a later, SEPARATE `confirm` Render Shell session be able to
 // automatically use the exact validated export that `plan` run produced --
 // no manual --export directory handling, no manual file copying -- without
-// weakening any of the three existing production-write gates and without
-// auto-resolving --confirmation-token (that stays a deliberate, manual,
-// human-in-the-loop step; see run-render-production-confirm.mjs's own
-// header for why).
+// weakening any of the three existing production-write gates.
+//
+// UPDATE (also Sept 2026, same month, a later change): --confirmation-token
+// itself is now ALSO auto-resolved by default (see run-render-production-
+// confirm.mjs's own header, "TOKEN AUTO-RESOLUTION", and the dedicated
+// smoke-test-render-confirm-no-manual-token.mjs suite) -- this file's
+// fixtures below still pass --confirmation-token explicitly throughout
+// (proving that override path keeps working unchanged), and were updated
+// to also simulate Step G (writePlanIntegrityRecord) after every real
+// Process-A plan, since confirm now verifies plan integrity (Step 0a)
+// before anything else, including before export auto-resolution.
 //
 // The fix lives in scripts/migration/lib/render-export-persistence.mjs:
 //   - persistValidatedExport()        (plan side) copies the exact,
@@ -95,6 +102,9 @@ import {
   listPlanFileNames,
   persistExportForFreshPlan,
 } from './lib/render-export-persistence.mjs'
+// Step G simulation for Section 3's real-plan fixtures -- see the header
+// update above.
+import { writePlanIntegrityRecord } from './lib/plan-integrity.mjs'
 
 const execFileAsync = promisify(execFile)
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -348,6 +358,14 @@ async function main() {
     const plan = readTheOnlyPlanFile(resolvedDir)
     if (!plan) throw new Error('cannot continue Section 3A -- Process A did not produce a plan file')
 
+    // Step G simulation (Sept 2026 addition -- see file header update):
+    // confirm now verifies plan integrity (Step 0a) before Step 0b's
+    // export auto-resolution even runs; GATE_CLI's bare `plan` never
+    // records this itself.
+    writePlanIntegrityRecord({
+      stateDir: resolvedDir, runId: plan.runId, planFilePath: planFilePath(resolvedDir, plan.runId), keyMaterial: FAKE_PROD_URI,
+    })
+
     const persisted = persistValidatedExport({
       stateDir: resolvedDir, runId: plan.runId, archivePath, archiveFormat: 'tar.gz', sha256: archiveSha256,
       destinationHost: plan.destinationHost, destDbName: plan.destDbName,
@@ -390,6 +408,14 @@ async function main() {
     ], { env: childEnv, timeout: 30000 })
     const plan = readTheOnlyPlanFile(resolvedDir)
     if (!plan) throw new Error('cannot continue Section 3B -- Process A did not produce a plan file')
+    // Step G simulation (see file header update) -- this section is
+    // specifically about Step 0b's own "nothing was ever persisted"
+    // refusal, so Step 0a must be made to pass first, or this would
+    // (correctly, but for the wrong, earlier reason) refuse at Step 0a
+    // instead.
+    writePlanIntegrityRecord({
+      stateDir: resolvedDir, runId: plan.runId, planFilePath: planFilePath(resolvedDir, plan.runId), keyMaterial: FAKE_PROD_URI,
+    })
     // Deliberately: no persistValidatedExport() call here.
 
     let exit = null, output = ''
@@ -423,6 +449,13 @@ async function main() {
     ], { env: childEnv, timeout: 30000 })
     const plan = readTheOnlyPlanFile(resolvedDir)
     if (!plan) throw new Error('cannot continue Section 3C -- Process A did not produce a plan file')
+
+    // Step G simulation (see file header update) -- isolates this section
+    // to specifically the export-archive SHA-256 check (Step 0b), rather
+    // than an incidental Step 0a "no integrity record" refusal.
+    writePlanIntegrityRecord({
+      stateDir: resolvedDir, runId: plan.runId, planFilePath: planFilePath(resolvedDir, plan.runId), keyMaterial: FAKE_PROD_URI,
+    })
 
     const persisted = persistValidatedExport({
       stateDir: resolvedDir, runId: plan.runId, archivePath, archiveFormat: 'tar.gz', sha256: archiveSha256,
@@ -463,6 +496,13 @@ async function main() {
     const plan = readTheOnlyPlanFile(resolvedDir)
     if (!plan) throw new Error('cannot continue Section 3D -- Process A did not produce a plan file')
 
+    // Step G simulation (see file header update) -- isolates this section
+    // to specifically the export manifest's destDbName check (Step 0b),
+    // rather than an incidental Step 0a "no integrity record" refusal.
+    writePlanIntegrityRecord({
+      stateDir: resolvedDir, runId: plan.runId, planFilePath: planFilePath(resolvedDir, plan.runId), keyMaterial: FAKE_PROD_URI,
+    })
+
     persistValidatedExport({
       stateDir: resolvedDir, runId: plan.runId, archivePath, archiveFormat: 'tar.gz', sha256: archiveSha256,
       destinationHost: plan.destinationHost, destDbName: plan.destDbName,
@@ -501,6 +541,11 @@ async function main() {
     ], { env: childEnv, timeout: 30000 })
     const plan = readTheOnlyPlanFile(resolvedDir)
     if (!plan) throw new Error('cannot continue Section 3E -- Process A did not produce a plan file')
+    // Step G simulation (see file header update) -- Step 0a still runs
+    // even though --export is explicit and Step 0b never will.
+    writePlanIntegrityRecord({
+      stateDir: resolvedDir, runId: plan.runId, planFilePath: planFilePath(resolvedDir, plan.runId), keyMaterial: FAKE_PROD_URI,
+    })
     // Deliberately: no persistValidatedExport() call here either -- if
     // confirm tried to auto-resolve, it would fail with "no persisted
     // export found"; passing --export explicitly must skip that path
@@ -539,7 +584,15 @@ async function main() {
     record('4. run-render-production-confirm.mjs calls deletePersistedExport() only inside the "success AND auto-resolved" branch (never unconditionally, never on failure, never for an explicit --export)',
       /if\s*\(\s*!anyFailed\s*&&\s*autoResolvedExport\s*\)\s*\{[\s\S]*?deletePersistedExport\(/.test(confirmSrc)
       && (confirmSrc.match(/deletePersistedExport\(/g) || []).length === 1)
-    record('4. run-render-production-confirm.mjs never auto-resolves --confirmation-token the way it now can --export (still always required, still never derived)', /!args\['confirmation-token'\]/.test(confirmSrc) && !/deriveConfirmationToken/.test(confirmSrc))
+    // Superseded (Sept 2026, later the same month): --confirmation-token is
+    // now ALSO auto-resolved by default -- see run-render-production-
+    // confirm.mjs's own header ("TOKEN AUTO-RESOLUTION") and the dedicated
+    // smoke-test-render-confirm-no-manual-token.mjs suite, which
+    // exhaustively covers that behavior. This guard now asserts the
+    // opposite of what it originally did: that the auto-resolution really
+    // exists (not that it's absent), so this file stays accurate about
+    // current behavior without duplicating the dedicated suite's coverage.
+    record('4. run-render-production-confirm.mjs CAN auto-resolve --confirmation-token (--run-id alone is sufficient; see smoke-test-render-confirm-no-manual-token.mjs for exhaustive coverage)', /deriveConfirmationToken/.test(confirmSrc) && !/if \(!args\['run-id'\][^)]*confirmation-token/.test(confirmSrc))
   }
   {
     const restoreSrc = readFileSync(PLAN_CLI, 'utf8')

@@ -54,6 +54,7 @@
         "test:emergent-production-restore-gate": "node scripts/migration/smoke-test-emergent-production-restore-gate.mjs",
         "test:render-persistent-state": "node scripts/migration/smoke-test-render-persistent-state.mjs",
         "test:render-export-persistence": "node scripts/migration/smoke-test-render-export-persistence.mjs",
+        "test:render-confirm-no-manual-token": "node scripts/migration/smoke-test-render-confirm-no-manual-token.mjs",
         "test:migration-runtime-deps": "node scripts/migration/verify-runtime-deps.mjs",
         "test:security-tenant-isolation": "node tests/security/tenant-isolation.mjs",
         "production:readiness": "bash scripts/pre-deploy/13-production-readiness-gate.sh",
