@@ -47,10 +47,26 @@
 //
 //   Optional flags (same meaning as run-local-production-restore.mjs):
 //     --dest-db=<name>        default: jobhunter_ai_prod (or $DEST_DB_NAME)
-//     --out-dir=<dir>         default: .emergent-restore-runs (relative to cwd)
+//     --out-dir=<dir>         default: a fresh OS-temp-dir directory (see
+//                             below) -- NOT run-local-production-restore.mjs's
+//                             own cwd-relative ".emergent-restore-runs"
+//                             default, which this script deliberately never
+//                             relies on, since Render's cwd (the deployed
+//                             app root) is not writable.
 //     --work-dir=<dir>        default: a fresh OS-temp-dir directory --
 //                             where the download/extraction happens.
 //                             Never inside this repo's working tree.
+//
+// WHY --out-dir GETS ITS OWN DEFAULT HERE: run-local-production-restore.mjs's
+// runPlanMode() defaults --out-dir to ".emergent-restore-runs" resolved
+// against process.cwd() -- correct on a Mac, where cwd is a writable
+// checkout, but on Render process.cwd() is the deployed app root, which is
+// not writable (mkdir there fails EACCES). run-local-production-restore.mjs
+// itself is NOT changed -- its own default, and Mac behavior, stay exactly
+// as they were. This script simply always resolves a concrete, writable
+// --out-dir itself (an explicit --out-dir still overrides it) before ever
+// calling into the shared plan logic, exactly like it already does for
+// --work-dir above.
 //
 // ARCHIVE FORMAT: auto-detected from the downloaded bytes' own magic
 // number (never guessed from the URL or a file extension) -- a zip
@@ -194,6 +210,14 @@ async function main() {
   const sourceUrl = args['source-url']
   const expectedSha256 = args['sha256']
   const workDir = args['work-dir'] ? path.resolve(args['work-dir']) : mkdtempSync(path.join(tmpdir(), 'ncj-render-restore-'))
+  // Same reasoning as workDir above, kept as its own variable/mkdtemp call
+  // (not reused from workDir) so a run's checkpoint/plan state is never
+  // mixed into the same directory as the throwaway download/extraction
+  // files -- an explicit --out-dir (e.g. a Mac-style invocation, or a
+  // future cross-run resume directory) always wins; only the *default*
+  // changes here, never the shared plan logic's own handling of an
+  // explicitly-passed --out-dir.
+  const stateDir = args['out-dir'] ? path.resolve(args['out-dir']) : mkdtempSync(path.join(tmpdir(), 'ncj-render-restore-runs-'))
 
   if (!sourceUrl) {
     console.error('REFUSED: --source-url is required (a direct-download HTTPS URL for the validated export archive). This script never guesses or defaults it.')
@@ -240,7 +264,8 @@ async function main() {
     console.log('  Everything below -- the export-structure report, the full local dry run, destination')
     console.log('  connectivity, TLS-failure detection, and the read-only plan step -- is the exact same')
     console.log('  code path as the Mac runner\'s own `plan` mode.')
-    await runPlanMode({ export: exportRoot, 'dest-db': args['dest-db'], 'out-dir': args['out-dir'] })
+    console.log(`  run-state/checkpoint directory (plan.json, dry-run/destination reports live here): ${stateDir}`)
+    await runPlanMode({ export: exportRoot, 'dest-db': args['dest-db'], 'out-dir': stateDir })
     // runPlanMode() manages process.exitCode itself (0/1/2/3) and never
     // throws for an ordinary plan failure -- nothing further to do here.
   } catch (e) {
