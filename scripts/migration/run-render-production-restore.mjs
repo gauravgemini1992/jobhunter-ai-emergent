@@ -68,16 +68,23 @@
 // calling into the shared plan logic, exactly like it already does for
 // --work-dir above.
 //
-// MONGODB-MEMORY-SERVER: the shared plan logic's dry-run step
-// (verify-emergent-import.mjs) uses disposable, ephemeral mongodb-memory-server
-// instances to validate the export fully locally (never Atlas). Its default
-// binary cache location is home-directory-based, which is not writable on
-// Render -- this script sets that package's own MONGOMS_DOWNLOAD_DIR /
-// MONGOMS_PREFER_GLOBAL_PATH environment variables (see the comment at their
-// call site in main() for the full explanation and the source verification
-// behind it) so the binary cache lands under the OS temp dir instead. The
-// per-instance ephemeral database files are a separate matter and already
-// default to a writable OS-temp-dir location on their own -- no fix needed.
+// EXPORT VALIDATION, WITHOUT mongodb-memory-server: the shared plan logic's
+// Step 1 normally runs verify-emergent-import.mjs, which proves an export
+// imports cleanly by actually staging it through a disposable pair of
+// mongodb-memory-server instances -- reliable on a Mac, but that package's
+// binary-download step needs a writable cache directory and network access
+// that don't reliably work in every container environment. Rather than keep
+// tuning mongodb-memory-server configuration for Render, this script asks
+// the shared plan logic (via the 'static-export-validation' flag below) to
+// run verify-emergent-export-static.mjs instead: the exact same
+// classification/required-field/duplicate/shape checks, reusing the exact
+// same pure functions (lib/emergent-export-adapter.mjs,
+// migrate.mjs's validateDocument), run directly against the in-memory
+// parsed export with NO database of any kind -- disposable or real. See
+// that script's own header for exactly what depth this trades away versus
+// the full dry-run, and why that's an acceptable, deliberate choice for a
+// PRE-check. Mac behavior is completely unchanged: this flag is never set
+// by run-local-production-restore.mjs's own default, only by this script.
 //
 // ARCHIVE FORMAT: auto-detected from the downloaded bytes' own magic
 // number (never guessed from the URL or a file extension) -- a zip
@@ -230,38 +237,6 @@ async function main() {
   // explicitly-passed --out-dir.
   const stateDir = args['out-dir'] ? path.resolve(args['out-dir']) : mkdtempSync(path.join(tmpdir(), 'ncj-render-restore-runs-'))
 
-  // The shared plan logic's dry-run step (verify-emergent-import.mjs) spins
-  // up disposable mongodb-memory-server instances to validate the export
-  // fully locally, never touching Atlas. mongodb-memory-server's OWN default
-  // (PREFER_GLOBAL_PATH=true) caches its downloaded MongoDB binary under
-  // os.homedir() + '.cache/mongodb-binaries' -- on Render, the service
-  // user's home directory (e.g. /home/nextjs) is not writable, so that
-  // mkdir fails closed with EACCES before the dry-run can even start.
-  // Verified against the actual installed mongodb-memory-server-core@11.2.0
-  // source (resolveConfig.js / DryMongoBinary.js's generateDownloadPath):
-  // MONGOMS_DOWNLOAD_DIR and MONGOMS_PREFER_GLOBAL_PATH are that package's
-  // own supported configuration, read directly from process.env -- no
-  // guessing, and nothing of ours to maintain. DOWNLOAD_DIR is checked
-  // before any homedir-based path regardless of PREFER_GLOBAL_PATH, so
-  // setting it alone is authoritative; PREFER_GLOBAL_PATH=false is set too
-  // as defense-in-depth. A stable path, not a fresh one per run, since this
-  // is a cache -- redownloading a 100+MB binary on every migration attempt
-  // would be wasteful, not just slow. An operator-set value in Render's own
-  // environment always wins (??= only fills in when unset). This process's
-  // env is inherited by the verify-emergent-import.mjs subprocess (see
-  // run-local-production-restore.mjs's runSubcommand(): `env: { ...process.env, ...extraEnv }`),
-  // so setting it here, once, before Step E, is sufficient -- no change
-  // needed to the shared plan logic or the Mac path at all.
-  //
-  // The *other* half of mongodb-memory-server's storage -- instanceOpts.dbPath,
-  // the actual ephemeral database files for each disposable instance -- needs
-  // no fix: verify-emergent-import.mjs never passes an explicit dbPath, and
-  // mongodb-memory-server already defaults that to a fresh os.tmpdir()-based
-  // mkdtemp (see MongoMemoryServer.js / utils.createTmpDir) whenever dbPath
-  // is omitted -- already Render-safe, confirmed by reading that same source.
-  process.env.MONGOMS_DOWNLOAD_DIR ??= path.join(tmpdir(), 'ncj-mongodb-binaries')
-  process.env.MONGOMS_PREFER_GLOBAL_PATH ??= 'false'
-
   if (!sourceUrl) {
     console.error('REFUSED: --source-url is required (a direct-download HTTPS URL for the validated export archive). This script never guesses or defaults it.')
     process.exitCode = 2
@@ -307,9 +282,9 @@ async function main() {
     console.log('  Everything below -- the export-structure report, the full local dry run, destination')
     console.log('  connectivity, TLS-failure detection, and the read-only plan step -- is the exact same')
     console.log('  code path as the Mac runner\'s own `plan` mode.')
-    console.log(`  run-state/checkpoint directory (plan.json, dry-run/destination reports live here): ${stateDir}`)
-    console.log(`  mongodb-memory-server binary cache (MONGOMS_DOWNLOAD_DIR): ${process.env.MONGOMS_DOWNLOAD_DIR}`)
-    await runPlanMode({ export: exportRoot, 'dest-db': args['dest-db'], 'out-dir': stateDir })
+    console.log(`  run-state/checkpoint directory (plan.json, validation/destination reports live here): ${stateDir}`)
+    console.log('  export validation: static, no-database mode (verify-emergent-export-static.mjs) -- mongodb-memory-server is not used anywhere in this script.')
+    await runPlanMode({ export: exportRoot, 'dest-db': args['dest-db'], 'out-dir': stateDir, 'static-export-validation': true })
     // runPlanMode() manages process.exitCode itself (0/1/2/3) and never
     // throws for an ordinary plan failure -- nothing further to do here.
   } catch (e) {

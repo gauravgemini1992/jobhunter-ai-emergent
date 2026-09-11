@@ -451,7 +451,13 @@ const ALTERNATE_OWNERSHIP_FIELDS = {
 // on this collection at all" — never "accept a different field name".
 const OPTIONAL_OWNERSHIP = new Set(['nova_analytics_events'])
 
-function validateDocument(name, doc) {
+// Exported (previously module-private) so a database-free validator can
+// run the EXACT SAME per-collection required-field business rules
+// stageCollection() below enforces during the real, CONFIRM-gated
+// migration -- without needing a database at all, since this function only
+// ever reads its `doc` argument and returns a string or null. Its own
+// behavior is completely unchanged by exporting it.
+export function validateDocument(name, doc) {
   if (isUserOwnedCollection(name) && !OPTIONAL_OWNERSHIP.has(name)) {
     const altFields = ALTERNATE_OWNERSHIP_FIELDS[name]
     if (altFields) {

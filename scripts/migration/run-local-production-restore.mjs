@@ -304,14 +304,34 @@ export async function runPlanMode(args) {
     reportExportStructure(jsonFileNames)
     console.log(`  destination database: ${destDb}`)
 
-    // ---- Step 1: export validation + a full local dry-run, using the
-    // existing tool completely unmodified. Runs the real
-    // stage -> verify -> promote/reconcile pipeline end to end against
-    // disposable mongodb-memory-server instances it creates and destroys
-    // itself -- never Atlas, never Emergent. ----
+    // ---- Step 1: export validation. Two implementations reuse the exact
+    // same underlying pure logic (lib/emergent-export-adapter.mjs,
+    // migrate.mjs's validateDocument) and select between them with one
+    // explicit, caller-supplied flag -- nothing here guesses which
+    // environment it's running in:
+    //   - default (Mac path, unchanged): verify-emergent-import.mjs -- the
+    //     full dry-run, staging + verifying + promoting for real against a
+    //     disposable pair of mongodb-memory-server instances it creates and
+    //     destroys itself -- never Atlas, never Emergent.
+    //   - args['static-export-validation'] (Render path): the same
+    //     classification/required-field/duplicate/shape checks, run
+    //     directly against the in-memory parsed export with NO database of
+    //     any kind, for environments where mongodb-memory-server's binary
+    //     download isn't reliable. See verify-emergent-export-static.mjs's
+    //     own header for exactly what depth this trades away and why
+    //     that's an acceptable, deliberate choice for a PRE-check -- the
+    //     real, deeper, database-backed staging/verification still happens
+    //     for real, only after explicit CONFIRM authorization, through the
+    //     unchanged confirmAndExecuteRestore() -> migrateOneCollection()
+    //     pipeline. This flag changes NOTHING about Step 2 or Step 3 below,
+    //     or about what CONFIRM does -- PLAN stays exactly as read-only
+    //     against every real destination as it always was. ----
+    const useStaticValidation = !!args['static-export-validation']
     await runSubcommand(
-      'export validation + full local dry-run (verify-emergent-import.mjs)',
-      'verify-emergent-import.mjs',
+      useStaticValidation
+        ? 'export validation (verify-emergent-export-static.mjs -- no database)'
+        : 'export validation + full local dry-run (verify-emergent-import.mjs)',
+      useStaticValidation ? 'verify-emergent-export-static.mjs' : 'verify-emergent-import.mjs',
       [`--export=${exportDir}`, `--report=${path.join(outDir, `dry-run-report.${runTag}.json`)}`]
     )
 

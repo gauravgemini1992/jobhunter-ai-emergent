@@ -42,6 +42,15 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { classify, isMigratable, ALL_KNOWN_COLLECTIONS } from './classification.mjs'
 
+// The encrypted-field marker prefix (see services/security/encryption or
+// wherever the app's own AES-256-GCM field encryption lives) that every
+// non-empty `resume_text` ciphertext value starts with. Exported here (a
+// pure, no-I/O module both verify-emergent-import.mjs and the newer
+// database-free verify-emergent-export-static.mjs import from) so both can
+// check "does this look like ciphertext" against the exact same literal,
+// rather than each keeping their own private copy that could drift.
+export const ENC_MARKER_PREFIX = 'ncj:aes-256-gcm:v1:'
+
 // Strict ISO-8601 UTC timestamp, milliseconds optional — exactly the shape
 // `Date.prototype.toJSON()` / `JSON.stringify(new Date())` produces, which
 // is what this export's own createdAt/updatedAt/etc. fields look like.

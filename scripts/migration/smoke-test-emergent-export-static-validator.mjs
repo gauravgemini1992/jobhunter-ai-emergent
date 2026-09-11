@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+// Test suite for scripts/migration/verify-emergent-export-static.mjs -- the
+// database-free (no mongodb-memory-server, no real destination) export
+// validator that replaced verify-emergent-import.mjs on the Render
+// execution path. Modeled directly on smoke-test-emergent-export-adapter.mjs's
+// own structure: pure-function unit tests first, then a real CLI subprocess
+// integration test against synthetic fixture data written to a temp
+// directory. No production credential, URL, or document is read anywhere in
+// this file. Every synthetic id uses a `SYNTH` marker.
+//
+// This suite also carries one check with no equivalent in any sibling
+// migration test: a permanent, static "does this script's source import
+// mongodb or mongodb-memory-server" guard (section 6 below). The entire
+// reason this script and this test exist is that the Render execution path
+// can no longer depend on either package -- this check exists so a future
+// edit that reintroduces that dependency (even indirectly, even just for a
+// "quick check") fails CI immediately instead of silently reintroducing the
+// exact class of bug (EACCES on a container's home/cache directory) this
+// script was built to eliminate.
+//
+// Exit code 0 = every check passed. Exit code 1 = at least one failed.
+// Exit code 2 = harness error.
+
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { countDuplicatesInMemory, checkResumeTextShape } from './verify-emergent-export-static.mjs'
+import { validateDocument } from './migrate.mjs'
+import { specsFor } from './lib/index-plan.mjs'
+import { ENC_MARKER_PREFIX } from './lib/emergent-export-adapter.mjs'
+import { scanForSecrets } from './lib/redact.mjs'
+
+const execFileAsync = promisify(execFile)
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const VALIDATOR_CLI = path.join(__dirname, 'verify-emergent-export-static.mjs')
+const TMP_DIR = mkdtempSync(path.join(tmpdir(), 'ncj-static-validator-test-'))
+
+const results = []
+function record(name, pass, detail) {
+  results.push({ name, pass, detail: detail || '' })
+  console.log(`[${pass ? 'PASS' : 'FAIL'}] ${name}${detail ? ' — ' + detail : ''}`)
+}
+
+function writeExportDir(dirName, files) {
+  const dir = path.join(TMP_DIR, dirName)
+  mkdirSync(dir, { recursive: true })
+  for (const [name, docs] of Object.entries(files)) {
+    writeFileSync(path.join(dir, `${name}.json`), JSON.stringify(docs, null, 2), 'utf8')
+  }
+  return dir
+}
+
+const ENC = (n) => `${ENC_MARKER_PREFIX}${'C'.repeat(n)}`
+
+async function main() {
+  // =========================================================================
+  // 1. countDuplicatesInMemory — pure function unit tests
+  // =========================================================================
+  record('1. No duplicates -> 0', countDuplicatesInMemory([{ _id: 'a' }, { _id: 'b' }, { _id: 'c' }], '_id') === 0)
+  record('1. One duplicate pair on _id -> 1', countDuplicatesInMemory([{ _id: 'a' }, { _id: 'a' }, { _id: 'b' }], '_id') === 1)
+  record('1. Two separate duplicate values -> 2', countDuplicatesInMemory([{ _id: 'a' }, { _id: 'a' }, { _id: 'b' }, { _id: 'b' }, { _id: 'c' }], '_id') === 2)
+  record('1. Three-way duplicate on the same value still counts as 1 distinct dup value', countDuplicatesInMemory([{ _id: 'a' }, { _id: 'a' }, { _id: 'a' }], '_id') === 1)
+  record('1. Grouping on `id`: docs missing `id` entirely are skipped (matches the real $match on `id`)', countDuplicatesInMemory([{ _id: 'a' }, { _id: 'b' }, { _id: 'c' }], 'id') === 0)
+  record('1. Grouping on `id`: a real duplicate `id` value is still caught', countDuplicatesInMemory([{ _id: 'a', id: 'x' }, { _id: 'b', id: 'x' }], 'id') === 1)
+  record('1. Empty document array -> 0', countDuplicatesInMemory([], '_id') === 0)
+
+  // =========================================================================
+  // 2. checkResumeTextShape — pure function unit tests
+  // =========================================================================
+  {
+    const rows = checkResumeTextShape([
+      { id: 'r1', resume_text: ENC(40) },
+      { id: 'r2', resume_text: 'THIS-IS-NOT-CIPHERTEXT-SHAPED' },
+      { id: 'r3', resume_text: '' },
+      { id: 'r4' }, // no resume_text field at all
+      { id: 'r5', resume_text: null },
+    ])
+    const byId = Object.fromEntries(rows.map(r => [r.id, r]))
+    record('2. Well-formed ciphertext-marker-prefixed value: hasResumeText true, looksEncrypted true', byId.r1.hasResumeText === true && byId.r1.looksEncrypted === true)
+    record('2. Value reported never includes the actual value (shape only)', !Object.values(byId).some(r => 'value' in r))
+    record('2. Non-ciphertext-shaped string: hasResumeText true, looksEncrypted false', byId.r2.hasResumeText === true && byId.r2.looksEncrypted === false)
+    record('2. Empty string: hasResumeText false', byId.r3.hasResumeText === false)
+    record('2. Field entirely absent: hasResumeText false, looksEncrypted false', byId.r4.hasResumeText === false && byId.r4.looksEncrypted === false)
+    record('2. Explicit null: hasResumeText false', byId.r5.hasResumeText === false)
+    record('2. length is reported for a present value', byId.r1.length === ENC(40).length)
+  }
+
+  // =========================================================================
+  // 3. validateDocument reuse — this script imports migrate.mjs's REAL,
+  //    exported validateDocument (the exact function stageCollection() runs
+  //    during the real, gated migration), never a private reimplementation.
+  //    A couple of direct checks here guard against that import silently
+  //    breaking or being swapped for a stub.
+  // =========================================================================
+  record('3. validateDocument: pricing_plans doc missing code is rejected', typeof validateDocument('pricing_plans', { _id: 'p1' }) === 'string')
+  record('3. validateDocument: pricing_plans doc with code passes', validateDocument('pricing_plans', { _id: 'p1', code: 'free' }) === null)
+  record('3. validateDocument: resumes doc missing userId is rejected (user-owned collection)', typeof validateDocument('resumes', { _id: 'r1' }) === 'string')
+  record('3. validateDocument: resumes doc with userId passes', validateDocument('resumes', { _id: 'r1', userId: 'user_SYNTH1' }) === null)
+  record('3. specsFor is the real lib/index-plan.mjs lookup (pricing_plans has at least one index spec)', specsFor('pricing_plans').length > 0)
+
+  // =========================================================================
+  // 4. CLI integration — a real, well-formed synthetic export. Exercises
+  //    classification routing, validateDocument reuse, duplicate detection,
+  //    resume shape checking, and the report file, all through the actual
+  //    script as a subprocess (exactly how run-local-production-restore.mjs's
+  //    runSubcommand() invokes it).
+  // =========================================================================
+  {
+    const dir = writeExportDir('export-good', {
+      notifications: [
+        { _id: 'n_SYNTH1', id: 'n_SYNTH1', userId: 'user_SYNTH1', createdAt: '2026-01-01T00:00:00.000Z' },
+        { _id: 'n_SYNTH2', id: 'n_SYNTH2', userId: 'user_SYNTH2', createdAt: '2026-01-02T00:00:00.000Z' },
+      ],
+      pricing_plans: [{ _id: 'plan_SYNTH1', code: 'free_synth', name: 'Free (synthetic)', createdAt: '2026-01-01T00:00:00.000Z' }],
+      resumes: [{ _id: 'r_SYNTH1', id: 'r_SYNTH1', userId: 'user_SYNTH1', resume_text: ENC(40), createdAt: '2026-01-01T00:00:00.000Z' }],
+      ats_report_cache: [{ _id: 'c_SYNTH1' }], // REGENERATE -> must be excluded
+      resume_analyses: [{ _id: 'ra_SYNTH1' }], // SKIP -> must be excluded
+    })
+    const reportPath = path.join(TMP_DIR, 'report-good.json')
+    let exitCode = null, stdout = '', stderr = ''
+    try {
+      const r = await execFileAsync(process.execPath, [VALIDATOR_CLI, `--export=${dir}`, `--report=${reportPath}`], { timeout: 30000 })
+      exitCode = 0; stdout = r.stdout; stderr = r.stderr
+    } catch (e) {
+      exitCode = typeof e.code === 'number' ? e.code : -1
+      stdout = e.stdout || ''; stderr = e.stderr || ''
+    }
+    record('4. CLI exits 0 on a clean synthetic export', exitCode === 0, exitCode !== 0 ? (stdout + stderr).slice(-2000) : '')
+    record('4. CLI never invokes mongodb-memory-server or any database (no MongoServerError/ECONNREFUSED-shaped output)', !/mongo(db)?(memory)?server|ECONNREFUSED|MongoServerSelectionError/i.test(stdout + stderr))
+
+    let report = null
+    try { report = JSON.parse(readFileSync(reportPath, 'utf8')) } catch { /* checked below */ }
+    record('4. Report file was written and is valid JSON', !!report)
+    if (report) {
+      record('4. report.mode is static-no-database', report.mode === 'static-no-database')
+      record('4. Report correctly excludes ats_report_cache (REGENERATE) and resume_analyses (SKIP)', report.excludedByClassification.some(c => c.name === 'ats_report_cache' && c.bucket === 'REGENERATE') && report.excludedByClassification.some(c => c.name === 'resume_analyses' && c.bucket === 'SKIP'))
+      record('4. Report never routes an excluded collection into perCollection', !report.perCollection.some(r => r.collection === 'ats_report_cache' || r.collection === 'resume_analyses'))
+      record('4. Report shows zero required-field violations on the clean set', report.perCollection.every(r => r.requiredFieldViolationCount === 0))
+      record('4. Report shows zero duplicate ids on the clean set', report.perCollection.every(r => r.duplicateIds === 0 && r.duplicateApplicationIds === 0))
+      record('4. Report indexRequirementCount matches the real specsFor() for pricing_plans', report.perCollection.find(r => r.collection === 'pricing_plans')?.indexRequirementCount === specsFor('pricing_plans').length)
+      record('4. resumeTextShape reports looksEncrypted true for the well-formed synthetic ciphertext', report.resumeTextShape?.[0]?.looksEncrypted === true)
+      const combined = stdout + stderr + JSON.stringify(report)
+      record('4. Neither stdout, stderr, nor the report file contain the actual resume_text ciphertext value', !combined.includes(ENC(40)))
+    }
+  }
+
+  // =========================================================================
+  // 5. CLI integration — a synthetic export with every defect this script
+  //    claims to catch, planted deliberately. Confirms exit 1 and that EVERY
+  //    planted defect surfaces in the report, not just some of them.
+  // =========================================================================
+  {
+    const dir = writeExportDir('export-bad', {
+      pricing_plans: [{ _id: 'plan_SYNTH2', name: 'Missing the required code field' }],
+      resumes: [
+        { _id: 'r_SYNTH2', id: 'r_SYNTH2', userId: 'user_SYNTH2', resume_text: 'NOT-CIPHERTEXT-SHAPED' },
+        { _id: 'r_SYNTH3', id: 'r_SYNTH3' }, // missing userId
+      ],
+      notifications: [
+        { _id: 'dup_SYNTH', id: 'n_SYNTH3', userId: 'user_SYNTH3' },
+        { _id: 'dup_SYNTH', id: 'n_SYNTH4', userId: 'user_SYNTH4' }, // duplicate _id
+      ],
+      totally_made_up_collection_name: [{ _id: 'x_SYNTH1' }], // unknown to lib/classification.mjs
+    })
+    const reportPath = path.join(TMP_DIR, 'report-bad.json')
+    let exitCode = null, stdout = '', stderr = ''
+    try {
+      const r = await execFileAsync(process.execPath, [VALIDATOR_CLI, `--export=${dir}`, `--report=${reportPath}`], { timeout: 30000 })
+      exitCode = 0; stdout = r.stdout; stderr = r.stderr
+    } catch (e) {
+      exitCode = typeof e.code === 'number' ? e.code : -1
+      stdout = e.stdout || ''; stderr = e.stderr || ''
+    }
+    record('5. CLI exits 1 when defects are present', exitCode === 1, `exitCode=${exitCode} ${(stdout + stderr).slice(-1000)}`)
+    record('5. Failure banner is printed (to stderr, since it is an error condition)', stderr.includes('One or more static checks failed'))
+
+    let report = null
+    try { report = JSON.parse(readFileSync(reportPath, 'utf8')) } catch { /* checked below */ }
+    record('5. Report file was still written despite the failure (for inspection)', !!report)
+    if (report) {
+      const byName = Object.fromEntries(report.perCollection.map(r => [r.collection, r]))
+      record('5. Catches: pricing_plans missing required code', byName.pricing_plans?.requiredFieldViolationCount === 1)
+      record('5. Catches: resumes missing required userId', byName.resumes?.requiredFieldViolationCount >= 1 && byName.resumes.requiredFieldViolationSample.some(s => s.includes('userId')))
+      record('5. Catches: duplicate _id in notifications', byName.notifications?.duplicateIds === 1)
+      record('5. Catches: unknown collection, and never imports it', report.unknownCollections.some(c => c.name === 'totally_made_up_collection_name') && !report.perCollection.some(r => r.collection === 'totally_made_up_collection_name'))
+      record('5. Catches: resume_text not shaped like ciphertext', report.resumeTextShape?.find(r => r.id === 'r_SYNTH2')?.looksEncrypted === false)
+    }
+  }
+
+  // =========================================================================
+  // 6. Permanent static guard: this script must never import mongodb or
+  //    mongodb-memory-server, directly or indirectly through its own
+  //    top-level import graph (one level deep -- lib/emergent-export-adapter.mjs,
+  //    migrate.mjs, lib/index-plan.mjs, lib/redact.mjs). This is the entire
+  //    point of this script's existence; a regression here silently
+  //    reintroduces the exact EACCES failure class Render hit twice before
+  //    this script replaced verify-emergent-import.mjs on that path.
+  // =========================================================================
+  {
+    const filesToCheck = [
+      VALIDATOR_CLI,
+      path.join(__dirname, 'lib/emergent-export-adapter.mjs'),
+      path.join(__dirname, 'lib/index-plan.mjs'),
+      path.join(__dirname, 'lib/redact.mjs'),
+    ]
+    // migrate.mjs is deliberately NOT in this list -- it legitimately uses
+    // the real `mongodb` driver for its own DB-backed functions
+    // (stageCollection, migrateOneCollection, etc.), which this validator
+    // never calls. Only validateDocument (a pure function) is imported from
+    // it, so what matters is that THIS script's own module never triggers
+    // any of migrate.mjs's mongodb-touching code paths -- proven by section
+    // 4/5 above running to completion with no MongoDB instance reachable
+    // anywhere in this test process.
+    for (const file of filesToCheck) {
+      const src = readFileSync(file, 'utf8')
+      const importLines = src.split('\n').filter(l => /^\s*import\b/.test(l) || /\brequire\(/.test(l))
+      const bad = importLines.filter(l => /['"]mongodb['"]|mongodb-memory-server/.test(l))
+      record(`6. ${path.basename(file)} never imports mongodb or mongodb-memory-server`, bad.length === 0, bad.join(' | '))
+    }
+  }
+
+  // =========================================================================
+  // 7. Security scan — same paranoid scan the sibling migration test suites
+  //    run, applied to everything this test itself produced.
+  // =========================================================================
+  {
+    const combined = results.map(r => `${r.name} ${r.detail}`).join('\n')
+    const findings = scanForSecrets(combined).filter(f => f.name !== 'phone_number_like' && f.name !== 'email_address')
+    record('7. Security scan: no credentials/API keys/URIs-with-auth found in this test\'s own output', findings.length === 0, JSON.stringify(findings))
+  }
+
+  rmSync(TMP_DIR, { recursive: true, force: true })
+
+  const passed = results.filter(r => r.pass).length
+  const failed = results.filter(r => !r.pass)
+  console.table(results.map(r => ({ check: r.name, result: r.pass ? 'PASS' : 'FAIL' })))
+  console.log(`\n${passed}/${results.length} checks passed.`)
+  if (failed.length) {
+    console.error('\n❌ FAILED CHECKS:')
+    for (const f of failed) console.error(`  - ${f.name}${f.detail ? ': ' + f.detail : ''}`)
+    process.exitCode = 1
+  } else {
+    console.log('\n✅ All static export validator checks passed.')
+  }
+}
+
+main().catch(e => {
+  console.error('\n❌ Test harness error:', e?.stack || e?.message || e)
+  process.exitCode = 2
+})

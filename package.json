@@ -45,6 +45,8 @@
         "backup:verify-encrypted-field": "node scripts/migration/verify-encrypted-field-integrity.mjs",
         "backup:verify-emergent-import": "node scripts/migration/verify-emergent-import.mjs",
         "test:emergent-export-adapter": "node scripts/migration/smoke-test-emergent-export-adapter.mjs",
+        "backup:verify-emergent-export-static": "node scripts/migration/verify-emergent-export-static.mjs",
+        "test:emergent-export-static-validator": "node scripts/migration/smoke-test-emergent-export-static-validator.mjs",
         "backup:check-destination-connectivity": "node scripts/migration/check-destination-connectivity.mjs",
         "test:destination-connectivity": "node scripts/migration/smoke-test-destination-connectivity.mjs",
         "backup:emergent-production-restore-gate": "node scripts/migration/emergent-production-restore-gate.mjs",
