@@ -33,6 +33,8 @@
         "test:career-profile": "node scripts/smoke-test-career-profile.mjs",
         "test:security-static": "node tests/security/no-client-userid-override.mjs",
         "test:security-recording-exposure": "node tests/security/no-recording-exposure.mjs",
+        "test:security-no-plaintext-fallback": "node tests/security/no-plaintext-resume-fallback.mjs",
+        "test:security-safe-cors-default": "node tests/security/safe-cors-default.mjs",
         "migration:verify": "node scripts/migration/verify-migration.mjs",
         "migration:local-production": "node scripts/migration/run-local-production-restore.mjs --mode=plan",
         "migration:local-production:plan": "node scripts/migration/run-local-production-restore.mjs --mode=plan",

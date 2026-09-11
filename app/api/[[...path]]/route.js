@@ -57,7 +57,11 @@ export const runtime = 'nodejs'
 export const maxDuration = 60
 
 function cors(res) {
-  res.headers.set('Access-Control-Allow-Origin', process.env.CORS_ORIGINS || '*')
+  // SEC hardening: default to same-origin, matching next.config.js's own static-header CORS
+  // policy (see its headers() function). Set CORS_ORIGINS explicitly for a real allow-list;
+  // '*' remains available as an explicit opt-in, it is just no longer the silent default when
+  // the env var is left unset (Sept 2026 Emergent-exit security audit finding).
+  res.headers.set('Access-Control-Allow-Origin', process.env.CORS_ORIGINS || 'same-origin')
   res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
   res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   return res

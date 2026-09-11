@@ -1,7 +1,11 @@
 // AES-256-GCM PII encryption for resume text, career profile snippets, cover letters, etc.
 // Requires RESUME_ENCRYPTION_KEY (32-byte hex OR base64 OR passphrase which we hash to 32 bytes).
 // Records ciphertext + iv + tag as base64 fields, never raw text.
-// Gracefully passes through plaintext when key is missing (dev mode). Production must set the key.
+// Gracefully passes through plaintext when key is missing, but ONLY outside production (see
+// encryptText()'s production guard below — added by the Sept 2026 Emergent-exit security audit,
+// which flagged RESUME_ENCRYPTION_KEY as "the single highest-consequence" env var: silently
+// storing plaintext PII in production because the key happened to be missing is worse than
+// refusing to boot/write, so production fails closed instead of falling back.
 import crypto from 'crypto'
 
 function getKey() {
@@ -26,7 +30,15 @@ export function isEncrypted(value) {
 export function encryptText(plaintext) {
   if (plaintext == null || plaintext === '') return plaintext
   const key = getKey()
-  if (!key) return plaintext // dev fallback — gracefully store plaintext when no key set
+  if (!key) {
+    // Fail closed in production: never silently persist plaintext PII just because the
+    // key env var happened to be unset. Outside production, keep the existing dev fallback
+    // so local dev/tests never need a real key.
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('RESUME_ENCRYPTION_KEY is not set in production — refusing to store plaintext PII. Set RESUME_ENCRYPTION_KEY in the environment before writing resume/career data.')
+    }
+    return plaintext // dev fallback — gracefully store plaintext when no key set (non-production only)
+  }
   const iv = crypto.randomBytes(12)
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv)
   const ct = Buffer.concat([cipher.update(String(plaintext), 'utf8'), cipher.final()])
