@@ -53,15 +53,32 @@ RUN yarn install --frozen-lockfile
 # node_modules/mongodb-memory-server-core/node_modules/mongodb carries the 7.x
 # copy on its own. That's correct dependency isolation, not a conflict.
 #
-# This also means `yarn install` here downloads a real mongod binary (mongodb-
-# memory-server-core's postinstall step, cached under node_modules/.cache, ~210MB
-# uncompressed) — needed at RUNTIME, not just install time: the migration tool
-# actually launches a disposable local mongod process to stage the Emergent
-# export into before migrate.mjs's existing pipeline takes over (see
-# lib/emergent-export-adapter.mjs's header). Baking it into the image at build
-# time means the live migration run never depends on a fresh ~200MB download
-# from a third-party CDN at the moment someone is actually running it against
-# production — deliberately traded for a larger image instead.
+# `yarn install` here also downloads a real mongod binary (mongodb-memory-
+# server-core's postinstall step, ~210MB uncompressed) — needed at RUNTIME,
+# not just install time: the migration tool actually launches a disposable
+# local mongod process to stage data into before migrate.mjs's existing
+# pipeline takes over (see lib/emergent-export-adapter.mjs's header, and
+# scripts/migration/lib/disposable-mongo.mjs).
+#
+# CORRECTION (Sept 2026, found while fixing the /home/nextjs EACCES bug --
+# see disposable-mongo.mjs's own header for the full writeup): this
+# paragraph used to claim that postinstall download gets cached under
+# node_modules/.cache, and that baking it into the image this way meant a
+# live migration run would never depend on a fresh runtime download. Neither
+# half of that held up: this stage runs as root with no HOME override, so
+# mongodb-memory-server-core's own default (an install-time env var it sets
+# pointing at `<homedir>/.cache/mongodb-binaries`) sends the download to
+# /root/.cache — confirmed by an actual install in a root shell — not
+# anywhere under node_modules. Only /app/scripts/migration/node_modules
+# itself is copied into the runner stage below, so that downloaded binary
+# is NOT currently carried into the runtime image, and the live migration
+# run DOES still depend on a real network fetch the first time it runs in
+# any given container. disposable-mongo.mjs fixes the bug this caused (that
+# fetch failing closed with a permission error rather than a network one)
+# by giving it somewhere writable to land; it does not eliminate the fetch
+# itself. Actually baking a pre-warmed binary into the runtime image so no
+# live download is ever needed remains open — a real, separate follow-up,
+# not something either this stage or disposable-mongo.mjs does today.
 FROM node:22-bookworm-slim AS migration-deps
 WORKDIR /app/scripts/migration
 COPY scripts/migration/package.json scripts/migration/yarn.lock ./
@@ -120,11 +137,29 @@ WORKDIR /app
 ENV NODE_ENV=production
 # Runtime needs the shared libraries (not the -dev headers) for the
 # already-compiled `canvas` native binding to load.
+#
+# The `nextjs` system user created here has no home directory on disk (its
+# /etc/passwd HOME still resolves to /home/nextjs, which nothing ever
+# creates or grants it write access to) -- confirmed live, this is exactly
+# what a real Render Shell run of the migration confirm pipeline hit:
+# `EACCES: permission denied, mkdir '/home/nextjs'` from mongodb-memory-
+# server trying to create its default, home-directory-relative binary cache
+# (see scripts/migration/lib/disposable-mongo.mjs for the full root-cause
+# writeup). The mkdir+chown below pre-creates the writable directory that
+# module points mongodb-memory-server at instead, so `nextjs` never has to
+# create it itself at runtime. This is defense-in-depth, not strictly load-
+# bearing: /tmp is already mode 1777 (world-writable, sticky bit) on this
+# base image, so `nextjs` could create /tmp/mongodb-binaries itself even
+# without this -- but pre-creating it here means that never depends on the
+# base image's /tmp permissions staying what they are today, and needs no
+# chmod/chown from an operator either way.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libjpeg62-turbo libgif7 librsvg2-2 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 1001 nodejs \
-    && useradd --system --uid 1001 --gid nodejs nextjs
+    && useradd --system --uid 1001 --gid nodejs nextjs \
+    && mkdir -p /tmp/mongodb-binaries \
+    && chown nextjs:nodejs /tmp/mongodb-binaries
 
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
@@ -149,9 +184,11 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 # MONGO_URL already does).
 COPY --from=builder --chown=nextjs:nodejs /app/scripts/migration ./scripts/migration
 # The migration CLI's own node_modules (mongodb-memory-server and its
-# resolved dependency tree, including the cached mongod binary) — see the
-# migration-deps stage above for why this can't come from Next's standalone
-# tracer or from the app's own node_modules the way `mongodb` itself does.
+# resolved dependency tree — NOT including a pre-cached mongod binary; see
+# the migration-deps stage's own "CORRECTION" comment above for why) — see
+# the migration-deps stage above for why this can't come from Next's
+# standalone tracer or from the app's own node_modules the way `mongodb`
+# itself does.
 COPY --from=migration-deps --chown=nextjs:nodejs /app/scripts/migration/node_modules ./scripts/migration/node_modules
 # Build-time proof (Task 4C/6D item 11) that the copy above actually
 # landed where the operator runbook expects it. Fails the image build

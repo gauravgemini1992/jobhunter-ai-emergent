@@ -92,10 +92,10 @@
 //               destination collection to local disk BEFORE the first
 //               write, then runs the existing migration pipeline.
 
-import { MongoMemoryServer } from 'mongodb-memory-server'
 import { MongoClient } from 'mongodb'
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import path from 'node:path'
+import { createDisposableMongo } from './lib/disposable-mongo.mjs'
 
 import { loadEmergentExportDir, planImport, importIntoDatabase } from './lib/emergent-export-adapter.mjs'
 import { checkDestinationIdentityStatic, EXPECTED_DESTINATION_DB_NAME } from './lib/destination-identity.mjs'
@@ -311,7 +311,7 @@ export async function confirmAndExecuteRestore({ runId, confirmationToken, expor
     const snapshotDir = path.join(outDir, `pre-migration-snapshot-${runId}`)
     const snapshotSummary = await snapshotDestinationCollections({ destDb, collections: plan.toImport.map((c) => c.name), outDir: snapshotDir })
 
-    rawServer = await MongoMemoryServer.create({ instance: { dbName: `emergent_restore_raw_${runId}` } })
+    rawServer = await createDisposableMongo({ instance: { dbName: `emergent_restore_raw_${runId}` } })
     const rawClient = new MongoClient(rawServer.getUri())
     await rawClient.connect()
     const rawDb = rawClient.db(`emergent_restore_raw_${runId}`)

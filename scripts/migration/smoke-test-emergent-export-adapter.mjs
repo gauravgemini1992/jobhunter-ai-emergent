@@ -12,8 +12,8 @@
 // Exit code 0 = every check passed. Exit code 1 = at least one failed.
 // Exit code 2 = harness error.
 
-import { MongoMemoryServer } from 'mongodb-memory-server'
 import { MongoClient } from 'mongodb'
+import { createDisposableMongo } from './lib/disposable-mongo.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs'
@@ -173,7 +173,7 @@ async function main() {
   // =========================================================================
   let server, client
   try {
-    server = await MongoMemoryServer.create({ instance: { dbName: 'adapter_test_dryrun' } })
+    server = await createDisposableMongo({ instance: { dbName: 'adapter_test_dryrun' } })
     client = new MongoClient(server.getUri())
     await client.connect()
     const db = client.db('adapter_test_dryrun')

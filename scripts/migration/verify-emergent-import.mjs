@@ -21,8 +21,8 @@
 // present in this environment); pass an already-extracted directory to
 // skip that dependency entirely.
 
-import { MongoMemoryServer } from 'mongodb-memory-server'
 import { MongoClient } from 'mongodb'
+import { createDisposableMongo } from './lib/disposable-mongo.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtempSync, rmSync, writeFileSync, statSync } from 'node:fs'
@@ -88,7 +88,12 @@ const PREVIOUSLY_OBSERVED_PRODUCTION_COUNTS = {
 }
 const LIVE_TRAFFIC_COLLECTIONS = new Set(['visits', 'nova_analytics_events', 'perf_samples', 'client_errors'])
 
-async function extractIfZip(exportPath, tmpDir) {
+// Exported (Round: local-export-migration wrapper) so
+// run-local-export-migration.mjs can reuse the exact same zip-or-directory
+// handling instead of re-implementing it — the two callers now share one
+// definition of "how an Emergent export gets from a .zip to a directory
+// loadEmergentExportDir() can read."
+export async function extractIfZip(exportPath, tmpDir) {
   const st = statSync(exportPath)
   if (st.isDirectory()) return exportPath
   if (!exportPath.endsWith('.zip')) {
@@ -160,8 +165,8 @@ async function main() {
 
     console.log('\nStarting two disposable, ephemeral, local MongoDB instances (mongodb-memory-server)...')
     console.log('This is NOT Emergent. This is NOT Atlas. This is NOT jobhunter_ai_prod. Nothing here is reachable from outside this machine, and nothing persists past this process exiting.')
-    rawServer = await MongoMemoryServer.create({ instance: { dbName: 'emergent_export_raw_dryrun' } })
-    destServer = await MongoMemoryServer.create({ instance: { dbName: 'emergent_export_verify_dryrun' } })
+    rawServer = await createDisposableMongo({ instance: { dbName: 'emergent_export_raw_dryrun' } })
+    destServer = await createDisposableMongo({ instance: { dbName: 'emergent_export_verify_dryrun' } })
     rawClient = new MongoClient(rawServer.getUri())
     destClient = new MongoClient(destServer.getUri())
     await rawClient.connect()
@@ -348,7 +353,16 @@ async function main() {
   }
 }
 
-main().catch(e => {
-  console.error('\n❌ Script error:', e?.message || e)
-  process.exitCode = 2
-})
+// Guard added (Round: local-export-migration wrapper) so this file can be
+// safely `import`-ed for extractIfZip() without also firing its own
+// main()/CLI parsing against the importing script's argv — this file
+// previously called main() unconditionally, which is fine for a
+// direct-run-only script but breaks the moment anything else imports it.
+// Same guard pattern already used by emergent-production-restore-gate.mjs.
+const isDirectRun = process.argv[1] && new URL(import.meta.url).pathname === path.resolve(process.argv[1])
+if (isDirectRun) {
+  main().catch(e => {
+    console.error('\n❌ Script error:', e?.message || e)
+    process.exitCode = 2
+  })
+}

@@ -10,8 +10,8 @@
 // Exit code 0 = every check passed. Exit code 1 = at least one failed.
 // Exit code 2 = harness error (couldn't even start the disposable mongods).
 
-import { MongoMemoryServer } from 'mongodb-memory-server'
 import { MongoClient, ObjectId } from 'mongodb'
+import { createDisposableMongo } from './lib/disposable-mongo.mjs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { writeFileSync, mkdtempSync, rmSync } from 'node:fs'
@@ -69,8 +69,8 @@ async function freshDbPair(sourceClient, destClient, label) {
 
 async function main() {
   origLog('Starting two disposable, ephemeral local MongoDB instances (mongodb-memory-server)...')
-  const sourceServer = await MongoMemoryServer.create({ instance: { dbName: 'source_placeholder' } })
-  const destServer = await MongoMemoryServer.create({ instance: { dbName: 'dryrun_dest_placeholder' } })
+  const sourceServer = await createDisposableMongo({ instance: { dbName: 'source_placeholder' } })
+  const destServer = await createDisposableMongo({ instance: { dbName: 'dryrun_dest_placeholder' } })
   const sourceClient = new MongoClient(sourceServer.getUri())
   const destClient = new MongoClient(destServer.getUri())
   await sourceClient.connect()

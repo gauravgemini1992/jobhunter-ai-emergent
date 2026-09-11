@@ -23,8 +23,8 @@
 // No production credential, URL, or document is read anywhere in this
 // file. All data is synthetic.
 
-import { MongoMemoryServer } from 'mongodb-memory-server'
 import { execFile } from 'node:child_process'
+import { createDisposableMongo } from './lib/disposable-mongo.mjs'
 import { promisify } from 'node:util'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -158,7 +158,7 @@ async function main() {
   // local mongodb-memory-server instance, called directly.
   // =========================================================================
   console.log('\nStarting one disposable, ephemeral local MongoDB instance (mongodb-memory-server)...')
-  const server = await MongoMemoryServer.create({ instance: { dbName: 'dest_connectivity_test_dryrun' } })
+  const server = await createDisposableMongo({ instance: { dbName: 'dest_connectivity_test_dryrun' } })
   const seedClient = new MongoClient(server.getUri())
   try {
     await seedClient.connect()

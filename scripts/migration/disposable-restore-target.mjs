@@ -6,10 +6,16 @@
 // jobhunter_ai_prod, jobhunter_ai_preview, or jobhunter_ai_prod_validation.
 // The instance it starts exists only in a temp directory on this machine
 // and is deleted completely the moment this script exits. It requires no
-// credential, no network access, and no configuration — it is the same
-// `mongodb-memory-server` mechanism already used (and proven) by this
-// repo's own migration-tool dry-run suite and by the Phase 6C rehearsal
-// documented in PHASE_6C_PRODUCTION_BACKUP_PLAN.md section N.
+// credential and no configuration — it is the same `mongodb-memory-server`
+// mechanism already used (and proven) by this repo's own migration-tool
+// dry-run suite and by the Phase 6C rehearsal documented in
+// PHASE_6C_PRODUCTION_BACKUP_PLAN.md section N. It DOES need outbound
+// network access the first time it runs on a given machine with no
+// mongod binary cached yet (a one-time ~200MB fetch of the disposable
+// mongod binary itself, cached afterward under $MONGOMS_DOWNLOAD_DIR /
+// /tmp/mongodb-binaries — see lib/disposable-mongo.mjs); that binary
+// fetch is unrelated to, and happens before, any connection this tool
+// makes, and still connects to nothing but itself once running.
 //
 // USAGE (see PHASE_6C_PRODUCTION_BACKUP_OPERATOR_GUIDE.md section I for the
 // full walkthrough):
@@ -32,9 +38,9 @@
 // Press Ctrl+C in THIS terminal when you're done — that tears the
 // disposable instance down completely, with nothing left behind.
 
-import { MongoMemoryServer } from 'mongodb-memory-server'
+import { createDisposableMongo } from './lib/disposable-mongo.mjs'
 
-const mongod = await MongoMemoryServer.create()
+const mongod = await createDisposableMongo()
 const uri = mongod.getUri()
 
 console.log('')

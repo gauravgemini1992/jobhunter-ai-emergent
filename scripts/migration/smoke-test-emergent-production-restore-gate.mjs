@@ -34,8 +34,8 @@
 // (EMERGENT_PRODUCTION_RESTORE_ENABLED) is false, proven by calling it
 // directly rather than through confirmAndExecuteRestore().
 
-import { MongoMemoryServer } from 'mongodb-memory-server'
 import { MongoClient } from 'mongodb'
+import { createDisposableMongo } from './lib/disposable-mongo.mjs'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, unlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -406,7 +406,7 @@ async function main() {
 
   // ---- snapshotDestinationCollections (against a real disposable Mongo) --
   console.log('\nStarting one disposable, ephemeral local MongoDB instance (mongodb-memory-server)...')
-  const server = await MongoMemoryServer.create({ instance: { dbName: 'restore_gate_snapshot_test_dryrun' } })
+  const server = await createDisposableMongo({ instance: { dbName: 'restore_gate_snapshot_test_dryrun' } })
   const client = new MongoClient(server.getUri())
   try {
     await client.connect()
