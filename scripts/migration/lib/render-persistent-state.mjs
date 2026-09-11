@@ -124,3 +124,62 @@ export function resolveRestoreStateDir(explicitOutDir) {
   }
   return dir
 }
+
+// Non-throwing companion to resolveRestoreStateDir(), added Sept 2026 for
+// callers that legitimately run in BOTH environments -- a real Render
+// Shell (where this persistent disk exists and MUST be used, so a plan or
+// migration manifest an earlier, separate Render Shell invocation already
+// wrote can actually be found) and a plain local/Mac invocation (where no
+// such disk exists, was never expected to, and the caller's own ordinary
+// local-directory default is the correct, unchanged behavior).
+//
+// WHY THIS EXISTS: run-local-production-restore.mjs's `verify` mode is
+// run BOTH ways -- by Gaurav locally on his Mac, and (Sept 2026) directly
+// in a Render Shell as a post-migration check -- but unlike the `plan`
+// side, it has no dedicated Render orchestrator wrapping it to supply an
+// explicit --out-dir the way run-render-production-restore.mjs already
+// does for planRestore() (see that file's own header). Called with no
+// --out-dir on Render, its old unconditional default --
+// path.resolve('.emergent-restore-runs'), i.e. relative to process.cwd()
+// -- resolved to the deployed app root, which is both read-only for the
+// non-root `nextjs` runtime user (mkdir there fails EACCES, confirmed
+// live) and, separately, the WRONG directory even if it were writable:
+// the actual plan/manifest data for a real Render run lives under
+// resolveRestoreStateDir()'s persistent disk, not under the app root, so
+// verify mode could never have found it either way.
+//
+// Returns the resolved persistent directory when the disk mount
+// genuinely exists, or null when it plainly does not -- the routine,
+// expected case off Render. It deliberately does NOT throw for "the
+// mount is simply absent" (unlike resolveRestoreStateDir(), for which
+// that is correctly fatal -- see this file's header on why silently
+// falling back to ephemeral storage would be unsafe for the plan/confirm
+// AUTHORIZATION path specifically). Verify mode carries no such
+// authorization property -- it only ever reads back state a real
+// plan/confirm already wrote, for a human to look at -- so for THIS
+// caller, "no disk here" safely means "fall back to the caller's own
+// ordinary default" rather than "refuse to run".
+//
+// It still throws for a mount that exists but genuinely can't be used
+// (not a directory, not writable, mkdir fails) by delegating straight to
+// resolveRestoreStateDir() once the mount is confirmed present, because
+// that failure IS actionable and worth stopping for on what is
+// unambiguously a real persistent-disk environment at that point, not a
+// signal to quietly guess this must be a Mac instead.
+//
+// Takes no arguments and applies no --out-dir precedence of its own --
+// exactly like resolveRestoreStateDir(), an explicit --out-dir a caller
+// already has must still win over anything this returns; callers are
+// expected to only consult this when computing an IMPLICIT default (e.g.
+// `args['out-dir'] || tryResolveRestoreStateDir() || '<local default>'`).
+export function tryResolveRestoreStateDir() {
+  const mount = process.env.RENDER_MIGRATION_DISK_PATH || DEFAULT_DISK_MOUNT
+  let mountStat
+  try {
+    mountStat = statSync(mount)
+  } catch {
+    return null
+  }
+  if (!mountStat.isDirectory()) return null
+  return resolveRestoreStateDir()
+}

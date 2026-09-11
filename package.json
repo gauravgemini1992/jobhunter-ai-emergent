@@ -54,6 +54,7 @@
         "backup:emergent-production-restore-gate": "node scripts/migration/emergent-production-restore-gate.mjs",
         "test:emergent-production-restore-gate": "node scripts/migration/smoke-test-emergent-production-restore-gate.mjs",
         "test:render-persistent-state": "node scripts/migration/smoke-test-render-persistent-state.mjs",
+        "test:restore-verify-statedir": "node scripts/migration/smoke-test-restore-verify-statedir.mjs",
         "test:render-export-persistence": "node scripts/migration/smoke-test-render-export-persistence.mjs",
         "test:render-confirm-no-manual-token": "node scripts/migration/smoke-test-render-confirm-no-manual-token.mjs",
         "test:render-production-replan": "node scripts/migration/smoke-test-render-production-replan.mjs",

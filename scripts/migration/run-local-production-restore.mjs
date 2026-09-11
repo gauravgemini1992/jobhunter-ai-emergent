@@ -107,6 +107,7 @@ import { sanitizeMongoErrorMessage } from './lib/redact.mjs'
 import { loadManifest, STATUS } from './lib/manifest.mjs'
 import { classify } from './lib/classification.mjs'
 import { migratableCollectionsAbsentFromNames, categorizeAbsentCollections } from './lib/emergent-export-adapter.mjs'
+import { tryResolveRestoreStateDir } from './lib/render-persistent-state.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -409,7 +410,27 @@ export async function runPlanMode(args) {
 
 export async function runVerifyMode(args) {
   const destDb = args['dest-db'] || process.env.DEST_DB_NAME || 'jobhunter_ai_prod'
-  const outDir = path.resolve(args['out-dir'] || '.emergent-restore-runs')
+  // Sept 2026 fix: a real Render Shell run of `verify` (this script has no
+  // dedicated Render orchestrator the way `plan` does -- see
+  // run-render-production-restore.mjs's own header) hit
+  // "EACCES: permission denied, mkdir '/app/.emergent-restore-runs'"
+  // because the old unconditional default below resolved relative to
+  // process.cwd(), which on Render is the read-only deployed app root --
+  // and would have been the wrong directory to read from even if it were
+  // writable, since a real plan/manifest on Render lives on the
+  // persistent Render Disk (lib/render-persistent-state.mjs), not under
+  // the app root. tryResolveRestoreStateDir() resolves to that same
+  // persistent directory when it's actually present (a real Render
+  // container) and returns null otherwise (a Mac, or any environment
+  // with no such disk attached) -- so an explicit --out-dir still always
+  // wins, Render now transparently uses its durable disk, and Mac
+  // behavior (falling back to this cwd-relative default) is completely
+  // unchanged. runPlanMode() above is deliberately NOT touched by this
+  // fix: it already receives an explicit --out-dir from
+  // run-render-production-restore.mjs on Render (see that file's own
+  // header), so its own default here was never reached on Render in the
+  // first place.
+  const outDir = path.resolve(args['out-dir'] || tryResolveRestoreStateDir() || '.emergent-restore-runs')
   const destUri = process.env.MONGO_URL
   const runId = args['run-id']
   const runTag = new Date().toISOString().replace(/[:.]/g, '-')

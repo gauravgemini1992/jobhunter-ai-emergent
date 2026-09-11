@@ -77,7 +77,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 
-import { resolveRestoreStateDir, DEFAULT_DISK_MOUNT, RUNS_SUBDIR } from './lib/render-persistent-state.mjs'
+import { resolveRestoreStateDir, tryResolveRestoreStateDir, DEFAULT_DISK_MOUNT, RUNS_SUBDIR } from './lib/render-persistent-state.mjs'
 import { planFilePath, consumedMarkerPath, deriveConfirmationToken } from './lib/restore-token.mjs'
 // Sept 2026: run-render-production-confirm.mjs now runs a plan-integrity
 // check (Step 0a, lib/plan-integrity.mjs) before anything else -- refusing
@@ -241,6 +241,93 @@ async function main() {
     } finally {
       if (prevEnv === undefined) delete process.env.RENDER_MIGRATION_DISK_PATH
       else process.env.RENDER_MIGRATION_DISK_PATH = prevEnv
+    }
+  }
+
+  // =========================================================================
+  // 1B. tryResolveRestoreStateDir() -- the non-throwing companion added
+  //     Sept 2026 for run-local-production-restore.mjs's `verify` mode
+  //     (see that file and lib/render-persistent-state.mjs's own header
+  //     for the "EACCES ... mkdir '/app/.emergent-restore-runs'" bug this
+  //     exists to fix). This section covers the helper itself, in
+  //     isolation; Section 2C below covers verify mode's real, end-to-end
+  //     use of it.
+  // =========================================================================
+  {
+    const prevEnv = process.env.RENDER_MIGRATION_DISK_PATH
+    delete process.env.RENDER_MIGRATION_DISK_PATH
+    try {
+      if (existsSync(DEFAULT_DISK_MOUNT)) {
+        record('1B. (skipped -- this host genuinely has /mnt/migration; not a meaningful negative test here)', true)
+      } else {
+        const result = tryResolveRestoreStateDir()
+        record('1B. No RENDER_MIGRATION_DISK_PATH and no real /mnt/migration -> returns null, does NOT throw (unlike resolveRestoreStateDir())', result === null)
+      }
+    } finally {
+      if (prevEnv === undefined) delete process.env.RENDER_MIGRATION_DISK_PATH
+      else process.env.RENDER_MIGRATION_DISK_PATH = prevEnv
+    }
+  }
+  {
+    const fakeDisk = mkdtempSync(path.join(TMP_DIR, 'fake-disk-1b-'))
+    const prevEnv = process.env.RENDER_MIGRATION_DISK_PATH
+    process.env.RENDER_MIGRATION_DISK_PATH = fakeDisk
+    try {
+      const result = tryResolveRestoreStateDir()
+      record('1B. A real, writable RENDER_MIGRATION_DISK_PATH -> returns the same <mount>/emergent-restore-runs resolveRestoreStateDir() would', result === path.join(fakeDisk, RUNS_SUBDIR))
+      record('1B. That directory was actually created on disk (delegates the real creation to resolveRestoreStateDir(), not a parallel implementation)', existsSync(result) && statSync(result).isDirectory())
+    } finally {
+      if (prevEnv === undefined) delete process.env.RENDER_MIGRATION_DISK_PATH
+      else process.env.RENDER_MIGRATION_DISK_PATH = prevEnv
+    }
+  }
+  {
+    // Mount path exists but is a plain file, not a directory -- treated
+    // the same as "not really there" (null, not a throw): matches
+    // resolveRestoreStateDir()'s own error text, which does not
+    // distinguish "does not exist" from "exists but is not a directory"
+    // either, so there is no information this helper would be discarding
+    // by returning null for both.
+    const aFile = path.join(TMP_DIR, 'a-plain-file-not-a-directory-1b')
+    writeFileSync(aFile, 'not a directory')
+    const prevEnv = process.env.RENDER_MIGRATION_DISK_PATH
+    process.env.RENDER_MIGRATION_DISK_PATH = aFile
+    try {
+      const result = tryResolveRestoreStateDir()
+      record('1B. A configured mount path that exists but is a FILE, not a directory -> returns null (never throws)', result === null)
+    } finally {
+      if (prevEnv === undefined) delete process.env.RENDER_MIGRATION_DISK_PATH
+      else process.env.RENDER_MIGRATION_DISK_PATH = prevEnv
+    }
+  }
+  {
+    // A mount that IS a real, present directory but cannot actually be
+    // written into must still surface loudly -- this is unambiguously a
+    // broken real-disk environment at that point, not "must be a Mac".
+    // Reproduced the same way Section 3 of
+    // smoke-test-disposable-mongo-cache-dir.mjs proves an analogous
+    // permission failure: a real unwritable directory, exercised as-is
+    // (root can bypass permission bits, so this assertion is skipped,
+    // not faked, when running as root -- exactly like that suite's own
+    // guard).
+    const canCheckUnwritable = typeof process.getuid !== 'function' || process.getuid() !== 0
+    if (!canCheckUnwritable) {
+      record('1B. (skipped -- running as root, which bypasses directory permission bits; cannot meaningfully test an unwritable-but-present mount here)', true)
+    } else {
+      const unwritableMount = mkdtempSync(path.join(TMP_DIR, 'fake-disk-unwritable-'))
+      const { chmodSync } = await import('node:fs')
+      chmodSync(unwritableMount, 0o555)
+      const prevEnv = process.env.RENDER_MIGRATION_DISK_PATH
+      process.env.RENDER_MIGRATION_DISK_PATH = unwritableMount
+      try {
+        let threw = null
+        try { tryResolveRestoreStateDir() } catch (e) { threw = e }
+        record('1B. A present-but-unwritable mount throws (delegates to resolveRestoreStateDir(), does not silently return null)', threw !== null)
+      } finally {
+        chmodSync(unwritableMount, 0o755)
+        if (prevEnv === undefined) delete process.env.RENDER_MIGRATION_DISK_PATH
+        else process.env.RENDER_MIGRATION_DISK_PATH = prevEnv
+      }
     }
   }
 
