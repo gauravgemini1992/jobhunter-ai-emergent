@@ -25,8 +25,13 @@
 //   - Never prints MONGO_URL, the downloaded content, any other
 //     credential, resume_text, or any other document field/value.
 //   - Never writes the downloaded archive or extracted export into this
-//     repo's git working tree or any Docker image -- everything happens
-//     under a throwaway work directory (a fresh OS temp dir by default).
+//     repo's git working tree or any Docker image. Extraction still
+//     happens under a throwaway work directory (a fresh OS temp dir by
+//     default); a copy of the hash-verified archive is ALSO persisted
+//     under the same durable Render Disk directory the plan file itself
+//     lives on (Step F, lib/render-export-persistence.mjs) so a later
+//     `confirm` can auto-resolve it -- see that file's own header for the
+//     binding/verification this relies on, and why it's safe.
 //   - Never modifies the live application runtime.
 //
 // USAGE (on Render Shell, where MONGO_URL is already set in the
@@ -110,18 +115,15 @@
 // runPlanMode(), which this script calls directly).
 
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, mkdtempSync, mkdirSync, statSync, rmSync, readdirSync } from 'node:fs'
-import { open as fsOpen } from 'node:fs/promises'
+import { createReadStream, createWriteStream, mkdtempSync, mkdirSync, statSync } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { runPlanMode } from './run-local-production-restore.mjs'
 import { resolveRestoreStateDir } from './lib/render-persistent-state.mjs'
-
-const execFileAsync = promisify(execFile)
+import { extractArchive, removeMacosMetadata, resolveExtractedRoot } from './lib/archive-extract.mjs'
+import { listPlanFileNames, persistExportForFreshPlan } from './lib/render-export-persistence.mjs'
 
 function parseArgs(argv) {
   const out = {}
@@ -165,74 +167,23 @@ function sha256OfFile(filePath) {
   })
 }
 
-// Detects zip vs. tar.gz/tgz by magic bytes (never trusts the URL or a file
-// extension alone) and shells out to the corresponding, already-present
-// system tool -- never reimplements archive extraction.
-async function extractArchive(archivePath, destDir) {
-  const fd = await fsOpen(archivePath, 'r')
-  const buf = Buffer.alloc(4)
-  await fd.read(buf, 0, 4, 0)
-  await fd.close()
-  mkdirSync(destDir, { recursive: true })
-  if (buf[0] === 0x50 && buf[1] === 0x4b) { // "PK" -- zip
-    await execFileAsync('unzip', ['-q', '-o', archivePath, '-d', destDir])
-    return 'zip'
-  }
-  if (buf[0] === 0x1f && buf[1] === 0x8b) { // gzip magic -- assumed tar.gz/tgz
-    await execFileAsync('tar', ['-xzf', archivePath, '-C', destDir])
-    return 'tar.gz'
-  }
-  throw new Error('downloaded file is neither a zip ("PK..") nor a gzip/tar.gz archive ("\\x1f\\x8b..") by magic bytes -- refusing to guess. Re-export as one of these two formats and try again.')
-}
+// extractArchive/removeMacosMetadata/resolveExtractedRoot moved verbatim
+// to ./lib/archive-extract.mjs (Sept 2026) so run-render-production-
+// confirm.mjs can reuse the exact same code when re-extracting a
+// persisted export at confirm time, rather than growing a second copy.
+// Behavior here is unchanged -- only the functions' location moved.
 
-// Removes only known macOS packaging cruft (__MACOSX/ directories,
-// .DS_Store files, ._* AppleDouble resource-fork files) that a zip/tar
-// created via macOS Finder or `tar` on a Mac commonly embeds. Never
-// touches any *.json collection file or anything else.
-function removeMacosMetadata(dir) {
-  let removedCount = 0
-  function walk(current) {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const full = path.join(current, entry.name)
-      if (entry.isDirectory()) {
-        if (entry.name === '__MACOSX') {
-          rmSync(full, { recursive: true, force: true })
-          removedCount += 1
-          continue
-        }
-        walk(full)
-      } else if (entry.name === '.DS_Store' || entry.name.startsWith('._')) {
-        rmSync(full, { force: true })
-        removedCount += 1
-      }
-    }
-  }
-  walk(dir)
-  return removedCount
-}
-
-// If the archive extracted to a single wrapping directory (e.g. an
-// "export/" folder) rather than the *.json files sitting directly at the
-// top, descend into it -- the same shape-tolerance
-// run-local-production-restore.mjs's own default-discovery already applies
-// on the Mac side (~/ncj-migration/export vs. .../export/export),
-// applied here to whatever the archive itself contained. If neither shape
-// matches, this deliberately does NOT guess further -- it hands the raw
-// extraction dir to the shared runPlanMode()/resolveExportDir(), which
-// will report the real problem (e.g. "0 json files found") using the same
-// reporting Gaurav already sees on the Mac path.
-function resolveExtractedRoot(dir) {
-  const entries = readdirSync(dir, { withFileTypes: true })
-  const jsonHere = entries.some((e) => e.isFile() && e.name.endsWith('.json'))
-  if (jsonHere) return dir
-  const dirs = entries.filter((e) => e.isDirectory())
-  if (dirs.length === 1) {
-    const nested = path.join(dir, dirs[0].name)
-    const nestedHasJson = readdirSync(nested).some((n) => n.endsWith('.json'))
-    if (nestedHasJson) return nested
-  }
-  return dir
-}
+// listPlanFileNames() and the Step F "did this run produce a fresh,
+// source-valid plan, and if so persist its export" orchestration below
+// both moved to ./lib/render-export-persistence.mjs as
+// persistExportForFreshPlan() (Sept 2026), so that behavior is
+// independently unit-testable without needing this script's own real
+// destination-connectivity gate to pass first -- which, in an automated
+// test, it structurally cannot (no safe fake host can satisfy it). See
+// that file's own test suite for the coverage this made possible.
+// Behavior here is unchanged -- only the code's location, and Step F's
+// logging, which now prints whatever lines persistExportForFreshPlan()
+// returns rather than formatting them inline.
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
@@ -307,9 +258,20 @@ async function main() {
     console.log('  code path as the Mac runner\'s own `plan` mode.')
     console.log(`  run-state/checkpoint directory (plan.json, validation/destination reports live here): ${stateDir}`)
     console.log('  export validation: static, no-database mode (verify-emergent-export-static.mjs) -- mongodb-memory-server is not used anywhere in this script.')
+    const plansBefore = listPlanFileNames(stateDir)
     await runPlanMode({ export: exportRoot, 'dest-db': args['dest-db'], 'out-dir': stateDir, 'static-export-validation': true })
     // runPlanMode() manages process.exitCode itself (0/1/2/3) and never
     // throws for an ordinary plan failure -- nothing further to do here.
+
+    banner('Step F: persist the validated export, bound to this exact runId, for a later confirm to auto-resolve')
+    const stepFResult = persistExportForFreshPlan({
+      stateDir,
+      plansBefore,
+      archivePath,
+      archiveFormat: format,
+      sha256: actualSha256,
+    })
+    for (const line of stepFResult.lines) console.log(`  ${line}`)
   } catch (e) {
     console.error(`\n[STOPPED] ${e?.message || e}`)
     process.exitCode = process.exitCode || 1
