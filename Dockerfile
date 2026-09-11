@@ -136,7 +136,41 @@ FROM node:22-bookworm-slim AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 # Runtime needs the shared libraries (not the -dev headers) for the
-# already-compiled `canvas` native binding to load.
+# already-compiled `canvas` native binding to load: libcairo2 libpango-1.0-0
+# libpangocairo-1.0-0 libjpeg62-turbo libgif7 librsvg2-2.
+#
+# libcurl4 + libssl3 (Sept 2026, found the same way as the EACCES bug below
+# -- a real Render Shell run, not guessed): once the EACCES fix let the
+# disposable mongod's binary actually download and extract, starting it
+# failed with `error while loading shared libraries: libcurl.so.4: cannot
+# open shared object file`. Root-cause, confirmed by disassembling the real
+# binary rather than assuming: this base image (node:22-bookworm-slim) does
+# not install libcurl or OpenSSL's shared libraries by default, but the
+# actual mongod 8.x Linux binary dynamically links against them.
+# Downloaded the exact debian12 build MongoDB ships for the pinned version
+# (scripts/migration's mongodb-memory-server-core resolves to MongoDB
+# 8.2.6, and this image's own OS-detection -- confirmed live -- resolves to
+# "debian12", so `mongodb-linux-x86_64-debian12-8.2.6.tgz` is the literal
+# binary this container runs) and ran `readelf -d`/`ldd` against it
+# directly: its NEEDED shared libraries beyond the C library/runtime
+# (libc.so.6, libm.so.6, libgcc_s.so.1, ld-linux-x86-64.so.2 -- always
+# present -- and libresolv.so.2, part of glibc, also always present) are
+# exactly libcurl.so.4, libssl.so.3, and libcrypto.so.3 -- no others.
+# Reproduced the reported failure for real in a container built with only
+# the package list above (the exact `error while loading shared libraries:
+# libcurl.so.4` Gaurav reported, byte for byte), then confirmed via `ldd`
+# that libssl.so.3/libcrypto.so.3 were ALSO unresolved and would have been
+# the next sequential failure after fixing only libcurl -- so both are
+# fixed here together rather than one bug report at a time. On Debian 12,
+# libcurl.so.4 is provided by the `libcurl4` package and libssl.so.3 +
+# libcrypto.so.3 are both provided by the single `libssl3` package
+# (confirmed via `dpkg -L` after a real install, not assumed from the
+# package names) -- both are the runtime-only packages (not
+# libcurl4-openssl-dev or libssl-dev, which are build-time headers this
+# image never needs). Re-verified after adding them: the same real
+# debian12 mongod 8.2.6 binary starts and accepts connections as the
+# non-root `nextjs` user in a freshly built image (see
+# scripts/migration/smoke-test-mongod-runtime-libs.mjs).
 #
 # The `nextjs` system user created here has no home directory on disk (its
 # /etc/passwd HOME still resolves to /home/nextjs, which nothing ever
@@ -155,6 +189,7 @@ ENV NODE_ENV=production
 # chmod/chown from an operator either way.
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libcairo2 libpango-1.0-0 libpangocairo-1.0-0 libjpeg62-turbo libgif7 librsvg2-2 \
+      libcurl4 libssl3 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 1001 nodejs \
     && useradd --system --uid 1001 --gid nodejs nextjs \
