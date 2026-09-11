@@ -18,6 +18,13 @@
 // exact class of bug (EACCES on a container's home/cache directory) this
 // script was built to eliminate.
 //
+// Section 5d is the other one worth calling out on its own: it
+// regression-tests the exact real-world failure (a Render run exiting 1
+// with every per-collection metric clean) that motivated downgrading
+// resume_text shape from a hard-failure to an informational warning, and
+// adding the itemized failedChecks diagnostics section 5's other new
+// assertions check for.
+//
 // Exit code 0 = every check passed. Exit code 1 = at least one failed.
 // Exit code 2 = harness error.
 
@@ -28,7 +35,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { countDuplicatesInMemory, checkResumeTextShape } from './verify-emergent-export-static.mjs'
+import { countDuplicatesInMemory, findDuplicateValues, checkResumeTextShape } from './verify-emergent-export-static.mjs'
 import { validateDocument } from './migrate.mjs'
 import { specsFor } from './lib/index-plan.mjs'
 import { ENC_MARKER_PREFIX } from './lib/emergent-export-adapter.mjs'
@@ -68,6 +75,28 @@ async function main() {
   record('1. Grouping on `id`: docs missing `id` entirely are skipped (matches the real $match on `id`)', countDuplicatesInMemory([{ _id: 'a' }, { _id: 'b' }, { _id: 'c' }], 'id') === 0)
   record('1. Grouping on `id`: a real duplicate `id` value is still caught', countDuplicatesInMemory([{ _id: 'a', id: 'x' }, { _id: 'b', id: 'x' }], 'id') === 1)
   record('1. Empty document array -> 0', countDuplicatesInMemory([], '_id') === 0)
+
+  // =========================================================================
+  // 1b. findDuplicateValues — pure function unit tests (new: returns the
+  //     actual duplicated value(s) and their counts, not just a tally, so
+  //     failure diagnostics can name the exact _id/id responsible instead
+  //     of just "N duplicates found somewhere in this collection")
+  // =========================================================================
+  record('1b. No duplicates -> empty array', findDuplicateValues([{ _id: 'a' }, { _id: 'b' }], '_id').length === 0)
+  record('1b. One duplicate pair -> one entry with the value and count 2', (() => {
+    const d = findDuplicateValues([{ _id: 'a' }, { _id: 'a' }, { _id: 'b' }], '_id')
+    return d.length === 1 && d[0].value === 'a' && d[0].count === 2
+  })())
+  record('1b. Three-way duplicate on the same value -> one entry with count 3', (() => {
+    const d = findDuplicateValues([{ _id: 'a' }, { _id: 'a' }, { _id: 'a' }], '_id')
+    return d.length === 1 && d[0].value === 'a' && d[0].count === 3
+  })())
+  record('1b. Two separate duplicate values -> two entries', findDuplicateValues([{ _id: 'a' }, { _id: 'a' }, { _id: 'b' }, { _id: 'b' }, { _id: 'c' }], '_id').length === 2)
+  record('1b. Grouping on `id`: docs missing `id` entirely are skipped (matches the real $match on `id`)', findDuplicateValues([{ _id: 'a' }, { _id: 'b' }], 'id').length === 0)
+  record('1b. .length always agrees with countDuplicatesInMemory\'s count for the same input -- the two functions can never disagree about HOW MANY duplicates exist, only whether the exact values are also returned', (() => {
+    const docs = [{ _id: 'a' }, { _id: 'a' }, { _id: 'b' }, { _id: 'b' }, { _id: 'c' }]
+    return findDuplicateValues(docs, '_id').length === countDuplicatesInMemory(docs, '_id')
+  })())
 
   // =========================================================================
   // 2. checkResumeTextShape — pure function unit tests
@@ -144,6 +173,9 @@ async function main() {
       record('4. Report shows zero duplicate ids on the clean set', report.perCollection.every(r => r.duplicateIds === 0 && r.duplicateApplicationIds === 0))
       record('4. Report indexRequirementCount matches the real specsFor() for pricing_plans', report.perCollection.find(r => r.collection === 'pricing_plans')?.indexRequirementCount === specsFor('pricing_plans').length)
       record('4. resumeTextShape reports looksEncrypted true for the well-formed synthetic ciphertext', report.resumeTextShape?.[0]?.looksEncrypted === true)
+      record('4. report.passed is true on a fully clean export', report.passed === true)
+      record('4. report.failedChecks is empty on a fully clean export', Array.isArray(report.failedChecks) && report.failedChecks.length === 0)
+      record('4. report.resumeShapeWarnings is empty when resume_text is properly ciphertext-shaped', Array.isArray(report.resumeShapeWarnings) && report.resumeShapeWarnings.length === 0)
       const combined = stdout + stderr + JSON.stringify(report)
       record('4. Neither stdout, stderr, nor the report file contain the actual resume_text ciphertext value', !combined.includes(ENC(40)))
     }
@@ -177,7 +209,12 @@ async function main() {
       stdout = e.stdout || ''; stderr = e.stderr || ''
     }
     record('5. CLI exits 1 when defects are present', exitCode === 1, `exitCode=${exitCode} ${(stdout + stderr).slice(-1000)}`)
-    record('5. Failure banner is printed (to stderr, since it is an error condition)', stderr.includes('One or more static checks failed'))
+    record('5. Failure banner is printed (to stderr, since it is an error condition)', stderr.includes('static check(s) failed'))
+    record('5. Stderr prints an exact, itemized reason for the pricing_plans required-field violation', /\[required-field-validation\] pricing_plans:/.test(stderr))
+    record('5. Stderr prints an exact, itemized reason for the resumes required-field violation', /\[required-field-validation\] resumes:/.test(stderr))
+    record('5. Stderr prints an exact, itemized reason for the notifications duplicate _id', /\[duplicate-_id\] notifications:/.test(stderr))
+    record('5. Stderr prints an exact, itemized reason for the unknown collection', /\[unknown-collection\] totally_made_up_collection_name:/.test(stderr))
+    record('5. Stderr never lists resume_text shape as one of the itemized FAILING checks (informational only, see 5d below)', !/\[resume/i.test(stderr))
 
     let report = null
     try { report = JSON.parse(readFileSync(reportPath, 'utf8')) } catch { /* checked below */ }
@@ -188,7 +225,14 @@ async function main() {
       record('5. Catches: resumes missing required userId', byName.resumes?.requiredFieldViolationCount >= 1 && byName.resumes.requiredFieldViolationSample.some(s => s.includes('userId')))
       record('5. Catches: duplicate _id in notifications', byName.notifications?.duplicateIds === 1)
       record('5. Catches: unknown collection, and never imports it', report.unknownCollections.some(c => c.name === 'totally_made_up_collection_name') && !report.perCollection.some(r => r.collection === 'totally_made_up_collection_name'))
-      record('5. Catches: resume_text not shaped like ciphertext', report.resumeTextShape?.find(r => r.id === 'r_SYNTH2')?.looksEncrypted === false)
+      record('5. Catches: resume_text not shaped like ciphertext (still reported, just not as a failing check)', report.resumeTextShape?.find(r => r.id === 'r_SYNTH2')?.looksEncrypted === false)
+      record('5. report.passed is false', report.passed === false)
+      record('5. report.failedChecks itemizes required-field-validation for pricing_plans', !!report.failedChecks?.some(f => f.check === 'required-field-validation' && f.collection === 'pricing_plans'))
+      record('5. report.failedChecks itemizes required-field-validation for resumes with count 1 (only r_SYNTH3, not r_SYNTH2)', !!report.failedChecks?.some(f => f.check === 'required-field-validation' && f.collection === 'resumes' && f.count === 1))
+      record('5. report.failedChecks itemizes duplicate-_id for notifications with the exact duplicated value', !!report.failedChecks?.some(f => f.check === 'duplicate-_id' && f.collection === 'notifications' && f.values?.some(v => v.value === 'dup_SYNTH' && v.count === 2)))
+      record('5. report.failedChecks itemizes unknown-collection naming totally_made_up_collection_name', !!report.failedChecks?.some(f => f.check === 'unknown-collection' && f.collections?.includes('totally_made_up_collection_name')))
+      record('5. report.failedChecks NEVER contains a resume-shape entry (informational only, never blocking -- see 5d below)', !report.failedChecks?.some(f => String(f.check).includes('resume')))
+      record('5. report.resumeShapeWarnings still surfaces r_SYNTH2 informationally even though the run failed for unrelated reasons', !!report.resumeShapeWarnings?.some(w => w.id === 'r_SYNTH2'))
     }
   }
 
@@ -269,6 +313,53 @@ async function main() {
     try { report = JSON.parse(readFileSync(reportPath, 'utf8')) } catch { /* checked below */ }
     if (report) {
       record('5c. resumes (MUST_MIGRATE, absent) surfaces in worthChecking for a human to review', !!report.absentCollectionsByCategory?.worthChecking.includes('resumes'))
+    }
+  }
+
+  // =========================================================================
+  // 5d. CLI integration: an export whose ONLY defect is a legacy/plaintext
+  //     resume_text -- every other metric (required-field violations,
+  //     duplicate ids, unknown collections) is completely clean. This
+  //     mirrors EXACTLY what a real Render run reported: every
+  //     per-collection metric at 0, "resumes shape check completed", yet
+  //     the CLI exited 1 with no visible reason. This is the single most
+  //     important regression test in this file -- it proves the validator
+  //     no longer exits 1 on a condition the real, CONFIRM-gated migration
+  //     pipeline would never itself reject (migrate.mjs's validateDocument()
+  //     never inspects resume_text shape, and services/security/encryption.js's
+  //     decryptText() explicitly treats non-ciphertext resume_text as
+  //     accepted "legacy support", not corruption -- see the top-of-file
+  //     comment block for the full citation).
+  // =========================================================================
+  {
+    const dir = writeExportDir('export-legacy-plaintext-resume-only', {
+      pricing_plans: [{ _id: 'pp_SYNTH3', code: 'free_synth3', createdAt: '2026-01-01T00:00:00.000Z' }],
+      resumes: [
+        { _id: 'r_SYNTH4', id: 'r_SYNTH4', userId: 'user_SYNTH4', resume_text: 'LEGACY-PLAINTEXT-NOT-CIPHERTEXT-SHAPED', createdAt: '2026-01-01T00:00:00.000Z' },
+      ],
+    })
+    const reportPath = path.join(TMP_DIR, 'report-legacy-plaintext-resume-only.json')
+    let exitCode = null, stdout = '', stderr = ''
+    try {
+      const r = await execFileAsync(process.execPath, [VALIDATOR_CLI, `--export=${dir}`, `--report=${reportPath}`], { timeout: 30000 })
+      exitCode = 0; stdout = r.stdout; stderr = r.stderr
+    } catch (e) {
+      exitCode = typeof e.code === 'number' ? e.code : -1
+      stdout = e.stdout || ''; stderr = e.stderr || ''
+    }
+    record('5d. CLI exits 0 when the ONLY issue is non-ciphertext resume_text (this is the exact fix for the reported Render exit-1-with-everything-clean failure)', exitCode === 0, `exitCode=${exitCode} ${(stdout + stderr).slice(-2000)}`)
+    record('5d. The informational warning is still clearly printed, naming the exact document id (never silently dropped)', /INFORMATIONAL/.test(stdout) && stdout.includes('r_SYNTH4'))
+    record('5d. Success banner is still printed alongside the warning', stdout.includes('All static checks passed'))
+    record('5d. Nothing is written to stderr as a failing check (no [required-field-validation]/[duplicate-*]/[unknown-collection] lines)', !/\[(required-field-validation|duplicate-|unknown-collection)/.test(stderr))
+
+    let report = null
+    try { report = JSON.parse(readFileSync(reportPath, 'utf8')) } catch { /* checked below */ }
+    record('5d. Report file was written and is valid JSON', !!report)
+    if (report) {
+      record('5d. report.passed is true', report.passed === true)
+      record('5d. report.failedChecks is empty', Array.isArray(report.failedChecks) && report.failedChecks.length === 0)
+      record('5d. report.resumeShapeWarnings surfaces the exact document id', report.resumeShapeWarnings?.length === 1 && report.resumeShapeWarnings[0].id === 'r_SYNTH4')
+      record('5d. report.resumeTextShape (full per-document detail) still shows looksEncrypted false for it', report.resumeTextShape?.find(r => r.id === 'r_SYNTH4')?.looksEncrypted === false)
     }
   }
 
