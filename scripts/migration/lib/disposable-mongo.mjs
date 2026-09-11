@@ -59,6 +59,7 @@
 // uid instead. No manual chmod/chown, ever, either way.
 
 import { mkdirSync, accessSync, constants as fsConstants } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { MongoMemoryServer } from 'mongodb-memory-server'
 
 // Respect an operator- or platform-set MONGOMS_DOWNLOAD_DIR if one already
@@ -91,6 +92,60 @@ export function ensureDisposableMongoDownloadDir(preferredDir = DISPOSABLE_MONGO
   const fallbackDir = `${preferredDir}-uid${uidSuffix}`
   mkdirSync(fallbackDir, { recursive: true })
   return fallbackDir
+}
+
+// MongoDB enforces a 63-character limit on database names -- a real
+// production confirm hit exactly this (Sept 2026):
+// emergent-production-restore-gate.mjs's confirmAndExecuteRestore() built
+// its disposable raw-import database name as
+// `emergent_restore_raw_${runId}`, and a real generateRunId()
+// (lib/restore-token.mjs) value is already ~50 characters (an ISO
+// timestamp with a random hex suffix) -- combined with that 21-character
+// prefix, the assembled name came out to 71 characters. CONFIRMED
+// EMPIRICALLY (not guessed): createDisposableMongo() itself does NOT
+// validate instance.dbName and starts a real mongod successfully either
+// way -- the failure is the MongoDB Node.js driver's own client-side check
+// inside MongoClient#db(name), which throws "db name must be at most 63
+// characters, found: 71" the moment that name is used to select a
+// database, before any collection in it is ever touched. Either way,
+// nothing was written anywhere, staged, or promoted -- production Atlas
+// was never touched.
+//
+// Truncating the ASSEMBLED name from the end (e.g. `name.slice(0, 63)`)
+// would silently chop off the runId's own random suffix -- the only part
+// of it that actually guarantees uniqueness across concurrent or
+// rapid-fire runs -- which is exactly backwards for a name whose entire
+// purpose is to avoid collisions. Instead this derives a short,
+// deterministic fingerprint from the FULL runId first (a truncated
+// SHA-256 hex digest, 64 bits of it), then combines that with the prefix.
+// Same runId in -> same disposableDbName() out, every time (useful for
+// idempotency/debugging); two DIFFERENT runIds can only ever produce the
+// same output via a SHA-256 collision, which is a categorically different
+// (and vastly smaller) risk than truncation's guaranteed loss of entropy.
+//
+// This changes nothing about destination identity validation, production
+// migration authorization, plan-integrity/HMAC/token logic, or
+// staging/promotion behavior -- it only changes how a NAME for a
+// throwaway, purely-local disposable database is assembled, before that
+// name is ever used to open anything.
+export function disposableDbName(prefix, runId) {
+  if (!prefix || typeof prefix !== 'string') {
+    throw new Error('disposableDbName: prefix is required and must be a non-empty string.')
+  }
+  if (!runId || typeof runId !== 'string') {
+    throw new Error('disposableDbName: runId is required and must be a non-empty string.')
+  }
+  const fingerprint = createHash('sha256').update(runId).digest('hex').slice(0, 16)
+  const name = `${prefix}${fingerprint}`
+  if (name.length > 63) {
+    // Structurally unreachable with any prefix this toolchain currently
+    // uses (21 chars + 16 hex chars = 37, well under the limit) -- kept as
+    // a loud, explicit guard rather than a silent truncation so a future
+    // caller with a much longer prefix fails fast and obviously instead of
+    // handing mongod an invalid name again.
+    throw new Error(`disposableDbName: assembled name '${name}' is ${name.length} characters, over MongoDB's 63-character database name limit -- shorten 'prefix' ('${prefix}', ${prefix.length} characters) and try again.`)
+  }
+  return name
 }
 
 // Drop-in replacement for `MongoMemoryServer.create(opts)` -- identical

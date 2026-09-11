@@ -58,6 +58,7 @@
         "test:render-confirm-no-manual-token": "node scripts/migration/smoke-test-render-confirm-no-manual-token.mjs",
         "test:render-production-replan": "node scripts/migration/smoke-test-render-production-replan.mjs",
         "test:disposable-mongo-cache-dir": "node scripts/migration/smoke-test-disposable-mongo-cache-dir.mjs",
+        "test:disposable-db-name": "node scripts/migration/smoke-test-disposable-db-name.mjs",
         "test:mongod-runtime-libs": "node scripts/migration/smoke-test-mongod-runtime-libs.mjs",
         "test:migration-runtime-deps": "node scripts/migration/verify-runtime-deps.mjs",
         "test:security-tenant-isolation": "node tests/security/tenant-isolation.mjs",

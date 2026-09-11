@@ -95,7 +95,7 @@
 import { MongoClient } from 'mongodb'
 import { writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import path from 'node:path'
-import { createDisposableMongo } from './lib/disposable-mongo.mjs'
+import { createDisposableMongo, disposableDbName } from './lib/disposable-mongo.mjs'
 
 import { loadEmergentExportDir, planImport, importIntoDatabase } from './lib/emergent-export-adapter.mjs'
 import { checkDestinationIdentityStatic, EXPECTED_DESTINATION_DB_NAME } from './lib/destination-identity.mjs'
@@ -311,15 +311,23 @@ export async function confirmAndExecuteRestore({ runId, confirmationToken, expor
     const snapshotDir = path.join(outDir, `pre-migration-snapshot-${runId}`)
     const snapshotSummary = await snapshotDestinationCollections({ destDb, collections: plan.toImport.map((c) => c.name), outDir: snapshotDir })
 
-    rawServer = await createDisposableMongo({ instance: { dbName: `emergent_restore_raw_${runId}` } })
+    // See lib/disposable-mongo.mjs's disposableDbName() header for the full
+    // root-cause writeup: a raw `emergent_restore_raw_${runId}` name can
+    // exceed MongoDB's 63-character database-name limit (a real production
+    // confirm hit exactly this, at 71 characters) -- computed ONCE here and
+    // reused for both the disposable instance itself and the manifest's own
+    // record of which source db this run actually used, so the two can
+    // never drift apart.
+    const rawDbName = disposableDbName('emergent_restore_raw_', runId)
+    rawServer = await createDisposableMongo({ instance: { dbName: rawDbName } })
     const rawClient = new MongoClient(rawServer.getUri())
     await rawClient.connect()
-    const rawDb = rawClient.db(`emergent_restore_raw_${runId}`)
+    const rawDb = rawClient.db(rawDbName)
 
     await importIntoDatabase(rawDb, validation.exportData, plan)
 
     const manifestPath = path.join(outDir, `.migration-manifest.${runId}.json`)
-    const manifest = Manifest.loadOrCreateManifest(manifestPath, runId, { sourceDbName: `emergent_restore_raw_${runId}`, destDbName })
+    const manifest = Manifest.loadOrCreateManifest(manifestPath, runId, { sourceDbName: rawDbName, destDbName })
 
     const orderedToImport = FULL_MIGRATION_ORDER.filter((name) => plan.toImport.some((c) => c.name === name))
     for (const c of plan.toImport) if (!orderedToImport.includes(c.name)) orderedToImport.push(c.name)

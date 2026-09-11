@@ -131,7 +131,11 @@ async function main() {
   console.log('\n=== Section 1: static wiring guards ===')
 
   const gateSrc = readFileSync(path.join(THIS_DIR, 'emergent-production-restore-gate.mjs'), 'utf8')
-  record('1a. emergent-production-restore-gate.mjs imports createDisposableMongo', /import\s*\{\s*createDisposableMongo\s*\}\s*from\s*'\.\/lib\/disposable-mongo\.mjs'/.test(gateSrc))
+  // Matches createDisposableMongo as one of possibly several named imports
+  // from this exact module (e.g. also importing disposableDbName -- see
+  // the Sept 2026 "db name must be at most 63 characters" fix -- alongside
+  // it on the same line), not only a lone, single-name import.
+  record('1a. emergent-production-restore-gate.mjs imports createDisposableMongo', /import\s*\{[^}]*\bcreateDisposableMongo\b[^}]*\}\s*from\s*'\.\/lib\/disposable-mongo\.mjs'/.test(gateSrc))
   record('1b. emergent-production-restore-gate.mjs no longer imports the raw MongoMemoryServer', !/from\s*'mongodb-memory-server'/.test(gateSrc))
   record('1c. emergent-production-restore-gate.mjs calls createDisposableMongo(...) at its real disposable-instance site', /rawServer\s*=\s*await\s*createDisposableMongo\(/.test(gateSrc))
 
