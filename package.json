@@ -66,7 +66,7 @@
         "test:disposable-db-name": "node scripts/migration/smoke-test-disposable-db-name.mjs",
         "test:mongod-runtime-libs": "node scripts/migration/smoke-test-mongod-runtime-libs.mjs",
         "test:migration-runtime-deps": "node scripts/migration/verify-runtime-deps.mjs",
-        "test:security-tenant-isolation": "node tests/security/tenant-isolation.mjs",
+        "test:security-tenant-isolation": "node --import ./scripts/lib/register-at-alias.mjs tests/security/tenant-isolation.mjs",
         "production:readiness": "bash scripts/pre-deploy/13-production-readiness-gate.sh",
         "test:e2e": "playwright test",
         "test:location-data-integrity": "node tests/locations/location-data-integrity.mjs",
