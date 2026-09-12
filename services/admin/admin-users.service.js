@@ -11,6 +11,27 @@
 // regardless of the var, since it only runs when the collection is empty).
 // Existing env-var allowlist (ADMIN_USER_IDS / ADMIN_EMAILS) is the
 // preferred, non-bootstrap path and still wins first.
+//
+// SECURITY (2026-09-12, Emergent-exit admin-access investigation): the
+// DB-backed check below used to be `if (doc) return true` — MERE EXISTENCE
+// of a document matching {userId} was treated as sufficient for full admin
+// access, regardless of that document's `role` or `active` fields. Two real
+// ways such a document can exist without representing a current, intended
+// admin grant: (1) `admin_users` is classified NEVER_USER_OWNED / MUST_MIGRATE
+// in scripts/migration/lib/classification.mjs, so it is carried over VERBATIM
+// by every migration/restore rehearsal this project has run — a record
+// created during earlier development (e.g. a test/secondary account used
+// before the Round 10 default-deny fix existed, when "first caller becomes
+// super_admin" ran unconditionally) survives indefinitely with nothing to
+// prune it; (2) `remove(userId)` hard-deletes a record, but nothing ever
+// enforced the `active` flag `ensureRecord` already sets on insert, so a
+// record can never be *soft*-revoked — the field existed in the schema but
+// was dead code on the read path. Fix: the DB path now requires the record's
+// `role` to be one of the two real roles (rejects legacy/foreign role values
+// such as a migrated 'support' row) AND `active !== false` (a record with no
+// `active` field, e.g. a pre-existing legitimate one, still passes — only an
+// explicit false denies). Every record `ensureRecord` itself creates already
+// satisfies both conditions, so no legitimate admin is affected.
 import { getDb } from '@/repositories/mongo/mongo.client'
 
 const ROLES = ['super_admin', 'admin']
@@ -33,7 +54,11 @@ export async function isAdminUser({ userId, email }) {
   }
   const c = await col()
   const doc = await c.findOne({ userId })
-  if (doc) return true
+  // A matching record alone is not enough — it must carry a real admin role
+  // (not a legacy/foreign value some other process wrote) and must not be
+  // explicitly deactivated. `active` missing entirely (older, pre-existing
+  // legitimate records) still passes; only `active === false` denies.
+  if (doc && ROLES.includes(doc.role) && doc.active !== false) return true
 
   // Bootstrap is opt-in only — never the silent default.
   if (process.env.ADMIN_BOOTSTRAP_ENABLED === 'true') {
