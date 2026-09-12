@@ -27,12 +27,20 @@
 //     provider-neutral routes (/interview/recordings/upload,
 //     /interview/recordings/:id/audio) — never a new upload path, never a
 //     new storage provider, and MemoryStorageProvider stays the default
-//     (STORAGE_PROVIDER is never read or set here).
+//     (STORAGE_PROVIDER is never read or set here). Retries the whole
+//     attempt once on failure (withOneRetry(), below) before giving up.
 //   reset()                                  → releases this hook's own
-//     stream and clears its recording state. Used by the interview page's
-//     restart() for hygiene only — restart() is never reachable while a
-//     recording could be active (see the Phase F.1 plan's call-site
-//     analysis), so this is never an emergency teardown.
+//     stream AND clears its recording state (revokes the Blob URL). Used by
+//     the interview page's restart() for hygiene, and after a SUCCESSFUL
+//     upload, where nothing is left worth preserving. restart() is never
+//     reachable while a recording could be active (see the Phase F.1 plan's
+//     call-site analysis), so this is never an emergency teardown.
+//   releaseStream()                          → releases ONLY the camera/mic
+//     hardware (same privacy guarantee as reset() — never leave the light
+//     on), WITHOUT revoking the Blob URL or clearing recording state. Used
+//     when uploadArtifacts() ultimately fails even after its retry: the
+//     candidate's only copy of the recording must not be destroyed by a
+//     network hiccup (Sept 2026 production-readiness audit finding #23).
 //
 // SAFETY / SCOPE (Phase F.1, user-confirmed):
 //   - Recording only ever starts when the interview page explicitly calls
@@ -64,6 +72,18 @@ import { useMediaController, RECORDING_MODES, RecordingState } from '@/hooks/use
 const FINALIZE_POLL_MS = 50
 const FINALIZE_TIMEOUT_MS = 8000
 
+// Sept 2026 production-readiness audit finding #23 ("failure/retry on
+// upload failure"): a transient network blip during upload used to be
+// indistinguishable from a permanent failure — one attempt, then the
+// caller (app/(dashboard)/interview/page.jsx's complete()) unconditionally
+// called reset(), which revokes the Blob URL this function needs to retry.
+// A single automatic retry after a short delay covers the common transient
+// case with zero new UI. Exported (not just a local constant) so the delay
+// is directly visible to, and overridable by,
+// tests/interview/interview-recording-upload.mjs without needing to
+// re-derive it.
+export const UPLOAD_RETRY_DELAY_MS = 2000
+
 const TERMINAL_STATES = new Set([RecordingState.READY, RecordingState.ERROR, RecordingState.IDLE])
 
 async function postMultipart(url, fields) {
@@ -81,6 +101,71 @@ async function postMultipart(url, fields) {
     throw err
   }
   return data
+}
+
+// Runs `fn` once; on failure, waits `delayMs` and runs it exactly once more
+// before giving up. Deliberately generic and dependency-free (no React, no
+// hook state) so it is directly unit-testable in plain Node — see the file
+// header note on UPLOAD_RETRY_DELAY_MS. The final error is annotated with
+// `retried: true` and `firstError` so a caller/log can tell "failed twice"
+// apart from "failed once, no retry attempted."
+export async function withOneRetry(fn, { delayMs = UPLOAD_RETRY_DELAY_MS } = {}) {
+  try {
+    return await fn()
+  } catch (firstErr) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs))
+    try {
+      return await fn()
+    } catch (secondErr) {
+      if (secondErr && typeof secondErr === 'object') {
+        secondErr.retried = true
+        secondErr.firstError = firstErr
+      }
+      throw secondErr
+    }
+  }
+}
+
+// The actual upload attempt — extracted as a plain function (no useCallback,
+// no closure over hook state) so withOneRetry() above can call it twice
+// without any React involvement, and so it too is directly unit-testable
+// (exported for exactly that reason — see
+// tests/interview/interview-recording-upload.mjs). Reads
+// finalized.video.blobUrl fresh on every call (never revoked between
+// attempts — see uploadArtifacts() below), so a retry re-fetches the same
+// still-valid Blob rather than reusing a cached read.
+export async function performUpload(finalized, { interviewSessionId, endedEarlyReason } = {}) {
+  const videoBlob = await fetch(finalized.video.blobUrl).then((r) => r.blob())
+  const uploaded = await postMultipart('/api/interview/recordings/upload', {
+    file: new File([videoBlob], 'interview-recording', { type: finalized.video.mimeType || videoBlob.type }),
+    interviewSessionId,
+    mode: RECORDING_MODES.CAMERA_MIC,
+    compositionUsed: finalized.video.compositionUsed,
+    mimeType: finalized.video.mimeType || videoBlob.type,
+    durationMs: finalized.video.durationMs,
+    endedEarlyReason: endedEarlyReason || finalized.video.endedEarlyReason,
+  })
+
+  let audioUploaded = null
+  if (finalized.audio?.state === RecordingState.READY && finalized.audio.blobUrl) {
+    try {
+      const audioBlob = await fetch(finalized.audio.blobUrl).then((r) => r.blob())
+      audioUploaded = await postMultipart(`/api/interview/recordings/${uploaded.id}/audio`, {
+        file: new File([audioBlob], 'interview-audio', { type: finalized.audio.mimeType || audioBlob.type }),
+        mimeType: finalized.audio.mimeType || audioBlob.type,
+        durationMs: finalized.video.durationMs,
+      })
+    } catch (audioErr) {
+      // The audio artifact is additive — a failure here never undoes or
+      // blocks the already-successful video upload (mirrors
+      // useMediaController's own "audio extraction never affects the video
+      // recording" discipline). Never retried on its own: the video is
+      // already safely uploaded, so there is no data-loss risk left to
+      // justify retrying just the additive audio artifact.
+      return { ok: true, recording: uploaded, audio: null, audioError: audioErr }
+    }
+  }
+  return { ok: true, recording: audioUploaded || uploaded, audio: audioUploaded }
 }
 
 export function useInterviewRecording() {
@@ -172,52 +257,38 @@ export function useInterviewRecording() {
   // Uploads a finalized snapshot (as returned by stopAndFinalize()) through
   // the EXISTING recording.service.js routes. Never throws — every failure
   // is captured on the returned result so the caller can show a soft
-  // warning without disrupting the interview-completion flow.
+  // warning without disrupting the interview-completion flow. Retries the
+  // whole attempt (video + audio) exactly once on failure via withOneRetry()
+  // — see that function and UPLOAD_RETRY_DELAY_MS above for why.
   const uploadArtifacts = useCallback(async (finalized, { interviewSessionId, endedEarlyReason } = {}) => {
     if (!finalized?.ok || !finalized.video?.blobUrl) {
       return { ok: false, reason: 'no-finalized-video' }
     }
     try {
-      const videoBlob = await fetch(finalized.video.blobUrl).then((r) => r.blob())
-      const uploaded = await postMultipart('/api/interview/recordings/upload', {
-        file: new File([videoBlob], 'interview-recording', { type: finalized.video.mimeType || videoBlob.type }),
-        interviewSessionId,
-        mode: RECORDING_MODES.CAMERA_MIC,
-        compositionUsed: finalized.video.compositionUsed,
-        mimeType: finalized.video.mimeType || videoBlob.type,
-        durationMs: finalized.video.durationMs,
-        endedEarlyReason: endedEarlyReason || finalized.video.endedEarlyReason,
-      })
-
-      let audioUploaded = null
-      if (finalized.audio?.state === RecordingState.READY && finalized.audio.blobUrl) {
-        try {
-          const audioBlob = await fetch(finalized.audio.blobUrl).then((r) => r.blob())
-          audioUploaded = await postMultipart(`/api/interview/recordings/${uploaded.id}/audio`, {
-            file: new File([audioBlob], 'interview-audio', { type: finalized.audio.mimeType || audioBlob.type }),
-            mimeType: finalized.audio.mimeType || audioBlob.type,
-            durationMs: finalized.video.durationMs,
-          })
-        } catch (audioErr) {
-          // The audio artifact is additive — a failure here never undoes or
-          // blocks the already-successful video upload (mirrors
-          // useMediaController's own "audio extraction never affects the
-          // video recording" discipline).
-          return { ok: true, recording: uploaded, audio: null, audioError: audioErr }
-        }
-      }
-      return { ok: true, recording: audioUploaded || uploaded, audio: audioUploaded }
+      return await withOneRetry(() => performUpload(finalized, { interviewSessionId, endedEarlyReason }))
     } catch (e) {
-      return { ok: false, error: e }
+      return { ok: false, error: e, retried: !!e?.retried }
     }
   }, [])
 
-  // Releases this hook's own stream/recording state. Used only by the
-  // interview page's restart() (never reachable mid-recording — see the
-  // Phase F.1 plan) and safe to call even if nothing was ever started.
+  // Releases this hook's own stream/recording state — the FULL cleanup.
+  // Used by the interview page's restart() (never reachable mid-recording —
+  // see the Phase F.1 plan) for hygiene, and after a SUCCESSFUL upload,
+  // where there is nothing left worth preserving.
   const reset = useCallback(() => {
     media.stop()
     media.resetRecording()
+  }, [media])
+
+  // Sept 2026 production-readiness audit finding #23: releases only the
+  // camera/mic HARDWARE (media.stop() — same privacy guarantee as reset(),
+  // never leave the light on) without touching recording state or revoking
+  // the Blob URL. Used when an upload ultimately fails (after the automatic
+  // retry above): the candidate's only copy of the recording must not be
+  // destroyed by a network hiccup that today has no retry-button/UI path,
+  // even though the hardware itself must still be released immediately.
+  const releaseStream = useCallback(() => {
+    media.stop()
   }, [media])
 
   return {
@@ -228,5 +299,6 @@ export function useInterviewRecording() {
     stopAndFinalize,
     uploadArtifacts,
     reset,
+    releaseStream,
   }
 }

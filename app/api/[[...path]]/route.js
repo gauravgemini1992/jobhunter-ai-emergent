@@ -1366,10 +1366,13 @@ async function handler(request, { params }) {
       // artifact against an already-uploaded recording. Same auth-gate
       // position, same formData()-parsing shape, and same
       // ownership-through-recordingService discipline as
-      // '/interview/recordings/upload' above — this route is NOT called
-      // anywhere in the production /interview experience (Step 13 of Phase
-      // E's own "explicit non-integration" carried forward unchanged; see
-      // the Phase E.1 report's own non-integration statement).
+      // '/interview/recordings/upload' above. Comment corrected Sept 2026
+      // (production-readiness audit): this route IS now called in the
+      // production /interview experience — hooks/useInterviewRecording.js's
+      // uploadArtifacts() posts here whenever a video-mode interview also
+      // produced a parallel audio-only extraction. The prior "not called
+      // anywhere" note described the pre-Phase-F.1 state (commit cf88d06
+      // wired the caller in) and was stale.
       if (sub === 'audio' && method === 'POST') {
         const rl3 = checkLimit(userId, 'upload'); if (rl3) return cors(rl3)
         try {

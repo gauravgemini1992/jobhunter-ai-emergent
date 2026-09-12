@@ -22,18 +22,26 @@ import { test, expect } from '@playwright/test'
 
 const HAS_TEST_AUTH = !!process.env.CLERK_TESTING_TOKEN
 
+// Sept 2026 production-readiness audit finding #4: `launchOptions` is a
+// WORKER-scoped fixture, and Playwright refuses to override a worker-scoped
+// fixture inside a test.describe() block ("forces a new worker" — real
+// error, reproduced live in this repo's pinned @playwright/test version,
+// confirmed via `npx playwright test tests/e2e/video-presence.spec.js
+// --list`, not a sandbox artifact). It must be top-level in the file. This
+// file has exactly one describe block, so hoisting test.use() here changes
+// nothing about which tests it applies to — it's a structural fix only.
+test.use({
+  permissions: ['camera', 'microphone'],
+  launchOptions: {
+    args: [
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream', // auto-accept the permission prompt so the real gUM path runs, not a stub
+    ],
+  },
+})
+
 test.describe('video interview presence layer', () => {
   test.skip(!HAS_TEST_AUTH, 'Requires a Clerk testing token (CLERK_TESTING_TOKEN) to reach the protected /interview route — not configured in this environment. See file header.')
-
-  test.use({
-    permissions: ['camera', 'microphone'],
-    launchOptions: {
-      args: [
-        '--use-fake-device-for-media-stream',
-        '--use-fake-ui-for-media-stream', // auto-accept the permission prompt so the real gUM path runs, not a stub
-      ],
-    },
-  })
 
   test('enabling video presence shows a live self-view and never calls MediaRecorder', async ({ page }) => {
     // Fail loudly if any code path ever introduces recording — this is the

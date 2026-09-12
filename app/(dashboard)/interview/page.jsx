@@ -441,14 +441,30 @@ export default function InterviewPage() {
       // completion is already shown, and NEVER blocks or fails it — a
       // recording/upload problem is a soft warning only, never an error
       // that hides the readiness report the candidate already earned.
+      //
+      // Sept 2026 production-readiness audit finding #23: cleanup is now
+      // outcome-based rather than an unconditional reset() in .finally().
+      // uploadArtifacts() already retries once internally; only on a
+      // SUCCESSFUL upload is there nothing left worth preserving, so only
+      // then do we call the full reset() (releases the camera/mic hardware
+      // AND revokes the Blob URL). On failure — even after the retry — we
+      // still release the hardware immediately via releaseStream() (same
+      // privacy guarantee: never leave the camera light on), but
+      // deliberately do NOT revoke the Blob URL: the candidate's only copy
+      // of this recording must not be destroyed by a network hiccup that
+      // has no retry-button/UI path today.
       if (recording.active) {
         recording.stopAndFinalize()
           .then((finalized) => recording.uploadArtifacts(finalized, { interviewSessionId: session.id }))
           .then((result) => {
-            if (!result?.ok) toast.error('Your interview report is ready, but saving the recording did not complete.')
+            if (result?.ok) {
+              recording.reset()
+            } else {
+              try { recording.releaseStream() } catch {}
+              toast.error('Your interview report is ready, but saving the recording did not complete.')
+            }
           })
-          .catch(() => {})
-          .finally(() => { try { recording.reset() } catch {} })
+          .catch(() => { try { recording.releaseStream() } catch {} })
       }
       if (voice.canSpeak && !voice.isMuted) {
         voice.speak(`That is a wrap. Your interview readiness is ${d.readiness_score} percent. Let us review together.`).catch(() => {})
