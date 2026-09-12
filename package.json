@@ -72,6 +72,7 @@
         "test:no-country-default": "node tests/jobs/no-country-default.mjs",
         "test:company-source-adapters": "node tests/jobs/company-source-adapters.mjs",
         "test:company-source-ingestion": "node tests/jobs/company-source-ingestion.mjs",
+        "test:company-source-timeout": "node tests/jobs/company-source-timeout.mjs",
         "coverage:report": "node scripts/report-fortune500-coverage.mjs",
         "test:search-quality": "node tests/jobs/search-quality.mjs"
     },

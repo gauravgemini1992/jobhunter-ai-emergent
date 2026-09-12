@@ -59,13 +59,36 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
   /** Ingest every enabled registry entry once. Safe to call repeatedly
    * (e.g. hourly) — each run upserts by canonical dedup key, updating
    * last_seen_at/last_verified_at on jobs still posted and leaving
-   * first_seen_at untouched once set. Never touches any other collection. */
+   * first_seen_at untouched once set. Never touches any other collection.
+   *
+   * Sept 2026 cron-timeout fix: companies are ingested CONCURRENTLY, not
+   * sequentially. Before this fix, a plain `for (const company of companies)
+   * { await this.ingestOne(company) }` made total wall-clock time the SUM of
+   * every company's fetch time; combined with zero per-adapter timeout (see
+   * fetch-with-timeout.js), a single slow/unresponsive ATS could make the
+   * whole run exceed the production cron's 280s client-side limit
+   * (scripts/cron/ingest-company-jobs-production.mjs) -- which is exactly
+   * what happened on commit 89c1f87. Running concurrently makes the worst
+   * case ~max(per-company time) instead of sum(per-company time); each
+   * adapter's own bounded fetch timeout now caps that max. Safe to do:
+   * canonicalDedupKey() is `${job.source}:${job.source_job_id}` (source
+   * embeds the company's own source_identifier), and the sync-state
+   * collection is keyed by {source_identifier, ats_provider} per company —
+   * concurrent companies never write the same document.
+   *
+   * ingestOne() already never throws (its own try/catch always returns a
+   * {company, ok, ...} result), so Promise.allSettled here is a defensive
+   * belt-and-suspenders, not a strict requirement -- either way, this always
+   * returns exactly one result per enabled company, never fewer, so a
+   * timed-out or failed source is reported, never silently dropped. */
   async ingestAll() {
     const companies = loadRegistry().companies.filter(c => c.enabled)
-    const results = []
-    for (const company of companies) {
-      results.push(await this.ingestOne(company))
-    }
+    const settled = await Promise.allSettled(companies.map(c => this.ingestOne(c)))
+    const results = settled.map((r, i) =>
+      r.status === 'fulfilled'
+        ? r.value
+        : { company: companies[i].company, ok: false, error: r.reason?.message || 'unknown error' }
+    )
     await this.markStaleJobs()
     return { ran_at: new Date().toISOString(), companies: results }
   },

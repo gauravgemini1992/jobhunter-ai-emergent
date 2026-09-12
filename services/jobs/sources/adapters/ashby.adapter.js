@@ -7,12 +7,17 @@
 // own public, no-auth, read-only JSON job-board API, documented and
 // intended for exactly this kind of external consumption.
 import { toCanonicalJob } from '../canonical-job.js'
+import { fetchWithTimeout } from '../fetch-with-timeout.js'
+
+// Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
+// greenhouse.adapter.js's identical constant for the full explanation.
+const FETCH_TIMEOUT_MS = Number(process.env.COMPANY_SOURCE_FETCH_TIMEOUT_MS) || 20_000
 
 export const ashbyAdapter = {
   platform: 'ashby',
   async fetchJobs({ sourceIdentifier, companyName, careersUrl, domain }) {
     const url = `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(sourceIdentifier)}`
-    const res = await fetch(url, { headers: { Accept: 'application/json' } })
+    const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS)
     if (!res.ok) throw new Error(`ashby:${sourceIdentifier} returned HTTP ${res.status}`)
     const json = await res.json()
     const jobs = Array.isArray(json.jobs) ? json.jobs : []
