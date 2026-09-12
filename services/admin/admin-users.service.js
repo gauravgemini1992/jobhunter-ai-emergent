@@ -38,6 +38,13 @@ const ROLES = ['super_admin', 'admin']
 
 async function col() { const db = await getDb(); return db.collection('admin_users') }
 
+// Sept 2026 admin-access audit ("FINAL INTERVIEW + ADMIN ACCESS FIX",
+// Section 6): "normalized exact email matching against the configured admin
+// allowlist" — see services/billing/pricing.service.js's isAdmin() for the
+// full rationale (same fix, same reasoning, applied here too since this
+// function has its own independent ADMIN_EMAILS comparison).
+function normalizeEmail(e) { return typeof e === 'string' ? e.trim().toLowerCase() : '' }
+
 // Returns true if the user should have admin access.
 // 1) Static env allowlist wins first (fast path) — the recommended setup.
 // 2) DB-backed `admin_users` collection — explicit prior grants.
@@ -47,8 +54,9 @@ async function col() { const db = await getDb(); return db.collection('admin_use
 export async function isAdminUser({ userId, email }) {
   if (!userId) return false
   const envIds = (process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean)
-  const envEmails = (process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim()).filter(Boolean)
-  if (envIds.includes(userId) || (email && envEmails.includes(email))) {
+  const envEmails = (process.env.ADMIN_EMAILS || '').split(',').map(s => normalizeEmail(s)).filter(Boolean)
+  const normalizedEmail = normalizeEmail(email)
+  if (envIds.includes(userId) || (normalizedEmail && envEmails.includes(normalizedEmail))) {
     await ensureRecord({ userId, email, role: 'super_admin', source: 'env' })
     return true
   }

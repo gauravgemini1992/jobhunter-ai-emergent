@@ -2,7 +2,7 @@
 // v3.3.0 — Cinematic sidebar. Glass panel, gold mandala mark, luxury nav.
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { NAV_GROUPS, BRAND } from '@/packages/config/navigation'
+import { getVisibleNavGroups, BRAND } from '@/packages/config/navigation'
 import { titleCaseName } from '@/packages/utils/format'
 import { cn } from '@/packages/utils/cn'
 import { LogOut } from 'lucide-react'
@@ -11,9 +11,15 @@ import { UserButton, useUser, SignOutButton } from '@clerk/nextjs'
 import { GoldMandalaLogo } from '@/components/ds'
 import { BetaChip } from '@/packages/ui/os/BetaChip'
 
-export function Sidebar() {
+export function Sidebar({ isAdmin = false }) {
   const pathname = usePathname()
   const { user } = useUser()
+  // Sept 2026 admin-access audit — `isAdmin` is server-derived (see
+  // packages/ui/layout/Shell.jsx) and is the ONLY thing that ever reveals
+  // the Admin nav item; NAV_GROUPS itself still contains it unconditionally
+  // (kept admin-agnostic for other consumers), so this filter is what
+  // actually hides it from non-admins.
+  const navGroups = getVisibleNavGroups({ isAdmin })
   return (
     <aside className="hidden lg:flex w-[270px] flex-col sticky top-0 h-screen bg-[#060916]/70 backdrop-blur-2xl border-r border-white/[0.06]">
       {/* Brand */}
@@ -33,7 +39,7 @@ export function Sidebar() {
       {/* Nav */}
       <ScrollArea className="flex-1 px-3 py-3">
         <nav className="flex flex-col gap-5">
-          {NAV_GROUPS.map(group => (
+          {navGroups.map(group => (
             <div key={group.label}>
               <div className="px-3 pb-2 text-[9px] uppercase tracking-[0.28em] text-primary/50 font-medium">{group.label}</div>
               <div className="flex flex-col gap-0.5">

@@ -48,9 +48,27 @@ export class SubscriptionService {
 }
 export const subscriptionService = new SubscriptionService()
 
-// Admin allowlist — emails or Clerk userIds set via env var (comma-separated)
+// Admin allowlist — emails or Clerk userIds set via env var (comma-separated).
+//
+// Sept 2026 admin-access audit ("FINAL INTERVIEW + ADMIN ACCESS FIX",
+// Section 6): the directive explicitly requires "normalized exact email
+// matching against the configured admin allowlist." Previously this
+// compared the incoming email byte-for-byte against ADMIN_EMAILS entries —
+// only the allowlist side was trimmed, and neither side was case-folded.
+// Email local-parts are case-sensitive in the RFC, but in practice no real
+// mail provider (including Gmail, which is what production's admin account
+// uses) treats them that way, and Clerk's own stored casing can differ from
+// however an operator originally typed an env var. An exact-but-uncased
+// mismatch here fails CLOSED (denies the real admin) rather than open, so
+// this was never an access-bypass risk — but it is exactly the kind of
+// fragile, incident-prone check the directive asks to close. Normalizing
+// both sides (trim + lowercase) before comparing is still an EXACT match,
+// just one that can't be defeated by whitespace or casing alone.
+function normalizeEmail(e) { return typeof e === 'string' ? e.trim().toLowerCase() : '' }
+
 export function isAdmin({ userId, email }) {
   const list = (process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean)
-  const emails = (process.env.ADMIN_EMAILS || '').split(',').map(s => s.trim()).filter(Boolean)
-  return list.includes(userId) || (email && emails.includes(email))
+  const emails = (process.env.ADMIN_EMAILS || '').split(',').map(s => normalizeEmail(s)).filter(Boolean)
+  const normalizedEmail = normalizeEmail(email)
+  return !!(list.includes(userId) || (normalizedEmail && emails.includes(normalizedEmail)))
 }

@@ -7,7 +7,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Menu, X, LogOut } from 'lucide-react'
-import { NAV_GROUPS } from '@/packages/config/navigation'
+import { getVisibleNavGroups } from '@/packages/config/navigation'
 import { UserButton, useUser, SignOutButton } from '@clerk/nextjs'
 import { GoldMandalaLogo } from '@/components/ds'
 import { BetaChip } from '@/packages/ui/os/BetaChip'
@@ -17,10 +17,14 @@ import {
   Sheet, SheetContent, SheetTrigger, SheetHeader, SheetTitle,
 } from '@/components/ui/sheet'
 
-export function MobileNav() {
+export function MobileNav({ isAdmin = false }) {
   const pathname = usePathname()
   const { user } = useUser()
   const [open, setOpen] = useState(false)
+  // Sept 2026 admin-access audit — see Sidebar.jsx's identical comment;
+  // `isAdmin` is server-derived (packages/ui/layout/Shell.jsx) and is the
+  // only thing that reveals the Admin item in this drawer too.
+  const navGroups = getVisibleNavGroups({ isAdmin })
 
   return (
     <div className="lg:hidden">
@@ -65,7 +69,7 @@ export function MobileNav() {
             className="flex-1 overflow-y-auto px-3 py-3 flex flex-col gap-4"
             aria-label="Main navigation"
           >
-            {NAV_GROUPS.map((group) => (
+            {navGroups.map((group) => (
               <div key={group.label}>
                 <div className="px-3 pb-1.5 text-[9px] uppercase tracking-[0.28em] text-primary/50 font-medium">
                   {group.label}

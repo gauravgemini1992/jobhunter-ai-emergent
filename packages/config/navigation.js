@@ -46,13 +46,40 @@ export const NAV_GROUPS = [
     label: 'Account',
     items: [
       { key: 'settings', label: 'Settings', icon: Settings, href: '/settings' },
-      { key: 'admin',    label: 'Admin',    icon: Shield,   href: '/admin' },
+      // Sept 2026 admin-access audit: this entry used to render for EVERY
+      // signed-in user — packages/ui/layout/Sidebar.jsx and MobileNav.jsx
+      // both mapped NAV_GROUPS unconditionally, with nothing anywhere
+      // gating this specific item. `/admin` itself was always correctly
+      // server-side gated (app/(dashboard)/admin/layout.jsx), so this was
+      // "you can see the door but can't open it" rather than an access
+      // bypass — but a non-admin should never see an Admin link at all.
+      // `adminOnly: true` is inert on its own (NAV_GROUPS is still the
+      // complete, admin-agnostic list — anything that just needs hrefs,
+      // e.g. scripts/pre-deploy/03-dead-routes.sh, is unaffected). The
+      // actual gating lives in getVisibleNavGroups() below, which is what
+      // nav-rendering components must call instead of mapping NAV_GROUPS
+      // directly.
+      { key: 'admin',    label: 'Admin',    icon: Shield,   href: '/admin', adminOnly: true },
     ],
   },
 ]
 
 // Flat list kept for backward compat where used
 export const NAV_ITEMS = NAV_GROUPS.flatMap(g => g.items.map(i => ({ ...i, group: g.label })))
+
+// The list actually safe to RENDER for the current viewer. Filters out any
+// `adminOnly` item unless `isAdmin` is true, and drops any group left
+// empty by that filter (so "Account" doesn't render as a lone "Settings"
+// heading with nothing to distinguish it — it still has Settings today,
+// but this keeps the helper correct if that ever changes). `isAdmin` must
+// come from a server-derived check (Clerk identity + the admin allowlist /
+// admin_users record — see services/admin/admin-users.service.js and
+// services/billing/pricing.service.js) — NEVER a client-supplied flag.
+export function getVisibleNavGroups({ isAdmin = false } = {}) {
+  return NAV_GROUPS
+    .map(group => ({ ...group, items: group.items.filter(item => !item.adminOnly || isAdmin) }))
+    .filter(group => group.items.length > 0)
+}
 
 // Brand hierarchy:
 //   Company / Platform: Not Cooked Jobs
