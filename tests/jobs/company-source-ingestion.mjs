@@ -41,6 +41,22 @@ class FakeCollection {
     for (const d of matched) Object.assign(d, update.$set || {})
     return { modifiedCount: matched.length }
   }
+  // Sept 2026 fix: company-source.service.js's ingestOne() now writes jobs
+  // via bulkWrite() instead of a sequential per-job findOne+updateOne loop
+  // (see that file for why). This fake just replays each updateOne op
+  // through the already-correct updateOne() above, in order -- sufficient
+  // for tests, since every op here targets a distinct dedup_key.
+  async bulkWrite(ops) {
+    let n = 0
+    for (const op of ops) {
+      if (op.updateOne) {
+        const { filter, update, upsert } = op.updateOne
+        await this.updateOne(filter, update, { upsert })
+        n++
+      }
+    }
+    return { ok: 1, nUpserted: n }
+  }
 }
 function flattenQuery(q) { const out = {}; for (const [k, v] of Object.entries(q)) if (typeof v !== 'object') out[k] = v; return out }
 function matches(doc, query) {

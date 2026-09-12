@@ -113,21 +113,52 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
         domain: company.domain,
       })
       const col = await jobsCol()
-      let upserts = 0
-      for (const job of jobs) {
+      // Sept 2026 fix: bulkWrite instead of a sequential per-job findOne +
+      // updateOne loop. Root cause of a real production 502 at ~183s (after
+      // the earlier cross-company concurrency fix removed the sum-of-13-
+      // companies bottleneck): a single company can return hundreds of
+      // jobs -- live-confirmed this round: OpenAI 796, Stripe 634, Palantir
+      // 311, Coinbase 218, Ramp 145, Notion 127, Pinterest 184, Robinhood
+      // 125, Vanta 105, Asana 103, Airbnb 164, Dropbox 41, Linear 30 (2,983
+      // total) -- and 2 sequential Mongo round-trips per job compounds fast
+      // even at optimistic per-round-trip latency; that per-company cost was
+      // always there, just masked by the far larger sequential-companies
+      // cost before that fix.
+      //
+      // first_seen_at moves into $setOnInsert (set-once-ever, exactly like
+      // created_at already was) instead of being computed from a prior
+      // findOne -- MongoDB's own upsert semantics already give "preserve if
+      // the doc exists, set it if new" for free, atomically, with zero
+      // reads. (This also removes a pre-existing read-then-write race: two
+      // overlapping runs of the same company could previously both read
+      // "no existing doc" and both set first_seen_at from their own run.)
+      // $set and $setOnInsert must never target the same field in one
+      // operation, so first_seen_at is stripped from the job spread before
+      // it goes into $set.
+      const ops = jobs.map(job => {
         const key = canonicalDedupKey(job)
-        const existing = await col.findOne({ dedup_key: key })
-        const firstSeenAt = existing?.first_seen_at || job.last_verified_at
-        await col.updateOne(
-          { dedup_key: key },
-          {
-            $set: { ...job, dedup_key: key, last_seen_at: job.last_verified_at, status: 'active', first_seen_at: firstSeenAt },
-            $setOnInsert: { created_at: now },
+        const jobFields = { ...job }
+        delete jobFields.first_seen_at
+        return {
+          updateOne: {
+            filter: { dedup_key: key },
+            update: {
+              $set: { ...jobFields, dedup_key: key, last_seen_at: job.last_verified_at, status: 'active' },
+              $setOnInsert: { created_at: now, first_seen_at: job.last_verified_at },
+            },
+            upsert: true,
           },
-          { upsert: true }
-        )
-        upserts++
+        }
+      })
+      // Chunked defensively -- realistic board sizes are in the hundreds
+      // (largest seen live: ~800), well under one chunk, but this keeps any
+      // single bulkWrite call's payload bounded regardless of registry growth.
+      const CHUNK_SIZE = 500
+      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+        const chunk = ops.slice(i, i + CHUNK_SIZE)
+        if (chunk.length) await col.bulkWrite(chunk, { ordered: false })
       }
+      const upserts = jobs.length
       await sync.updateOne(
         { source_identifier: company.source_identifier, ats_provider: company.ats_provider },
         { $set: { company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null, job_count: upserts } },

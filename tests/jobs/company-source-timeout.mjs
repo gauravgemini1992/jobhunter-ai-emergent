@@ -165,6 +165,19 @@ async function section2() {
     }
     async updateMany() { return { modifiedCount: 0 } }
     find() { return { toArray: async () => this.docs } }
+    // See tests/jobs/company-source-ingestion.mjs's identical fake for why
+    // this exists (ingestOne() now uses bulkWrite(), not per-job round-trips).
+    async bulkWrite(ops) {
+      let n = 0
+      for (const op of ops) {
+        if (op.updateOne) {
+          const { filter, update, upsert } = op.updateOne
+          await this.updateOne(filter, update, { upsert })
+          n++
+        }
+      }
+      return { ok: 1, nUpserted: n }
+    }
   }
   class FakeDb {
     constructor() { this.collections = {} }
