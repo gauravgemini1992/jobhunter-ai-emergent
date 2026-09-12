@@ -29,6 +29,17 @@
 //     new storage provider, and MemoryStorageProvider stays the default
 //     (STORAGE_PROVIDER is never read or set here). Retries the whole
 //     attempt once on failure (withOneRetry(), below) before giving up.
+//     Sept 2026 Section 4 fix: once the video (and any audio artifact)
+//     upload succeeds, this also fires the EXISTING, already-tested
+//     POST /interview/recordings/:id/transcribe route (see
+//     triggerTranscription() below) — previously implemented server-side
+//     but never called from anywhere in the product. That call is
+//     deliberately fire-and-forget: transcribing a multi-minute recording
+//     can take a while, and it must never delay uploadArtifacts()'s own
+//     resolution or hold this hook's camera/mic hardware open a moment
+//     longer than the upload itself needs (see releaseStream()/reset()
+//     below). app/(dashboard)/interview/page.jsx's FinalReport polls the
+//     recording's own GET route independently to pick up the result.
 //   reset()                                  → releases this hook's own
 //     stream AND clears its recording state (revokes the Blob URL). Used by
 //     the interview page's restart() for hygiene, and after a SUCCESSFUL
@@ -126,6 +137,33 @@ export async function withOneRetry(fn, { delayMs = UPLOAD_RETRY_DELAY_MS } = {})
   }
 }
 
+// Sept 2026 "FINAL INTERVIEW + ADMIN ACCESS FIX" directive, Section 4 — the
+// server-side transcription pipeline (services/interview/transcription.
+// service.js + recordingService.transcribeRecording(), already fully
+// implemented and covered by scripts/smoke-test-recording-service.mjs) was
+// reachable only by a direct API call; nothing in the actual product ever
+// triggered it, leaving it permanently dormant. This fires it automatically
+// once a video recording finishes uploading, through the SAME existing,
+// unmodified route and the SAME existing OpenAI-backed provider (no new AI
+// provider, no config change — transcription.service.js already forces the
+// 'openai' provider regardless of DEFAULT_AI_PROVIDER). Deliberately
+// fire-and-forget: never awaited by performUpload() below, so a slow
+// transcription (a real Whisper call on a multi-minute recording) can never
+// delay this hook's own upload resolution or the camera/mic hardware release
+// that follows it. Any failure (rate limit, oversized artifact, provider
+// error, an already-transcribed recording from a prior attempt) is swallowed
+// here exactly like every other soft-failure in this file — the recording
+// itself is already safely uploaded either way, and this is best-effort
+// enrichment on top, not a required step.
+function triggerTranscription(recordingId) {
+  if (!recordingId) return
+  fetch(`/api/interview/recordings/${recordingId}/transcribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  }).catch(() => {})
+}
+
 // The actual upload attempt — extracted as a plain function (no useCallback,
 // no closure over hook state) so withOneRetry() above can call it twice
 // without any React involvement, and so it too is directly unit-testable
@@ -162,9 +200,14 @@ export async function performUpload(finalized, { interviewSessionId, endedEarlyR
       // recording" discipline). Never retried on its own: the video is
       // already safely uploaded, so there is no data-loss risk left to
       // justify retrying just the additive audio artifact.
+      // transcribeRecording() already falls back to the raw video bytes when
+      // no audio artifact is attached, so a failed audio upload is never a
+      // reason to skip transcription too.
+      triggerTranscription(uploaded.id)
       return { ok: true, recording: uploaded, audio: null, audioError: audioErr }
     }
   }
+  triggerTranscription((audioUploaded || uploaded).id)
   return { ok: true, recording: audioUploaded || uploaded, audio: audioUploaded }
 }
 

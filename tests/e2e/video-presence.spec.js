@@ -11,13 +11,27 @@
 //
 // LIMITATION, stated plainly rather than glossed over: `/interview` is
 // Clerk-protected (confirmed in Phase 7's audit of middleware.js). This repo
-// has no Clerk test-mode bypass configured, and this sandbox cannot install
-// one blind. In a real CI/dev environment this spec should run with a Clerk
-// testing token / authenticated storageState per Clerk's own Playwright
-// testing docs (https://clerk.com/docs/testing/playwright) — until that is
-// wired up, this spec self-skips with a clear reason rather than failing
-// noisily or silently no-op'ing. It is checked in now so the moment auth
-// scaffolding exists, this coverage exists too.
+// has no Clerk test-mode bypass configured. Sept 2026 update: in sandboxes
+// with empty Clerk keys (like this one), that does NOT make the route open —
+// @clerk/nextjs instead activates its keyless mode, which tries to
+// auto-provision a dev Clerk instance over the network
+// (*.clerk.accounts.dev) and hangs/behaves inconsistently when the sandbox's
+// egress can't complete that handshake (see node_modules/@clerk/nextjs/dist/
+// types/server/keyless.d.ts). In a real CI/dev environment this spec should
+// run with a Clerk testing token / authenticated storageState per Clerk's
+// own Playwright testing docs (https://clerk.com/docs/testing/playwright), or
+// with real publishable/secret keys (which disable keyless mode) — until one
+// of those is configured, this spec self-skips with a clear reason rather
+// than failing noisily, hanging, or silently no-op'ing. It is checked in now
+// so the moment auth scaffolding exists, this coverage exists too.
+//
+// Sept 2026 "FINAL INTERVIEW + ADMIN ACCESS FIX" directive, Section 2: the
+// old buried "Turn on camera" text-link toggle and the fixed "Start voice
+// interview" button label were replaced by an explicit Interview Mode
+// selector (Text/Voice/Video cards) on the same canonical /interview setup
+// screen — this file's click targets below were updated to match
+// (`Interview mode: Video` card, then a mode-aware `Start video interview`
+// button). No behavioral change to the presence-only flow this spec covers.
 import { test, expect } from '@playwright/test'
 
 const HAS_TEST_AUTH = !!process.env.CLERK_TESTING_TOKEN
@@ -57,7 +71,7 @@ test.describe('video interview presence layer', () => {
     })
 
     await page.goto('/interview')
-    await page.getByRole('button', { name: /turn on camera/i }).click()
+    await page.getByRole('button', { name: /interview mode: video/i }).click()
     // Setup → start a session (mocked network so this never depends on a
     // live resume/AI backend).
     await page.route('**/api/interview/start', (route) => route.fulfill({
@@ -66,7 +80,7 @@ test.describe('video interview presence layer', () => {
         questions: [{ id: 'q1', question: 'Tell me about a challenging project.', answer_framework: 'STAR' }],
       },
     }))
-    await page.getByRole('button', { name: /start voice interview/i }).click()
+    await page.getByRole('button', { name: /start video interview/i }).click()
 
     await expect(page.getByText(/turn on video presence/i)).toBeVisible({ timeout: 10000 })
     await page.getByRole('button', { name: /enable camera/i }).click()
@@ -87,11 +101,11 @@ test.describe('video interview presence layer', () => {
   test('denying camera permission shows the denied state and offers audio-only fallback', async ({ page, context }) => {
     await context.clearPermissions() // simulate a denial by granting nothing
     await page.goto('/interview')
-    await page.getByRole('button', { name: /turn on camera/i }).click()
+    await page.getByRole('button', { name: /interview mode: video/i }).click()
     await page.route('**/api/interview/start', (route) => route.fulfill({
       json: { id: 'sess-e2e-video-2', type: 'behavioral', questions: [{ id: 'q1', question: 'Q1', answer_framework: 'STAR' }] },
     }))
-    await page.getByRole('button', { name: /start voice interview/i }).click()
+    await page.getByRole('button', { name: /start video interview/i }).click()
     await page.getByRole('button', { name: /enable camera/i }).click()
 
     await expect(page.getByText(/permission was denied|blocked/i)).toBeVisible({ timeout: 10000 })

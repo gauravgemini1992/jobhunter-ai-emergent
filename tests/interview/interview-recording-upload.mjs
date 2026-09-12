@@ -163,14 +163,163 @@ async function section2() {
   global.fetch = originalFetch
 }
 
+// ---------------- Section 3: automatic transcription trigger ------------
+// Sept 2026 "FINAL INTERVIEW + ADMIN ACCESS FIX" directive, Section 4:
+// services/interview/transcription.service.js + recordingService.
+// transcribeRecording() (already fully implemented, already covered by
+// scripts/smoke-test-recording-service.mjs, and already reachable via the
+// existing POST /interview/recordings/:id/transcribe route) was never
+// called from anywhere in the actual product — a genuinely dormant
+// capability. performUpload() now fires that EXISTING route automatically
+// once the video (and any audio artifact) upload succeeds. These tests
+// prove that trigger fires in exactly the right cases, targets the right
+// recording id, and — critically — can never affect uploadArtifacts()'s own
+// success/failure result even when transcription itself fails, since a
+// candidate's interview report must never be held hostage to a transcript.
+async function section3() {
+  console.log('\n-- Section 3: automatic transcription trigger (Section 4 fix) --')
+  const originalFetch = global.fetch
+
+  // 3a) Video-only upload succeeds -> the existing transcribe route is
+  //     called exactly once, against the just-uploaded recording's real id,
+  //     as a real POST (not e.g. a GET or a differently-shaped call).
+  {
+    const finalized = {
+      ok: true,
+      video: { blobUrl: 'blob:video-3a', mimeType: 'video/webm', durationMs: 15000, compositionUsed: false, endedEarlyReason: null },
+      audio: null,
+    }
+    const transcribeCalls = []
+    global.fetch = async (url, opts) => {
+      if (url === 'blob:video-3a') return { blob: async () => fakeVideoBlob() }
+      if (url === '/api/interview/recordings/upload') return { ok: true, status: 200, json: async () => ({ id: 'rec-3a' }) }
+      if (url === '/api/interview/recordings/rec-3a/transcribe') { transcribeCalls.push({ url, method: opts?.method }); return { ok: true, status: 200, json: async () => ({ id: 'rec-3a', status: 'TRANSCRIBING' }) } }
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+    const result = await performUpload(finalized, { interviewSessionId: 'sess-3a' })
+    assert(result.ok === true, '3a: the upload itself still succeeds')
+    assert(transcribeCalls.length === 1, `3a: the transcribe route is called exactly once after a successful video-only upload (got ${transcribeCalls.length})`)
+    assert(transcribeCalls[0]?.method === 'POST', '3a: the transcribe call is a real POST')
+  }
+
+  // 3b) Video + audio both succeed -> transcribe is still called exactly
+  //     ONCE (never once per artifact), against the shared recording id both
+  //     uploads report.
+  {
+    const finalized = {
+      ok: true,
+      video: { blobUrl: 'blob:video-3b', mimeType: 'video/webm', durationMs: 15000, compositionUsed: false, endedEarlyReason: null },
+      audio: { state: (await import('../../hooks/useMediaController.js')).RecordingState.READY, blobUrl: 'blob:audio-3b', mimeType: 'audio/webm' },
+    }
+    const transcribeCalls = []
+    global.fetch = async (url) => {
+      if (url === 'blob:video-3b') return { blob: async () => fakeVideoBlob() }
+      if (url === 'blob:audio-3b') return { blob: async () => fakeAudioBlob() }
+      if (url === '/api/interview/recordings/upload') return { ok: true, status: 200, json: async () => ({ id: 'rec-3b' }) }
+      if (url === '/api/interview/recordings/rec-3b/audio') return { ok: true, status: 200, json: async () => ({ id: 'rec-3b' }) }
+      if (url === '/api/interview/recordings/rec-3b/transcribe') { transcribeCalls.push(url); return { ok: true, status: 200, json: async () => ({}) } }
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+    const result = await performUpload(finalized, { interviewSessionId: 'sess-3b' })
+    assert(result.ok === true && result.audio != null, '3b: both video and audio uploads succeed')
+    assert(transcribeCalls.length === 1, `3b: transcribe fires exactly once (not once per artifact) even when both video and audio uploaded (got ${transcribeCalls.length})`)
+  }
+
+  // 3c) Video succeeds but the additive audio upload fails -> transcribe
+  //     STILL fires against the video's id. transcribeRecording() already
+  //     falls back to the raw video bytes when no audio artifact is
+  //     attached, so a failed audio upload is never a reason to leave
+  //     transcription dormant too.
+  {
+    const finalized = {
+      ok: true,
+      video: { blobUrl: 'blob:video-3c', mimeType: 'video/webm', durationMs: 15000, compositionUsed: false, endedEarlyReason: null },
+      audio: { state: (await import('../../hooks/useMediaController.js')).RecordingState.READY, blobUrl: 'blob:audio-3c', mimeType: 'audio/webm' },
+    }
+    const transcribeCalls = []
+    global.fetch = async (url) => {
+      if (url === 'blob:video-3c') return { blob: async () => fakeVideoBlob() }
+      if (url === 'blob:audio-3c') return { blob: async () => fakeAudioBlob() }
+      if (url === '/api/interview/recordings/upload') return { ok: true, status: 200, json: async () => ({ id: 'rec-3c' }) }
+      if (url === '/api/interview/recordings/rec-3c/audio') return { ok: false, status: 500, json: async () => ({ error: 'audio upload failed' }) }
+      if (url === '/api/interview/recordings/rec-3c/transcribe') { transcribeCalls.push(url); return { ok: true, status: 200, json: async () => ({}) } }
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+    const result = await performUpload(finalized, { interviewSessionId: 'sess-3c' })
+    assert(result.ok === true && result.audio === null, '3c: the video upload result is unaffected by the failed audio artifact (unchanged from Section 2c)')
+    assert(transcribeCalls.length === 1, `3c: transcribe still fires using the video recording's id even though the additive audio upload failed (got ${transcribeCalls.length})`)
+  }
+
+  // 3d) The video upload itself fails on both attempts (withOneRetry gives
+  //     up) -> no recording was ever created, so transcribe must NEVER
+  //     fire. Extends Section 2b's exact scenario with the new assertion.
+  {
+    const finalized = {
+      ok: true,
+      video: { blobUrl: 'blob:video-3d', mimeType: 'video/webm', durationMs: 15000, compositionUsed: false, endedEarlyReason: null },
+      audio: null,
+    }
+    const transcribeCalls = []
+    global.fetch = async (url) => {
+      if (url === 'blob:video-3d') return { blob: async () => fakeVideoBlob() }
+      if (url === '/api/interview/recordings/upload') return { ok: false, status: 500, json: async () => ({ error: 'server error' }) }
+      if (String(url).includes('/transcribe')) transcribeCalls.push(url)
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+    let threw = null
+    try { await withOneRetry(() => performUpload(finalized, { interviewSessionId: 'sess-3d' }), { delayMs: 5 }) }
+    catch (e) { threw = e }
+    assert(threw != null, '3d: the upload still fails end-to-end (unchanged from Section 2b)')
+    assert(transcribeCalls.length === 0, `3d: transcribe is NEVER called when no recording was ever successfully created (got ${transcribeCalls.length})`)
+  }
+
+  // 3e) The transcribe call itself fails (simulated network error) -> this
+  //     must NEVER surface as a failure of the upload it rides on. A
+  //     candidate's interview report and saved recording must never be put
+  //     at risk by a transcription hiccup — the whole point of firing it
+  //     fire-and-forget rather than awaiting it.
+  {
+    const finalized = {
+      ok: true,
+      video: { blobUrl: 'blob:video-3e', mimeType: 'video/webm', durationMs: 15000, compositionUsed: false, endedEarlyReason: null },
+      audio: null,
+    }
+    global.fetch = async (url) => {
+      if (url === 'blob:video-3e') return { blob: async () => fakeVideoBlob() }
+      if (url === '/api/interview/recordings/upload') return { ok: true, status: 200, json: async () => ({ id: 'rec-3e' }) }
+      if (url === '/api/interview/recordings/rec-3e/transcribe') throw new Error('simulated network failure calling transcribe')
+      throw new Error(`unexpected fetch: ${url}`)
+    }
+    let threw = null
+    let result = null
+    try { result = await performUpload(finalized, { interviewSessionId: 'sess-3e' }) }
+    catch (e) { threw = e }
+    assert(threw === null, '3e: performUpload() never throws because the (unawaited) transcribe call failed')
+    assert(result?.ok === true && result?.recording?.id === 'rec-3e', '3e: the upload result is reported as a full success regardless of the transcribe failure')
+
+    // Give the fire-and-forget transcribe call's own rejection a tick to
+    // settle so its .catch(() => {}) runs before this process's normal exit
+    // — proves it is truly swallowed, never an unhandled rejection.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+
+  global.fetch = originalFetch
+}
+
 async function run() {
   await section1()
   await section2()
+  await section3()
   if (failures > 0) {
     console.error(`\n${failures} assertion(s) failed.`)
     process.exit(1)
   }
   console.log('\nAll interview-recording-upload assertions passed.')
 }
+
+process.on('unhandledRejection', (err) => {
+  failures++
+  console.error(`FAIL: unhandled promise rejection — the Section 4 transcription trigger must always be caught internally: ${err?.message || err}`)
+})
 
 run()

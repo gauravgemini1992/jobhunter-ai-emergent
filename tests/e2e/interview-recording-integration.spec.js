@@ -181,9 +181,12 @@ test('video-mode /interview records real camera+mic via the separate recording s
 
     await page.goto('/interview')
 
-    // ---- Setup: turn video mode on, then start. ----
-    await page.getByRole('button', { name: /turn on camera/i }).click()
-    await page.getByRole('button', { name: /start voice interview/i }).click()
+    // ---- Setup: select Video mode, then start. (Sept 2026 Section 2 fix
+    // replaced the old "Turn on camera" toggle + fixed "Start voice
+    // interview" label with an explicit Interview Mode selector and a
+    // mode-aware Start button — updated here to match.) ----
+    await page.getByRole('button', { name: /interview mode: video/i }).click()
+    await page.getByRole('button', { name: /start video interview/i }).click()
 
     // ---- Welcome: consent gate for the PREVIEW stream (useNovaVideo) —
     // completely separate from, and unaffected by, the recording stream this
@@ -284,8 +287,11 @@ test('video-mode /interview records real camera+mic via the separate recording s
     const { uploadRequests, audioUploadRequests } = await mockInterviewApis(page)
 
     await page.goto('/interview')
-    await page.getByRole('button', { name: /use text instead/i }).click()
-    await page.getByRole('button', { name: /start voice interview/i }).click()
+    // Sept 2026 Section 2 fix: "Use text instead" is now the Text card in the
+    // explicit Interview Mode selector, and the Start button label follows
+    // the selected mode.
+    await page.getByRole('button', { name: /interview mode: text/i }).click()
+    await page.getByRole('button', { name: /start text interview/i }).click()
 
     const readyButton = page.getByRole('button', { name: /i'm ready/i })
     await expect(readyButton).toBeVisible({ timeout: 10000 })

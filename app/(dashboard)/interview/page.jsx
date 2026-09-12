@@ -30,7 +30,7 @@ import {
   Sparkles, Loader2, Mic, MicOff, StopCircle, RotateCcw,
   MessageSquare, Brain, Users, Lightbulb, ArrowRight, Target,
   History, Volume2, VolumeX, PenSquare, Keyboard, CheckCircle2, AlertTriangle,
-  Timer, Type, Zap, Video, VideoOff,
+  Timer, Type, Zap, Video,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
@@ -46,6 +46,7 @@ import { cn } from '@/packages/utils/cn'
 import { useNovaVoice } from '@/hooks/useNovaVoice'
 import { useNovaVideo } from '@/hooks/useNovaVideo'
 import { useInterviewRecording } from '@/hooks/useInterviewRecording'
+import { useMicHealth, PermissionState } from '@/hooks/useMicHealth'
 import {
   VideoConsentGate, CameraPreviewTile, VideoControlsBar, NetworkStatusChip,
   VideoCountdown, PauseResumeButton, VideoDiagnosticsNote,
@@ -57,6 +58,20 @@ const TYPES = [
   { key: 'technical',  label: 'Technical',  icon: Brain,        desc: 'Role-specific hands-on problems',        color: 'text-sky-400' },
   { key: 'hr',         label: 'HR',         icon: MessageSquare,desc: 'Culture, motivation, comp discussion',   color: 'text-emerald-400' },
   { key: 'scenario',   label: 'Scenario',   icon: Lightbulb,    desc: 'Hypothetical situation-based problems',  color: 'text-amber-400' },
+]
+
+// Sept 2026 "FINAL INTERVIEW + ADMIN ACCESS FIX" directive, Section 2 — an
+// explicit, equal-footing Interview Mode selector. Previously Text/Video were
+// buried as small text-link toggles next to the Start button ("Use text
+// instead" / "Turn on camera"), easy to miss and not visually equivalent to
+// the primary voice flow. This is a pure selection-state/UI change: each
+// card only flips the pre-existing textMode/videoMode setters (unchanged) —
+// the question flow, mic pipeline, and Phase F.1 recording machinery those
+// drive were already correct and are untouched here.
+const MODES = [
+  { key: 'text',  label: 'Text',  icon: Type,  desc: 'Type your answers. No mic or camera needed.' },
+  { key: 'voice', label: 'Voice', icon: Mic,   desc: 'Nova asks each question aloud — you answer by speaking.' },
+  { key: 'video', label: 'Video', icon: Video, desc: 'Voice interview plus a live camera self-view (recorded for review).' },
 ]
 
 // Common English filler words we detect in the transcript.
@@ -98,6 +113,10 @@ export default function InterviewPage() {
   // hooks/useInterviewRecording.js's header for the full rationale. Only
   // ever engaged when videoMode is true; audio/text mode never touches it.
   const recording = useInterviewRecording()
+  // Sept 2026 Section 1 fix — real mic permission/device state machine for
+  // the voice/text answer-capture path (audio-only; never touches the
+  // camera). See hooks/useMicHealth.js's header for the full rationale.
+  const micHealth = useMicHealth()
 
   // Phases: setup → welcome → live → completed
   const [phase, setPhase] = useState('setup')
@@ -120,6 +139,13 @@ export default function InterviewPage() {
     if (v) setTextMode(false)
   }, [])
   useEffect(() => { if (textMode && videoMode) setVideoModeRaw(false) }, [textMode, videoMode])
+  // Sept 2026 Section 4 fix — set once complete() confirms the recording
+  // itself uploaded successfully (see below); null for every text/voice-mode
+  // interview (no recording ever exists) and for a video interview whose
+  // upload never completed. FinalReport uses it to poll for the transcript
+  // that hooks/useInterviewRecording.js's uploadArtifacts() now triggers
+  // automatically — never blocks or delays the report itself.
+  const [recordingId, setRecordingId] = useState(null)
   const [showCountdown, setShowCountdown] = useState(false)
   const [paused, setPaused] = useState(false)
   const cameraWasOnBeforePauseRef = useRef(true)
@@ -193,25 +219,41 @@ export default function InterviewPage() {
     // gesture (the click on "I'm ready — begin"). We call getUserMedia here
     // synchronously in the click handler chain. Once granted, subsequent
     // auto-starts within this page load will work on ALL browsers.
+    //
+    // Sept 2026 Section 1 fix: this used to be a raw, one-shot
+    // navigator.mediaDevices.getUserMedia() call, stopped again immediately
+    // ("we only needed the permission grant"). On denial it showed exactly
+    // one toast and then STILL entered the live phase — so the candidate
+    // landed on a screen that looked completely normal ("Tap the mic to
+    // start answering") with no persistent sign anything was wrong, because
+    // this raw probe never touched voice.error (the field the live phase's
+    // recovery banner actually watches). Now this goes through
+    // useMicHealth() — the same already-tested useMediaController() state
+    // machine Phase F.1 already uses for video-mode recording — which (a)
+    // KEEPS the stream open afterward (rather than stopping it) so real
+    // mid-interview loss/device-change detection works, and (b) leaves its
+    // result in micHealth.permission/.error, which the live phase reads on
+    // every render — no stale-toast-then-calm-UI gap.
     if (!textMode && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-        // Immediately release the mic; SpeechRecognition opens its own stream.
-        // We only needed the permission grant.
-        stream.getTracks().forEach((t) => t.stop())
+      const result = await micHealth.requestAccess()
+      if (result.ok) {
         micGrantedRef.current = true
-      } catch (err) {
+      } else {
         // Permission denied or hardware unavailable — offer text mode.
-        const name = err?.name || ''
-        if (name === 'NotAllowedError' || name === 'SecurityError') {
-          toast.error('Microphone blocked. Enable it in your browser settings, or switch to text mode.')
-        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        const name = result.error?.name || result.error?.code || ''
+        if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
           toast.error('No microphone detected. Switching to text mode.')
           setTextMode(true)
+        } else if (name === 'NotAllowedError' || name === 'SecurityError') {
+          toast.error('Microphone blocked. You can retry or switch to text mode from the interview screen.')
         } else {
-          toast.error('Could not access the microphone. Try again or switch to text mode.')
+          toast.error('Could not access the microphone. You can retry or switch to text mode from the interview screen.')
         }
-        // Continue anyway — user can retry the mic or switch to text
+        // Continue anyway — never block the interview. Unlike before, the
+        // live phase now shows a PERSISTENT recovery banner driven by
+        // micHealth's real, live permission state (not just this one-shot
+        // toast), with a genuine Retry (re-runs requestAccess from a real
+        // click) and Switch-to-text action.
       }
     }
     // Phase F.1 — start the real recording ONLY for video-mode interviews,
@@ -332,8 +374,20 @@ export default function InterviewPage() {
   const startMic = useCallback(() => {
     try { voice.cancelSpeak() } catch {}
     durationRef.current.start = Date.now()
+    // Sept 2026 Section 1 fix: if useMicHealth already holds a confirmed,
+    // live grant (from beginQuestioning(), or a prior retry), skip
+    // useNovaVoice's own internal getUserMedia probe — it would otherwise
+    // fire a second, redundant getUserMedia call on every single "tap the
+    // mic" click. skipPermissionCheck already existed in
+    // useNovaVoice.startListen() for exactly this kind of caller-already-
+    // confirmed case; when micHealth hasn't confirmed anything (e.g. it
+    // failed at the start and hasn't been retried yet), this stays false
+    // and startListen() does its own probe exactly as before — no
+    // regression either way.
+    const micConfirmed = micHealth.permission === PermissionState.GRANTED && micHealth.active
     voice.startListen({
       continuous: true,
+      skipPermissionCheck: micConfirmed,
       onPartial: (_p) => { /* voice.partial handles the UI */ },
       onFinal:   (f) => setTranscript(f || ''),
       onError:   (err) => {
@@ -347,7 +401,7 @@ export default function InterviewPage() {
         }
       },
     })
-  }, [voice])
+  }, [voice, micHealth.permission, micHealth.active])
 
   const stopMic = useCallback(() => {
     voice.stopListen()
@@ -436,6 +490,10 @@ export default function InterviewPage() {
       // Privacy default: the camera has no reason to stay on once the
       // interview is over. Stops every track (see useNovaVideo.stopPreview).
       if (videoMode) video.stopPreview()
+      // Sept 2026 Section 1 fix: same privacy default for the mic-health
+      // monitoring stream — it has no reason to stay open once the
+      // interview is over either.
+      try { micHealth.release() } catch {}
       // Phase F.1 — finalize and upload the SEPARATE recording stream (if
       // one was started this session). Runs after the interview's own
       // completion is already shown, and NEVER blocks or fails it — a
@@ -458,6 +516,12 @@ export default function InterviewPage() {
           .then((finalized) => recording.uploadArtifacts(finalized, { interviewSessionId: session.id }))
           .then((result) => {
             if (result?.ok) {
+              // Sept 2026 Section 4 fix — surface the uploaded recording's id
+              // so FinalReport can poll for the transcript that
+              // uploadArtifacts() just triggered in the background. Set
+              // BEFORE reset(): reset() only touches the recording hook's own
+              // stream/blob state, never this page-level id.
+              setRecordingId(result.recording?.id || null)
               recording.reset()
             } else {
               try { recording.releaseStream() } catch {}
@@ -485,6 +549,10 @@ export default function InterviewPage() {
     if (voice.isListening) stopMic()
     voice.cancelSpeak()
     if (videoMode) video.stopPreview()
+    // Sept 2026 Section 1 fix: hygiene release, same reasoning as
+    // recording.reset() below — restart() is never reachable while a mic
+    // session could be actively needed, so this is just cleanup.
+    try { micHealth.release() } catch {}
     // Phase F.1 — defensive/idempotent hygiene only. restart() is only ever
     // reachable from the 'welcome' phase (before any recording could have
     // started) or the 'completed' phase (after complete() has already
@@ -493,7 +561,7 @@ export default function InterviewPage() {
     // stream/blob state. Safe to call even if nothing was ever started.
     recording.reset()
     setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setCurrentIdx(0); setAskedIndices([]); setFollowUp(null); setTranscript(''); setAskedFollowUpFor({}); setNovaSpokenForQid(null); setTextMode(false)
-    setVideoModeRaw(false); setShowCountdown(false); setPaused(false)
+    setVideoModeRaw(false); setShowCountdown(false); setPaused(false); setRecordingId(null)
   }
 
   return (
@@ -556,6 +624,7 @@ export default function InterviewPage() {
               transcript={transcript}
               setTranscript={setTranscript}
               voice={voice}
+              micHealth={micHealth}
               textMode={textMode} setTextMode={setTextMode}
               videoMode={videoMode} video={video}
               paused={paused} onPause={pauseInterview} onResume={resumeInterview}
@@ -572,7 +641,7 @@ export default function InterviewPage() {
           )}
 
           {phase === 'completed' && finalReport && (
-            <FinalReport key="done" report={finalReport} restart={restart} answers={answers} />
+            <FinalReport key="done" report={finalReport} restart={restart} answers={answers} recordingId={recordingId} />
           )}
         </AnimatePresence>
       </div>
@@ -590,6 +659,17 @@ function SetupPhase({
   start, starting, voice, textMode, setTextMode,
   videoMode, setVideoMode, video,
 }) {
+  // Sept 2026 fix — one derived value drives the mode selector, the Start
+  // button's label/icon, and the video-specific hint below, so they can
+  // never disagree with each other or with the actual textMode/videoMode
+  // state the rest of the page (and Phase F.1's recording wiring) reads.
+  const activeMode = textMode ? 'text' : videoMode ? 'video' : 'voice'
+  const selectMode = (key) => {
+    if (key === 'text') setTextMode(true)
+    else if (key === 'video') setVideoMode(true) // already clears textMode — see the wrapper above
+    else { setTextMode(false); setVideoMode(false) } // 'voice'
+  }
+
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }}>
       <GlassCard strong className="p-5 md:p-6">
@@ -631,6 +711,54 @@ function SetupPhase({
           })}
         </div>
 
+        {/* Interview Mode — Sept 2026 fix (Section 2): explicit, equal-footing
+            Text / Voice / Video selector. Replaces the old buried "Use text
+            instead" / "Turn on camera" toggle links with three cards styled
+            like the Interview type selector above, so video is a first-class
+            choice, not an afterthought. */}
+        <div className="mb-5">
+          <div className="text-[11px] uppercase tracking-widest text-muted-foreground mb-2">Interview mode</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3">
+            {MODES.map((m) => {
+              const Icon = m.icon
+              const active = activeMode === m.key
+              return (
+                <button
+                  key={m.key}
+                  type="button"
+                  aria-label={`Interview mode: ${m.label}`}
+                  aria-pressed={active}
+                  onClick={() => selectMode(m.key)}
+                  className={cn(
+                    'text-left p-3 sm:p-4 rounded-2xl border transition-all',
+                    active ? 'border-purple-500/60 bg-purple-500/10' : 'border-border/40 hover:border-border hover:bg-background/40'
+                  )}
+                >
+                  <div className="flex items-center gap-2 mb-1">
+                    <Icon className={cn('w-4 h-4', active ? 'text-purple-300' : 'text-muted-foreground')} />
+                    <span className="text-sm font-semibold">{m.label}</span>
+                    {active && <CheckCircle2 className="w-3.5 h-3.5 text-purple-400 ml-auto" />}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground leading-tight">{m.desc}</div>
+                </button>
+              )
+            })}
+          </div>
+          {!voice.supported && (
+            <div className="mt-2 text-[11px] text-yellow-300 inline-flex items-center gap-1.5">
+              <AlertTriangle className="w-3 h-3" /> Voice not detected in this browser — text mode will be used.
+            </div>
+          )}
+          {videoMode && (
+            <div className="mt-3 flex items-center gap-3 flex-wrap">
+              <VideoDiagnosticsNote video={video} />
+              <span className="text-[11px] text-muted-foreground max-w-md">
+                You&apos;ll be asked to allow camera + microphone access on the next screen. Your video will be recorded so you can review your interview performance afterward.
+              </span>
+            </div>
+          )}
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
           <Input
             placeholder="Target role (optional)"
@@ -668,45 +796,17 @@ function SetupPhase({
             disabled={starting}
             className="bg-purple-500 hover:bg-purple-600 rounded-2xl h-11 px-6 gap-2 purple-glow"
           >
-            {starting ? <><Loader2 className="w-4 h-4 animate-spin" /> Preparing questions…</> : <><Mic className="w-4 h-4" /> Start voice interview</>}
-          </Button>
-          <button
-            type="button"
-            onClick={() => setTextMode((v) => !v)}
-            className="text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition inline-flex items-center gap-1.5"
-          >
-            <Keyboard className="w-3.5 h-3.5" />
-            {textMode ? 'Voice mode' : 'Use text instead'}
-          </button>
-          {/* Phase 9 — Video presence toggle. Mutually exclusive with text
-              mode (enforced in the parent); answers are still captured by
-              voice exactly as audio mode does. */}
-          <button
-            type="button"
-            onClick={() => setVideoMode(!videoMode)}
-            className={cn(
-              'text-[12px] uppercase tracking-widest transition inline-flex items-center gap-1.5',
-              videoMode ? 'text-purple-300' : 'text-muted-foreground hover:text-foreground'
+            {starting ? (
+              <><Loader2 className="w-4 h-4 animate-spin" /> Preparing questions…</>
+            ) : activeMode === 'text' ? (
+              <><Type className="w-4 h-4" /> Start text interview</>
+            ) : activeMode === 'video' ? (
+              <><Video className="w-4 h-4" /> Start video interview</>
+            ) : (
+              <><Mic className="w-4 h-4" /> Start voice interview</>
             )}
-          >
-            {videoMode ? <Video className="w-3.5 h-3.5" /> : <VideoOff className="w-3.5 h-3.5" />}
-            {videoMode ? 'Video presence on' : 'Turn on camera'}
-          </button>
-          {!voice.supported && (
-            <span className="text-[11px] text-yellow-300 inline-flex items-center gap-1.5">
-              <AlertTriangle className="w-3 h-3" /> Voice not detected in this browser — text mode will be used.
-            </span>
-          )}
+          </Button>
         </div>
-
-        {videoMode && (
-          <div className="mt-4 flex items-center gap-3 flex-wrap">
-            <VideoDiagnosticsNote video={video} />
-            <span className="text-[11px] text-muted-foreground max-w-md">
-              You will be asked to allow camera + microphone access on the next screen. Nothing is recorded or uploaded — it is a live self-view only.
-            </span>
-          </div>
-        )}
 
         {/* Phase 8 · Inline voice diagnostics (Bug F) */}
         <VoiceDiagnosticsPanel voice={voice} />
@@ -887,7 +987,7 @@ function WelcomePhase({
 
 function LivePhase({
   session, currentIdx, askedCount, followUp, activeQuestionText,
-  transcript, setTranscript, voice, textMode, setTextMode,
+  transcript, setTranscript, voice, micHealth, textMode, setTextMode,
   videoMode, video, paused, onPause, onResume,
   showTranscript, setShowTranscript, editingTranscript, setEditingTranscript,
   startMic, stopMic, replayQuestion,
@@ -908,6 +1008,40 @@ function LivePhase({
     if (voice.isListening || voice.error) setRequestingMic(false)
   }, [voice.isListening, voice.error])
   const handleStartMicClick = () => { setRequestingMic(true); startMic() }
+
+  // Sept 2026 Section 1 fix — micHealth's own state, surfaced alongside
+  // voice.error (which only ever reflects useNovaVoice/SpeechRecognition's
+  // OWN errors, never the initial beginQuestioning() probe, and never a
+  // silent mid-interview device.readyState change that SpeechRecognition
+  // itself doesn't happen to surface). Three real, distinguishable cases:
+  //   - UNAVAILABLE: no microphone device exists at all.
+  //   - DENIED/ERROR: a device exists but access is blocked/failed.
+  //   - a live 'device-ended' error: a device that WAS working just
+  //     disconnected mid-interview (real getUserMedia track 'ended' event,
+  //     not a guess — see hooks/useMicHealth.js).
+  // `micReconnected` distinguishes "still gone" from "a mic is available
+  // again, worth hitting Retry for" using the SAME live device list
+  // (updated by the browser's own 'devicechange' event, already wired
+  // inside useMediaController — nothing new to poll here).
+  const micBlocked = !textMode && (
+    micHealth?.permission === PermissionState.DENIED ||
+    micHealth?.permission === PermissionState.UNAVAILABLE ||
+    micHealth?.permission === PermissionState.ERROR ||
+    micHealth?.error != null
+  )
+  const micReconnected = micBlocked && (micHealth?.devices?.length || 0) > 0 && micHealth?.permission !== PermissionState.DENIED
+  const micHealthMessage = micHealth?.error?.userMessage
+    || (micHealth?.permission === PermissionState.UNAVAILABLE ? 'No microphone was detected on this device.' : null)
+    || (micHealth?.permission === PermissionState.DENIED ? 'Microphone access is blocked for this site.' : null)
+  const handleRetryMic = async () => {
+    setRequestingMic(true)
+    const result = await micHealth.requestAccess()
+    if (result.ok) handleStartMicClick()
+    else setRequestingMic(false)
+    // On failure micHealth.permission/.error already reflect the fresh
+    // attempt (a real re-render, not a stale closure) — the banner below
+    // updates from that on its own, no extra state needed here.
+  }
 
   // Phase 9 — lightweight, display-only answer timer for the video presence
   // experience. Purely presentational: the parent's durationRef (used for
@@ -998,15 +1132,26 @@ function LivePhase({
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
 
-      {/* Phase 8 · Voice error banner — surfaces WHY the mic isn't working. */}
-      {voice.error && !textMode && (
+      {/* Phase 8 · Voice error banner — surfaces WHY the mic isn't working.
+          Sept 2026 Section 1 fix: now ALSO driven by micHealth (real
+          PermissionState + live device-loss detection), not just
+          voice.error — so a denial/loss from beginQuestioning()'s initial
+          probe, or a genuine mid-interview unplug, shows this SAME
+          persistent, actionable banner instead of a toast that fades with
+          nothing left to show for it. */}
+      {(voice.error || micBlocked) && !textMode && (
         <div className="rounded-2xl border border-red-500/40 bg-red-500/10 text-red-200 px-4 py-3 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold">Voice issue detected</div>
-            <div className="text-xs mt-0.5 text-red-100/90">{voice.error?.userMessage || voice.error?.message || 'Unknown microphone error.'}</div>
+            <div className="text-xs mt-0.5 text-red-100/90">
+              {voice.error?.userMessage || voice.error?.message || micHealthMessage || 'Unknown microphone error.'}
+            </div>
+            {micReconnected && (
+              <div className="text-[11px] mt-1 text-emerald-300">A microphone is available again — click Retry to resume.</div>
+            )}
             <div className="mt-2 flex gap-3 flex-wrap text-[11px]">
-              <button onClick={handleStartMicClick} className="underline hover:text-white">Retry mic</button>
+              <button onClick={handleRetryMic} className="underline hover:text-white">Retry mic</button>
               <button onClick={() => setTextMode(true)} className="underline hover:text-white">Switch to typing</button>
               <Link href="/mic-test" className="underline hover:text-white">Run diagnostics</Link>
             </div>
@@ -1116,6 +1261,25 @@ function LivePhase({
             <style jsx>{`
               @keyframes waveform { from { transform: scaleY(0.3); } to { transform: scaleY(1); } }
             `}</style>
+          </div>
+        )}
+
+        {/* Sept 2026 Section 1 fix — real mic-level indicator (Web Audio
+            AnalyserNode, via useMicHealth/useMediaController). Independent
+            of voice.isListening: this confirms the HARDWARE is picking up
+            sound the moment micHealth.active is true, which is earlier and
+            more concrete feedback than waiting for a transcribed word to
+            appear. A positive-only confirmation, never a warning — matches
+            this page's existing rule (see VoiceDiagnosticsPanel's own
+            comment) that nothing here shows a persistent status banner
+            unless there's a REAL problem. */}
+        {micHealth?.active && !textMode && (
+          <div className="relative z-10 mt-3 flex items-center gap-1.5 text-[10px] text-muted-foreground/70" aria-hidden="true">
+            <span
+              className="w-1.5 h-1.5 rounded-full bg-emerald-400 transition-opacity"
+              style={{ opacity: 0.35 + Math.min(Math.max(micHealth.level || 0, 0), 1) * 0.65 }}
+            />
+            Mic input detected
           </div>
         )}
       </div>
@@ -1240,7 +1404,7 @@ function TextModeInput({ value, onChange, onSubmit }) {
 // Final Report — enriched with 12+ dimensions + client-side speaking metrics
 // -------------------------------------------------------------------------
 
-function FinalReport({ report, restart, answers }) {
+function FinalReport({ report, restart, answers, recordingId }) {
   const client = report._client || {}
   const dimensions = report.dimensions || {}
   const practiceMinutes = report.estimated_practice_minutes || Math.max(15, (report.top_gaps?.length || 0) * 20)
@@ -1335,6 +1499,17 @@ function FinalReport({ report, restart, answers }) {
           <div className="text-sm italic text-purple-300 border-l-2 border-purple-500 pl-3 mb-4">"{report.confidence_booster}"</div>
         )}
 
+        {/* Sept 2026 Section 4 fix — the already-implemented, already-tested
+            server-side transcription pipeline (services/interview/
+            transcription.service.js) used to be reachable only by direct API
+            call; nothing in the product ever triggered it. It now fires
+            automatically once a video interview's recording finishes
+            uploading (see hooks/useInterviewRecording.js), and this panel
+            surfaces the result here rather than leaving it dormant. Renders
+            nothing for text/voice-mode interviews (recordingId stays null —
+            no recording ever exists for those). */}
+        <RecordingTranscriptPanel recordingId={recordingId} />
+
         <div className="flex items-center gap-2 flex-wrap">
           <Button onClick={restart} className="bg-purple-500 hover:bg-purple-600 rounded-2xl h-11 px-5 gap-2">
             <RotateCcw className="w-4 h-4" /> Start another interview
@@ -1394,6 +1569,81 @@ function VoiceStatusBadge({ voice }) {
     <Badge className="bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] uppercase tracking-widest">
       Voice ready
     </Badge>
+  )
+}
+
+// Sept 2026 "FINAL INTERVIEW + ADMIN ACCESS FIX" directive, Section 4 — polls
+// the existing, unmodified GET /interview/recordings/:id route (returns the
+// decrypted transcript once services/interview/transcription.service.js has
+// finished) for the recording hooks/useInterviewRecording.js's
+// uploadArtifacts() just triggered transcription on. Deliberately decoupled
+// from that upload/transcribe promise chain — polling here never delays
+// releasing the recording hook's camera/mic hardware (see reset()/
+// releaseStream() in that file), and it keeps working even if this component
+// remounts (e.g. the report screen re-renders) since it re-derives
+// everything from `recordingId` alone. Renders nothing when recordingId is
+// null (every text/voice-mode interview, or a video interview whose upload
+// never completed) — this must never be a jarring UI element on the common
+// path.
+function RecordingTranscriptPanel({ recordingId }) {
+  const [rec, setRec] = useState(null)
+  const [attempts, setAttempts] = useState(0)
+  const MAX_ATTEMPTS = 12   // ~36s at POLL_MS below — generous for a real
+  const POLL_MS = 3000      // Whisper call, but bounded so a slow/failed
+                             // transcription can never poll forever.
+
+  useEffect(() => {
+    if (!recordingId) return
+    let cancelled = false
+    let timer = null
+
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/interview/recordings/${recordingId}`)
+        const data = await res.json().catch(() => null)
+        if (cancelled) return
+        if (res.ok && data) {
+          setRec(data)
+          if (['TRANSCRIBED', 'PARTIAL', 'FAILED', 'DELETED'].includes(data.status)) return // terminal — stop polling
+        }
+      } catch {
+        // Network hiccup — same best-effort spirit as the rest of this
+        // feature; just try again on the next tick.
+      }
+      if (!cancelled) {
+        setAttempts((a) => {
+          const next = a + 1
+          if (next < MAX_ATTEMPTS) timer = setTimeout(poll, POLL_MS)
+          return next
+        })
+      }
+    }
+    poll()
+    return () => { cancelled = true; if (timer) clearTimeout(timer) }
+  }, [recordingId])
+
+  if (!recordingId) return null
+
+  return (
+    <GlassCard className="p-4 mb-4">
+      <div className="flex items-center gap-2 mb-2">
+        <Video className="w-3.5 h-3.5 text-purple-400" />
+        <div className="text-[10px] uppercase tracking-[0.22em] text-purple-400">Recorded interview</div>
+      </div>
+      {rec?.transcript ? (
+        <div className="text-sm text-muted-foreground leading-relaxed max-h-56 overflow-y-auto whitespace-pre-wrap">
+          {rec.transcript}
+        </div>
+      ) : rec?.status === 'FAILED' ? (
+        <p className="text-[12px] text-muted-foreground">We couldn&apos;t generate a transcript for this recording. Your video was still saved.</p>
+      ) : attempts >= MAX_ATTEMPTS ? (
+        <p className="text-[12px] text-muted-foreground">Your transcript is taking longer than usual — it will still finish processing; check back later.</p>
+      ) : (
+        <p className="text-[12px] text-muted-foreground inline-flex items-center gap-1.5">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Transcribing your recorded interview…
+        </p>
+      )}
+    </GlassCard>
   )
 }
 

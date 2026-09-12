@@ -7,10 +7,21 @@
 // fades) rather than a generic Zoom/Teams-style call UI.
 //
 // This file owns ONLY presentation + the small amount of local state needed
-// to sequence consent → preview → countdown. It never talks to the network,
-// never records, and never evaluates anything about what the camera sees --
-// all scoring stays on services/interview/interview.service.js's existing
-// transcript/answer pipeline, untouched by this file.
+// to sequence consent → preview → countdown. It never itself talks to the
+// network or touches MediaRecorder, and never evaluates anything about what
+// the camera sees -- all scoring stays on
+// services/interview/interview.service.js's existing transcript/answer
+// pipeline, untouched by this file.
+//
+// Sept 2026 fix ("FINAL INTERVIEW + ADMIN ACCESS FIX", Section 2): video-mode
+// interviews ARE now recorded and uploaded for later review — see
+// app/(dashboard)/interview/page.jsx's separate hooks/useInterviewRecording.js
+// integration (Phase F.1), which opens its OWN independent camera+mic stream
+// alongside this component's preview-only one. That means the consent copy
+// below — previously "Nothing is recorded, uploaded, or stored" — was no
+// longer true and has been corrected. This file still never performs the
+// recording/upload itself; it just must never again claim, on the product's
+// behalf, that nothing does.
 
 import { useEffect, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -40,9 +51,9 @@ export function VideoConsentGate({ video, onEnable, onUseAudioInstead }) {
           <h3 className="font-display text-lg leading-tight">Turn on video presence</h3>
           <p className="mt-1.5 text-sm text-muted-foreground leading-relaxed">
             This interview will use your <span className="text-foreground/90 font-medium">Camera</span> and{' '}
-            <span className="text-foreground/90 font-medium">Microphone</span> for a live self-view and voice
-            answers. Nothing is recorded, uploaded, or stored — video stays on your device for the duration of
-            this session only.
+            <span className="text-foreground/90 font-medium">Microphone</span> for a live self-view while you
+            answer. Your video and audio will be recorded and securely stored so you can review your interview
+            performance afterward — it is never shared publicly or used for anything else.
           </p>
 
           {!video.supported && (
