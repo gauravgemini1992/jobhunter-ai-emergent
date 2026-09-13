@@ -47,6 +47,7 @@
         "test:resume-version-linkage": "node --import ./scripts/lib/register-at-alias.mjs tests/applications/resume-version-linkage.mjs",
         "test:nova-context-engine": "node --import ./scripts/lib/register-at-alias.mjs tests/nova/context-engine.mjs",
         "test:resume-optimization-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/resume-optimization-ownership.mjs",
+        "test:export-verification": "node --import ./scripts/lib/register-at-alias.mjs tests/resume/export-verification.mjs",
         "test:cron-ingest-company-jobs-production": "node scripts/cron/smoke-test-ingest-company-jobs-production.mjs",
         "migration:verify": "node scripts/migration/verify-migration.mjs",
         "migration:local-production": "node scripts/migration/run-local-production-restore.mjs --mode=plan",
