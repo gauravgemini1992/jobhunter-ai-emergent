@@ -20,8 +20,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { toast } from 'sonner'
-import { ArrowLeft, ExternalLink, CheckCircle2, Clock, Building2, Link2, AlertTriangle, FileEdit, Target, Sparkles, Briefcase, X } from 'lucide-react'
-import { timeAgo } from '@/packages/utils/format'
+import { ArrowLeft, ExternalLink, CheckCircle2, Clock, Building2, Link2, AlertTriangle, FileEdit, Target, Sparkles, Briefcase, X, Plus } from 'lucide-react'
+import { timeAgo, formatMoney } from '@/packages/utils/format'
 import { isAppliedOrLater, nextActionForStage, reminderUrgency, REMINDER_URGENCY_STYLES } from '@/packages/utils/application-status'
 import { isSafeExternalUrl } from '@/services/applications/url-safety'
 
@@ -378,21 +378,42 @@ export default function ApplicationWorkspacePage() {
             </Panel>
           )}
 
-          {/* Step 7 — read-only surfacing of the existing Offer Intelligence
-              (v3.1.8) record linked to this application. No offers UI is
-              built here (out of scope — offer management is its own future
-              phase); this just answers "is there an offer on this one". */}
-          {offers.length > 0 && (
-            <Panel title="Offer">
-              {offers.map(o => (
-                <div key={o.id} className="flex items-center gap-2 text-sm">
-                  <Briefcase className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <Badge variant="outline" className="text-[10px]">{o.status || 'received'}</Badge>
-                  {o.compensation?.base_annual && <span className="text-muted-foreground">{o.currency || ''} {Number(o.compensation.base_annual).toLocaleString()} base</span>}
-                </div>
-              ))}
-            </Panel>
-          )}
+          {/* Step 7 → v3.1.8 Offer Intelligence UI now exists (app/(dashboard)/
+              offers/*) — this used to be read-only ("out of scope — offer
+              management is its own future phase"); now each row opens the
+              real Offer workspace, and an empty state offers a real "Add
+              Offer" entry point pre-filled from this application instead of
+              a dead end. */}
+          <Panel
+            title="Offer"
+            right={offers.length === 0 && (
+              <Button
+                size="sm" variant="outline"
+                onClick={() => router.push(`/offers?applicationId=${id}&company=${encodeURIComponent(app.company || '')}&role=${encodeURIComponent(app.role || '')}`)}
+                className="rounded-xl gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />Add Offer
+              </Button>
+            )}
+          >
+            {offers.length > 0 ? (
+              <div className="space-y-1.5">
+                {offers.map(o => (
+                  <button
+                    key={o.id} type="button" onClick={() => router.push(`/offers/${o.id}`)}
+                    className="w-full flex items-center gap-2 text-sm text-left hover:bg-white/5 rounded-lg p-1.5 -m-1.5"
+                  >
+                    <Briefcase className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                    <Badge variant="outline" className="text-[10px]">{o.status || 'received'}</Badge>
+                    {o.compensation?.base_annual ? <span className="text-muted-foreground">{formatMoney(o.compensation.base_annual, o.currency)} base</span> : null}
+                    <ExternalLink className="w-3 h-3 text-muted-foreground ml-auto shrink-0" />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-muted-foreground">No offer logged for this application yet.</div>
+            )}
+          </Panel>
 
           <Panel title="Notes">
             <div className="space-y-2 mb-3 max-h-64 overflow-y-auto">

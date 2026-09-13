@@ -7,9 +7,9 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  Search, LayoutDashboard, FileText, Shield, Compass, MessageSquare, Send, Star, MapPin,
+  Search, LayoutDashboard, FileText, Shield, Compass, MessageSquare, Send, MapPin,
   Building2, LineChart, Settings, Trophy, Milestone, Sparkles, ArrowRight, X, Briefcase,
-  BookOpen, LifeBuoy, Scale, Rocket, Users, Heart, Command,
+  BookOpen, LifeBuoy, Scale, Rocket, Users, Heart, Command, Banknote,
 } from 'lucide-react'
 
 const ROUTES = [
@@ -20,7 +20,11 @@ const ROUTES = [
   { grp: 'My Career',   label: 'Career Roadmap',      hint: 'Your 90-day / 6-mo / 1-yr plan',     href: '/roadmap',      icon: Compass,         keys: ['roadmap','my roadmap','career path','plan'] },
   { grp: 'My Career',   label: 'Interview Studio',    hint: 'Rehearse with the AI panel',         href: '/interview',    icon: MessageSquare,   keys: ['interview','mock','my interviews','practice'] },
   { grp: 'My Career',   label: 'Applications',        hint: '13-stage pipeline',                  href: '/applications', icon: Send,            keys: ['applications','apps','my applications','pipeline'] },
-  { grp: 'My Career',   label: 'Applications',        hint: 'Track and manage your applications',  href: '/applications', icon: Star,            keys: ['offers','my offers','negotiate','salary','applications'] },
+  // v3.1.8 Offer Intelligence — was a dead-link workaround pointing at
+  // /applications (BUG-UAT-09, testing/deployment-safety-bug-log.md) since
+  // /offers never existed. Real page now exists; the fix is a real entry,
+  // not a redirect to the nearest working page.
+  { grp: 'My Career',   label: 'Offers',              hint: 'Compensation, readiness, negotiation', href: '/offers',       icon: Banknote,        keys: ['offers','my offers','negotiate','salary','compensation','offer letter'] },
   { grp: 'Discover',    label: 'Opportunities',       hint: 'Live job matches',                   href: '/jobs',         icon: Briefcase,       keys: ['jobs','opportunities','matches','openings'] },
   { grp: 'Discover',    label: 'Companies',           hint: 'AI research briefs',                 href: '/companies',    icon: Building2,       keys: ['companies','company','research'] },
   { grp: 'Insights',    label: 'Analytics',           hint: 'Your career metrics',                href: '/analytics',    icon: LineChart,       keys: ['analytics','metrics','stats'] },

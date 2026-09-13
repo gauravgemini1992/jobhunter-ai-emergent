@@ -16,7 +16,7 @@ Only REAL bugs found via execution or grep-verified code audits.
 - **Symptom:** Cmd+K spotlight and offer-received nudge linked to `/offers`; page did not exist
 - **Fix:** Both hrefs updated to `/applications` (the closest existing page for offer management)
 - **Verification:** `bash /app/scripts/pre-deploy/run-all.sh --skip-build` returns exit 0 after fix
-- **Status:** FIXED
+- **Status:** FIXED (workaround) — **superseded 2026-09-13**: the v3.1.8 Offer Intelligence UI now exists (`app/(dashboard)/offers/*`), so both hrefs point at the real `/offers` page instead of the `/applications` stand-in. `03-dead-routes.sh` still passes (a real `page.jsx` now backs the href it's checking).
 
 ### BUG-UAT-10 (script bug, not product bug) — Interview sanity check false positive
 - **Discovery:** First run of `05-interview-sanity.sh`

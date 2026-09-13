@@ -11,6 +11,13 @@ const isProtectedRoute = createRouteMatcher([
   '/jobs/:path*',
   '/applications',
   '/applications/:path*',
+  // v3.1.8 Offer Intelligence — app/(dashboard)/offers/* was added without
+  // ever being added here, so an unauthenticated request could reach the
+  // page shell (API calls underneath still 401 via isProtectedApi below,
+  // but every other dashboard route redirects to sign-in before the page
+  // renders at all — this closes that inconsistency).
+  '/offers',
+  '/offers/:path*',
   '/coach',
   '/coach/:path*',
   '/companies',

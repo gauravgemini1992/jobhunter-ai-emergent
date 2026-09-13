@@ -51,10 +51,15 @@ function computeNudges({ data }) {
       body: "No status change in a while on these. Worth a nudge, or an honest write-off so your pipeline reflects reality.",
       href: '/applications', cta: 'Review pipeline' })
   }
+  // v3.1.8 Offer Intelligence — was a dead condition (nothing ever set
+  // b.offer_received/offers_pending — see momentum.service.js's
+  // computeHeroBrief(), which now derives both from the real `offers`
+  // collection) linking to /applications as a stand-in since /offers never
+  // existed (BUG-UAT-09). Now backed by real data and a real destination.
   if (b.offer_received || (b.offers_pending && b.offers_pending > 0)) {
     nudges.push({ id: 'offer', icon: Trophy, tone: 'gold', title: 'You have an offer to review',
-      body: 'Let me benchmark it against public market data before you reply.',
-      href: '/applications', cta: 'Review offer' })
+      body: 'Compensation breakdown, readiness score and negotiation guidance are ready whenever you are.',
+      href: '/offers', cta: 'Review offer' })
   }
   if (b.milestone_hit) {
     const label = typeof b.milestone_hit === 'string' ? b.milestone_hit : (b.milestone_hit.name || 'milestone unlocked')

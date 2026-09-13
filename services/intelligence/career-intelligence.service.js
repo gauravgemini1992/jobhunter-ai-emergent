@@ -152,12 +152,25 @@ Return JSON:
     // API route uses) and the stalledApplications() aggregation added
     // alongside this. Fetched defensively so a failure here never blocks
     // the rest of the brief.
-    const [dueReminders, stalled] = await Promise.all([
+    // v3.1.8 Offer Intelligence — same gap as follow_ups_due/stalled_
+    // applications above: CopilotNudges.jsx's "You have an offer to review"
+    // nudge has always checked brief.offer_received / brief.offers_pending,
+    // but nothing ever populated either field (the `offers` collection
+    // didn't exist yet when that nudge was written), so it could never
+    // fire. Reads the real offers collection via repos.offer — deliberately
+    // NOT the applications.status === 'offer' proxy used elsewhere (e.g.
+    // computeRecruiterReadiness / computeBusinessIntelligence above), since
+    // that proxy predates this collection and an application can now reach
+    // the offer stage without an Offer record ever being created.
+    const [dueReminders, stalled, userOffers] = await Promise.all([
       remindersService.due({ userId, limit: 50 }).catch(() => []),
       applicationAnalyticsService.stalledApplications(userId).catch(() => ({ count: 0 })),
+      repos.offer.findByUser(userId, { limit: 200 }).catch(() => []),
     ])
     const followUpsDue = dueReminders.length
     const stalledCount = stalled.count || 0
+    const offersPendingCount = userOffers.filter(o => ['received', 'reviewing', 'negotiating'].includes(o.status)).length
+    const hasNewOffer = userOffers.some(o => o.status === 'received')
 
     // Career Intelligence Score (approximate from dashboard signal)
     const ats = atsList[0]?.overall_ats_score ?? a.ats_score ?? 0
@@ -223,6 +236,8 @@ STRICT OUTPUT RULES (must follow):
       // directly; stalled_applications feeds its own nudge.
       follow_ups_due: followUpsDue,
       stalled_applications: stalledCount,
+      offer_received: hasNewOffer,
+      offers_pending: offersPendingCount,
       _meta: {
         generated_at: new Date().toISOString(),
         signals: {
@@ -230,6 +245,7 @@ STRICT OUTPUT RULES (must follow):
           saved_total: g.saved_jobs.length, saved_recent: savedRecent.length,
           has_roadmap: !!roadmap, days_since_interview: daysSinceInterview,
           follow_ups_due: followUpsDue, stalled_applications: stalledCount,
+          offers_pending: offersPendingCount,
         },
         disclaimer: 'Brief compiled from your Career Graph. All figures are deterministic — not AI estimates.',
       },

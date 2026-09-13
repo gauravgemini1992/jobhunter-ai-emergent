@@ -34,3 +34,19 @@ export function titleCaseName(name) {
 export function initials(name = '') {
   return name.split(' ').filter(Boolean).map(s => s[0]).slice(0, 2).join('').toUpperCase() || '?'
 }
+
+// Offer Intelligence (v3.1.8) — shared money formatter for the Offers list,
+// detail and comparison pages. Locale is picked per-currency so INR renders
+// in native lakh/crore grouping (the product's default currency/country)
+// while other currencies still group correctly. Never throws: falls back to
+// a plain "<code> <number>" string if Intl can't format the given currency.
+const CURRENCY_LOCALE = { INR: 'en-IN', USD: 'en-US', EUR: 'en-IE', GBP: 'en-GB', SGD: 'en-SG', AED: 'en-AE' }
+export function formatMoney(amount, currency = 'INR') {
+  const n = Number(amount)
+  if (!Number.isFinite(n)) return '—'
+  try {
+    return new Intl.NumberFormat(CURRENCY_LOCALE[currency] || 'en-US', { style: 'currency', currency, maximumFractionDigits: 0 }).format(n)
+  } catch {
+    return `${currency} ${n.toLocaleString()}`
+  }
+}

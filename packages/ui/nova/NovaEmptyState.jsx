@@ -16,8 +16,8 @@ export function NovaEmptyState({
   cta,
   tone = 'gold',
 }) {
-  const accent = tone === 'purple' ? 'text-secondary' : tone === 'emerald' ? 'text-emerald-300' : tone === 'cyan' ? 'text-cyan-300' : 'text-primary'
-  const ring   = tone === 'purple' ? 'border-secondary/25 bg-secondary/10' : tone === 'emerald' ? 'border-emerald-300/25 bg-emerald-400/10' : tone === 'cyan' ? 'border-cyan-300/25 bg-cyan-400/10' : 'border-primary/25 bg-primary/10'
+  const accent = tone === 'purple' ? 'text-secondary' : tone === 'emerald' ? 'text-emerald-300' : tone === 'cyan' ? 'text-cyan-300' : tone === 'gold' ? 'text-amber-300' : 'text-primary'
+  const ring   = tone === 'purple' ? 'border-secondary/25 bg-secondary/10' : tone === 'emerald' ? 'border-emerald-300/25 bg-emerald-400/10' : tone === 'cyan' ? 'border-cyan-300/25 bg-cyan-400/10' : tone === 'gold' ? 'border-amber-300/25 bg-amber-400/10' : 'border-primary/25 bg-primary/10'
 
   return (
     <motion.div
@@ -91,5 +91,12 @@ export const NOVA_EMPTY_PRESETS = {
     whatNext: 'Try a search below. Save what interests you — Nova will surface similar roles proactively in your daily briefing.',
     cta: { label: 'Search jobs', href: '/jobs' },
     tone: 'cyan',
+  },
+  no_offers: {
+    title: 'Your first offer will live here.',
+    why: 'Once an application reaches the offer stage, log it here — Nova breaks down real compensation, scores how well it fits your goals, and preps your negotiation before you reply.',
+    whatNext: 'Add an offer (or move an application to "Offer" in the Command Center) and Nova will analyse compensation, readiness, and negotiation angles automatically.',
+    cta: { label: 'View applications', href: '/applications' },
+    tone: 'gold',
   },
 }

@@ -21,6 +21,16 @@ function _sanitize(row) {
   return rest
 }
 
+// See the comment at create()'s `compensation:` line — folds a legacy/
+// caller-supplied top-level `benefits`/`leave` into the canonical nested
+// location the whole offers subsystem actually reads from.
+function _withNestedBenefitsLeave(compensation, topLevelBenefits, topLevelLeave) {
+  const comp = { ...(compensation || {}) }
+  if (topLevelBenefits || comp.benefits) comp.benefits = { ...(comp.benefits || {}), ...(topLevelBenefits || {}) }
+  if (topLevelLeave || comp.leave) comp.leave = { ...(comp.leave || {}), ...(topLevelLeave || {}) }
+  return comp
+}
+
 export const offersService = {
   _repo: offerRepo,
 
@@ -53,9 +63,17 @@ export const offersService = {
       offer_date: data.offer_date || new Date().toISOString(),
       joining_date: data.joining_date || null,
       expiry_date: data.expiry_date || null,
-      compensation: data.compensation || {},
-      benefits: data.benefits || {},
-      leave: data.leave || {},
+      // compensationService.analyze() reads benefits/leave NESTED inside
+      // `compensation` (offer.compensation.benefits / .leave — matching the
+      // documented entity schema in docs/v3.1.8-offer-intelligence.md).
+      // Accept a caller sending either shape (nested-in-compensation, the
+      // canonical one; or a top-level `benefits`/`leave` sibling) but always
+      // STORE nested, via _withNestedBenefitsLeave() below — previously
+      // `data.benefits`/`data.leave` were stored as dead top-level siblings
+      // that no scoring engine (compensation/readiness/comparison/
+      // negotiation) ever read, so benefits/leave entered here silently
+      // never affected any analysis.
+      compensation: _withNestedBenefitsLeave(data.compensation, data.benefits, data.leave),
       offer_letter_ref: data.offer_letter_ref || null,
       notes: data.notes || [],
       links: data.links || {},
@@ -74,6 +92,14 @@ export const offersService = {
     if (patch.status && !OFFER_STATUSES.includes(patch.status)) delete patch.status
     if (patch.employment_type && !EMPLOYMENT_TYPES.includes(patch.employment_type)) delete patch.employment_type
     if (patch.work_model && !WORK_MODELS.includes(patch.work_model)) delete patch.work_model
+    // Same benefits/leave nesting fix as create() — a PATCH carrying a
+    // top-level `benefits`/`leave` (instead of nested under `compensation`)
+    // would otherwise silently write a dead field no scoring engine reads.
+    if (patch.benefits || patch.leave || patch.compensation) {
+      patch.compensation = _withNestedBenefitsLeave(patch.compensation, patch.benefits, patch.leave)
+      delete patch.benefits
+      delete patch.leave
+    }
     const before = await this.get(id, userId)
     const row = await offerRepo.update(id, userId, patch)
     if (patch.status && row && before && before.applicationId) {

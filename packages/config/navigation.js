@@ -1,4 +1,4 @@
-import { LayoutDashboard, User, Search, GraduationCap, TrendingUp, Sparkles, Shield, Settings, FileText, MessageSquare, Compass, Milestone, Trophy } from 'lucide-react'
+import { LayoutDashboard, User, Search, GraduationCap, TrendingUp, Sparkles, Shield, Settings, FileText, MessageSquare, Compass, Milestone, Trophy, Banknote } from 'lucide-react'
 
 // Career OS metaphor: Profile / Opportunities / Preparation / Growth / Insights
 export const NAV_GROUPS = [
@@ -19,6 +19,9 @@ export const NAV_GROUPS = [
       { key: 'jobs',      label: 'Smart Job Search', icon: Search,      href: '/jobs' },
       { key: 'companies', label: 'Companies',        icon: TrendingUp,  href: '/companies' },
       { key: 'applications', label: 'Applications',  icon: User,        href: '/applications' },
+      // v3.1.8 Offer Intelligence — first UI ever built for this subsystem
+      // (see docs/v3.1.8-offer-intelligence.md, "Backend-only sprint").
+      { key: 'offers',    label: 'Offers',           icon: Banknote,    href: '/offers' },
     ],
   },
   {
