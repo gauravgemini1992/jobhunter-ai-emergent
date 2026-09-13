@@ -85,6 +85,21 @@ export const offersService = {
         await timelineService.record({ applicationId: payload.applicationId, userId, type: 'offer_received', actor: 'user', source: 'api', detail: `Offer received from ${payload.company}.`, meta: { offer_id: row.id } })
       } catch {}
     }
+    // v3.1.9 — Notifications & Reminders Delivery. Independent of the
+    // applicationId-gated timeline event above: an offer is worth notifying
+    // about even when it isn't linked to a tracked application. Same
+    // dynamic-import push() pattern already used by ats.service.js /
+    // resume.service.js / interview.service.js.
+    try {
+      const { notificationsService } = await import('@/services/notifications/notifications.service')
+      await notificationsService.push({
+        userId, type: 'offer_update',
+        title: `New offer received — ${payload.company}`,
+        body: `${payload.role} at ${payload.company}. Tap to review compensation and readiness.`,
+        url: `/offers/${row.id}`, dedupeKey: `offer:received:${row.id}`,
+        sourceType: 'offer', sourceId: row.id,
+      })
+    } catch {}
     return _sanitize(row)
   },
 
@@ -106,6 +121,28 @@ export const offersService = {
       try {
         const type = patch.status === 'accepted' ? 'offer_accepted' : patch.status === 'declined' ? 'offer_rejected' : 'custom'
         await timelineService.record({ applicationId: before.applicationId, userId, type, actor: 'user', source: 'api', detail: `Offer status → ${patch.status}`, meta: { offer_id: id } })
+      } catch {}
+    }
+    // v3.1.9 — Notifications & Reminders Delivery. Only accepted/declined
+    // are notification-worthy status changes (an "important offer/
+    // application status event" per the phase spec) — reviewing/negotiating
+    // are routine housekeeping, not worth a push. Independent of
+    // applicationId linkage, unlike the timeline event above, for the same
+    // reason as create() above. dedupeKey includes the target status so a
+    // later accepted->declined correction (rare, but the state machine
+    // allows editing) can still notify once each, never re-notifying the
+    // same transition twice.
+    if (row && (patch.status === 'accepted' || patch.status === 'declined')) {
+      try {
+        const { notificationsService } = await import('@/services/notifications/notifications.service')
+        const verb = patch.status === 'accepted' ? 'accepted' : 'marked as declined'
+        await notificationsService.push({
+          userId, type: 'offer_update',
+          title: `Offer ${verb} — ${row.company}`,
+          body: `${row.role} at ${row.company}.`,
+          url: `/offers/${id}`, dedupeKey: `offer:status:${id}:${patch.status}`,
+          sourceType: 'offer', sourceId: id,
+        })
       } catch {}
     }
     return _sanitize(row)

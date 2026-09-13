@@ -113,6 +113,25 @@ async function handler(request, { params }) {
       const result = await companySourceService.ingestAll()
       return cors(NextResponse.json(result))
     }
+    // ---- Cron: centralized reminder + notification processing (v3.1.9) ----
+    // Same CRON_SECRET bearer-token pattern as the ingestion cron above —
+    // deliberately the ONE centralized processing path for every reminder/
+    // notification type (requirement F), not one cron per type. See
+    // services/notifications/reminder-processor.service.js and
+    // scripts/cron/process-reminders-production.mjs (the Render Cron Job
+    // entry point that calls this route).
+    if (route === '/cron/process-reminders' && method === 'POST') {
+      const secret = process.env.CRON_SECRET
+      const auth = request.headers.get('authorization') || ''
+      if (!secret || auth !== `Bearer ${secret}`) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      try {
+        const { reminderProcessorService } = await import('@/services/notifications/reminder-processor.service')
+        const result = await reminderProcessorService.run({})
+        return cors(NextResponse.json(result))
+      } catch (e) {
+        return cors(NextResponse.json({ error: e?.message || 'processing failed', code: 'REMINDER_PROCESSOR_FAILED' }, { status: 500 }))
+      }
+    }
     // Public, read-only coverage summary — real sync state, not a static
     // claim (Round 23, Parts 5/9/13). No auth needed: contains only
     // aggregate counts and per-company sync status, nothing sensitive.
@@ -1657,7 +1676,7 @@ async function handler(request, { params }) {
     if (rp2 && method === 'GET') { const d = await reportsService.detail(userId, rp2[1]); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
 
     // ---- Settings ----
-    if (route === '/settings/preferences' && method === 'GET') return cors(NextResponse.json((await repos.preferences.getForUser(userId)) || { theme: 'dark', default_provider: 'openai', notifications: { email: true, product: true } }))
+    if (route === '/settings/preferences' && method === 'GET') return cors(NextResponse.json((await repos.preferences.getForUser(userId)) || { theme: 'dark', default_provider: 'openai', notifications: { email: true, product: true, email_categories: { application_reminders: true, interview_reminders: true, offer_reminders: true } } }))
     if (route === '/settings/preferences' && ['POST', 'PUT', 'PATCH'].includes(method)) return cors(NextResponse.json(await repos.preferences.upsert(userId, await request.json())))
 
     // ---- Subscription ----

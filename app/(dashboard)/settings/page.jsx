@@ -17,7 +17,7 @@ import { replayNovaTour } from '@/packages/ui/nova/GuidedTour'
 export default function SettingsPage() {
   const { user } = useUser()
   const { theme, setTheme } = useTheme()
-  const [prefs, setPrefs] = useState({ default_provider: 'openai', notifications: { email: true, product: true } })
+  const [prefs, setPrefs] = useState({ default_provider: 'openai', notifications: { email: true, product: true, email_categories: { application_reminders: true, interview_reminders: true, offer_reminders: true } } })
   const [tab, setTab] = useState('profile')
 
   // Deep-link support — Nova and the dashboard link here with ?tab=career-profile.
@@ -94,6 +94,19 @@ export default function SettingsPage() {
     await fetch('/api/settings/preferences', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) })
     toast.success('Preferences saved')
   }
+
+  // v3.1.9 — Notifications & Reminders Delivery. A category with no stored
+  // value yet (every existing preferences document predates this field)
+  // reads as enabled — matches the server-side default in
+  // email-delivery.service.js so the toggle never shows "off" for
+  // something that is, in fact, currently being emailed.
+  const emailCategoryOn = (key) => prefs.notifications?.email_categories?.[key] !== false
+  const toggleEmailCategory = (key) => savePrefs({
+    notifications: {
+      ...prefs.notifications,
+      email_categories: { ...prefs.notifications?.email_categories, [key]: !emailCategoryOn(key) },
+    },
+  })
 
   const tabs = [
     { key: 'profile',        label: 'Profile',        icon: User },
@@ -300,6 +313,40 @@ export default function SettingsPage() {
                     </button>
                   </div>
                 ))}
+              </div>
+
+              {/* v3.1.9 — Notifications & Reminders Delivery. These control the
+                  EMAIL channel only — in-app notifications for the same events
+                  always still appear in the bell above. Disabled entirely
+                  (grayed out, non-interactive) whenever the master "Email
+                  updates" switch above is off, since email.email===false
+                  already suppresses every category server-side regardless of
+                  these per-category values. */}
+              <div className="mt-6 pt-5 border-t border-white/[0.06]">
+                <div className="text-sm font-medium mb-0.5">Reminders & alerts by email</div>
+                <p className="text-xs text-muted-foreground mb-3">Sent only when there's something time-sensitive: a follow-up is due, an interview is coming up, or an offer's response window is closing.</p>
+                <div className="space-y-3">
+                  {[
+                    { k: 'application_reminders', label: 'Application follow-ups', desc: 'Status checks, recruiter follow-ups, and other application reminders' },
+                    { k: 'interview_reminders', label: 'Interview prep', desc: 'Reminders ahead of an upcoming interview stage' },
+                    { k: 'offer_reminders', label: 'Offer reminders', desc: 'New offers, and offers whose response window is closing' },
+                  ].map(o => {
+                    const masterOff = prefs.notifications?.email === false
+                    const on = emailCategoryOn(o.k)
+                    return (
+                      <div key={o.k} className={cn('flex items-center justify-between p-4 rounded-2xl bg-background/40 border border-border/40', masterOff && 'opacity-50')}>
+                        <div><div className="font-medium text-sm">{o.label}</div><div className="text-xs text-muted-foreground">{o.desc}</div></div>
+                        <button
+                          disabled={masterOff}
+                          onClick={() => toggleEmailCategory(o.k)}
+                          className={cn('w-11 h-6 rounded-full transition-colors', on && !masterOff ? 'bg-purple-500' : 'bg-secondary', masterOff && 'cursor-not-allowed')}
+                        >
+                          <span className={cn('block w-5 h-5 rounded-full bg-white transition-transform', on && !masterOff ? 'translate-x-5' : 'translate-x-0.5')} />
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
               </div>
             </div>
           )}

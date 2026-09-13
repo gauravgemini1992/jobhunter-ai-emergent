@@ -74,4 +74,35 @@ export const remindersService = {
     const cutoff = before || new Date().toISOString()
     return this.list({ userId, state: 'pending', dueBefore: cutoff, limit })
   },
+
+  // v3.1.9 — Notifications & Reminders Delivery.
+  // Global, cross-user due-scan for the centralized reminder processor
+  // (services/notifications/reminder-processor.service.js). Deliberately
+  // separate from due() above, which stays exactly as-is and keeps scoping
+  // to one userId (used by GET /applications/reminders/due). This method is
+  // reachable only from the CRON_SECRET-gated cron route — never exposed on
+  // a user-facing API path — so no per-user ownership scoping applies here.
+  async dueAcrossUsers({ before = null, limit = 200 } = {}) {
+    const cutoff = before || new Date().toISOString()
+    try {
+      return await (await _col()).find({ state: 'pending', due_at: { $lte: cutoff } }).sort({ due_at: 1 }).limit(limit).project({ _id: 0 }).toArray()
+    } catch { return [] }
+  },
+
+  // Atomically claims one reminder for processing: only the caller that
+  // wins this findOneAndUpdate transitions it pending -> sent; any other
+  // concurrent or duplicate attempt (a second cron run, an overlapping
+  // deploy restart re-running the same batch) sees null back and skips it.
+  // This is requirement G's idempotency guarantee at the reminder level —
+  // independent of, and in addition to, the notification's own dedupeKey.
+  async claim(id) {
+    try {
+      const r = await (await _col()).findOneAndUpdate(
+        { id, state: 'pending' },
+        { $set: { state: 'sent', updatedAt: new Date().toISOString() } },
+        { returnDocument: 'after', projection: { _id: 0 } },
+      )
+      return r?.value || null
+    } catch { return null }
+  },
 }

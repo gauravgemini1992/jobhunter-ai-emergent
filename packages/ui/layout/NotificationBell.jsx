@@ -17,6 +17,16 @@ const TYPE_ACCENT = {
   subscription: 'text-amber-300',
   announcement: 'text-pink-300',
   system: 'text-muted-foreground',
+  // v3.1.9 — Notifications & Reminders Delivery
+  application_reminder: 'text-cyan-300',
+  offer_update: 'text-amber-200',
+  offer_expiry: 'text-amber-200',
+}
+
+const TYPE_EMOJI = {
+  job_match: '💼', ats_ready: '📄', resume_optimized: '✨', interview_reminder: '🎯',
+  roadmap_ready: '🗺️', weekly_summary: '📊', subscription: '⏰', announcement: '📣',
+  application_reminder: '📌', offer_update: '🎉', offer_expiry: '⏳',
 }
 
 export function NotificationBell() {
@@ -90,11 +100,14 @@ export function NotificationBell() {
                 <li key={n.id} className={`px-4 py-3 hover:bg-white/5 transition ${!n.read ? 'bg-purple-500/5' : ''}`}>
                   <div className="flex items-start gap-3">
                     <div className={`w-8 h-8 rounded-xl bg-secondary/60 grid place-items-center shrink-0 text-sm ${TYPE_ACCENT[n.type] || 'text-muted-foreground'}`}>
-                      {n.type === 'job_match' ? '💼' : n.type === 'ats_ready' ? '📄' : n.type === 'resume_optimized' ? '✨' : n.type === 'interview_reminder' ? '🎯' : n.type === 'roadmap_ready' ? '🗺️' : n.type === 'weekly_summary' ? '📊' : n.type === 'subscription' ? '⏰' : n.type === 'announcement' ? '📣' : '🔔'}
+                      {TYPE_EMOJI[n.type] || '🔔'}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start justify-between gap-2">
-                        <div className="text-[13px] font-medium leading-tight">{n.title}</div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <div className="text-[13px] font-medium leading-tight truncate">{n.title}</div>
+                          {n.priority === 'urgent' && <Badge className="bg-red-500/15 text-red-300 border-red-500/30 h-4 px-1.5 text-[9px] shrink-0">Urgent</Badge>}
+                        </div>
                         {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-purple-500 mt-1.5 shrink-0" />}
                       </div>
                       {n.body && <div className="text-[11px] text-muted-foreground mt-0.5 leading-relaxed">{n.body}</div>}

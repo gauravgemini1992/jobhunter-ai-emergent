@@ -130,7 +130,22 @@ export async function mongoLiveDiagnostics() {
 async function ensureIndexes(db) {
   const plans = [
     ['visits',           [{ createdAt: -1 }, { path: 1 }, { userId: 1 }, { anonId: 1 }]],
-    ['notifications',    [{ userId: 1, createdAt: -1 }, { userId: 1, read: 1 }, { userId: 1, dedupeKey: 1 }]],
+    // v3.1.9 — Notifications & Reminders Delivery: the (userId, dedupeKey)
+    // index is now UNIQUE + PARTIAL (not the old plain index). Partial
+    // (matches only docs where dedupeKey is an actual string) rather than
+    // sparse is deliberate — it is safe to add against existing production
+    // data with zero migration, because it is impossible for any
+    // pre-existing document to violate a constraint that only ever applies
+    // to documents carrying a real dedupeKey string; documents with no
+    // dedupeKey (or an explicit null) were never indexed by it either way.
+    // This is the backing store for notifications.service.js's idempotent
+    // insert-and-catch-E11000 push(). The channels.email.state index backs
+    // reminder-processor.service.js's retry/delivery scan.
+    ['notifications',    [
+      { userId: 1, createdAt: -1 }, { userId: 1, read: 1 },
+      [{ userId: 1, dedupeKey: 1 }, { unique: true, partialFilterExpression: { dedupeKey: { $type: 'string' } }, name: 'uniq_userId_dedupeKey' }],
+      { 'channels.email.state': 1 },
+    ]],
     ['ai_feedback',      [{ userId: 1, createdAt: -1 }, { feature: 1 }, { rating: 1 }, { provider: 1 }, { createdAt: -1 }]],
     ['seo_pages',        [{ category: 1, slug: 1 }, { updatedAt: -1 }]],
     ['company_matches',  [{ userId: 1, companySlug: 1 }]],
@@ -165,10 +180,20 @@ async function ensureIndexes(db) {
     ['interview_sessions',   [{ userId: 1, updated_at: -1 }, { userId: 1, category: 1 }, { userId: 1, target_role: 1 }, { userId: 1, applicationId: 1 }, { id: 1 }]],
     // v3.1.7 \u2014 Application Intelligence Platform
     ['application_timeline',  [{ applicationId: 1, at: -1 }, { userId: 1, at: -1 }, { userId: 1, type: 1 }]],
-    ['application_reminders', [{ userId: 1, due_at: 1 }, { userId: 1, state: 1 }, { applicationId: 1, due_at: 1 }, { id: 1 }]],
+    // v3.1.9 addition: {state, due_at} with NO userId prefix backs
+    // remindersService.dueAcrossUsers() -- the global, cross-user due-scan
+    // used only by the CRON_SECRET-gated reminder processor, never a
+    // user-facing query path. due() (per-user) keeps using the existing
+    // {userId, due_at} index above, unchanged.
+    ['application_reminders', [{ userId: 1, due_at: 1 }, { userId: 1, state: 1 }, { applicationId: 1, due_at: 1 }, { id: 1 }, { state: 1, due_at: 1 }]],
     ['application_documents', [{ applicationId: 1, createdAt: -1 }, { userId: 1, createdAt: -1 }, { id: 1 }]],
     // v3.1.8 \u2014 Offer Intelligence Platform
-    ['offers',                [{ userId: 1, createdAt: -1 }, { userId: 1, status: 1 }, { applicationId: 1, createdAt: -1 }, { id: 1 }]],
+    ['offers',                [
+      { userId: 1, createdAt: -1 }, { userId: 1, status: 1 }, { applicationId: 1, createdAt: -1 }, { id: 1 },
+      // v3.1.9 -- offer-expiry scan in reminder-processor.service.js queries
+      // active offers by expiry_date. Sparse: most offers have none.
+      [{ expiry_date: 1 }, { sparse: true, name: 'expiry_date_sparse' }],
+    ]],
   ]
   await Promise.allSettled(plans.map(async ([col, idxs]) => {
     for (const key of idxs) {
