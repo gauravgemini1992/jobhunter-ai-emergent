@@ -213,6 +213,12 @@ export default function ApplicationWorkspacePage() {
         jobTitle: app?.role, company: app?.company,
         url: app?.url || null, source: app?.job_source || app?.source || 'application_workspace',
         externalId: app?.job_external_id || null,
+        // Resume Intelligence / Job-Specific Optimization phase — STEP G.
+        // Without this, /ats had no way to know a job-specific resume
+        // generated from THIS handoff belonged back to THIS application —
+        // "Use This Resume For Application" would have had to create a
+        // brand-new duplicate application instead of linking back to it.
+        applicationId: app?.id || null,
       }))
     } catch { /* sessionStorage unavailable (private mode etc) — /ats still works manually */ }
     router.push('/ats?optimize=1')

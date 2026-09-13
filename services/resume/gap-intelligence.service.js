@@ -34,9 +34,20 @@ import { semanticAtsService } from '@/services/ats/semantic.service'
 import { aiService } from '@/services/ai/ai.service'
 import { AI_OPERATIONS } from '@/services/ai/task-routing'
 import { repos } from '@/repositories'
-import { mergeDeterministicTiers, fallbackClassify } from './gap-tiers.js'
+import { mergeDeterministicTiers, fallbackClassify, decorateGap } from './gap-tiers.js'
 
 export { mergeDeterministicTiers } // re-exported for callers that only need the pure step
+
+// Directive §5 order: required gaps before preferred before unspecified; within
+// the same importance, the most actionable (least already-solved) status
+// first. Purely a display convenience -- `by_tier`/`summary` below are
+// unaffected and still group every gap correctly regardless of this order.
+const IMPORTANCE_RANK = { required: 0, preferred: 1, unspecified: 2 }
+const STATUS_RANK = { MISSING: 0, PARTIAL: 1, UNCLEAR: 2, MATCHED: 3 }
+function byActionability(a, b) {
+  return (IMPORTANCE_RANK[a.importance] ?? 3) - (IMPORTANCE_RANK[b.importance] ?? 3)
+    || (STATUS_RANK[a.status] ?? 4) - (STATUS_RANK[b.status] ?? 4)
+}
 
 /**
  * The one AI-judgment step: for skills with zero deterministic/semantic
@@ -44,7 +55,7 @@ export { mergeDeterministicTiers } // re-exported for callers that only need the
  * resume, or whether doing so would misrepresent the candidate. Batched into
  * a single call regardless of how many skills need judging.
  */
-async function classifyFabricationRisk({ skills, resumeText, userId }) {
+async function classifyFabricationRisk({ skills, resumeText, userId, importanceBySkill = {} }) {
   if (!skills.length) return []
   try {
     const { provider, model } = aiService.providerFor(AI_OPERATIONS.RESUME_TAILORING)
@@ -58,20 +69,23 @@ async function classifyFabricationRisk({ skills, resumeText, userId }) {
     const bySkill = new Map(list.map(c => [c.skill, c]))
     return skills.map(skill => {
       const c = bySkill.get(skill)
-      if (!c) return { skill, tier: 'genuinely_missing', evidence: ['No evidence found on the resume for this skill.'], confidence: 0.5, fabrication_risk: null, coaching_note: 'Consider a real project, course, or role that would give you genuine experience with this before claiming it.' }
-      return {
+      // The AI didn't address this specific skill at all -- conservative
+      // tier, and UNCLEAR (not MISSING): the judgment genuinely wasn't made.
+      if (!c) return decorateGap({ skill, tier: 'genuinely_missing', evidence: ['No evidence found on the resume for this skill.'], confidence: 0.5, fabrication_risk: null, coaching_note: 'Consider a real project, course, or role that would give you genuine experience with this before claiming it.' }, importanceBySkill, { unclear: true })
+      return decorateGap({
         skill,
         tier: c.fabrication_risk ? 'would_fabricate' : 'genuinely_missing',
         evidence: [c.reasoning || 'No evidence found on the resume for this skill.'],
         confidence: 0.7,
         fabrication_risk: !!c.fabrication_risk,
         coaching_note: c.coaching_note || null,
-      }
+      }, importanceBySkill)
     })
   } catch (e) {
     // AI unavailable/failed -- default to the conservative tier for every
     // remaining skill rather than guessing or skipping the classification.
-    return fallbackClassify(skills).map(g => ({ ...g, _ai_error: e.message }))
+    // UNCLEAR, not MISSING: fallbackClassify already marks these unclear.
+    return fallbackClassify(skills, importanceBySkill).map(g => ({ ...g, _ai_error: e.message }))
   }
 }
 
@@ -104,18 +118,31 @@ export const gapIntelligenceService = {
       semanticMatches = sem.semantic_matches || []
     } catch { /* embeddings unavailable -- proceed without this tier's contribution */ }
 
-    const { gaps, stillUnresolved } = mergeDeterministicTiers({ skillResult, semanticMatches })
-    const aiClassified = await classifyFabricationRisk({ skills: stillUnresolved, resumeText, userId })
+    const { gaps, stillUnresolved, importanceBySkill } = mergeDeterministicTiers({ skillResult, semanticMatches })
+    const aiClassified = await classifyFabricationRisk({ skills: stillUnresolved, resumeText, userId, importanceBySkill })
 
-    const allGaps = [...gaps, ...aiClassified]
+    const allGaps = [...gaps, ...aiClassified].sort(byActionability)
     const byTier = {}
-    for (const g of allGaps) { (byTier[g.tier] = byTier[g.tier] || []).push(g) }
+    const byStatus = {}
+    const byImportance = {}
+    for (const g of allGaps) {
+      (byTier[g.tier] = byTier[g.tier] || []).push(g)
+      ;(byStatus[g.status] = byStatus[g.status] || []).push(g)
+      ;(byImportance[g.importance] = byImportance[g.importance] || []).push(g)
+    }
 
     return {
       jd_provided: true,
       total_jd_skills: (jd.dict_skills || []).length,
       gaps: allGaps,
       by_tier: byTier,
+      // Directive §5: MATCHED/PARTIAL/MISSING/UNCLEAR, always derived from
+      // (never duplicating the meaning of) the 6 evidence tiers above.
+      by_status: byStatus,
+      // Directive §3/§5: "Separate REQUIRED from PREFERRED. Do not treat
+      // every keyword equally" -- every gap's JD-stated importance, straight
+      // from parser.js's own required/preferred hint-block tiering.
+      by_importance: byImportance,
       summary: {
         already_present: (byTier.already_present || []).length,
         present_but_weak: (byTier.present_but_weak || []).length,
@@ -123,6 +150,21 @@ export const gapIntelligenceService = {
         transferable: (byTier.transferable || []).length,
         genuinely_missing: (byTier.genuinely_missing || []).length,
         would_fabricate: (byTier.would_fabricate || []).length,
+      },
+      status_summary: {
+        MATCHED: (byStatus.MATCHED || []).length,
+        PARTIAL: (byStatus.PARTIAL || []).length,
+        MISSING: (byStatus.MISSING || []).length,
+        UNCLEAR: (byStatus.UNCLEAR || []).length,
+      },
+      importance_summary: {
+        required: (byImportance.required || []).length,
+        preferred: (byImportance.preferred || []).length,
+        unspecified: (byImportance.unspecified || []).length,
+        // Directive §5 top-line number: required gaps not already MATCHED --
+        // the count that should drive urgency messaging, never a fabricated
+        // "match %" that isn't traceable to real gaps.
+        required_open: allGaps.filter(g => g.importance === 'required' && g.status !== 'MATCHED').length,
       },
       generated_at: new Date().toISOString(),
     }

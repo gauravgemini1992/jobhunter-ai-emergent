@@ -131,6 +131,21 @@ export const contextEngine = {
       ? ats.overall_ats_score - previousAts.overall_ats_score
       : null
 
+    // Resume Intelligence / Job-Specific Optimization phase — STEP I. Nova
+    // already re-fetches the user's single latest ATS report on every turn
+    // (repos.ats.findByUser above, sorted newest-first) — and STEP F's
+    // job-specific re-score is persisted through that exact same
+    // atsService.analyze() -> repos.ats.create() path as any other
+    // analysis, so a freshly finalized job-specific resume's recalculated
+    // score becomes "the latest ATS report" here (and atsGain above)
+    // automatically, with no new plumbing. The one genuinely new signal is
+    // how many high-impact/critical fixes are still open on that latest
+    // report — already computed and stored on it as `priority_fixes`,
+    // just never surfaced to Nova before.
+    const highImpactOpen = Array.isArray(ats?.priority_fixes)
+      ? ats.priority_fixes.filter((f) => f?.priority === 'high' || f?.priority === 'critical').length
+      : null
+
     return {
       page: page || null,
       anonymous: false,
@@ -158,7 +173,7 @@ export const contextEngine = {
         id: previousResume.id, updatedAt: previousResume.updatedAt,
         health_score: previousResume.analysis?.resume_health_score ?? null,
       } : null,
-      ats: ats ? { id: ats.id, score: ats.overall_ats_score, updatedAt: ats.createdAt } : null,
+      ats: ats ? { id: ats.id, score: ats.overall_ats_score, updatedAt: ats.createdAt, high_impact_open: highImpactOpen } : null,
       previousAts: previousAts ? { id: previousAts.id, score: previousAts.overall_ats_score, updatedAt: previousAts.createdAt } : null,
       atsGain,
       applications,
@@ -178,6 +193,10 @@ export const contextEngine = {
     const bits = []
     if (ctx?.resume?.job_title) bits.push(`Target: ${ctx.resume.job_title}`)
     if (ctx?.ats?.score != null) bits.push(`ATS ${ctx.ats.score}`)
+    // STEP I: recalculated-score + high-impact-fix messaging — real numbers
+    // already gathered above, never a separate guessed narrative.
+    if (ctx?.ats?.high_impact_open) bits.push(`${ctx.ats.high_impact_open} high-impact fix${ctx.ats.high_impact_open === 1 ? '' : 'es'} open`)
+    if (typeof ctx?.atsGain === 'number' && ctx.atsGain !== 0) bits.push(`ATS ${ctx.atsGain > 0 ? '+' : ''}${ctx.atsGain} since last analysis`)
     if (ctx?.readiness?.career != null) bits.push(`Career ${ctx.readiness.career}%`)
     if (ctx?.readiness?.interview != null) bits.push(`Interview ${ctx.readiness.interview}%`)
     if (ctx?.applications?.total) bits.push(`${ctx.applications.total} apps (${ctx.applications.last7} last 7d)`)

@@ -26,6 +26,16 @@ const priBg = { high: 'bg-red-500/15 text-red-300 border-red-500/30', critical: 
 const priIcon = { high: Flame, critical: Flame, medium: TrendingUp, low: Info }
 const groupOrder = ['critical', 'high', 'medium', 'low']
 
+// STEP D: rewriteSection()/rewriteBullet() return a flat diff.service.js
+// diffText() shape ({chunks:[...]}); rewriteFull()'s fallback (used when a
+// recommendation names a section the resume doesn't have yet) returns the
+// section-aware diffResumes() shape instead ({overall:{chunks:[...]}, ...}).
+// Normalize both into one flat chunk list so the preview modal never needs
+// to know which rewrite path produced this particular response.
+function diffChunksFor(response) {
+  return response?.diff?.chunks || response?.diff?.overall?.chunks || []
+}
+
 // Phase 11 — Gap Intelligence tier metadata (services/resume/gap-intelligence.service.js's
 // 6-tier evidence classification). Purely presentational; the tiers themselves are computed
 // server-side and never re-derived here.
@@ -120,13 +130,42 @@ export default function AtsWorkspacePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [optimizeContext, loadingResume, resume, report])
 
-  // Live-preview state — additive gains from accepted proposals (does NOT rerun the engine).
+  // Live-preview state — Studio (a separate wizard, untouched by this phase)
+  // still reports its own gains additively via the onGain callback below.
+  // This phase's own accept/edit flow no longer adds a guessed number to
+  // this — see `realProjectedOverall`, which holds a real re-scored number.
   const [gainAccrued, setGainAccrued] = useState(0)
   const [acceptedRecs, setAcceptedRecs] = useState({})
 
+  // Resume Intelligence / Job-Specific Optimization phase — STEP D/E.
+  // `workingDraftText`: the accumulated resume text after every accepted or
+  // edited change so far this session (null = "just the master"). Passed as
+  // `baseText` on every new rewrite call so fix #2 builds on fix #1's
+  // already-accepted text instead of silently reverting to the untouched
+  // master (directive §10 "accepted changes update a working draft" / §12
+  // "COPY → WORKING VERSION → OPTIMIZED VERSION").
+  // `realProjectedOverall`: the last REAL re-scored overall from
+  // /api/resume/project-score (STEP E) — never an LLM guess. Once set, it
+  // takes precedence over the legacy gainAccrued-based display below.
+  const [workingDraftText, setWorkingDraftText] = useState(null)
+  const [realProjectedOverall, setRealProjectedOverall] = useState(null)
+  // STEP F/G — `latestVersionId` is the versionId behind the CURRENT
+  // workingDraftText (the most recently accepted/edited version) — exactly
+  // what /resume/:id/finalize-version needs to materialize a real,
+  // independent job-specific resume from. `jobSpecificVariant` holds the
+  // result once generated ({resumeId, atsReportId, versionId, score}) so
+  // the "Use This Resume For Application" step (STEP G) knows what to link.
+  // Any further accept/edit invalidates a previously-generated variant —
+  // it was built from an older draft — so it's cleared alongside a new
+  // latestVersionId, never left stale.
+  const [latestVersionId, setLatestVersionId] = useState(null)
+  const [jobSpecificVariant, setJobSpecificVariant] = useState(null)
+  const [generatingVariant, setGeneratingVariant] = useState(false)
+  const [linkingApplication, setLinkingApplication] = useState(false)
+
   // Modals
   const [previewOpen, setPreviewOpen] = useState(false)
-  const [previewData, setPreviewData] = useState(null) // { rec, response, loading }
+  const [previewData, setPreviewData] = useState(null) // { rec, response, loading, gapContext, projected, projectedLoading }
   const [appliedVersion, setAppliedVersion] = useState({}) // rec.title -> versionId
 
   // Phase 6: the "Edit" step of Preview/Accept/Edit/Reject — lets the user
@@ -187,6 +226,8 @@ export default function AtsWorkspacePage() {
   const runAnalysis = async () => {
     if (!resume) return
     setRunning(true); setGainAccrued(0); setAcceptedRecs({}); setAppliedVersion({}); setLastAnalysisError(null)
+    setWorkingDraftText(null); setRealProjectedOverall(null)
+    setLatestVersionId(null); setJobSpecificVariant(null)
     try {
       const r = await fetch('/api/ats/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, jobDescription: jd }) })
       const d = await r.json()
@@ -211,23 +252,59 @@ export default function AtsWorkspacePage() {
       document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
     } catch (e) { toast.error('PDF export failed. Please try again.') }
   }
+  // STEP D/§22 fix: download the CURRENT working draft (every accepted/edited
+  // change applied so far), not always the untouched master. Falls back to
+  // the master when nothing has been accepted yet, exactly like before.
   const downloadDocx = async () => {
     if (!resume) return
-    const r = await fetch('/api/resume/export/docx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resume_text: resume.resume_text }) })
+    const r = await fetch('/api/resume/export/docx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(workingDraftText ? { resume_text: workingDraftText } : { resume_text: resume.resume_text }) })
     if (!r.ok) return toast.error('DOCX export failed')
     const blob = await r.blob()
     const url = URL.createObjectURL(blob)
-    const a = document.createElement('a'); a.href = url; a.download = 'resume.docx'; a.click(); URL.revokeObjectURL(url)
+    const a = document.createElement('a'); a.href = url; a.download = workingDraftText ? 'resume_optimized.docx' : 'resume.docx'; a.click(); URL.revokeObjectURL(url)
+  }
+  // STEP D/§22: the actual resume document as a PDF (distinct from
+  // downloadPdf() above, which exports the ATS *analysis report* — see the
+  // STEP A audit's §7 finding that no such export existed on this page at all).
+  const downloadResumePdf = async () => {
+    if (!resume) return
+    const r = await fetch('/api/resume/export/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, resume_text: workingDraftText || resume.resume_text }) })
+    if (!r.ok) return toast.error('Resume PDF export failed')
+    const blob = await r.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a'); a.href = url; a.download = workingDraftText ? 'resume_optimized.pdf' : 'resume.pdf'; a.click(); URL.revokeObjectURL(url)
   }
 
-  const openPreviewFor = async (rec) => {
+  // `gapContext` (optional): one entry from the Gap Intelligence tab's
+  // gaps[] (STEP C) — { tier, skill, evidence } — passed straight through to
+  // the existing, already-guardrailed rewrite pipeline so a fix anchored to
+  // a real gap gets the honest fabrication guardrail, never a generic rewrite.
+  const openPreviewFor = async (rec, gapContext = null) => {
     if (!resume || !report) return
-    setPreviewOpen(true); setPreviewData({ rec, response: null, loading: true }); setEditingPreview(false); setEditedText('')
+    setPreviewOpen(true); setPreviewData({ rec, gapContext, response: null, loading: true, projected: null, projectedLoading: false }); setEditingPreview(false); setEditedText('')
     try {
-      const r = await fetch('/api/resume/rewrite/apply-recommendation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, recommendation: rec, atsReportId: report.id }) })
+      const r = await fetch('/api/resume/rewrite/apply-recommendation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, recommendation: rec, atsReportId: report.id, gapContext, baseText: workingDraftText }) })
       const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Rewrite failed')
-      setPreviewData({ rec, response: d, loading: false })
+      if (!r.ok) {
+        // Directive §7: a would_fabricate gap is refused deterministically,
+        // before any LLM call — surface that as an honest, calm state, not
+        // a scary generic failure (the backend's own message already names
+        // the reason; WOULD_FABRICATE just changes the tone here).
+        if (d.code === 'WOULD_FABRICATE') { toast.message('Cannot safely add this claim — that’s expected, not an error. Real experience is the only honest fix.') }
+        else toast.error(d.error || 'Rewrite failed')
+        setPreviewOpen(false); setPreviewData(null)
+        return
+      }
+      setPreviewData({ rec, gapContext, response: d, loading: false, projected: null, projectedLoading: true })
+      // STEP E: fetch the REAL, re-scored projected number for this specific
+      // proposed version — never the LLM's own ats_gain_estimate guess.
+      // Resolves the version's full text server-side (versionId), so we
+      // don't need the whole patched resume in this response.
+      try {
+        const pr = await fetch('/api/resume/project-score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, versionId: d.version_id, jobDescription: jd || null }) })
+        const pd = await pr.json()
+        setPreviewData(prev => (prev?.response?.version_id === d.version_id ? { ...prev, projected: pr.ok ? pd : null, projectedLoading: false } : prev))
+      } catch { setPreviewData(prev => (prev?.response?.version_id === d.version_id ? { ...prev, projectedLoading: false } : prev)) }
     } catch (e) {
       toast.error(e.message); setPreviewOpen(false); setPreviewData(null)
     }
@@ -238,11 +315,21 @@ export default function AtsWorkspacePage() {
     const versionId = previewData.response.version_id
     const r = await fetch(`/api/resume/versions/${versionId}/accept`, { method: 'POST' })
     if (!r.ok) return toast.error('Accept failed')
-    const gain = previewData.response.ats_gain_estimate || previewData.rec.estimated_gain || 3
-    setGainAccrued(g => g + gain)
-    setAcceptedRecs(prev => ({ ...prev, [previewData.rec.title]: { versionId, gain, at: new Date().toISOString() } }))
+    // STEP D: this fix's text becomes the new working draft, so the NEXT
+    // accepted fix builds on top of it instead of the untouched master.
+    const newDraft = previewData.projected?.scored_resume_text || null
+    if (newDraft) setWorkingDraftText(newDraft)
+    // STEP E: the real, re-scored overall now becomes the displayed score —
+    // no more LLM-guessed/hardcoded-+3 accrual.
+    if (typeof previewData.projected?.projected_overall === 'number') setRealProjectedOverall(previewData.projected.projected_overall)
+    // STEP F: this accepted version is now the one a "Generate Job-Specific
+    // Resume" action would finalize — and any earlier-generated variant is
+    // stale the moment a new change lands on top of it.
+    setLatestVersionId(versionId); setJobSpecificVariant(null)
+    const delta = previewData.projected?.delta
+    setAcceptedRecs(prev => ({ ...prev, [previewData.rec.title]: { versionId, delta, at: new Date().toISOString() } }))
     setAppliedVersion(prev => ({ ...prev, [previewData.rec.title]: versionId }))
-    toast.success(`Fix accepted — projected +${gain} ATS points`)
+    toast.success(typeof delta === 'number' ? `Fix accepted — re-scored ${delta >= 0 ? '+' : ''}${delta} ATS points` : 'Fix accepted')
     setPreviewOpen(false); setPreviewData(null); setEditingPreview(false); setEditedText('')
   }
   const rejectCurrentPreview = async () => {
@@ -259,19 +346,97 @@ export default function AtsWorkspacePage() {
     const r = await fetch(`/api/resume/versions/${versionId}/edit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: editedText }) })
     const d = await r.json().catch(() => ({}))
     if (!r.ok) return toast.error(d.error || 'Save edit failed')
-    const gain = previewData.response.ats_gain_estimate || previewData.rec.estimated_gain || 3
-    setGainAccrued(g => g + gain)
-    setAcceptedRecs(prev => ({ ...prev, [previewData.rec.title]: { versionId, gain, at: new Date().toISOString(), edited: true } }))
+    // STEP E: re-score the ACTUAL edited text the user just saved — the
+    // AI's gain estimate for the pre-edit proposal is no longer relevant
+    // once the user has changed the wording themselves.
+    let delta = null
+    try {
+      const pr = await fetch('/api/resume/project-score', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, versionId, jobDescription: jd || null }) })
+      const pd = await pr.json()
+      if (pr.ok) {
+        delta = pd.delta
+        setWorkingDraftText(pd.scored_resume_text || null)
+        if (typeof pd.projected_overall === 'number') setRealProjectedOverall(pd.projected_overall)
+      }
+    } catch { /* re-score is a display nicety here; the edit itself already saved successfully */ }
+    // STEP F: same rule as accept — the edited version becomes the new
+    // finalize target, and any previously-generated variant is now stale.
+    setLatestVersionId(versionId); setJobSpecificVariant(null)
+    setAcceptedRecs(prev => ({ ...prev, [previewData.rec.title]: { versionId, delta, at: new Date().toISOString(), edited: true } }))
     setAppliedVersion(prev => ({ ...prev, [previewData.rec.title]: versionId }))
-    toast.success('Your edited version was saved')
+    toast.success(typeof delta === 'number' ? `Your edited version was saved — re-scored ${delta >= 0 ? '+' : ''}${delta} ATS points` : 'Your edited version was saved')
     setPreviewOpen(false); setPreviewData(null); setEditingPreview(false); setEditedText('')
+  }
+
+  // STEP C: called from the Gap Intelligence tab's "Fix this" action.
+  const fixGap = (gap) => {
+    if (!gap.recommendation) return
+    openPreviewFor(gap.recommendation, { tier: gap.tier, skill: gap.skill, evidence: gap.evidence })
+  }
+
+  // STEP F: materializes every accepted/edited change so far into a REAL,
+  // independent, versioned resume (services/resume/variant.service.js's
+  // finalizeVersionAsResume — never re-generates content, just persists
+  // the already-approved text). The master resume is never touched.
+  const generateJobSpecificResume = async () => {
+    if (!resume || !latestVersionId) return
+    setGeneratingVariant(true)
+    try {
+      const r = await fetch(`/api/resume/${resume.id}/finalize-version`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          versionId: latestVersionId,
+          jobDescription: jd || optimizeContext?.jobDescription || null,
+          jobTitle: optimizeContext?.jobTitle || saveRole || resume.job_title || null,
+          note: optimizeContext?.company ? `Optimized for ${optimizeContext.jobTitle || 'this role'} at ${optimizeContext.company}` : null,
+        }),
+      })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(d.error || 'Could not generate the job-specific resume')
+      setJobSpecificVariant({
+        resumeId: d.variant?.id,
+        atsReportId: d.rescore?.id || null,
+        versionId: latestVersionId,
+        score: typeof d.rescore?.overall_ats_score === 'number' ? d.rescore.overall_ats_score : null,
+      })
+      toast.success('Job-specific resume created — saved as its own version. Your master resume is untouched.')
+    } catch (e) { toast.error(e.message) } finally { setGeneratingVariant(false) }
+  }
+
+  // STEP G: attaches the job-specific resume to the Application Workspace —
+  // via the EXISTING applicationsService.link() (already resumeVersionId-
+  // aware). Links straight back to the application this optimization came
+  // from when one is known (either the deep-link's own applicationId, or
+  // one already saved via "Save to Applications" this session); otherwise
+  // falls back to that same create-and-link dialog, which now prefers this
+  // variant once one exists.
+  const useForApplication = async () => {
+    if (!jobSpecificVariant) return
+    const targetAppId = optimizeContext?.applicationId || savedApplicationId
+    if (!targetAppId) { setSaveAppOpen(true); return }
+    setLinkingApplication(true)
+    try {
+      const r = await fetch(`/api/applications/${targetAppId}/link`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resumeId: jobSpecificVariant.resumeId, atsReportId: jobSpecificVariant.atsReportId, resumeVersionId: jobSpecificVariant.versionId }),
+      })
+      const d = await r.json().catch(() => ({}))
+      if (!r.ok) throw new Error(d.error || 'Could not link this resume to the application')
+      setSavedApplicationId(targetAppId)
+      toast.success('Linked — this job-specific resume is now attached to your application')
+    } catch (e) { toast.error(e.message) } finally { setLinkingApplication(false) }
   }
 
   if (loadingResume) return <LoadingSkeleton count={4} height="h-32" />
   if (!resume) return <EmptyState icon={Target} title="No resume yet" description="Upload a resume in Resume Intelligence first — then run a deep ATS analysis here." action={<Link href="/resume"><Button className="bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2"><Sparkles className="w-4 h-4" /> Upload Resume</Button></Link>} />
 
   const scores = report?.detailed_scores || {}
-  const overall = Math.min(100, (report?.overall_ats_score || 0) + gainAccrued)
+  // STEP E: once this session has a real re-scored number, it replaces the
+  // legacy guessed-gain display entirely rather than stacking on top of it.
+  // Studio's separately-reported gainAccrued still applies on top of the
+  // ORIGINAL score when this phase's own flow hasn't produced a real number
+  // yet, preserving Studio's existing, untouched behavior.
+  const overall = typeof realProjectedOverall === 'number' ? realProjectedOverall : Math.min(100, (report?.overall_ats_score || 0) + gainAccrued)
   const sections = report?.sections || {}
   const ki = report?.keyword_intelligence || {}
   const si = report?.skill_intelligence || {}
@@ -298,8 +463,9 @@ export default function AtsWorkspacePage() {
                 {savedApplicationId ? 'Saved to Applications' : 'Save to Applications'}
               </Button>
             )}
-            <Button size="sm" variant="outline" onClick={downloadPdf} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> PDF</Button>
-            <Button size="sm" variant="outline" onClick={downloadDocx} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> DOCX</Button>
+            <Button size="sm" variant="outline" onClick={downloadResumePdf} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> Resume PDF{workingDraftText ? ' (optimized)' : ''}</Button>
+            <Button size="sm" variant="outline" onClick={downloadDocx} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> DOCX{workingDraftText ? ' (optimized)' : ''}</Button>
+            <Button size="sm" variant="outline" onClick={downloadPdf} className="rounded-full h-9 gap-1.5 border-white/10 hover:border-primary/40"><Download className="w-3.5 h-3.5" /> Analysis Report PDF</Button>
             <Button size="sm" onClick={runAnalysis} disabled={running} className="rounded-full h-9 gap-1.5 bg-gradient-to-r from-primary to-secondary text-black">
               {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} Re-analyse
             </Button>
@@ -355,7 +521,7 @@ export default function AtsWorkspacePage() {
               <label className="text-xs text-muted-foreground">Role</label>
               <input value={saveRole} onChange={e => setSaveRole(e.target.value)} className="w-full mt-1 h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm" />
             </div>
-            <p className="text-xs text-muted-foreground">This will save an application with the current resume ({resume?.file_name || 'your resume'}) and ATS report (score {overall}) linked to it — shown on your Applications board as "Applied with: {resume?.file_name || 'this resume'}", JD Match and ATS score.</p>
+            <p className="text-xs text-muted-foreground">This will save an application with {jobSpecificVariant ? 'your job-specific resume version' : `the current resume (${resume?.file_name || 'your resume'})`} and ATS report (score {jobSpecificVariant?.score ?? overall}) linked to it — shown on your Applications board as "Applied with: {resume?.file_name || 'this resume'}", JD Match and ATS score.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setSaveAppOpen(false)}>Cancel</Button>
@@ -374,9 +540,16 @@ export default function AtsWorkspacePage() {
                   })
                   const app = await createRes.json()
                   if (!createRes.ok || !app?.id) throw new Error(app?.error || 'Could not create application')
+                  // STEP G: prefer the job-specific resume/version/re-score
+                  // once one has been generated, rather than always linking
+                  // the plain master resume + its original (non-job-specific) report.
                   const linkRes = await fetch(`/api/applications/${app.id}/link`, {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ resumeId: resume.id, atsReportId: report?.id || null }),
+                    body: JSON.stringify({
+                      resumeId: jobSpecificVariant?.resumeId || resume.id,
+                      atsReportId: jobSpecificVariant?.atsReportId || report?.id || null,
+                      resumeVersionId: jobSpecificVariant?.versionId || null,
+                    }),
                   })
                   if (!linkRes.ok) { const d = await linkRes.json().catch(() => ({})); throw new Error(d?.error || 'Saved the application, but linking the resume/ATS report failed') }
                   setSavedApplicationId(app.id)
@@ -392,6 +565,33 @@ export default function AtsWorkspacePage() {
         </DialogContent>
       </Dialog>
 
+      {/* Resume Intelligence / Job-Specific Optimization phase — STEP F/G.
+          Appears once at least one fix has been accepted or edited this
+          session (latestVersionId), i.e. exactly the point the directive's
+          flow calls "GENERATE JOB-SPECIFIC RESUME" — never before there is
+          anything real to save. */}
+      {report && latestVersionId && (
+        <GlassCard className="p-4 flex flex-wrap items-center gap-3 border-emerald-500/20 bg-emerald-500/5">
+          <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
+          <div className="text-sm flex-1 min-w-[220px]">
+            {jobSpecificVariant ? (
+              <>Job-specific resume saved{typeof jobSpecificVariant.score === 'number' ? <> — re-scored <span className="font-semibold text-emerald-400">{jobSpecificVariant.score}</span></> : null}. Your master resume ({resume.file_name}) was never changed.</>
+            ) : (
+              <>You have accepted changes on top of your master resume. Generate a real, saved job-specific resume from them — your master resume ({resume.file_name}) is never touched.</>
+            )}
+          </div>
+          {!jobSpecificVariant ? (
+            <Button size="sm" onClick={generateJobSpecificResume} disabled={generatingVariant} className="rounded-full h-9 gap-1.5 bg-emerald-500 hover:bg-emerald-600 text-white shrink-0">
+              {generatingVariant ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} Generate Job-Specific Resume
+            </Button>
+          ) : (
+            <Button size="sm" onClick={useForApplication} disabled={linkingApplication} className="rounded-full h-9 gap-1.5 bg-purple-500 hover:bg-purple-600 text-white shrink-0">
+              {linkingApplication ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUpRight className="w-3.5 h-3.5" />} Use This Resume For Application
+            </Button>
+          )}
+        </GlassCard>
+      )}
+
       {report && (
         <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-6">
           {/* -------- Left rail: primary scores -------- */}
@@ -399,7 +599,9 @@ export default function AtsWorkspacePage() {
             <GlassCard className="p-4 space-y-3">
               <div className="flex flex-col items-center py-2">
                 <ProgressRing value={overall} size={140} label="ATS Score" sublabel={overall >= 82 ? 'Excellent' : overall >= 65 ? 'Good' : overall >= 45 ? 'Fair' : 'Needs work'} />
-                {gainAccrued > 0 && <div className="text-[11px] text-emerald-400 mt-2">+{gainAccrued} projected</div>}
+                {typeof realProjectedOverall === 'number' ? (
+                  <div className="text-[11px] text-emerald-400 mt-2">re-scored from {report?.overall_ats_score ?? 0} · real, not guessed</div>
+                ) : gainAccrued > 0 && <div className="text-[11px] text-emerald-400 mt-2">+{gainAccrued} projected (Studio)</div>}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <ScoreRing label="Recruiter" value={scores.recruiter_readiness || 0} size={80} />
@@ -592,13 +794,23 @@ export default function AtsWorkspacePage() {
 
               {gapReport && (
                 <>
-                  <GlassCard className="p-5">
+                  <GlassCard className="p-5 space-y-3">
                     <div className="flex flex-wrap gap-2">
                       {GAP_TIERS.map(t => (
                         <Badge key={t.key} className={t.badge}>{t.label}: {gapReport.summary?.[t.key] || 0}</Badge>
                       ))}
                     </div>
-                    <div className="text-xs text-muted-foreground mt-2">{gapReport.total_jd_skills || 0} skills detected in the job description · analysed {gapReport.generated_at ? new Date(gapReport.generated_at).toLocaleString() : ''}</div>
+                    {/* Directive §3/§5: required vs preferred are never treated the same. */}
+                    {gapReport.importance_summary && (
+                      <div className="flex flex-wrap items-center gap-2 text-xs pt-1 border-t border-white/5">
+                        <span className="text-muted-foreground">Required gaps still open:</span>
+                        <Badge className={gapReport.importance_summary.required_open > 0 ? 'bg-red-500/20 text-red-300 border-red-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'}>{gapReport.importance_summary.required_open}</Badge>
+                        <span className="text-muted-foreground/60">·</span>
+                        <span className="text-muted-foreground">{gapReport.importance_summary.required || 0} required</span>
+                        <span className="text-muted-foreground">{gapReport.importance_summary.preferred || 0} preferred</span>
+                      </div>
+                    )}
+                    <div className="text-xs text-muted-foreground">{gapReport.total_jd_skills || 0} skills detected in the job description · analysed {gapReport.generated_at ? new Date(gapReport.generated_at).toLocaleString() : ''}</div>
                   </GlassCard>
 
                   {GAP_TIERS.map(t => {
@@ -614,21 +826,38 @@ export default function AtsWorkspacePage() {
                         </div>
                         <p className="text-xs text-muted-foreground mb-3">{t.blurb}</p>
                         <div className="space-y-2">
-                          {items.map((g, i) => (
+                          {items.map((g, i) => {
+                            const applied = g.recommendation && !!appliedVersion[g.recommendation.title]
+                            return (
                             <div key={i} className="rounded-xl border border-white/5 bg-white/2 p-3">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-medium text-sm">{g.skill}</span>
-                                {(t.key === 'genuinely_missing' || t.key === 'transferable') && (
-                                  <Link href="/roadmap"><Button size="sm" variant="outline" className="rounded-lg h-7 text-xs gap-1">View learning plan <ArrowUpRight className="w-3 h-3" /></Button></Link>
-                                )}
-                                {(t.key === 'present_but_weak' || t.key === 'other_experience_evidence') && (
-                                  <Link href="/resume"><Button size="sm" variant="outline" className="rounded-lg h-7 text-xs gap-1">Strengthen in Resume <ArrowUpRight className="w-3 h-3" /></Button></Link>
-                                )}
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-medium text-sm">{g.skill}</span>
+                                  {g.importance === 'required' && <Badge className="bg-red-500/15 text-red-300 border-red-500/30 text-[10px]">Required</Badge>}
+                                  {g.importance === 'preferred' && <Badge variant="outline" className="text-[10px]">Preferred</Badge>}
+                                  {g.status && <Badge variant="outline" className="text-[10px]">{g.status}</Badge>}
+                                  {applied && <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30 text-[10px]">Accepted</Badge>}
+                                </div>
+                                <div className="flex flex-col items-end gap-1 shrink-0">
+                                  {g.recommendation && t.key !== 'would_fabricate' && (
+                                    <Button size="sm" variant="outline" onClick={() => fixGap(g)} disabled={applied} className="rounded-lg h-7 text-xs gap-1"><Wand2 className="w-3 h-3" /> Fix this</Button>
+                                  )}
+                                  {(t.key === 'genuinely_missing' || t.key === 'transferable') && (
+                                    <Link href="/roadmap"><Button size="sm" variant="ghost" className="rounded-lg h-6 text-[11px] gap-1 text-muted-foreground">View learning plan <ArrowUpRight className="w-3 h-3" /></Button></Link>
+                                  )}
+                                </div>
                               </div>
                               {g.evidence?.length ? <p className="text-xs text-muted-foreground mt-1">{g.evidence[0]}</p> : null}
                               {g.coaching_note ? <p className="text-xs text-muted-foreground/70 mt-1">💡 {g.coaching_note}</p> : null}
+                              {/* Directive §7: would_fabricate is never a clickable action — the
+                                  refusal is shown directly, since the backend guardrail would
+                                  refuse it deterministically before any LLM call anyway. */}
+                              {t.key === 'would_fabricate' && g.recommendation?.fix ? (
+                                <p className="text-xs text-rose-300 mt-2 flex items-start gap-1"><ShieldAlert className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {g.recommendation.fix}</p>
+                              ) : null}
+                              {g.recommendation?.reason ? <p className="text-xs text-muted-foreground/70 mt-1">{g.recommendation.reason}</p> : null}
                             </div>
-                          ))}
+                          )})}
                         </div>
                       </GlassCard>
                     )
@@ -675,18 +904,44 @@ export default function AtsWorkspacePage() {
             <div className="py-10 flex items-center justify-center text-muted-foreground gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Generating rewrite…</div>
           ) : previewData?.response ? (
             <div className="space-y-4">
+              {/* STEP E: the real, re-scored projected number — never the LLM's own guess. */}
+              <div className="rounded-xl border border-white/5 bg-white/2 p-3">
+                {previewData.projectedLoading ? (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Re-running the ATS engine against this proposed text…</div>
+                ) : previewData.projected ? (
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <Badge variant="outline">Current {previewData.projected.original_overall}</Badge>
+                    <ArrowUpRight className="w-3 h-3 text-muted-foreground" />
+                    <Badge className={previewData.projected.delta >= 0 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-rose-500/20 text-rose-300 border-rose-500/30'}>Projected {previewData.projected.projected_overall} ({previewData.projected.delta >= 0 ? '+' : ''}{previewData.projected.delta})</Badge>
+                    <span className="text-muted-foreground/70">PROJECTED — not guaranteed until accepted</span>
+                  </div>
+                ) : (
+                  <div className="text-xs text-muted-foreground">Re-score unavailable for this preview — accepting will still save the change.</div>
+                )}
+              </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                {previewData.response.ats_gain_estimate != null && <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-500/30">+{previewData.response.ats_gain_estimate} ATS points</Badge>}
+                {previewData.gapContext?.tier && <Badge variant="outline">gap: {previewData.gapContext.skill} ({previewData.gapContext.tier.replace(/_/g, ' ')})</Badge>}
                 {previewData.response._ai_provider && <Badge variant="outline">via {previewData.response._ai_provider}</Badge>}
                 {previewData.response.engine_version && <Badge variant="outline">engine {previewData.response.engine_version}</Badge>}
               </div>
               {previewData.response.reason && <p className="text-sm text-muted-foreground">{previewData.response.reason}</p>}
-              {previewData.response.original && (
+              {editingPreview && previewData.response.original && (
                 <div>
                   <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">Before</div>
                   <div className="rounded-xl border border-white/5 bg-rose-500/5 p-3 whitespace-pre-wrap text-sm">{previewData.response.original}</div>
                 </div>
               )}
+              {!editingPreview && diffChunksFor(previewData.response).length > 0 ? (
+                <div>
+                  <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">Before → After</div>
+                  <DiffView chunks={diffChunksFor(previewData.response)} />
+                </div>
+              ) : !editingPreview && previewData.response.original ? (
+                <div>
+                  <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">Before</div>
+                  <div className="rounded-xl border border-white/5 bg-rose-500/5 p-3 whitespace-pre-wrap text-sm">{previewData.response.original}</div>
+                </div>
+              ) : null}
               {(previewData.response.improved || previewData.response.improved_section || previewData.response.improved_resume) && (
                 <div>
                   <div className="flex items-center justify-between mb-1">
@@ -695,9 +950,9 @@ export default function AtsWorkspacePage() {
                   </div>
                   {editingPreview ? (
                     <Textarea rows={8} value={editedText} onChange={e => setEditedText(e.target.value)} className="text-sm" />
-                  ) : (
+                  ) : !diffChunksFor(previewData.response).length ? (
                     <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 whitespace-pre-wrap text-sm">{previewData.response.improved || previewData.response.improved_section || previewData.response.improved_resume}</div>
-                  )}
+                  ) : null}
                 </div>
               )}
               {!editingPreview && previewData.response.changes?.length ? (
@@ -744,6 +999,22 @@ function KeywordChip({ keyword, kind, resume }) {
         {kind === 'missing' && <div><span className="text-muted-foreground">Estimated ATS gain:</span> +2 to +4 points</div>}
       </PopoverContent>
     </Popover>
+  )
+}
+
+// STEP D: renders diff.service.js's chunk list ({kind: 'added'|'removed'|'kept', value})
+// as one flowing, highlighted Before→After view — real, computed differences,
+// not two disconnected text blocks the reader has to compare by eye.
+function DiffView({ chunks }) {
+  if (!chunks?.length) return null
+  return (
+    <div className="rounded-xl border border-white/10 bg-white/2 p-3 text-sm whitespace-pre-wrap leading-relaxed">
+      {chunks.map((c, i) => {
+        if (c.kind === 'added') return <span key={i} className="bg-emerald-500/20 text-emerald-200 rounded px-0.5">{c.value}</span>
+        if (c.kind === 'removed') return <span key={i} className="bg-rose-500/20 text-rose-300/80 line-through rounded px-0.5">{c.value}</span>
+        return <span key={i} className="text-muted-foreground">{c.value}</span>
+      })}
+    </div>
   )
 }
 

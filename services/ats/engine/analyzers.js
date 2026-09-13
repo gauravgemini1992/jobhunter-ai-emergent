@@ -151,6 +151,13 @@ export function analyzeSkills({ resumeText, jd }) {
       critical_missing: critical, required_missing: requiredMissing,
       emerging, recommended: [...requiredMissing, ...genuinelyMissing].slice(0, 8),
       resume_skills_full: resumeSkills, match_pct: Math.round(weightedScore),
+      // Resume Intelligence / Job-Specific Optimization phase, STEP B: every
+      // JD skill's required/preferred/unspecified tier (parser.js already
+      // computes this per skill but nothing downstream consumed it before —
+      // gap-tiers.js looks skills up here by canon so it can label each gap
+      // with its real JD importance instead of treating every keyword the
+      // same way). Additive only; no existing field above changed shape.
+      skill_importance: Object.fromEntries(jdSkills.map(s => [s.canon, s.tier || 'unspecified'])),
     },
   }
 }

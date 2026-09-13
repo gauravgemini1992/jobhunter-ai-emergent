@@ -59,11 +59,18 @@ function applyGapGuardrail(gapContext) {
 
 export const rewriteService = {
   // ---------- Bullet rewrite ----------
-  async rewriteBullet({ userId, resumeId, original, recommendation = null, style = 'impact', target = null, atsReportId = null, gapContext = null }) {
+  // `baseText` (STEP D/§10 addition): when the caller already has an
+  // in-progress working draft (a previously-accepted-or-edited version's
+  // resume_text), pass it here so this rewrite builds on top of it instead
+  // of silently reverting to the untouched master. Defaults to the master
+  // (`resume.resume_text`) exactly as before when omitted -- fully
+  // backward-compatible with every existing caller.
+  async rewriteBullet({ userId, resumeId, original, recommendation = null, style = 'impact', target = null, atsReportId = null, gapContext = null, baseText = null }) {
     if (!original?.trim()) { const e = new Error('bullet required'); e.code = 'BULLET_REQUIRED'; throw e }
     const guard = applyGapGuardrail(gapContext)
     if (guard.blocked) { const e = new Error(`Cannot honestly close this gap: ${guard.reason}`); e.code = 'WOULD_FABRICATE'; throw e }
     const resume = await loadResume(userId, resumeId)
+    const sourceText = baseText || resume.resume_text
     const ats = await optionalAtsContext(atsReportId, userId)
     const system = `You rewrite resume BULLET POINTS for maximum ATS + recruiter impact. Follow the given ATS recommendation (if provided). Return STRICT JSON. Never invent facts.`
     const user = `TARGET ROLE: ${target || resume.job_title || 'candidate\'s target role'}
@@ -78,7 +85,7 @@ Return JSON EXACTLY:
     const ai = await runLLM(system, user)
     const version = await versionsService.record({
       userId, resumeId, kind: 'ai_rewrite', source: 'ai_rewrite',
-      resume_text: resume.resume_text.replace(original, ai.improved || original),
+      resume_text: sourceText.replace(original, ai.improved || original),
       section_changes: { bullet: { original, improved: ai.improved } },
       origin_recommendation: recommendation || { source: 'style', style },
       ai: { provider: ai._ai_provider, model: ai._ai_model, ms: ai._ai_ms },
@@ -87,14 +94,15 @@ Return JSON EXACTLY:
   },
 
   // ---------- Section rewrite ----------
-  async rewriteSection({ userId, resumeId, section, style = 'ats', target = null, atsReportId = null, recommendation = null, gapContext = null }) {
+  async rewriteSection({ userId, resumeId, section, style = 'ats', target = null, atsReportId = null, recommendation = null, gapContext = null, baseText = null }) {
     if (!SUPPORTED_SECTIONS.has(section)) { const e = new Error(`Unsupported section: ${section}`); e.code = 'BAD_SECTION'; throw e }
     if (!SUPPORTED_STYLES.has(style))     { const e = new Error(`Unsupported style: ${style}`);     e.code = 'BAD_STYLE';   throw e }
     const guard = applyGapGuardrail(gapContext)
     if (guard.blocked) { const e = new Error(`Cannot honestly close this gap: ${guard.reason}`); e.code = 'WOULD_FABRICATE'; throw e }
     const resume = await loadResume(userId, resumeId)
+    const sourceText = baseText || resume.resume_text
     const ats = await optionalAtsContext(atsReportId, userId)
-    const sections = detectSections(resume.resume_text)
+    const sections = detectSections(sourceText)
     const sectionText = sections[section] || ''
     if (!sectionText.trim()) { const e = new Error(`Section '${section}' not detected in resume`); e.code = 'SECTION_MISSING'; throw e }
     const system = `You rewrite a specific resume SECTION. You must (1) preserve all facts (dates, employers, degrees), (2) apply the ATS analysis findings, and (3) output ATS-optimized language. Return STRICT JSON.`
@@ -110,8 +118,10 @@ ${guard.promptAddendum}
 Return JSON EXACTLY:
 { "improved_section": string, "changes": [{"before":string,"after":string,"why":string}], "reason": string, "ats_gain_estimate": number }`
     const ai = await runLLM(system, user)
-    // Replace the section text inside the full resume for the version snapshot.
-    const patched = resume.resume_text.replace(sectionText, ai.improved_section || sectionText)
+    // Replace the section text inside the working draft (or master, if no
+    // draft yet) for the version snapshot -- so accepting fix #2 builds on
+    // fix #1's already-accepted text instead of reverting to the master.
+    const patched = sourceText.replace(sectionText, ai.improved_section || sectionText)
     const diff = diffText(sectionText, ai.improved_section || sectionText, { granularity: 'line' })
     const version = await versionsService.record({
       userId, resumeId, kind: 'ai_rewrite', source: 'ai_rewrite',
@@ -129,40 +139,41 @@ Return JSON EXACTLY:
   // applyRecommendation below), is surfaced explicitly to the LLM so a
   // fallback-to-full-rewrite never silently drops the specific fix the user
   // asked to apply.
-  async rewriteFull({ userId, resumeId, style = 'ats', target = null, atsReportId = null, recommendation = null }) {
+  async rewriteFull({ userId, resumeId, style = 'ats', target = null, atsReportId = null, recommendation = null, baseText = null }) {
     if (!SUPPORTED_STYLES.has(style)) { const e = new Error(`Unsupported style: ${style}`); e.code = 'BAD_STYLE'; throw e }
     const resume = await loadResume(userId, resumeId)
+    const sourceText = baseText || resume.resume_text
     const ats = await optionalAtsContext(atsReportId, userId)
     const system = `You produce a full resume rewrite. NEVER invent employers, roles, degrees or dates. Preserve every fact. Apply the ATS analysis to maximise ATS + recruiter score. Return STRICT JSON.`
     const user = `TARGET ROLE: ${target || resume.job_title || 'the candidate\'s target'}
 STYLE: ${style}
 ORIGINAL RESUME:
-${resume.resume_text.slice(0, 12000)}
+${sourceText.slice(0, 12000)}
 ${ats ? `ATS SCORE: ${ats.overall_ats_score}/100\nATS PRIORITY FIXES:\n${JSON.stringify((ats.priority_fixes || []).slice(0, 8))}\nATS SECTION SCORES:\n${JSON.stringify(Object.fromEntries(Object.entries(ats.sections || {}).map(([k, v]) => [k, v.score])))}` : ''}
 ${recommendation ? `SPECIFIC RECOMMENDATION TO APPLY (the section it names may not exist yet in the resume above — add it if so, using only facts already present elsewhere in the resume, never invented ones):\n${JSON.stringify(recommendation).slice(0, 800)}` : ''}
 
 Return JSON EXACTLY:
 { "improved_resume": string, "changes_summary": [strings], "section_notes": {"summary":string?,"experience":string?,"skills":string?,"education":string?}, "reason": string, "ats_gain_estimate": number }`
     const ai = await runLLM(system, user, { timeoutMs: 45000 })
-    const diff = await diffResumes(resume.resume_text, ai.improved_resume || resume.resume_text)
+    const diff = await diffResumes(sourceText, ai.improved_resume || sourceText)
     const version = await versionsService.record({
       userId, resumeId, kind: 'ai_rewrite', source: 'ai_rewrite',
-      resume_text: ai.improved_resume || resume.resume_text,
+      resume_text: ai.improved_resume || sourceText,
       section_changes: null,
       origin_recommendation: recommendation || { style, full_rewrite: true },
       ats_report_id: atsReportId,
       ai: { provider: ai._ai_provider, ms: ai._ai_ms },
     })
-    return { ...ai, original_text: resume.resume_text, diff, version_id: version.id, engine_version: ENGINE_VERSION }
+    return { ...ai, original_text: sourceText, diff, version_id: version.id, engine_version: ENGINE_VERSION }
   },
 
   // ---------- Apply a specific ATS recommendation ----------
-  async applyRecommendation({ userId, resumeId, recommendation, atsReportId = null, gapContext = null }) {
+  async applyRecommendation({ userId, resumeId, recommendation, atsReportId = null, gapContext = null, baseText = null }) {
     if (!recommendation?.title) { const e = new Error('recommendation.title required'); e.code = 'REC_REQUIRED'; throw e }
     const section = recommendation.section && String(recommendation.section).split('|')[0]
     if (SUPPORTED_SECTIONS.has(section)) {
       try {
-        return await this.rewriteSection({ userId, resumeId, section, style: 'ats', atsReportId, recommendation, gapContext })
+        return await this.rewriteSection({ userId, resumeId, section, style: 'ats', atsReportId, recommendation, gapContext, baseText })
       } catch (e) {
         // ROUND 7 FIX: many real recommendations ("Add missing core
         // sections", "Restate the target role in your Summary", "Add a
@@ -177,13 +188,13 @@ Return JSON EXACTLY:
         // elsewhere in the resume — still anchored to this exact
         // recommendation via the new `recommendation` param on rewriteFull.
         if (e?.code === 'SECTION_MISSING') {
-          return this.rewriteFull({ userId, resumeId, style: 'ats', atsReportId, recommendation })
+          return this.rewriteFull({ userId, resumeId, style: 'ats', atsReportId, recommendation, baseText })
         }
         throw e
       }
     }
     // Fallback: general full-resume rewrite scoped to this rec.
-    return this.rewriteFull({ userId, resumeId, style: 'ats', atsReportId, recommendation })
+    return this.rewriteFull({ userId, resumeId, style: 'ats', atsReportId, recommendation, baseText })
   },
 
   // ---------- Cover letter generator ----------

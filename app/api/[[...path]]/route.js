@@ -417,7 +417,7 @@ async function handler(request, { params }) {
     // versions feature (targeted versions, recommendations, before/after
     // diff) unreachable via this endpoint for every user. The negative
     // lookahead reserves 'versions' as a route segment, not a resume id.
-    const rm = route.match(/^\/resume\/(?!versions(?:$|\/))([^/]+)(?:\/(rewrite|compare|optimize|promote-master))?$/)
+    const rm = route.match(/^\/resume\/(?!versions(?:$|\/))([^/]+)(?:\/(rewrite|compare|optimize|promote-master|finalize-version))?$/)
     if (rm) {
       const [, id, sub] = rm
       if (!sub && method === 'GET') { const d = await resumeService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
@@ -428,6 +428,36 @@ async function handler(request, { params }) {
       if (sub === 'promote-master' && method === 'POST') {
         try { const { variantService } = await import('@/services/resume/variant.service'); return cors(NextResponse.json(await variantService.promoteToMaster(id, userId))) }
         catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'PROMOTE_MASTER_FAILED' }, { status: e.code ? 404 : 500 })) }
+      }
+      // Resume Intelligence / Job-Specific Optimization phase — STEP F.
+      // Materializes an already-accepted/edited resume_versions row (from
+      // the /ats Preview/Accept/Edit/Reject flow) as a real, independent
+      // job-specific resume variant, then re-scores it against the same JD
+      // — reachable directly from /ats, with no Studio session required.
+      // Shares its entire implementation with the pre-existing Studio-only
+      // /studio/session/:id/finalize-variant route via
+      // variantService.finalizeVersionAsResume(); intentionally ungated
+      // (no featureGate/checkLimit), matching /resume/diff and
+      // /resume/project-score's precedent for this workspace.
+      if (sub === 'finalize-version' && method === 'POST') {
+        const b = await request.json().catch(() => ({}))
+        if (!b?.versionId) return cors(NextResponse.json({ error: 'versionId required' }, { status: 400 }))
+        try {
+          const { variantService } = await import('@/services/resume/variant.service')
+          const out = await variantService.finalizeVersionAsResume({
+            userId,
+            resumeId: id,
+            versionId: b.versionId,
+            jobDescription: b.jobDescription || null,
+            jobTitle: b.jobTitle || null,
+            note: b.note || null,
+          })
+          return cors(NextResponse.json(out))
+        } catch (e) {
+          console.error('[resume/finalize-version]', e?.stack || e)
+          const status = e.code === 'VERSION_NOT_FOUND' || e.code === 'RESUME_NOT_FOUND' ? 404 : (e.code ? 400 : 500)
+          return cors(NextResponse.json({ error: e.message, code: e.code }, { status }))
+        }
       }
     }
 
@@ -520,6 +550,47 @@ async function handler(request, { params }) {
       if (b.mode === 'sections') return cors(NextResponse.json(await diffResumes(A, B)))
       return cors(NextResponse.json(diffText(A, B, { granularity: b.granularity || 'line' })))
     }
+    // Resume Intelligence / Job-Specific Optimization phase — STEP E. Real,
+    // non-persisting, reproducible projected-score recalculation (directive
+    // §9): never an LLM guess (see services/ats/engine/project-score.js's
+    // own header for the full rationale). No feature gate/consume — this is
+    // a recompute of data the user already paid for with the original
+    // /api/ats/analyze call, not new AI generation, matching /resume/diff's
+    // existing ungated precedent immediately below.
+    if (route === '/resume/project-score' && method === 'POST') {
+      const b = await request.json().catch(() => ({}))
+      try {
+        const { resumeId, versionId, proposedResumeText, jobDescription, includeSemanticBlend } = b
+        if (!resumeId) return cors(NextResponse.json({ error: 'resumeId required' }, { status: 400 }))
+        const resume = await repos.resume.findById(resumeId, userId)
+        if (!resume) return cors(NextResponse.json({ error: 'Resume not found' }, { status: 404 }))
+        let proposedText = proposedResumeText
+        if (!proposedText && versionId) {
+          const { versionsService } = await import('@/services/resume/versions.service')
+          const v = await versionsService.get(versionId, userId)
+          if (!v) return cors(NextResponse.json({ error: 'version not found' }, { status: 404 }))
+          proposedText = v.resume_text
+        }
+        if (!proposedText) return cors(NextResponse.json({ error: 'proposedResumeText or versionId required' }, { status: 400 }))
+        const analysis = resume.analysis || {}
+        const resumeMeta = { job_title: resume.job_title || null, detected_title: analysis.detected_title || analysis.current_role || null, skills: analysis.skills || analysis.top_skills || [] }
+        const { projectScore } = await import('@/services/ats/engine/project-score')
+        const result = await projectScore({
+          originalResumeText: resume.resume_text || '',
+          proposedResumeText: proposedText,
+          jobDescription: jobDescription || null,
+          resumeMeta,
+          includeSemanticBlend: includeSemanticBlend !== false,
+        })
+        // Echo back exactly what was scored (cheap -- already a string in
+        // memory) so a caller that resolved `proposedText` via `versionId`
+        // can cache it client-side as the new working draft without a
+        // second round trip to re-fetch the version.
+        return cors(NextResponse.json({ ...result, scored_resume_text: proposedText }))
+      } catch (e) {
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'PROJECT_SCORE_FAILED' }, { status: e.code ? 400 : 500 }))
+      }
+    }
     if (route === '/resume/cover-letter' && method === 'POST') {
       const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
       const gate = await featureGate(userId, 'cover_letter_generation'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
@@ -537,6 +608,33 @@ async function handler(request, { params }) {
       const buf = await renderResumeDocx({ resumeText: text, headerLine: b.headerLine || null })
       await consume(userId, 'pdf_export', { format: 'docx' })
       return new Response(buf, { headers: { 'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'Content-Disposition': `attachment; filename="resume_${(b.version_id || 'current').slice(0,8)}.docx"` } })
+    }
+    // Resume Intelligence / Job-Specific Optimization phase — STEP D/§22 fix.
+    // The STEP A audit found no route anywhere that could export the actual
+    // RESUME as a PDF from /ats — only the ATS *analysis report* PDF existed
+    // there, and the one resume-PDF renderer that did exist was buried
+    // inside a Studio session and pinned to that session's original
+    // resumeId even after a job-specific variant was generated. Mirrors
+    // /resume/export/docx exactly, including version_id support, so
+    // download-after-accept actually reflects accepted changes in BOTH
+    // formats, not just DOCX.
+    if (route === '/resume/export/pdf' && method === 'POST') {
+      const gate = await featureGate(userId, 'pdf_export'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
+      const b = await request.json().catch(() => ({}))
+      let text = b.resume_text
+      let resumeMeta = {}
+      if (b.version_id) {
+        const { versionsService } = await import('@/services/resume/versions.service')
+        const v = await versionsService.get(b.version_id, userId)
+        if (!v) return cors(NextResponse.json({ error: 'version not found' }, { status: 404 }))
+        text = v.resume_text
+      }
+      if (!text) return cors(NextResponse.json({ error: 'version_id or resume_text required' }, { status: 400 }))
+      if (b.resumeId) { const r = await repos.resume.findById(b.resumeId, userId); if (r) resumeMeta = { name: r.name || r.file_name, headline: r.job_title } }
+      const buffer = await renderResumePdf({ resume: { ...resumeMeta, resume_text: text }, meta: { generatedAt: new Date().toISOString() } })
+      const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+      await consume(userId, 'pdf_export', { format: 'pdf' })
+      return new Response(bytes, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="resume_${(b.version_id || 'current').slice(0,8)}.pdf"`, 'Content-Length': String(bytes.length) } })
     }
     if (route === '/resume/cover-letter/export/docx' && method === 'POST') {
       const gate = await featureGate(userId, 'pdf_export'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))

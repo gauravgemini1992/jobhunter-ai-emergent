@@ -22,11 +22,23 @@ const QUICK_ACTIONS = [
   { id: 'feedback',        label: 'Interview feedback',href: '/interview' },
 ]
 
-function inferActions(ctx) {
+// Exported (STEP I) so this pure, dependency-free function can be smoke-
+// tested directly — see tests/nova/context-engine.mjs — without needing to
+// exercise the full chat() pipeline (LLM call, conversation memory, etc.)
+// just to check a deep-link label. novaCoach.chat() still calls it exactly
+// as before; this only adds testability.
+export function inferActions(ctx) {
   const out = []
   if (!ctx?.resume?.id)                          out.push({ label: 'Upload your resume', href: '/resume' })
   else if (!ctx?.ats?.id)                        out.push({ label: 'Run ATS analysis',   href: '/ats' })
-  else if ((ctx?.ats?.score ?? 0) < 80)          out.push({ label: `Lift ATS from ${ctx.ats.score}→ 90`, href: '/ats' })
+  else if ((ctx?.ats?.score ?? 0) < 80) {
+    // STEP I (Resume Intelligence / Job-Specific Optimization phase): name
+    // the actual open high-impact-fix count when contextEngine has one,
+    // rather than always the generic "lift the score" nudge — never a
+    // fabricated count, just whatever's really still open on the latest report.
+    const hi = ctx?.ats?.high_impact_open
+    out.push(hi ? { label: `Fix ${hi} high-impact issue${hi === 1 ? '' : 's'} (ATS ${ctx.ats.score})`, href: '/ats' } : { label: `Lift ATS from ${ctx.ats.score}→ 90`, href: '/ats' })
+  }
   else                                           out.push({ label: 'Start a mock interview', href: '/mock-interview' })
   out.push({ label: 'Open Career Readiness', href: '/dashboard' })
   return out.slice(0, 4)
