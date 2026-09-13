@@ -97,7 +97,9 @@
         "test:offer-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/offer-ownership.mjs",
         "test:cron-process-reminders-production": "node scripts/cron/smoke-test-process-reminders-production.mjs",
         "test:notification-reminder-processor": "node --import ./scripts/lib/register-at-alias.mjs tests/notifications/reminder-processor.mjs",
-        "test:security-notification-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/notification-ownership.mjs"
+        "test:security-notification-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/notification-ownership.mjs",
+        "test:admin-config-pages": "node --import ./scripts/lib/register-at-alias.mjs tests/admin/config-pages.mjs",
+        "test:security-admin-config-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/admin-config-ownership.mjs"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1126.0",

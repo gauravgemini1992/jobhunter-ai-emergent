@@ -1,8 +1,13 @@
 'use client'
+import { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
+import { toast } from 'sonner'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
 import { cn } from '@/packages/utils/cn'
-import { TrendingDown, TrendingUp, Minus } from 'lucide-react'
+import { TrendingDown, TrendingUp, Minus, Save } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Badge } from '@/components/ui/badge'
 
 const TONES = {
   purple: 'text-purple-400 bg-purple-500/15',
@@ -87,6 +92,88 @@ export function AdminEmptyState({ icon: Icon, title, hint }) {
       {Icon && <div className="w-12 h-12 rounded-3xl bg-purple-500/15 grid place-items-center mx-auto mb-2"><Icon className="w-5 h-5 text-purple-400" /></div>}
       <div className="font-semibold text-sm">{title}</div>
       {hint && <div className="text-xs text-muted-foreground mt-1">{hint}</div>}
+    </GlassCard>
+  )
+}
+
+// ---- Admin Config Pages (P0-10) shared primitives ----
+// Both are pure presentation over the existing, already-admin-gated
+// GET /api/{module}/config (read) + POST /api/admin/config (write, via
+// systemConfigService.set — see services/config/system.config.service.js)
+// pair. No new backend was added for these: every key edited here is one
+// already read by its module's config.js via systemConfigService.get(key,
+// default) — see services/interview/config.js, services/applications/config.js,
+// services/offers/config.js. Writing an object value REPLACES the stored
+// override wholesale (system.config.service's _cfg merge is shallow), so
+// callers must always pass the complete edited object, never a partial diff.
+
+// Editable key -> numeric-value object (rubric weights, thresholds, hours,
+// multipliers, FX rates, ...). Renders one row per key with a number input,
+// an optional live weight-sum badge, and a single Save button that POSTs
+// the whole object to /api/admin/config under `configKey`.
+export function ConfigNumberGroup({ title, description, configKey, values, onSaved, showSum = false }) {
+  const [vals, setVals] = useState(() => ({ ...(values || {}) }))
+  const [saving, setSaving] = useState(false)
+  useEffect(() => { setVals({ ...(values || {}) }) }, [values])
+
+  const sum = Object.values(vals).reduce((s, v) => s + (Number(v) || 0), 0)
+  const sumOk = Math.abs(sum - 1) < 0.011
+
+  const save = async () => {
+    setSaving(true)
+    try {
+      const cleaned = Object.fromEntries(Object.entries(vals).map(([k, v]) => [k, Number(v)]))
+      if (Object.values(cleaned).some(v => !Number.isFinite(v))) throw new Error('Every value must be a number')
+      const r = await fetch('/api/admin/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key: configKey, value: cleaned, note: 'Edited via Admin Config UI' }),
+      })
+      if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.error || 'Save failed')
+      toast.success(`${title} saved — takes effect on the next request, no redeploy needed`)
+      onSaved?.(cleaned)
+    } catch (e) { toast.error(e.message) } finally { setSaving(false) }
+  }
+
+  return (
+    <GlassCard className="p-4">
+      <div className="flex items-start justify-between gap-3 mb-3 flex-wrap">
+        <div>
+          <div className="text-sm font-semibold">{title}</div>
+          {description && <div className="text-[11px] text-muted-foreground mt-0.5">{description}</div>}
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {showSum && <Badge className={sumOk ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border-amber-500/30'}>sum {sum.toFixed(2)}</Badge>}
+          <Button size="sm" onClick={save} disabled={saving} className="bg-purple-500 hover:bg-purple-600 rounded-xl h-8 text-xs gap-1.5">
+            <Save className="w-3 h-3" /> {saving ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
+      </div>
+      <div className="grid sm:grid-cols-2 md:grid-cols-3 gap-2">
+        {Object.entries(vals).map(([k, v]) => (
+          <div key={k} className="flex items-center justify-between gap-2 p-2 rounded-xl bg-background/40 border border-border/30">
+            <code className="text-[11px] text-muted-foreground truncate" title={k}>{k}</code>
+            <Input type="number" step="any" value={v} onChange={e => setVals(prev => ({ ...prev, [k]: e.target.value }))} className="h-7 w-24 text-xs bg-secondary/60 text-right shrink-0" />
+          </div>
+        ))}
+      </div>
+    </GlassCard>
+  )
+}
+
+// Read-only reference chips for structural enums (stages, categories,
+// statuses, ...). These are referenced by exact string throughout services
+// and UI components — deliberately not freely editable from this UI; the
+// file+line pointer tells an admin exactly where to add a new one safely.
+export function ConfigReadOnlyList({ title, description, items = [], sourceHint }) {
+  return (
+    <GlassCard className="p-4">
+      <div className="text-sm font-semibold">{title}</div>
+      {description && <div className="text-[11px] text-muted-foreground mt-0.5 mb-3">{description}</div>}
+      <div className="flex flex-wrap gap-1.5 mt-2">
+        {items.map(x => <Badge key={x} variant="outline" className="text-[10px] font-mono">{x}</Badge>)}
+      </div>
+      {sourceHint && <div className="text-[10px] text-muted-foreground/70 mt-3">Structural — defined in <code className="bg-white/10 px-1 rounded">{sourceHint}</code>. Add a new one there, not here.</div>}
     </GlassCard>
   )
 }
