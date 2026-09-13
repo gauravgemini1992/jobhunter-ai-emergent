@@ -8,9 +8,19 @@
 // APIs.
 import { systemConfigService } from '@/services/config/system.config.service'
 
-// ---- 13 canonical stages (spec) ----
+// ---- 16 canonical stages (spec) ----
+// Step 5 (Application Command Center) added `preparing`, `application_started`
+// and `closed` to the original 13. They slot in WITHOUT changing any existing
+// stage's meaning or legacy mapping: `preparing` = the Application Workspace
+// is open and the user is getting materials ready; `application_started` =
+// the external employer portal was opened (never faked as a real submission
+// — see applicationsService.changeStage()); `closed` = a terminal "no longer
+// pursuing" bucket for outcomes that don't honestly fit rejected/withdrawn
+// (e.g. the posting was pulled, or the role was filled by someone else).
 export const APPLICATION_STAGES = [
   'saved',
+  'preparing',
+  'application_started',
   'applied',
   'recruiter_viewed',
   'screening',
@@ -23,10 +33,13 @@ export const APPLICATION_STAGES = [
   'accepted',
   'rejected',
   'withdrawn',
+  'closed',
 ]
 
 export const STAGE_LABELS = {
   saved:                'Saved',
+  preparing:            'Preparing',
+  application_started:  'Application Started',
   applied:              'Applied',
   recruiter_viewed:     'Recruiter Viewed',
   screening:            'Screening',
@@ -39,12 +52,18 @@ export const STAGE_LABELS = {
   accepted:             'Accepted',
   rejected:             'Rejected',
   withdrawn:            'Withdrawn',
+  closed:               'Closed',
 }
 
 // ---- Legacy <-> v3.1.7 mapping (backward compat) ----
 export const STAGE_ALIASES = {
   // v3.1.7 -> legacy
   saved:                'saved',
+  // New Step 5 stages collapse into the closest existing legacy bucket so
+  // the pre-Step-5 Kanban board (which only ever reads `status`) keeps
+  // rendering every application somewhere sensible with zero changes.
+  preparing:            'saved',
+  application_started:  'applied',
   applied:              'applied',
   recruiter_viewed:     'recruiter_contacted',
   screening:            'assessment',
@@ -57,6 +76,7 @@ export const STAGE_ALIASES = {
   accepted:             'accepted',
   rejected:             'rejected',
   withdrawn:            'archived',
+  closed:               'archived',
 }
 export const LEGACY_TO_STAGE = {
   wishlist:             'saved',
@@ -78,20 +98,30 @@ export function toLegacyStatus(stage) { return STAGE_ALIASES[stage] || 'wishlist
 export function fromLegacyStatus(status) { return LEGACY_TO_STAGE[status] || 'saved' }
 
 // ---- Transition matrix (from -> [allowed to]) ----
+// Step 5: `closed` is reachable as a general "no longer pursuing" escape
+// hatch from every active stage from application_started onward (mirrors
+// rejected/withdrawn's own reach), and — like rejected/withdrawn — can be
+// reopened back to `saved`. `saved -> preparing -> application_started ->
+// applied` is the new honest Apply flow; `saved -> applied` direct is kept
+// for backward compat (manually-added applications, and any code path that
+// still writes a legacy status straight to 'applied').
 export const DEFAULT_TRANSITIONS = {
-  saved:                ['applied', 'withdrawn'],
-  applied:              ['recruiter_viewed', 'screening', 'rejected', 'withdrawn'],
-  recruiter_viewed:     ['screening', 'hr_interview', 'technical_interview', 'rejected', 'withdrawn'],
-  screening:            ['hr_interview', 'technical_interview', 'assignment', 'rejected', 'withdrawn'],
-  hr_interview:         ['technical_interview', 'assignment', 'manager_round', 'final_round', 'offer', 'rejected', 'withdrawn'],
-  technical_interview:  ['assignment', 'manager_round', 'final_round', 'offer', 'rejected', 'withdrawn'],
-  assignment:           ['manager_round', 'final_round', 'technical_interview', 'rejected', 'withdrawn'],
-  manager_round:        ['final_round', 'offer', 'rejected', 'withdrawn'],
-  final_round:          ['offer', 'rejected', 'withdrawn'],
-  offer:                ['accepted', 'rejected', 'withdrawn'],
+  saved:                ['preparing', 'applied', 'withdrawn'],
+  preparing:            ['application_started', 'applied', 'withdrawn'],
+  application_started:  ['applied', 'withdrawn', 'closed'],
+  applied:              ['recruiter_viewed', 'screening', 'rejected', 'withdrawn', 'closed'],
+  recruiter_viewed:     ['screening', 'hr_interview', 'technical_interview', 'rejected', 'withdrawn', 'closed'],
+  screening:            ['hr_interview', 'technical_interview', 'assignment', 'rejected', 'withdrawn', 'closed'],
+  hr_interview:         ['technical_interview', 'assignment', 'manager_round', 'final_round', 'offer', 'rejected', 'withdrawn', 'closed'],
+  technical_interview:  ['assignment', 'manager_round', 'final_round', 'offer', 'rejected', 'withdrawn', 'closed'],
+  assignment:           ['manager_round', 'final_round', 'technical_interview', 'rejected', 'withdrawn', 'closed'],
+  manager_round:        ['final_round', 'offer', 'rejected', 'withdrawn', 'closed'],
+  final_round:          ['offer', 'rejected', 'withdrawn', 'closed'],
+  offer:                ['accepted', 'rejected', 'withdrawn', 'closed'],
   accepted:             [],
   rejected:             ['saved'],
   withdrawn:            ['saved'],
+  closed:               ['saved'],
 }
 
 // ---- Reminder rules ----
@@ -99,6 +129,7 @@ export const DEFAULT_TRANSITIONS = {
 // the offset from the transition timestamp; the reminder is queued into the
 // application_reminders collection and picked up by the scheduler hook.
 export const DEFAULT_REMINDER_RULES = [
+  { on_stage: 'application_started',  type: 'status_review',       hours_after: 24,      message: 'Confirm the application actually went through on the employer portal, then mark it Applied.' },
   { on_stage: 'applied',              type: 'recruiter_followup',  hours_after: 24 * 7,  message: 'Follow up with the recruiter if you have not heard back in a week.' },
   { on_stage: 'recruiter_viewed',     type: 'recruiter_followup',  hours_after: 24 * 3,  message: 'Send a value-add message to the recruiter after they viewed your profile.' },
   { on_stage: 'screening',            type: 'status_review',       hours_after: 24 * 5,  message: 'Check screening status.' },

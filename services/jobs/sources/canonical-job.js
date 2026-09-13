@@ -102,3 +102,23 @@ export function crossSourceDedupKey(job) {
   const city = String(job.location || '').toLowerCase().split(',')[0].trim()
   return `${title}::${company}::${city}`
 }
+
+/**
+ * Step 5 — Application Command Center. Sibling of canonicalDedupKey() for
+ * job objects that have already passed through toLegacySearchShape() — i.e.
+ * every job object the FRONTEND actually sees, whether from jobs.service.js
+ * search() results (direct-source or aggregator-shaped, which only ever had
+ * `external_id`, never source_job_id) or reconstructed from an application's
+ * own stored job_source/job_external_id pair. Used by both jobs.service.js
+ * (to decorate search results with application_status) and
+ * applications.service.js (applyToJob's per-user duplicate-protection key),
+ * so the two can never derive a different key for the same job. Returns null
+ * (never throws) when there's no stable per-job id to key on — callers must
+ * treat that as "skip dedup for this job," never as an error.
+ */
+export function legacyJobKey(job = {}) {
+  const source = job.source ? String(job.source).trim().toLowerCase() : ''
+  const extId = job.external_id ?? job.source_job_id ?? job.id ?? null
+  if (!source || extId == null || extId === '') return null
+  return `${source}:${String(extId).trim().toLowerCase()}`
+}

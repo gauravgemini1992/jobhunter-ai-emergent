@@ -8,7 +8,7 @@ import { EmptyState } from '@/packages/ui/feedback/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye, FileEdit, AlertTriangle, Globe2, Wifi, ShieldCheck } from 'lucide-react'
+import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye, FileEdit, AlertTriangle, Globe2, Wifi, ShieldCheck, Send } from 'lucide-react'
 import { toast } from 'sonner'
 import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
 import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
@@ -76,6 +76,18 @@ function locationToRequestParams(loc) {
   if (loc.type === 'city') return { location: loc.cityName, country: loc.countryCode, scope: 'city' }
   return { location: '', country: '', scope: '' }
 }
+// Step 5 (Application Command Center) — labels the primary action button per
+// job based on the application_stage jobs.service.js's search() now attaches
+// (see legacyJobKey enrichment). A job with no application yet always says
+// "Apply"; once one exists the label reflects where it honestly stands
+// instead of ever re-offering a plain "Apply" that would look like starting
+// over.
+function applyButtonLabel(stage) {
+  if (!stage) return 'Apply'
+  if (stage === 'preparing' || stage === 'application_started') return 'Continue Application'
+  return 'View Application'
+}
+
 const SORTS = [
   { code: 'best_match',      label: 'Best Match' },
   { code: 'newest',          label: 'Newest' },
@@ -193,9 +205,30 @@ export default function JobsPage() {
     if (r.ok) { toast.success('Search saved'); loadSaved() }
   }
 
+  // Step 5 (Application Command Center) — Core Product Rule: clicking Apply
+  // (or a job's title, which is the same entrypoint) must NEVER immediately
+  // redirect to the external employer portal. It creates/reopens the in-app
+  // application record via applicationsService.applyToJob() and navigates
+  // into the Application Workspace — the portal itself only ever opens from
+  // there, as an explicit "Open Employer Application" action the user takes
+  // knowingly. `job` already carries application_id/application_stage from
+  // the search enrichment when one exists, but applyToJob() re-checks
+  // job_key server-side regardless (never trusts client state for the
+  // duplicate-protection decision), so this is always safe to call again.
+  const [applying, setApplying] = useState(null) // external_id of the job currently being opened, for a disabled/loading state
   async function openJob(job) {
     fetch('/api/jobs/recently-viewed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job) }).then(loadRecent).catch(() => {})
-    if (job.url) window.open(job.url, '_blank')
+    setApplying(job.external_id)
+    try {
+      const r = await fetch('/api/applications/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job }) })
+      const d = await r.json().catch(() => null)
+      if (!r.ok || !d?.application?.id) throw new Error(d?.error || `Could not open this application (${r.status})`)
+      router.push(`/applications/${d.application.id}`)
+    } catch (e) {
+      toast.error(e.message || 'Could not open this application')
+    } finally {
+      setApplying(null)
+    }
   }
 
   // ROUND 6 — JOB → RESUME WORKFLOW: hand the JD off to Resume Intelligence
@@ -419,6 +452,16 @@ export default function JobsPage() {
                 <div className="flex items-center gap-2 shrink-0">
                   <div className={`px-2.5 py-1 rounded-full text-xs font-semibold ${j.match >= 70 ? 'bg-emerald-500/15 text-emerald-300' : j.match >= 55 ? 'bg-purple-500/15 text-purple-300' : 'bg-amber-500/15 text-amber-300'}`}>{j.match}% match</div>
                   <button onClick={() => toggleFavorite(j)} aria-label={j.is_favorite ? 'Remove favorite' : 'Add favorite'} className="w-9 h-9 rounded-xl bg-secondary/60 hover:bg-yellow-500/20 grid place-items-center">{j.is_favorite ? <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" /> : <StarOff className="w-4 h-4" />}</button>
+                  {/* Step 5 (Application Command Center) — the Apply entrypoint. Never
+                      opens job.url directly; always goes through openJob() so an
+                      in-app application record exists before anything external
+                      does. Label reflects application_stage from the search
+                      enrichment so a job already applied to never re-offers a bare
+                      "Apply" that would look like starting over. */}
+                  <Button size="sm" onClick={() => openJob(j)} disabled={applying === j.external_id} className="h-9 rounded-xl bg-purple-500 hover:bg-purple-600 text-white gap-1.5">
+                    {applying === j.external_id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    {applyButtonLabel(j.application_stage)}
+                  </Button>
                   <Button size="sm" onClick={() => setOppJob(j)} className="h-9 rounded-xl bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 gap-1.5"><TrendingUp className="w-3.5 h-3.5" />AI Analyse</Button>
                   <Button size="sm" onClick={() => optimizeResumeForJob(j)} className="h-9 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 gap-1.5"><FileEdit className="w-3.5 h-3.5" />Optimize Resume for This Job</Button>
                 </div>

@@ -24,8 +24,21 @@
 // Next.js's own webpack alias is untouched, this hook is only ever
 // registered by a test script's own `node --import` flag, never globally.
 //
+// Sept 2026 (Step 5, Application Command Center) — extended to also resolve
+// plain extensionless RELATIVE imports (`./config`, `../foo/bar`), not just
+// `@/...`. services/applications/applications.service.js (and its sibling
+// config/timeline/reminders/documents/intelligence services) are written
+// the same "webpack-style" way as every other service in this codebase —
+// relative imports with no file extension, which Next.js's bundler resolves
+// fine but native Node ESM does not. Same underlying problem as the `@/`
+// case above, same fix: try the bare path, then .js/.mjs, then a directory
+// index, and only ever hand nextResolve an absolute path that genuinely
+// exists on disk — an unresolvable specifier still falls through to
+// nextResolve(specifier, context) unchanged, so a real typo/missing-file
+// import still fails with Node's normal error, not a silently swallowed one.
+//
 // Usage: node --import ./scripts/lib/at-alias-loader.mjs <script.mjs>
-import { pathToFileURL } from 'node:url'
+import { pathToFileURL, fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
 
@@ -53,6 +66,14 @@ export async function resolve(specifier, context, nextResolve) {
   if (specifier.startsWith('@/')) {
     const abs = resolveAliasPath(path.join(REPO_ROOT, specifier.slice(2)))
     return nextResolve(pathToFileURL(abs).href, context)
+  }
+  if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL) {
+    const parentDir = path.dirname(fileURLToPath(context.parentURL))
+    const candidate = path.resolve(parentDir, specifier)
+    const resolved = resolveAliasPath(candidate)
+    if (fs.existsSync(resolved)) {
+      return nextResolve(pathToFileURL(resolved).href, context)
+    }
   }
   return nextResolve(specifier, context)
 }

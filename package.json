@@ -36,6 +36,7 @@
         "test:security-no-plaintext-fallback": "node tests/security/no-plaintext-resume-fallback.mjs",
         "test:security-safe-cors-default": "node tests/security/safe-cors-default.mjs",
         "test:security-admin-authorization": "node --import ./scripts/lib/register-at-alias.mjs tests/security/admin-authorization.mjs",
+        "test:security-application-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/application-ownership.mjs",
         "test:cron-ingest-company-jobs-production": "node scripts/cron/smoke-test-ingest-company-jobs-production.mjs",
         "migration:verify": "node scripts/migration/verify-migration.mjs",
         "migration:local-production": "node scripts/migration/run-local-production-restore.mjs --mode=plan",

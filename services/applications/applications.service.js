@@ -17,6 +17,7 @@ import { timelineService } from './timeline.service'
 import { remindersService } from './reminders.service'
 import { documentsService } from './documents.service'
 import { applicationIntelligenceService } from './intelligence.service'
+import { legacyJobKey } from '@/services/jobs/sources/canonical-job'
 
 function _decorate(row) {
   if (!row) return row
@@ -27,8 +28,20 @@ function _decorate(row) {
 export class ApplicationsService {
   // ------------ Base CRUD (backward compatible) ------------
   async list(userId) {
-    const rows = await repos.application.findByUser(userId, { limit: 200 })
-    return (rows || []).map(_decorate)
+    // Step 5: decorate every row with `next_reminder_due_at` (earliest
+    // pending reminder for that application) so the upgraded Applications
+    // list page can render/sort a real Follow-up column without an N+1
+    // reminders fetch per row — one extra list call for the whole page.
+    const [rows, pendingReminders] = await Promise.all([
+      repos.application.findByUser(userId, { limit: 200 }),
+      remindersService.list({ userId, state: 'pending', limit: 500 }).catch(() => []),
+    ])
+    const nextDueByApp = new Map()
+    for (const r of pendingReminders) {
+      const cur = nextDueByApp.get(r.applicationId)
+      if (!cur || r.due_at < cur) nextDueByApp.set(r.applicationId, r.due_at)
+    }
+    return (rows || []).map(row => ({ ...(_decorate(row)), next_reminder_due_at: nextDueByApp.get(row.id) || null }))
   }
 
   async get(id, userId) {
@@ -55,10 +68,59 @@ export class ApplicationsService {
       links: data.links || {},
       notes: [],
       snapshot: data.snapshot || null,
+      // Step 5 — optional job-identity fields, only ever populated by
+      // applyToJob() below (never by the legacy manual "Add" form). Left
+      // null/absent here, they simply sit outside the unique+sparse
+      // {userId,job_key} index, so nothing about existing manually-added
+      // applications changes.
+      job_key: data.job_key || null,
+      job_source: data.job_source || null,
+      job_external_id: data.job_external_id || null,
     }
     const row = await repos.application.create(payload)
     await timelineService.record({ applicationId: row.id, userId, type: 'created', actor: 'user', source: 'api', detail: `Application created at stage ${stage}.` })
     return _decorate(row)
+  }
+
+  // ------------ Step 5: Application Command Center — the Apply entrypoint ------------
+  // Called the instant a user clicks "Apply" anywhere (Jobs search results,
+  // the Opportunity Intelligence dialog) — NEVER redirects externally itself.
+  // It only creates or reopens the in-app application record; the caller
+  // (route handler) then hands the id back so the frontend can navigate into
+  // the Application Workspace. Duplicate protection is real, not
+  // best-effort: `job_key` is checked here AND enforced again by a
+  // unique+sparse {userId,job_key} DB index (mongo.client.js /
+  // scripts/migration/lib/index-plan.mjs), so two near-simultaneous Apply
+  // clicks on the same job can race the pre-check but can never both insert
+  // — the loser's insert throws E11000 and is caught below, and the
+  // existing record is returned instead of a duplicate.
+  async applyToJob({ userId, job = {} }) {
+    const jobKey = legacyJobKey(job)
+    if (jobKey) {
+      const existing = (await repos.application.findByUser(userId, { limit: 1, filter: { job_key: jobKey } }))[0]
+      if (existing) return { application: _decorate(existing), created: false }
+    }
+    const payload = {
+      stage: 'preparing',
+      company: job.company || null,
+      role: job.title || job.role || null,
+      url: job.url || job.application_url || null,
+      job_description: job.job_description || job.description || null,
+      source: job.source || null,
+      job_key: jobKey,
+      job_source: job.source || null,
+      job_external_id: job.external_id != null ? String(job.external_id) : (job.source_job_id != null ? String(job.source_job_id) : null),
+    }
+    try {
+      const created = await this.create(userId, payload)
+      return { application: created, created: true }
+    } catch (e) {
+      if (jobKey && (e?.code === 11000 || /E11000/.test(String(e?.message || '')))) {
+        const existing = (await repos.application.findByUser(userId, { limit: 1, filter: { job_key: jobKey } }))[0]
+        if (existing) return { application: _decorate(existing), created: false }
+      }
+      throw e
+    }
   }
 
   async update(id, userId, patch = {}) {
@@ -104,7 +166,19 @@ export class ApplicationsService {
       const ok = await isTransitionAllowed(from, stage)
       if (!ok) { const e = new Error(`transition ${from} -> ${stage} not allowed`); e.code = 'TRANSITION_NOT_ALLOWED'; throw e }
     }
-    const patch = { stage, status: toLegacyStatus(stage) }
+    const now = new Date().toISOString()
+    const patch = { stage, status: toLegacyStatus(stage), last_status_change: now }
+    // Step 5 \u2014 honest external-application timestamps. `application_started_at`
+    // marks the moment the employer's OWN portal was opened (never a real
+    // submission); `applied_at` marks the moment the user explicitly
+    // confirmed they actually submitted it there. Never auto-set applied_at
+    // just because a portal was opened \u2014 that would silently reintroduce the
+    // fabricated "instant Applied" behavior this feature replaces. Both are
+    // set at most once (first arrival wins) so re-entering a stage \u2014 e.g.
+    // reopening after `closed -> saved -> ... -> applied` again \u2014 doesn't
+    // overwrite the original timestamp.
+    if (stage === 'application_started' && !app.application_started_at) patch.application_started_at = now
+    if (stage === 'applied' && !app.applied_at) patch.applied_at = now
     const row = await repos.application.update(id, userId, patch)
     await timelineService.record({ applicationId: id, userId, type: 'stage_changed', actor: 'user', source: 'api', detail: `${from || 'unset'} \u2192 ${stage}`, meta: { from, to: stage, forced: !!force, note } })
     // Auto-create rule-based reminders.
@@ -128,13 +202,16 @@ export class ApplicationsService {
     // stored) must match the ATS report's own resumeId whenever both exist.
     const effectiveResumeId = links.resumeId !== undefined ? links.resumeId : app.links?.resumeId
     const effectiveAtsReportId = links.atsReportId !== undefined ? links.atsReportId : app.links?.atsReportId
-    if (effectiveResumeId && effectiveAtsReportId) {
-      const report = await repos.ats.findById(effectiveAtsReportId, userId).catch(() => null)
-      if (report && report.resumeId !== effectiveResumeId) {
-        const e = new Error('That ATS report was generated for a different resume than the one being linked.')
-        e.code = 'RESUME_ATS_MISMATCH'
-        throw e
-      }
+    // Step 5: fetch once whenever an ATS report is involved (not only when
+    // BOTH ids are present, as before) so the resume-score snapshot below
+    // can use the same report — never a second round-trip. The mismatch
+    // THROW still only fires when both ids are present and disagree,
+    // identical to the pre-Step-5 behavior.
+    const atsReport = effectiveAtsReportId ? await repos.ats.findById(effectiveAtsReportId, userId).catch(() => null) : null
+    if (effectiveResumeId && effectiveAtsReportId && atsReport && atsReport.resumeId !== effectiveResumeId) {
+      const e = new Error('That ATS report was generated for a different resume than the one being linked.')
+      e.code = 'RESUME_ATS_MISMATCH'
+      throw e
     }
     const emittedEvents = []
     for (const [k, v] of Object.entries(links)) {
@@ -146,7 +223,17 @@ export class ApplicationsService {
       else if (k === 'roadmapId') emittedEvents.push({ type: 'roadmap_linked', detail: `roadmapId=${v}` })
       else if (k === 'interviewSessionId') emittedEvents.push({ type: 'interview_linked', detail: `interviewSessionId=${v}` })
     }
-    const row = await repos.application.update(id, userId, { links: merged })
+    // Step 5: lightweight resume-score snapshot — NOT a scoring rebuild, just
+    // recording whatever ATS score already exists at link time so the
+    // Application Workspace can show a before/after without recomputing
+    // anything. `resume_score_before` is set only the first time (first
+    // link-with-a-score wins); every later link keeps refreshing `_after`.
+    const scorePatch = {}
+    if (atsReport && typeof atsReport.overall_ats_score === 'number') {
+      scorePatch.resume_score_after = atsReport.overall_ats_score
+      if (app.resume_score_before == null) scorePatch.resume_score_before = atsReport.overall_ats_score
+    }
+    const row = await repos.application.update(id, userId, { links: merged, ...scorePatch })
     for (const ev of emittedEvents) await timelineService.record({ applicationId: id, userId, type: ev.type, actor: 'user', source: 'api', detail: ev.detail })
     // Refresh snapshot after linking so analytics stay up to date.
     try { const snap = await applicationIntelligenceService.buildSnapshot({ userId, application: { ...(row || app), links: merged } }); if (snap) await repos.application.update(id, userId, { snapshot: snap }) } catch {}

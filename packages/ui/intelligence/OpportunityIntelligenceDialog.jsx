@@ -1,5 +1,6 @@
 'use client'
 import { useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import { Sparkles, Loader2, Target, Shield, MessageSquare, Award, TrendingUp, AlertTriangle, CheckCircle2, ChevronRight, FileEdit, Mail, Users, X, ExternalLink, Info } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -35,8 +36,32 @@ function stripHtml(html) {
 }
 
 export function OpportunityIntelligenceDialog({ open, onOpenChange, job }) {
+  const router = useRouter()
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState(null)
+  const [applying, setApplying] = useState(false)
+
+  // Step 5 (Application Command Center) — the same Apply entrypoint as the
+  // Jobs page's openJob(): creates/reopens the in-app application record and
+  // navigates into the Workspace. This dialog's "Apply on portal" button used
+  // to open job.url directly — the exact fabricated-instant-apply behavior
+  // Step 5 replaces everywhere Apply can be triggered from, not only the
+  // most obvious entrypoint.
+  const applyToJob = async () => {
+    if (!job) return
+    setApplying(true)
+    try {
+      const r = await fetch('/api/applications/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job }) })
+      const d = await r.json().catch(() => null)
+      if (!r.ok || !d?.application?.id) throw new Error(d?.error || `Could not open this application (${r.status})`)
+      onOpenChange(false)
+      router.push(`/applications/${d.application.id}`)
+    } catch (e) {
+      toast.error(e.message || 'Could not open this application')
+    } finally {
+      setApplying(false)
+    }
+  }
 
   const analyze = async () => {
     if (!job) return
@@ -189,7 +214,9 @@ export function OpportunityIntelligenceDialog({ open, onOpenChange, job }) {
               <div className="text-[10px] text-muted-foreground flex items-center gap-1"><Info className="w-3 h-3" /> {result._meta?.disclaimer}</div>
 
               <div className="flex gap-2">
-                {job?.url && <a href={job.url} target="_blank" rel="noreferrer" className="flex-1"><Button className="w-full bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2">Apply on portal <ExternalLink className="w-3.5 h-3.5" /></Button></a>}
+                <Button onClick={applyToJob} disabled={applying} className="flex-1 bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2">
+                  {applying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />} Apply
+                </Button>
                 <Button variant="outline" onClick={() => onOpenChange(false)} className="rounded-2xl">Close</Button>
               </div>
 

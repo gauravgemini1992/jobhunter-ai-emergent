@@ -138,7 +138,11 @@ async function ensureIndexes(db) {
     ['client_errors',    [{ createdAt: -1 }, { userId: 1 }]],
     ['admin_audit_log',  [{ createdAt: -1 }, { userId: 1 }, { action: 1 }]],
     ['activity',         [{ userId: 1, createdAt: -1 }]],
-    ['applications',     [{ userId: 1, createdAt: -1 }, { userId: 1, status: 1 }]],
+    // Step 5 (Application Command Center) — uniq_userId_jobKey enforces
+    // strict per-user duplicate protection: a user can only ever have ONE
+    // application per job_key (`${source}:${external_id}`, sparse so
+    // manually-added/legacy applications with no job_key are never affected).
+    ['applications',     [{ userId: 1, createdAt: -1 }, { userId: 1, status: 1 }, [{ userId: 1, job_key: 1 }, { unique: true, sparse: true, name: 'uniq_userId_jobKey' }]]],
     ['resumes',          [{ userId: 1, createdAt: -1 }]],
     ['ats_reports',      [{ userId: 1, createdAt: -1 }]],
     // v3.1.1a \u2014 Commercial Architecture Foundation

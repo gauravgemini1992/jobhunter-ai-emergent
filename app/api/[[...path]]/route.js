@@ -1118,6 +1118,21 @@ async function handler(request, { params }) {
     // ---- Applications (v3.1.7 Application Intelligence Platform) ----
     if (route === '/applications' && method === 'GET') return cors(NextResponse.json({ items: await applicationsService.list(userId) }))
     if (route === '/applications' && method === 'POST') return cors(NextResponse.json(await applicationsService.create(userId, await request.json())))
+    // Step 5 (Application Command Center) — the ONLY route the "Apply"
+    // button ever calls. Creates/reopens the in-app application record and
+    // hands the id back; it never fetches or redirects to any external URL
+    // itself — that stays entirely client-side (Open Employer Application on
+    // the Workspace page), matching the Core Product Rule that Apply must
+    // never immediately leave the app.
+    if (route === '/applications/apply' && method === 'POST') {
+      try {
+        const body = await request.json().catch(() => ({}))
+        const result = await applicationsService.applyToJob({ userId, job: body?.job || body || {} })
+        return cors(NextResponse.json(result))
+      } catch (e) {
+        return cors(NextResponse.json({ error: e.message, code: e.code || 'APPLY_FAILED' }, { status: e.code ? 400 : 500 }))
+      }
+    }
     if (route === '/applications/config' && method === 'GET') {
       const { appConfig } = await import('@/services/applications/config')
       return cors(NextResponse.json(await appConfig.snapshot()))

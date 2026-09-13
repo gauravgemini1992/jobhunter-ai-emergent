@@ -21,9 +21,12 @@
 // file being updated to match. See scripts/migration/lib/index-plan.test
 // coverage in the migration tool's smoke test.
 //
-// Per Phase 6A section 20: exactly one unique constraint exists in this
-// entire schema (payment_events.eventId, unique+sparse, "uniq_eventId"),
-// and zero TTL indexes exist anywhere.
+// Per Phase 6A section 20, exactly one unique constraint existed at that
+// time (payment_events.eventId, unique+sparse, "uniq_eventId"). Step 5
+// (Application Command Center, Sept 2026) added a second:
+// applications.{userId,job_key} ("uniq_userId_jobKey", unique+sparse) for
+// per-user Apply-button duplicate protection. Zero TTL indexes exist
+// anywhere.
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -55,7 +58,10 @@ export const INDEX_PLAN = {
   // recommends recreating it — 'activity' is classified SKIP and this
   // migration tool refuses to touch SKIP collections at all.
   activity: [{ key: { userId: 1, createdAt: -1 } }],
-  applications: [{ key: { userId: 1, createdAt: -1 } }, { key: { userId: 1, status: 1 } }],
+  applications: [
+    { key: { userId: 1, createdAt: -1 } }, { key: { userId: 1, status: 1 } },
+    { key: { userId: 1, job_key: 1 }, options: { unique: true, sparse: true, name: 'uniq_userId_jobKey' } },
+  ],
   resumes: [{ key: { userId: 1, createdAt: -1 } }],
   ats_reports: [{ key: { userId: 1, createdAt: -1 } }],
   subscriptions: [

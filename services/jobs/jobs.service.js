@@ -8,6 +8,7 @@ import { diag } from '@/services/observability/rc22-log'
 // without pulling in the "@/"-aliased repository layer above, which only
 // resolves under the Next.js/webpack build (see jsconfig.json).
 import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo } from './search-helpers.js'
+import { legacyJobKey } from './sources/canonical-job.js'
 
 // v3.1.0 — Enterprise search engine.
 // Server-side pagination, sort, filter, relevance, badges, dedup, LRU+TTL cache,
@@ -189,15 +190,33 @@ export class JobsService {
     const latest = (await repos.resume.findByUser(userId, { limit: 1 }))[0]
     const cp = await repos.careerProfile.getForUser(userId)
     const savedExternalIds = new Set((await repos.favoriteJob.findByUser(userId, { limit: 500 })).map(f => f.external_id))
+    // Step 5 (Application Command Center) — mirrors the is_favorite pattern
+    // directly above: one cheap list call, keyed by the same job_key
+    // convention applyToJob() writes (see legacyJobKey in
+    // services/jobs/sources/canonical-job.js), so a job the user already
+    // applied to shows its real in-app status/id here instead of a bare
+    // "Apply" button that would silently let them fork a second application
+    // for the same job.
+    const applicationsByJobKey = new Map(
+      (await repos.application.findByUser(userId, { limit: 500 }))
+        .filter(a => a.job_key)
+        .map(a => [a.job_key, a])
+    )
 
-    let enriched = allJobs.map(j => ({
-      ...j,
-      match: matchScore(j, latest?.analysis, cp),
-      query_relevance: queryRelevance(j, query),
-      badges: badgesFor(j),
-      is_favorite: savedExternalIds.has(String(j.external_id)),
-      posted_age_days: daysAgo(j.posted_date || j.created),
-    }))
+    let enriched = allJobs.map(j => {
+      const jobKey = legacyJobKey(j)
+      const existingApp = jobKey ? applicationsByJobKey.get(jobKey) : null
+      return {
+        ...j,
+        match: matchScore(j, latest?.analysis, cp),
+        query_relevance: queryRelevance(j, query),
+        badges: badgesFor(j),
+        is_favorite: savedExternalIds.has(String(j.external_id)),
+        posted_age_days: daysAgo(j.posted_date || j.created),
+        application_id: existingApp?.id || null,
+        application_stage: existingApp?.stage || null,
+      }
+    })
 
     // ROUND 8: "Remote" is its own location tier, not just a text filter —
     // but the actual result-narrowing mechanism this app has is the
