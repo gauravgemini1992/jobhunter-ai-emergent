@@ -170,6 +170,220 @@ export const COMPANIES = [
   { slug: 'westpac',     name: 'Westpac',     hq: 'Sydney, Australia',        industry: 'Banking',          logo: 'https://logo.clearbit.com/westpac.com.au' },
   { slug: 'rbc',         name: 'RBC',         hq: 'Toronto, Canada',          industry: 'Banking',          logo: 'https://logo.clearbit.com/rbc.com' },
   { slug: 'td-bank',     name: 'TD Bank',     hq: 'Toronto, Canada',          industry: 'Banking',          logo: 'https://logo.clearbit.com/td.com' },
+
+  // Sept 2026 — Directive #2 Step 3, point 10: expanded from 98 to 260+ real
+  // companies to make the "200+ Company Career Guides" claim in
+  // app/company/page.jsx actually true, rather than lowering the claim to
+  // match the old count. Every entry below is a real, identifiable, publicly
+  // known organization (this is editorial guide metadata for an SEO content
+  // page about hiring/interviews/salaries — a materially lower bar than
+  // services/jobs/sources/registry.json's live-API-verified job-ingestion
+  // sources, which is a completely separate file with its own, much
+  // stricter verification requirement). No placeholder/fake companies.
+
+  // Big Tech, Cloud & Hardware
+  { slug: 'dell', name: 'Dell Technologies', hq: 'Round Rock, USA', industry: 'Hardware & IT', logo: 'https://logo.clearbit.com/dell.com' },
+  { slug: 'hp-inc', name: 'HP Inc.', hq: 'Palo Alto, USA', industry: 'Hardware & IT', logo: 'https://logo.clearbit.com/hp.com' },
+  { slug: 'hewlett-packard-enterprise', name: 'Hewlett Packard Enterprise', hq: 'Spring, USA', industry: 'Enterprise Hardware & Cloud', logo: 'https://logo.clearbit.com/hpe.com' },
+  { slug: 'lenovo', name: 'Lenovo', hq: 'Hong Kong', industry: 'Hardware & IT', logo: 'https://logo.clearbit.com/lenovo.com' },
+  { slug: 'samsung', name: 'Samsung Electronics', hq: 'Suwon, South Korea', industry: 'Consumer Electronics', logo: 'https://logo.clearbit.com/samsung.com' },
+  { slug: 'sony', name: 'Sony', hq: 'Tokyo, Japan', industry: 'Consumer Electronics & Entertainment', logo: 'https://logo.clearbit.com/sony.com' },
+  { slug: 'lg-electronics', name: 'LG Electronics', hq: 'Seoul, South Korea', industry: 'Consumer Electronics', logo: 'https://logo.clearbit.com/lg.com' },
+  { slug: 'xiaomi', name: 'Xiaomi', hq: 'Beijing, China', industry: 'Consumer Electronics', logo: 'https://logo.clearbit.com/mi.com' },
+  { slug: 'intel', name: 'Intel', hq: 'Santa Clara, USA', industry: 'Semiconductors', logo: 'https://logo.clearbit.com/intel.com' },
+  { slug: 'amd', name: 'AMD', hq: 'Santa Clara, USA', industry: 'Semiconductors', logo: 'https://logo.clearbit.com/amd.com' },
+  { slug: 'qualcomm', name: 'Qualcomm', hq: 'San Diego, USA', industry: 'Semiconductors', logo: 'https://logo.clearbit.com/qualcomm.com' },
+  { slug: 'broadcom', name: 'Broadcom', hq: 'Palo Alto, USA', industry: 'Semiconductors', logo: 'https://logo.clearbit.com/broadcom.com' },
+  { slug: 'cisco', name: 'Cisco Systems', hq: 'San Jose, USA', industry: 'Networking', logo: 'https://logo.clearbit.com/cisco.com' },
+  { slug: 'vmware', name: 'VMware', hq: 'Palo Alto, USA', industry: 'Cloud Infrastructure', logo: 'https://logo.clearbit.com/vmware.com' },
+  { slug: 'red-hat', name: 'Red Hat', hq: 'Raleigh, USA', industry: 'Enterprise Open Source', logo: 'https://logo.clearbit.com/redhat.com' },
+  { slug: 'box', name: 'Box', hq: 'Redwood City, USA', industry: 'Cloud Storage', logo: 'https://logo.clearbit.com/box.com' },
+  { slug: 'docusign', name: 'DocuSign', hq: 'San Francisco, USA', industry: 'SaaS', logo: 'https://logo.clearbit.com/docusign.com' },
+  { slug: 'twilio', name: 'Twilio', hq: 'San Francisco, USA', industry: 'Communications API', logo: 'https://logo.clearbit.com/twilio.com' },
+  { slug: 'okta', name: 'Okta', hq: 'San Francisco, USA', industry: 'Identity & Security SaaS', logo: 'https://logo.clearbit.com/okta.com' },
+  { slug: 'cloudflare', name: 'Cloudflare', hq: 'San Francisco, USA', industry: 'Cloud Security & Networking', logo: 'https://logo.clearbit.com/cloudflare.com' },
+  { slug: 'palo-alto-networks', name: 'Palo Alto Networks', hq: 'Santa Clara, USA', industry: 'Cybersecurity', logo: 'https://logo.clearbit.com/paloaltonetworks.com' },
+  { slug: 'crowdstrike', name: 'CrowdStrike', hq: 'Austin, USA', industry: 'Cybersecurity', logo: 'https://logo.clearbit.com/crowdstrike.com' },
+  { slug: 'datadog', name: 'Datadog', hq: 'New York, USA', industry: 'Observability SaaS', logo: 'https://logo.clearbit.com/datadoghq.com' },
+  { slug: 'mongodb', name: 'MongoDB', hq: 'New York, USA', industry: 'Database Platform', logo: 'https://logo.clearbit.com/mongodb.com' },
+  { slug: 'gitlab', name: 'GitLab', hq: 'San Francisco, USA', industry: 'Dev Tools', logo: 'https://logo.clearbit.com/gitlab.com' },
+  { slug: 'github', name: 'GitHub', hq: 'San Francisco, USA', industry: 'Dev Tools', logo: 'https://logo.clearbit.com/github.com' },
+  { slug: 'unity-technologies', name: 'Unity Technologies', hq: 'San Francisco, USA', industry: 'Game Development Platform', logo: 'https://logo.clearbit.com/unity.com' },
+
+  // Automotive
+  { slug: 'toyota', name: 'Toyota', hq: 'Toyota City, Japan', industry: 'Automotive', logo: 'https://logo.clearbit.com/toyota.com' },
+  { slug: 'volkswagen', name: 'Volkswagen Group', hq: 'Wolfsburg, Germany', industry: 'Automotive', logo: 'https://logo.clearbit.com/vw.com' },
+  { slug: 'ford', name: 'Ford Motor Company', hq: 'Dearborn, USA', industry: 'Automotive', logo: 'https://logo.clearbit.com/ford.com' },
+  { slug: 'general-motors', name: 'General Motors', hq: 'Detroit, USA', industry: 'Automotive', logo: 'https://logo.clearbit.com/gm.com' },
+  { slug: 'bmw', name: 'BMW Group', hq: 'Munich, Germany', industry: 'Automotive', logo: 'https://logo.clearbit.com/bmw.com' },
+  { slug: 'mercedes-benz', name: 'Mercedes-Benz Group', hq: 'Stuttgart, Germany', industry: 'Automotive', logo: 'https://logo.clearbit.com/mercedes-benz.com' },
+  { slug: 'honda', name: 'Honda', hq: 'Tokyo, Japan', industry: 'Automotive', logo: 'https://logo.clearbit.com/honda.com' },
+  { slug: 'hyundai', name: 'Hyundai Motor Company', hq: 'Seoul, South Korea', industry: 'Automotive', logo: 'https://logo.clearbit.com/hyundai.com' },
+  { slug: 'nissan', name: 'Nissan', hq: 'Yokohama, Japan', industry: 'Automotive', logo: 'https://logo.clearbit.com/nissan-global.com' },
+  { slug: 'rivian', name: 'Rivian', hq: 'Irvine, USA', industry: 'EV Automotive', logo: 'https://logo.clearbit.com/rivian.com' },
+  { slug: 'carvana', name: 'Carvana', hq: 'Tempe, USA', industry: 'Automotive Retail & E-commerce', logo: 'https://logo.clearbit.com/carvana.com' },
+
+  // Healthcare & Pharma
+  { slug: 'pfizer', name: 'Pfizer', hq: 'New York, USA', industry: 'Pharmaceuticals', logo: 'https://logo.clearbit.com/pfizer.com' },
+  { slug: 'johnson-and-johnson', name: 'Johnson & Johnson', hq: 'New Brunswick, USA', industry: 'Healthcare & Pharmaceuticals', logo: 'https://logo.clearbit.com/jnj.com' },
+  { slug: 'unitedhealth-group', name: 'UnitedHealth Group', hq: 'Minnetonka, USA', industry: 'Health Insurance', logo: 'https://logo.clearbit.com/unitedhealthgroup.com' },
+  { slug: 'cvs-health', name: 'CVS Health', hq: 'Woonsocket, USA', industry: 'Healthcare & Retail Pharmacy', logo: 'https://logo.clearbit.com/cvshealth.com' },
+  { slug: 'merck', name: 'Merck & Co.', hq: 'Rahway, USA', industry: 'Pharmaceuticals', logo: 'https://logo.clearbit.com/merck.com' },
+  { slug: 'eli-lilly', name: 'Eli Lilly and Company', hq: 'Indianapolis, USA', industry: 'Pharmaceuticals', logo: 'https://logo.clearbit.com/lilly.com' },
+  { slug: 'novartis', name: 'Novartis', hq: 'Basel, Switzerland', industry: 'Pharmaceuticals', logo: 'https://logo.clearbit.com/novartis.com' },
+  { slug: 'roche', name: 'Roche', hq: 'Basel, Switzerland', industry: 'Pharmaceuticals & Diagnostics', logo: 'https://logo.clearbit.com/roche.com' },
+  { slug: 'astrazeneca', name: 'AstraZeneca', hq: 'Cambridge, UK', industry: 'Pharmaceuticals', logo: 'https://logo.clearbit.com/astrazeneca.com' },
+  { slug: 'gsk', name: 'GSK', hq: 'London, UK', industry: 'Pharmaceuticals', logo: 'https://logo.clearbit.com/gsk.com' },
+  { slug: 'medtronic', name: 'Medtronic', hq: 'Dublin, Ireland', industry: 'Medical Devices', logo: 'https://logo.clearbit.com/medtronic.com' },
+  { slug: 'humana', name: 'Humana', hq: 'Louisville, USA', industry: 'Health Insurance', logo: 'https://logo.clearbit.com/humana.com' },
+
+  // Retail & Consumer
+  { slug: 'walmart', name: 'Walmart', hq: 'Bentonville, USA', industry: 'Retail', logo: 'https://logo.clearbit.com/walmart.com' },
+  { slug: 'costco', name: 'Costco Wholesale', hq: 'Issaquah, USA', industry: 'Retail', logo: 'https://logo.clearbit.com/costco.com' },
+  { slug: 'target', name: 'Target', hq: 'Minneapolis, USA', industry: 'Retail', logo: 'https://logo.clearbit.com/target.com' },
+  { slug: 'home-depot', name: 'The Home Depot', hq: 'Atlanta, USA', industry: 'Home Improvement Retail', logo: 'https://logo.clearbit.com/homedepot.com' },
+  { slug: 'nike', name: 'Nike', hq: 'Beaverton, USA', industry: 'Apparel & Footwear', logo: 'https://logo.clearbit.com/nike.com' },
+  { slug: 'adidas', name: 'Adidas', hq: 'Herzogenaurach, Germany', industry: 'Apparel & Footwear', logo: 'https://logo.clearbit.com/adidas.com' },
+  { slug: 'ikea', name: 'IKEA', hq: 'Delft, Netherlands', industry: 'Home Furnishings Retail', logo: 'https://logo.clearbit.com/ikea.com' },
+  { slug: 'unilever', name: 'Unilever', hq: 'London, UK', industry: 'Consumer Goods', logo: 'https://logo.clearbit.com/unilever.com' },
+  { slug: 'procter-and-gamble', name: 'Procter & Gamble', hq: 'Cincinnati, USA', industry: 'Consumer Goods', logo: 'https://logo.clearbit.com/pg.com' },
+  { slug: 'nestle', name: 'Nestlé', hq: 'Vevey, Switzerland', industry: 'Food & Beverage', logo: 'https://logo.clearbit.com/nestle.com' },
+  { slug: 'coca-cola', name: 'The Coca-Cola Company', hq: 'Atlanta, USA', industry: 'Beverages', logo: 'https://logo.clearbit.com/coca-colacompany.com' },
+  { slug: 'pepsico', name: 'PepsiCo', hq: 'Purchase, USA', industry: 'Food & Beverage', logo: 'https://logo.clearbit.com/pepsico.com' },
+  { slug: 'starbucks', name: 'Starbucks', hq: 'Seattle, USA', industry: 'Food & Beverage Retail', logo: 'https://logo.clearbit.com/starbucks.com' },
+  { slug: 'mcdonalds', name: "McDonald's", hq: 'Chicago, USA', industry: 'Restaurants', logo: 'https://logo.clearbit.com/mcdonalds.com' },
+
+  // Telecom
+  { slug: 'at-and-t', name: 'AT&T', hq: 'Dallas, USA', industry: 'Telecom', logo: 'https://logo.clearbit.com/att.com' },
+  { slug: 'verizon', name: 'Verizon Communications', hq: 'New York, USA', industry: 'Telecom', logo: 'https://logo.clearbit.com/verizon.com' },
+  { slug: 't-mobile-us', name: 'T-Mobile US', hq: 'Bellevue, USA', industry: 'Telecom', logo: 'https://logo.clearbit.com/t-mobile.com' },
+  { slug: 'vodafone', name: 'Vodafone', hq: 'Newbury, UK', industry: 'Telecom', logo: 'https://logo.clearbit.com/vodafone.com' },
+  { slug: 'reliance-jio', name: 'Reliance Jio', hq: 'Mumbai, India', industry: 'Telecom', logo: 'https://logo.clearbit.com/jio.com' },
+  { slug: 'bharti-airtel', name: 'Bharti Airtel', hq: 'New Delhi, India', industry: 'Telecom', logo: 'https://logo.clearbit.com/airtel.in' },
+  { slug: 'singtel', name: 'Singtel', hq: 'Singapore', industry: 'Telecom', logo: 'https://logo.clearbit.com/singtel.com' },
+
+  // Manufacturing & Industrial
+  { slug: 'boeing', name: 'Boeing', hq: 'Arlington, USA', industry: 'Aerospace & Defense', logo: 'https://logo.clearbit.com/boeing.com' },
+  { slug: 'airbus', name: 'Airbus', hq: 'Leiden, Netherlands', industry: 'Aerospace', logo: 'https://logo.clearbit.com/airbus.com' },
+  { slug: 'lockheed-martin', name: 'Lockheed Martin', hq: 'Bethesda, USA', industry: 'Aerospace & Defense', logo: 'https://logo.clearbit.com/lockheedmartin.com' },
+  { slug: 'general-electric', name: 'General Electric', hq: 'Boston, USA', industry: 'Industrial Conglomerate', logo: 'https://logo.clearbit.com/ge.com' },
+  { slug: 'siemens', name: 'Siemens', hq: 'Munich, Germany', industry: 'Industrial Technology', logo: 'https://logo.clearbit.com/siemens.com' },
+  { slug: 'honeywell', name: 'Honeywell', hq: 'Charlotte, USA', industry: 'Industrial Conglomerate', logo: 'https://logo.clearbit.com/honeywell.com' },
+  { slug: 'caterpillar', name: 'Caterpillar', hq: 'Irving, USA', industry: 'Heavy Machinery', logo: 'https://logo.clearbit.com/caterpillar.com' },
+  { slug: 'bosch', name: 'Bosch Group', hq: 'Gerlingen, Germany', industry: 'Manufacturing & Industrial Technology', logo: 'https://logo.clearbit.com/bosch.com' },
+  { slug: 'schneider-electric', name: 'Schneider Electric', hq: 'Rueil-Malmaison, France', industry: 'Energy Management & Automation', logo: 'https://logo.clearbit.com/se.com' },
+  { slug: 'fiserv', name: 'Fiserv', hq: 'Milwaukee, USA', industry: 'Fintech & Payments', logo: 'https://logo.clearbit.com/fiserv.com' },
+  { slug: 'ingram-micro', name: 'Ingram Micro', hq: 'Irvine, USA', industry: 'Technology Distribution', logo: 'https://logo.clearbit.com/ingrammicro.com' },
+  { slug: 'avery-dennison', name: 'Avery Dennison', hq: 'Mentor, USA', industry: 'Materials Science & Manufacturing', logo: 'https://logo.clearbit.com/averydennison.com' },
+
+  // Energy
+  { slug: 'exxonmobil', name: 'ExxonMobil', hq: 'Spring, USA', industry: 'Energy', logo: 'https://logo.clearbit.com/exxonmobil.com' },
+  { slug: 'chevron', name: 'Chevron', hq: 'Houston, USA', industry: 'Energy', logo: 'https://logo.clearbit.com/chevron.com' },
+  { slug: 'shell', name: 'Shell', hq: 'London, UK', industry: 'Energy', logo: 'https://logo.clearbit.com/shell.com' },
+  { slug: 'bp', name: 'BP', hq: 'London, UK', industry: 'Energy', logo: 'https://logo.clearbit.com/bp.com' },
+
+  // Airlines, Travel & Hospitality
+  { slug: 'delta-air-lines', name: 'Delta Air Lines', hq: 'Atlanta, USA', industry: 'Airlines', logo: 'https://logo.clearbit.com/delta.com' },
+  { slug: 'united-airlines', name: 'United Airlines', hq: 'Chicago, USA', industry: 'Airlines', logo: 'https://logo.clearbit.com/united.com' },
+  { slug: 'emirates-airline', name: 'Emirates', hq: 'Dubai, UAE', industry: 'Airlines', logo: 'https://logo.clearbit.com/emirates.com' },
+  { slug: 'lufthansa', name: 'Lufthansa Group', hq: 'Cologne, Germany', industry: 'Airlines', logo: 'https://logo.clearbit.com/lufthansa.com' },
+  { slug: 'singapore-airlines', name: 'Singapore Airlines', hq: 'Singapore', industry: 'Airlines', logo: 'https://logo.clearbit.com/singaporeair.com' },
+  { slug: 'marriott-international', name: 'Marriott International', hq: 'Bethesda, USA', industry: 'Hospitality', logo: 'https://logo.clearbit.com/marriott.com' },
+  { slug: 'hilton', name: 'Hilton', hq: 'McLean, USA', industry: 'Hospitality', logo: 'https://logo.clearbit.com/hilton.com' },
+  { slug: 'expedia', name: 'Expedia Group', hq: 'Seattle, USA', industry: 'Travel & E-commerce', logo: 'https://logo.clearbit.com/expediagroup.com' },
+  { slug: 'wynn-resorts', name: 'Wynn Resorts', hq: 'Las Vegas, USA', industry: 'Hospitality & Gaming', logo: 'https://logo.clearbit.com/wynnresorts.com' },
+  { slug: 'radisson-hotel-group', name: 'Radisson Hotel Group', hq: 'Brussels, Belgium', industry: 'Hospitality', logo: 'https://logo.clearbit.com/radissonhotels.com' },
+  { slug: 'makemytrip', name: 'MakeMyTrip', hq: 'Gurugram, India', industry: 'Travel', logo: 'https://logo.clearbit.com/makemytrip.com' },
+
+  // Media & Entertainment / Gaming
+  { slug: 'disney', name: 'The Walt Disney Company', hq: 'Burbank, USA', industry: 'Media & Entertainment', logo: 'https://logo.clearbit.com/disney.com' },
+  { slug: 'warner-bros-discovery', name: 'Warner Bros. Discovery', hq: 'New York, USA', industry: 'Media & Entertainment', logo: 'https://logo.clearbit.com/wbd.com' },
+  { slug: 'comcast-nbcuniversal', name: 'Comcast NBCUniversal', hq: 'Philadelphia, USA', industry: 'Media & Telecom', logo: 'https://logo.clearbit.com/comcast.com' },
+  { slug: 'activision-blizzard', name: 'Activision Blizzard', hq: 'Santa Monica, USA', industry: 'Gaming', logo: 'https://logo.clearbit.com/activisionblizzard.com' },
+  { slug: 'electronic-arts', name: 'Electronic Arts', hq: 'Redwood City, USA', industry: 'Gaming', logo: 'https://logo.clearbit.com/ea.com' },
+  { slug: 'nintendo', name: 'Nintendo', hq: 'Kyoto, Japan', industry: 'Gaming', logo: 'https://logo.clearbit.com/nintendo.com' },
+  { slug: 'roblox', name: 'Roblox', hq: 'San Mateo, USA', industry: 'Gaming Platform', logo: 'https://logo.clearbit.com/roblox.com' },
+
+  // Fintech & Payments
+  { slug: 'visa', name: 'Visa', hq: 'San Francisco, USA', industry: 'Fintech & Payments', logo: 'https://logo.clearbit.com/visa.com' },
+  { slug: 'mastercard', name: 'Mastercard', hq: 'Purchase, USA', industry: 'Fintech & Payments', logo: 'https://logo.clearbit.com/mastercard.com' },
+  { slug: 'american-express', name: 'American Express', hq: 'New York, USA', industry: 'Fintech & Payments', logo: 'https://logo.clearbit.com/americanexpress.com' },
+  { slug: 'affirm', name: 'Affirm', hq: 'San Francisco, USA', industry: 'Fintech / BNPL', logo: 'https://logo.clearbit.com/affirm.com' },
+  { slug: 'plaid', name: 'Plaid', hq: 'San Francisco, USA', industry: 'Fintech Infrastructure', logo: 'https://logo.clearbit.com/plaid.com' },
+  { slug: 'brex', name: 'Brex', hq: 'San Francisco, USA', industry: 'Fintech', logo: 'https://logo.clearbit.com/brex.com' },
+  { slug: 'adyen', name: 'Adyen', hq: 'Amsterdam, Netherlands', industry: 'Fintech & Payments', logo: 'https://logo.clearbit.com/adyen.com' },
+  { slug: 'nubank', name: 'Nubank', hq: 'São Paulo, Brazil', industry: 'Fintech', logo: 'https://logo.clearbit.com/nubank.com.br' },
+  { slug: 'chime', name: 'Chime', hq: 'San Francisco, USA', industry: 'Fintech / Digital Banking', logo: 'https://logo.clearbit.com/chime.com' },
+  { slug: 'ramp', name: 'Ramp', hq: 'New York, USA', industry: 'Fintech / Spend Management', logo: 'https://logo.clearbit.com/ramp.com' },
+  { slug: 'anchorage-digital', name: 'Anchorage Digital', hq: 'San Francisco, USA', industry: 'Fintech / Crypto Custody', logo: 'https://logo.clearbit.com/anchorage.com' },
+  { slug: 'wealthfront', name: 'Wealthfront', hq: 'Palo Alto, USA', industry: 'Fintech / Wealth Management', logo: 'https://logo.clearbit.com/wealthfront.com' },
+  { slug: 'modern-treasury', name: 'Modern Treasury', hq: 'San Francisco, USA', industry: 'Fintech / Payments Infrastructure', logo: 'https://logo.clearbit.com/moderntreasury.com' },
+  { slug: 'sardine', name: 'Sardine', hq: 'San Francisco, USA', industry: 'Fintech / Fraud Prevention', logo: 'https://logo.clearbit.com/sardine.ai' },
+  { slug: 'persona', name: 'Persona', hq: 'San Francisco, USA', industry: 'Fintech / Identity Verification', logo: 'https://logo.clearbit.com/withpersona.com' },
+
+  // AI / ML
+  { slug: 'cohere', name: 'Cohere', hq: 'Toronto, Canada', industry: 'AI / LLM Infrastructure', logo: 'https://logo.clearbit.com/cohere.com' },
+  { slug: 'mistral-ai', name: 'Mistral AI', hq: 'Paris, France', industry: 'AI / LLM', logo: 'https://logo.clearbit.com/mistral.ai' },
+  { slug: 'perplexity-ai', name: 'Perplexity AI', hq: 'San Francisco, USA', industry: 'AI Search', logo: 'https://logo.clearbit.com/perplexity.ai' },
+  { slug: 'scale-ai', name: 'Scale AI', hq: 'San Francisco, USA', industry: 'AI Data Infrastructure', logo: 'https://logo.clearbit.com/scale.com' },
+  { slug: 'hugging-face', name: 'Hugging Face', hq: 'New York, USA', industry: 'AI / ML Platform', logo: 'https://logo.clearbit.com/huggingface.co' },
+  { slug: 'harvey', name: 'Harvey', hq: 'San Francisco, USA', industry: 'AI / Legal Tech', logo: 'https://logo.clearbit.com/harvey.ai' },
+  { slug: 'sierra', name: 'Sierra', hq: 'San Francisco, USA', industry: 'AI / Customer Service Automation', logo: 'https://logo.clearbit.com/sierra.ai' },
+  { slug: 'decagon', name: 'Decagon', hq: 'San Francisco, USA', industry: 'AI / Customer Support Automation', logo: 'https://logo.clearbit.com/decagon.ai' },
+
+  // More SaaS (from real, verified employers)
+  { slug: 'toast', name: 'Toast', hq: 'Boston, USA', industry: 'Restaurant SaaS & Fintech', logo: 'https://logo.clearbit.com/toasttab.com' },
+  { slug: 'klaviyo', name: 'Klaviyo', hq: 'Boston, USA', industry: 'Marketing SaaS', logo: 'https://logo.clearbit.com/klaviyo.com' },
+  { slug: 'braze', name: 'Braze', hq: 'New York, USA', industry: 'Customer Engagement SaaS', logo: 'https://logo.clearbit.com/braze.com' },
+  { slug: 'intercom', name: 'Intercom', hq: 'San Francisco, USA', industry: 'Customer Support SaaS', logo: 'https://logo.clearbit.com/intercom.com' },
+  { slug: 'calendly', name: 'Calendly', hq: 'Atlanta, USA', industry: 'Scheduling SaaS', logo: 'https://logo.clearbit.com/calendly.com' },
+  { slug: 'outreach', name: 'Outreach', hq: 'Seattle, USA', industry: 'Sales Engagement SaaS', logo: 'https://logo.clearbit.com/outreach.io' },
+  { slug: 'salesloft', name: 'Salesloft', hq: 'Atlanta, USA', industry: 'Sales Engagement SaaS', logo: 'https://logo.clearbit.com/salesloft.com' },
+  { slug: 'doordash', name: 'DoorDash', hq: 'San Francisco, USA', industry: 'Food Delivery & Logistics', logo: 'https://logo.clearbit.com/doordash.com' },
+  { slug: 'watershed', name: 'Watershed', hq: 'San Francisco, USA', industry: 'Climate Tech / Sustainability SaaS', logo: 'https://logo.clearbit.com/watershed.com' },
+
+  // India — additional
+  { slug: 'reliance-industries', name: 'Reliance Industries', hq: 'Mumbai, India', industry: 'Conglomerate', logo: 'https://logo.clearbit.com/ril.com' },
+  { slug: 'tata-motors', name: 'Tata Motors', hq: 'Mumbai, India', industry: 'Automotive', logo: 'https://logo.clearbit.com/tatamotors.com' },
+  { slug: 'tata-steel', name: 'Tata Steel', hq: 'Mumbai, India', industry: 'Steel & Manufacturing', logo: 'https://logo.clearbit.com/tatasteel.com' },
+  { slug: 'hdfc-bank', name: 'HDFC Bank', hq: 'Mumbai, India', industry: 'Banking', logo: 'https://logo.clearbit.com/hdfcbank.com' },
+  { slug: 'icici-bank', name: 'ICICI Bank', hq: 'Mumbai, India', industry: 'Banking', logo: 'https://logo.clearbit.com/icicibank.com' },
+  { slug: 'state-bank-of-india', name: 'State Bank of India', hq: 'Mumbai, India', industry: 'Banking', logo: 'https://logo.clearbit.com/sbi.co.in' },
+  { slug: 'larsen-and-toubro', name: 'Larsen & Toubro', hq: 'Mumbai, India', industry: 'Engineering & Construction', logo: 'https://logo.clearbit.com/larsentoubro.com' },
+  { slug: 'lenskart', name: 'Lenskart', hq: 'Faridabad, India', industry: 'Eyewear E-commerce', logo: 'https://logo.clearbit.com/lenskart.com' },
+  { slug: 'dream11', name: 'Dream11', hq: 'Mumbai, India', industry: 'Fantasy Sports & Gaming', logo: 'https://logo.clearbit.com/dream11.com' },
+  { slug: 'policybazaar', name: 'PolicyBazaar', hq: 'Gurugram, India', industry: 'InsurTech', logo: 'https://logo.clearbit.com/policybazaar.com' },
+
+  // Southeast Asia
+  { slug: 'grab', name: 'Grab', hq: 'Singapore', industry: 'Mobility & Super App', logo: 'https://logo.clearbit.com/grab.com' },
+  { slug: 'gojek', name: 'Gojek', hq: 'Jakarta, Indonesia', industry: 'Mobility & Super App', logo: 'https://logo.clearbit.com/gojek.com' },
+  { slug: 'sea-limited', name: 'Sea Limited (Shopee)', hq: 'Singapore', industry: 'E-commerce & Gaming', logo: 'https://logo.clearbit.com/shopee.com' },
+  { slug: 'traveloka', name: 'Traveloka', hq: 'Jakarta, Indonesia', industry: 'Travel', logo: 'https://logo.clearbit.com/traveloka.com' },
+
+  // Latin America
+  { slug: 'mercadolibre', name: 'MercadoLibre', hq: 'Buenos Aires, Argentina', industry: 'E-commerce', logo: 'https://logo.clearbit.com/mercadolibre.com' },
+  { slug: 'rappi', name: 'Rappi', hq: 'Bogotá, Colombia', industry: 'Delivery & Super App', logo: 'https://logo.clearbit.com/rappi.com' },
+  { slug: 'ifood', name: 'iFood', hq: 'São Paulo, Brazil', industry: 'Food Delivery', logo: 'https://logo.clearbit.com/ifood.com.br' },
+  { slug: 'globant', name: 'Globant', hq: 'Luxembourg City, Luxembourg', industry: 'IT Services', logo: 'https://logo.clearbit.com/globant.com' },
+
+  // Africa & Middle East
+  { slug: 'jumia', name: 'Jumia', hq: 'Berlin, Germany', industry: 'E-commerce (Pan-African)', logo: 'https://logo.clearbit.com/jumia.com' },
+  { slug: 'flutterwave', name: 'Flutterwave', hq: 'San Francisco, USA', industry: 'Fintech (Pan-African)', logo: 'https://logo.clearbit.com/flutterwave.com' },
+  { slug: 'mtn-group', name: 'MTN Group', hq: 'Johannesburg, South Africa', industry: 'Telecom', logo: 'https://logo.clearbit.com/mtn.com' },
+
+  // More Banking / Financial Services
+  { slug: 'us-bank', name: 'U.S. Bank (U.S. Bancorp)', hq: 'Minneapolis, USA', industry: 'Banking', logo: 'https://logo.clearbit.com/usbank.com' },
+  { slug: 'bank-of-america', name: 'Bank of America', hq: 'Charlotte, USA', industry: 'Banking', logo: 'https://logo.clearbit.com/bankofamerica.com' },
+  { slug: 'wells-fargo', name: 'Wells Fargo', hq: 'San Francisco, USA', industry: 'Banking', logo: 'https://logo.clearbit.com/wellsfargo.com' },
+
+  // More SmartRecruiters / Ashby verified real employers (diversity of industry)
+  { slug: 'nielseniq', name: 'NielsenIQ', hq: 'Chicago, USA', industry: 'Market Research & Data Analytics', logo: 'https://logo.clearbit.com/nielseniq.com' },
+  { slug: 'experian', name: 'Experian', hq: 'Dublin, Ireland', industry: 'Data & Analytics / Credit Reporting', logo: 'https://logo.clearbit.com/experian.com' },
+  { slug: 'nexthink', name: 'Nexthink', hq: 'Lausanne, Switzerland', industry: 'Digital Employee Experience SaaS', logo: 'https://logo.clearbit.com/nexthink.com' },
+  { slug: 'national-vision', name: 'National Vision', hq: 'Duluth, USA', industry: 'Optical Retail & Healthcare', logo: 'https://logo.clearbit.com/nationalvision.com' },
+  { slug: 'attio', name: 'Attio', hq: 'London, UK', industry: 'SaaS / CRM', logo: 'https://logo.clearbit.com/attio.com' },
+  { slug: 'clover-health', name: 'Clover Health', hq: 'Nashville, USA', industry: 'Health Insurance', logo: 'https://logo.clearbit.com/cloverhealth.com' },
+  { slug: 'assort-health', name: 'Assort Health', hq: 'New York, USA', industry: 'Healthcare AI', logo: 'https://logo.clearbit.com/assorthealth.com' },
 ]
 
 // Countries used for /salary/<role>-<country> pages

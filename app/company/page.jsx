@@ -5,7 +5,13 @@ import { Breadcrumbs } from '@/packages/seo/Breadcrumbs'
 import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
 
-export const metadata = { title: '200+ Company Career Guides — Hiring, Interviews, Salaries', description: 'Deep career guides for Google, Microsoft, Amazon, Meta, Adobe, Salesforce, Accenture, Deloitte, TCS, Infosys, Wipro and more.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/company` } }
+// Rounded DOWN to the nearest 10 so the headline count is always true even as
+// the registry grows or shrinks -- prevents the metadata/body-copy drift this
+// page previously had ("200+" in metadata vs. a stale "90+" in the body while
+// the real registry held 98, then 266, entries). Never round up.
+const COMPANY_COUNT_FLOOR = Math.floor(COMPANIES.length / 10) * 10
+
+export const metadata = { title: `${COMPANY_COUNT_FLOOR}+ Company Career Guides — Hiring, Interviews, Salaries`, description: 'Deep career guides for Google, Microsoft, Amazon, Meta, Adobe, Salesforce, Accenture, Deloitte, TCS, Infosys, Wipro and more.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/company` } }
 
 export default function Index() {
   const byIndustry = {}
@@ -16,7 +22,7 @@ export default function Index() {
       <main className="max-w-6xl mx-auto px-6 md:px-10 py-10">
         <Breadcrumbs items={[{ label: 'Companies', href: '/company' }]} />
         <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Company Career Guides</h1>
-        <p className="text-muted-foreground mt-3 max-w-2xl">Hiring trends, interview process, salaries, resume tips and popular roles for 90+ top companies globally.</p>
+        <p className="text-muted-foreground mt-3 max-w-2xl">Hiring trends, interview process, salaries, resume tips and popular roles for {COMPANY_COUNT_FLOOR}+ top companies globally.</p>
         {Object.entries(byIndustry).map(([industry, list]) => (
           <section key={industry} className="mt-8">
             <h2 className="text-lg font-semibold mb-3">{industry}</h2>

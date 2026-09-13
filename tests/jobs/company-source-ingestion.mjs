@@ -91,6 +91,7 @@ async function run() {
   const company = { company: 'TestCo', domain: 'testco.com', careers_url: 'https://testco.com/careers', ats_provider: 'greenhouse', source_identifier: 'testco', ingestion_adapter: 'greenhouse', enabled: true, fortune500: null }
   const run1 = await service.ingestOne(company)
   assert(run1.ok === true && run1.job_count === 1, 'first ingestion run succeeds and reports 1 job')
+  assert(typeof run1.response_time_ms === 'number' && run1.response_time_ms >= 0, 'a successful run reports a real measured response_time_ms (Part 6/11)')
 
   let jobs = await service.getActiveJobs({})
   assert(jobs.length === 1, 'getActiveJobs returns the one ingested job')
@@ -143,7 +144,17 @@ async function run() {
   const coverage = await service.coverageReport()
   assert(typeof coverage.total_registry_entries === 'number' && coverage.total_registry_entries > 0, 'coverageReport reads the real registry.json entry count')
   assert(Array.isArray(coverage.adapters_implemented) && coverage.adapters_implemented.includes('greenhouse'), 'coverageReport honestly lists greenhouse as an implemented adapter')
-  assert(coverage.adapters_not_implemented.includes('workday'), 'coverageReport honestly lists workday as NOT implemented, never silently omitted')
+  // Directive #2 Step 3 — workday and smartrecruiters are now real,
+  // live-verified adapters (see registry.json); iCIMS remains the one ATS
+  // deliberately NOT implemented (no self-service public API — see
+  // company-source.service.js's ADAPTERS comment) and must stay honestly
+  // listed as not-implemented, never silently dropped from this list.
+  assert(coverage.adapters_implemented.includes('workday'), 'coverageReport honestly lists workday as an implemented adapter (Step 3)')
+  assert(coverage.adapters_implemented.includes('smartrecruiters'), 'coverageReport honestly lists smartrecruiters as an implemented adapter (Step 3)')
+  assert(coverage.adapters_not_implemented.includes('icims'), 'coverageReport honestly lists icims as NOT implemented, never silently omitted or faked')
+  assert(!coverage.adapters_not_implemented.includes('workday'), 'workday no longer appears in the not-implemented list now that it is real')
+  assert(coverage.health_summary && typeof coverage.health_summary.healthy === 'number', 'coverageReport includes a health_summary breakdown (Part 11)')
+  assert(coverage.items.every(i => ['healthy', 'warning', 'failed', 'disabled', 'unknown'].includes(i.health)), 'every coverage item has a valid health classification')
   void registryLikeCompany
 
   // 6) Staleness sweep: a job whose last_seen_at is far in the past gets

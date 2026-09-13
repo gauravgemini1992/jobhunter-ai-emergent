@@ -15,6 +15,8 @@
 import { greenhouseAdapter } from '../../services/jobs/sources/adapters/greenhouse.adapter.js'
 import { leverAdapter } from '../../services/jobs/sources/adapters/lever.adapter.js'
 import { ashbyAdapter } from '../../services/jobs/sources/adapters/ashby.adapter.js'
+import { workdayAdapter } from '../../services/jobs/sources/adapters/workday.adapter.js'
+import { smartrecruitersAdapter } from '../../services/jobs/sources/adapters/smartrecruiters.adapter.js'
 import { toLegacySearchShape } from '../../services/jobs/sources/canonical-job.js'
 
 let failures = 0
@@ -51,6 +53,22 @@ async function verify(adapter, args, label) {
 await verify(greenhouseAdapter, { sourceIdentifier: 'airbnb', companyName: 'Airbnb', careersUrl: 'https://careers.airbnb.com', domain: 'airbnb.com' }, 'Greenhouse/Airbnb')
 await verify(leverAdapter, { sourceIdentifier: 'palantir', companyName: 'Palantir Technologies', careersUrl: 'https://www.palantir.com/careers', domain: 'palantir.com' }, 'Lever/Palantir')
 await verify(ashbyAdapter, { sourceIdentifier: 'ramp', companyName: 'Ramp', careersUrl: 'https://ramp.com/careers', domain: 'ramp.com' }, 'Ashby/Ramp')
+
+// Directive #2 Step 3 — the two new ATS platforms, verified live against
+// real registry.json entries (Visa/Workday, ServiceNow/SmartRecruiters).
+// workdayAdapter reads tenant/wd_shard/site_name off `company`, not off
+// `sourceIdentifier` (a single slug can't address a Workday board) -- see
+// workday.adapter.js's header for why.
+await verify(workdayAdapter, {
+  companyName: 'Visa Inc.',
+  careersUrl: 'https://visa.wd5.myworkdayjobs.com/Visa',
+  company: { tenant: 'visa', wd_shard: 'wd5', site_name: 'Visa' },
+}, 'Workday/Visa')
+await verify(smartrecruitersAdapter, {
+  sourceIdentifier: 'ServiceNow',
+  companyName: 'ServiceNow',
+  careersUrl: 'https://jobs.smartrecruiters.com/ServiceNow',
+}, 'SmartRecruiters/ServiceNow')
 
 if (failures > 0) {
   console.error(`\n${failures} assertion(s) failed.`)

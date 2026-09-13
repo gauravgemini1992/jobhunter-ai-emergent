@@ -25,6 +25,8 @@ import { COLLECTIONS } from '../../../packages/config/constants.js'
 import { greenhouseAdapter } from './adapters/greenhouse.adapter.js'
 import { leverAdapter } from './adapters/lever.adapter.js'
 import { ashbyAdapter } from './adapters/ashby.adapter.js'
+import { workdayAdapter } from './adapters/workday.adapter.js'
+import { smartrecruitersAdapter } from './adapters/smartrecruiters.adapter.js'
 import { canonicalDedupKey } from './canonical-job.js'
 
 // A job not re-confirmed by any ingestion run for this long is marked
@@ -33,7 +35,51 @@ import { canonicalDedupKey } from './canonical-job.js'
 // appearing in new search results (see getActiveJobs below).
 const STALE_AFTER_MS = 26 * 60 * 60 * 1000 // ~1 day + buffer past a missed hourly run
 
-const ADAPTERS = { greenhouse: greenhouseAdapter, lever: leverAdapter, ashby: ashbyAdapter }
+// Sept 2026 — Directive #2 Step 3 added workday + smartrecruiters (both
+// verified live against real employer boards this round — see
+// registry.json). iCIMS was deliberately NOT added: it has no self-service
+// public API (Talent Cloud API and the Standard XML Feed both require a
+// per-customer partner agreement), and the one undocumented technique found
+// to work (scraping a sitemap.xml + a schema.org JSON-LD block) is
+// unstable, non-generalizable across iCIMS customers, and explicitly against
+// this feature's own "no aggressive scraping, no bypassing employer
+// protections" requirement — so it stays out rather than shipping a fake or
+// silently-empty adapter. Revisit only if iCIMS ever ships a genuine public
+// syndication API, or a specific employer grants direct access.
+const ADAPTERS = {
+  greenhouse: greenhouseAdapter,
+  lever: leverAdapter,
+  ashby: ashbyAdapter,
+  workday: workdayAdapter,
+  smartrecruiters: smartrecruitersAdapter,
+}
+
+/** Pure, unit-testable source-health classifier (Directive #2 Step 3, Part
+ * 11): Healthy / Warning / Failed / Disabled — computed from real sync
+ * state only, never invented or inferred from the registry's static claims.
+ *  - disabled: the registry entry itself is turned off.
+ *  - unknown: enabled, but no ingestion run has ever been attempted yet
+ *    (e.g. a company added to the registry since the last hourly cron).
+ *  - failed: the most recent attempt errored, and this source has NEVER
+ *    once succeeded.
+ *  - warning: either the most recent attempt errored but the source HAS
+ *    succeeded before (a real regression, not a source that never worked),
+ *    or the most recent attempt succeeded with zero jobs (technically not
+ *    an error, but a live board returning nothing is itself suspicious).
+ *  - healthy: the most recent attempt succeeded with at least one job.
+ */
+// Exported so tests/jobs/company-source-registry.mjs can validate every
+// registry.json entry's `ingestion_adapter` against the SAME set this file
+// actually dispatches on, instead of a hardcoded copy that could drift.
+export const ADAPTER_NAMES = Object.keys(ADAPTERS)
+
+export function computeSourceHealth({ enabled, hasAttempted, hasError, hasEverSucceeded, lastJobCount }) {
+  if (!enabled) return 'disabled'
+  if (!hasAttempted) return 'unknown'
+  if (hasError) return hasEverSucceeded ? 'warning' : 'failed'
+  if (!lastJobCount) return 'warning'
+  return 'healthy'
+}
 
 let _registryCache = null
 function loadRegistry() {
@@ -97,21 +143,33 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
     const adapter = ADAPTERS[company.ingestion_adapter]
     const sync = await syncCol()
     const now = new Date().toISOString()
+    const syncKey = { source_identifier: company.source_identifier, ats_provider: company.ats_provider }
     if (!adapter) {
+      const health = computeSourceHealth({ enabled: company.enabled, hasAttempted: true, hasError: true, hasEverSucceeded: false, lastJobCount: 0 })
       await sync.updateOne(
-        { source_identifier: company.source_identifier, ats_provider: company.ats_provider },
-        { $set: { company: company.company, last_attempted_sync: now, last_error: `no adapter registered for "${company.ingestion_adapter}"` } },
+        syncKey,
+        {
+          $set: { company: company.company, last_attempted_sync: now, last_error: `no adapter registered for "${company.ingestion_adapter}"`, health, response_time_ms: 0, updated_at: now },
+          $setOnInsert: { created_at: now },
+        },
         { upsert: true }
       )
       return { company: company.company, ok: false, error: 'no_adapter' }
     }
+    const startedAt = Date.now()
     try {
       const jobs = await adapter.fetchJobs({
         sourceIdentifier: company.source_identifier,
         companyName: company.company,
         careersUrl: company.careers_url,
         domain: company.domain,
+        // Full registry record, additive-only -- greenhouse/lever/ashby
+        // ignore it; workday needs the extra tenant/wd_shard/site_name
+        // fields a single sourceIdentifier string can't carry (Directive
+        // #2 Step 3).
+        company,
       })
+      const responseTimeMs = Date.now() - startedAt
       const col = await jobsCol()
       // Sept 2026 fix: bulkWrite instead of a sequential per-job findOne +
       // updateOne loop. Root cause of a real production 502 at ~183s (after
@@ -159,19 +217,33 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
         if (chunk.length) await col.bulkWrite(chunk, { ordered: false })
       }
       const upserts = jobs.length
+      const health = computeSourceHealth({ enabled: company.enabled, hasAttempted: true, hasError: false, hasEverSucceeded: true, lastJobCount: upserts })
       await sync.updateOne(
-        { source_identifier: company.source_identifier, ats_provider: company.ats_provider },
-        { $set: { company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null, job_count: upserts } },
+        syncKey,
+        {
+          $set: { company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null, job_count: upserts, response_time_ms: responseTimeMs, health, updated_at: now },
+          $setOnInsert: { created_at: now },
+        },
         { upsert: true }
       )
-      return { company: company.company, ok: true, job_count: upserts }
+      return { company: company.company, ok: true, job_count: upserts, response_time_ms: responseTimeMs }
     } catch (e) {
+      const responseTimeMs = Date.now() - startedAt
+      // One extra read, ONLY on the failure path of ONE company (never
+      // per-job, never on the success path) -- needed to tell "this source
+      // has regressed" (warning) apart from "this source has never once
+      // worked" (failed). Negligible cost, real operational signal.
+      const prior = await sync.findOne(syncKey)
+      const health = computeSourceHealth({ enabled: company.enabled, hasAttempted: true, hasError: true, hasEverSucceeded: !!prior?.last_successful_sync, lastJobCount: 0 })
       await sync.updateOne(
-        { source_identifier: company.source_identifier, ats_provider: company.ats_provider },
-        { $set: { company: company.company, last_attempted_sync: now, last_error: e?.message || 'unknown error' } },
+        syncKey,
+        {
+          $set: { company: company.company, last_attempted_sync: now, last_error: e?.message || 'unknown error', response_time_ms: responseTimeMs, health, updated_at: now },
+          $setOnInsert: { created_at: now },
+        },
         { upsert: true }
       )
-      return { company: company.company, ok: false, error: e?.message || 'unknown error' }
+      return { company: company.company, ok: false, error: e?.message || 'unknown error', response_time_ms: responseTimeMs }
     }
   },
 
@@ -212,16 +284,32 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
     const syncByKey = new Map(syncDocs.map(d => [`${d.ats_provider}:${d.source_identifier}`, d]))
     const items = registry.map(c => {
       const s = syncByKey.get(`${c.ats_provider}:${c.source_identifier}`)
+      // Recomputed here (not just read off the stored doc) so a company
+      // whose `enabled` flag changed in registry.json since its last
+      // ingestion run always reports a health value consistent with the
+      // CURRENT registry, not a stale one baked in at sync time.
+      const health = computeSourceHealth({
+        enabled: c.enabled,
+        hasAttempted: !!s?.last_attempted_sync,
+        hasError: !!s?.last_error,
+        hasEverSucceeded: !!s?.last_successful_sync,
+        lastJobCount: s?.job_count || 0,
+      })
       return {
         company: c.company,
         ats_provider: c.ats_provider,
         source_type: c.source_type,
+        country: c.country || null,
+        industry: c.industry || null,
         fortune500_verified: !!c.fortune500?.verified,
+        startup: !!c.startup,
         enabled: c.enabled,
+        health,
         last_successful_sync: s?.last_successful_sync || null,
         last_attempted_sync: s?.last_attempted_sync || null,
         last_error: s?.last_error || null,
         job_count: s?.job_count || 0,
+        response_time_ms: s?.response_time_ms ?? null,
       }
     })
     const everSynced = items.filter(i => i.last_successful_sync)
@@ -231,7 +319,16 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
       fortune500_verified_and_synced: items.filter(i => i.fortune500_verified && i.last_successful_sync).length,
       total_jobs_ingested: everSynced.reduce((sum, i) => sum + (i.job_count || 0), 0),
       adapters_implemented: Object.keys(ADAPTERS),
-      adapters_not_implemented: ['smartrecruiters', 'icims', 'workday', 'other_ats'],
+      // iCIMS is the one ATS this feature deliberately does not implement a
+      // generic adapter for -- see the ADAPTERS comment above for why.
+      adapters_not_implemented: ['icims', 'other_ats'],
+      health_summary: {
+        healthy: items.filter(i => i.health === 'healthy').length,
+        warning: items.filter(i => i.health === 'warning').length,
+        failed: items.filter(i => i.health === 'failed').length,
+        disabled: items.filter(i => i.health === 'disabled').length,
+        unknown: items.filter(i => i.health === 'unknown').length,
+      },
       items,
     }
     },

@@ -1,6 +1,6 @@
 {
-  "_comment": "Round 23 — direct company career-source registry. Every entry below was verified LIVE against the company's own public ATS API during this round (a real HTTP 200 with real job postings — see NOTCOOKEDJOBS_PROGRESS.md for the verification log). This registry is deliberately small: per the audit's explicit instruction, it is populated ONLY with companies whose direct source has actually been verified working, never with an aspirational or copied-from-a-list company set. Add a company here only after verifying its board slug and ATS platform return real postings — see scripts/verify-company-source.mjs. `fortune500` is `null` unless independently confirmed (web search citation in NOTCOOKEDJOBS_PROGRESS.md) — never guessed from company size/fame.",
-  "schema_version": 1,
+  "_comment": "Round 23 — direct company career-source registry. Every entry below was verified LIVE against the company's own public ATS API during this round (a real HTTP 200 with real job postings — see NOTCOOKEDJOBS_PROGRESS.md for the verification log). This registry is deliberately small: per the audit's explicit instruction, it is populated ONLY with companies whose direct source has actually been verified working, never with an aspirational or copied-from-a-list company set. Add a company here only after verifying its board slug and ATS platform return real postings — see scripts/verify-company-source.mjs. `fortune500` is `null` unless independently confirmed (web search citation in NOTCOOKEDJOBS_PROGRESS.md) — never guessed from company size/fame. Sept 2026 — Directive #2 Step 3 expansion: added workday and smartrecruiters as new verified ATS platforms (see services/jobs/sources/adapters/workday.adapter.js and smartrecruiters.adapter.js), plus additional greenhouse/lever/ashby companies. Every new entry was verified LIVE this round via a real HTTP request showing an actual, non-empty job posting (evidence retained in agent research; a sample independently re-verified by a second live curl call before being added here). Schema gained: country, industry, startup (all companies); tenant/wd_shard/site_name (workday only, required by that adapter). fortune500 remains null unless a specific citation with a rank number was found this round (fortune.com or the demandsage.com Fortune 500 aggregation) — never guessed from a company's fame or size alone, including for several very well-known companies in this same list.",
+  "schema_version": 2,
   "companies": [
     {
       "company": "Airbnb",
@@ -11,7 +11,13 @@
       "source_identifier": "airbnb",
       "ingestion_adapter": "greenhouse",
       "enabled": true,
-      "fortune500": { "verified": true, "rank_source": "Fortune (fortune.com/ranking/fortune500/2025), first appeared 2025" }
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune (fortune.com/ranking/fortune500/2025), first appeared 2025"
+      },
+      "country": "US",
+      "industry": "Travel & Hospitality / Marketplace",
+      "startup": false
     },
     {
       "company": "Coinbase",
@@ -22,7 +28,13 @@
       "source_identifier": "coinbase",
       "ingestion_adapter": "greenhouse",
       "enabled": true,
-      "fortune500": { "verified": true, "rank_source": "Fortune 500 2025, rank 437 (CoinDesk / Fortune coverage of Coinbase's first appearance)" }
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 2025, rank 437 (CoinDesk / Fortune coverage of Coinbase's first appearance)"
+      },
+      "country": "US",
+      "industry": "Fintech / Cryptocurrency",
+      "startup": false
     },
     {
       "company": "Stripe",
@@ -33,7 +45,10 @@
       "source_identifier": "stripe",
       "ingestion_adapter": "greenhouse",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "Fintech / Payments",
+      "startup": false
     },
     {
       "company": "Pinterest",
@@ -44,7 +59,10 @@
       "source_identifier": "pinterest",
       "ingestion_adapter": "greenhouse",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "Consumer Internet / Social Media",
+      "startup": false
     },
     {
       "company": "Dropbox",
@@ -55,7 +73,10 @@
       "source_identifier": "dropbox",
       "ingestion_adapter": "greenhouse",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "SaaS / Cloud Storage",
+      "startup": false
     },
     {
       "company": "Robinhood",
@@ -66,7 +87,10 @@
       "source_identifier": "robinhood",
       "ingestion_adapter": "greenhouse",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "Fintech / Trading & Investing",
+      "startup": false
     },
     {
       "company": "Asana",
@@ -77,7 +101,10 @@
       "source_identifier": "asana",
       "ingestion_adapter": "greenhouse",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "SaaS / Productivity & Collaboration",
+      "startup": false
     },
     {
       "company": "Palantir Technologies",
@@ -88,7 +115,10 @@
       "source_identifier": "palantir",
       "ingestion_adapter": "lever",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "Software / Data Analytics",
+      "startup": false
     },
     {
       "company": "Ramp",
@@ -99,7 +129,10 @@
       "source_identifier": "ramp",
       "ingestion_adapter": "ashby",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "Fintech / Spend Management",
+      "startup": true
     },
     {
       "company": "Notion",
@@ -110,7 +143,10 @@
       "source_identifier": "notion",
       "ingestion_adapter": "ashby",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "SaaS / Productivity & Collaboration",
+      "startup": true
     },
     {
       "company": "Linear",
@@ -121,7 +157,10 @@
       "source_identifier": "linear",
       "ingestion_adapter": "ashby",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "SaaS / Developer Tools",
+      "startup": true
     },
     {
       "company": "Vanta",
@@ -132,7 +171,10 @@
       "source_identifier": "vanta",
       "ingestion_adapter": "ashby",
       "enabled": true,
-      "fortune500": null
+      "fortune500": null,
+      "country": "US",
+      "industry": "SaaS / Security & Compliance",
+      "startup": true
     },
     {
       "company": "OpenAI",
@@ -142,6 +184,853 @@
       "source_type": "direct",
       "source_identifier": "openai",
       "ingestion_adapter": "ashby",
+      "enabled": true,
+      "fortune500": null,
+      "country": "US",
+      "industry": "AI / Machine Learning",
+      "startup": false
+    },
+    {
+      "company": "Visa Inc.",
+      "domain": "visa.com",
+      "careers_url": "https://visa.wd5.myworkdayjobs.com/Visa",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "visa/Visa",
+      "tenant": "visa",
+      "wd_shard": "wd5",
+      "site_name": "Visa",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Fintech / Payments",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 119"
+      }
+    },
+    {
+      "company": "Mastercard",
+      "domain": "mastercard.com",
+      "careers_url": "https://mastercard.wd1.myworkdayjobs.com/CorporateCareers",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "mastercard/CorporateCareers",
+      "tenant": "mastercard",
+      "wd_shard": "wd1",
+      "site_name": "CorporateCareers",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Fintech / Payments",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 141"
+      }
+    },
+    {
+      "company": "Adobe Inc.",
+      "domain": "adobe.com",
+      "careers_url": "https://adobe.wd5.myworkdayjobs.com/external_experienced",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "adobe/external_experienced",
+      "tenant": "adobe",
+      "wd_shard": "wd5",
+      "site_name": "external_experienced",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "SaaS",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 192"
+      }
+    },
+    {
+      "company": "Cisco Systems, Inc.",
+      "domain": "cisco.com",
+      "careers_url": "https://cisco.wd5.myworkdayjobs.com/Cisco_Careers",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "cisco/Cisco_Careers",
+      "tenant": "cisco",
+      "wd_shard": "wd5",
+      "site_name": "Cisco_Careers",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Technology / Networking",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 83"
+      }
+    },
+    {
+      "company": "Hewlett Packard Enterprise",
+      "domain": "hpe.com",
+      "careers_url": "https://hpe.wd5.myworkdayjobs.com/Jobsathpe",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "hpe/Jobsathpe",
+      "tenant": "hpe",
+      "wd_shard": "wd5",
+      "site_name": "Jobsathpe",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Technology / Hardware",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 133"
+      }
+    },
+    {
+      "company": "CVS Health",
+      "domain": "cvshealth.com",
+      "careers_url": "https://cvshealth.wd1.myworkdayjobs.com/CVS_Health_Careers",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "cvshealth/CVS_Health_Careers",
+      "tenant": "cvshealth",
+      "wd_shard": "wd1",
+      "site_name": "CVS_Health_Careers",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Healthcare / Retail Pharmacy",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune (fortune.com/ranking/fortune500/2025), rank 5"
+      }
+    },
+    {
+      "company": "Johnson & Johnson",
+      "domain": "jnj.com",
+      "careers_url": "https://jj.wd5.myworkdayjobs.com/JJ",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "jj/JJ",
+      "tenant": "jj",
+      "wd_shard": "wd5",
+      "site_name": "JJ",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Healthcare / Pharmaceuticals",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 45"
+      }
+    },
+    {
+      "company": "Humana Inc.",
+      "domain": "humana.com",
+      "careers_url": "https://humana.wd5.myworkdayjobs.com/Humana_External_Career_Site",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "humana/humana_external_career_site",
+      "tenant": "humana",
+      "wd_shard": "wd5",
+      "site_name": "humana_external_career_site",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Healthcare / Health Insurance",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 34"
+      }
+    },
+    {
+      "company": "Fiserv, Inc.",
+      "domain": "fiserv.com",
+      "careers_url": "https://fiserv.wd5.myworkdayjobs.com/EXT",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "fiserv/EXT",
+      "tenant": "fiserv",
+      "wd_shard": "wd5",
+      "site_name": "EXT",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Fintech / Payments",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 215"
+      }
+    },
+    {
+      "company": "Verizon Communications",
+      "domain": "verizon.com",
+      "careers_url": "https://verizon.wd12.myworkdayjobs.com/verizon-careers",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "verizon/verizon-careers",
+      "tenant": "verizon",
+      "wd_shard": "wd12",
+      "site_name": "verizon-careers",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Telecom",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 28"
+      }
+    },
+    {
+      "company": "T-Mobile US, Inc.",
+      "domain": "t-mobile.com",
+      "careers_url": "https://tmobile.wd1.myworkdayjobs.com/External",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "tmobile/External",
+      "tenant": "tmobile",
+      "wd_shard": "wd1",
+      "site_name": "External",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Telecom",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "U.S. Bank (U.S. Bancorp)",
+      "domain": "usbank.com",
+      "careers_url": "https://usbank.wd1.myworkdayjobs.com/US_Bank_Careers",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "usbank/US_Bank_Careers",
+      "tenant": "usbank",
+      "wd_shard": "wd1",
+      "site_name": "US_Bank_Careers",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Banking / Financial Services",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 110"
+      }
+    },
+    {
+      "company": "General Motors",
+      "domain": "gm.com",
+      "careers_url": "https://generalmotors.wd5.myworkdayjobs.com/Careers_GM",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "generalmotors/Careers_GM",
+      "tenant": "generalmotors",
+      "wd_shard": "wd5",
+      "site_name": "Careers_GM",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Automotive",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 23"
+      }
+    },
+    {
+      "company": "Nike, Inc.",
+      "domain": "nike.com",
+      "careers_url": "https://nike.wd1.myworkdayjobs.com/nke",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "nike/nke",
+      "tenant": "nike",
+      "wd_shard": "wd1",
+      "site_name": "nke",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Retail / Apparel",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 99"
+      }
+    },
+    {
+      "company": "Ingram Micro Inc.",
+      "domain": "ingrammicro.com",
+      "careers_url": "https://ingrammicro.wd5.myworkdayjobs.com/IngramMicro",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "ingrammicro/IngramMicro",
+      "tenant": "ingrammicro",
+      "wd_shard": "wd5",
+      "site_name": "IngramMicro",
+      "ingestion_adapter": "workday",
+      "country": "US",
+      "industry": "Technology Distribution",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 90"
+      }
+    },
+    {
+      "company": "ServiceNow",
+      "domain": "servicenow.com",
+      "careers_url": "https://jobs.smartrecruiters.com/ServiceNow",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "ServiceNow",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "US",
+      "industry": "SaaS / Enterprise Software",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 333"
+      }
+    },
+    {
+      "company": "Bosch Group",
+      "domain": "bosch.com",
+      "careers_url": "https://jobs.smartrecruiters.com/BoschGroup",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "BoschGroup",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "Germany",
+      "industry": "Manufacturing / Industrial & Automotive Technology",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Avery Dennison",
+      "domain": "averydennison.com",
+      "careers_url": "https://jobs.smartrecruiters.com/AveryDennison",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "AveryDennison",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "US",
+      "industry": "Manufacturing / Materials Science",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 448"
+      }
+    },
+    {
+      "company": "NielsenIQ",
+      "domain": "nielseniq.com",
+      "careers_url": "https://jobs.smartrecruiters.com/NielsenIQ",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "NielsenIQ",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "US",
+      "industry": "Market Research / Data Analytics",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Nexthink",
+      "domain": "nexthink.com",
+      "careers_url": "https://jobs.smartrecruiters.com/Nexthink",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "Nexthink",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "Switzerland",
+      "industry": "SaaS / Digital Employee Experience",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Experian",
+      "domain": "experian.com",
+      "careers_url": "https://jobs.smartrecruiters.com/Experian",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "Experian",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "Ireland",
+      "industry": "Data & Analytics / Credit Reporting",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Xplor Technologies",
+      "domain": "xplor.tech",
+      "careers_url": "https://jobs.smartrecruiters.com/Xplor",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "Xplor",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "Australia",
+      "industry": "SaaS / Vertical Software & Payments",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Wise",
+      "domain": "wise.com",
+      "careers_url": "https://jobs.smartrecruiters.com/Wise",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "Wise",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "United Kingdom",
+      "industry": "Fintech / Payments",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Tipico",
+      "domain": "tipico-group.com",
+      "careers_url": "https://jobs.smartrecruiters.com/Tipico",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "Tipico",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "Malta",
+      "industry": "Sports Betting / iGaming",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "JYSK",
+      "domain": "jysk.com",
+      "careers_url": "https://jobs.smartrecruiters.com/JYSK",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "JYSK",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "Denmark",
+      "industry": "Retail (Home Goods)",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Frasers Group",
+      "domain": "frasers.group",
+      "careers_url": "https://jobs.smartrecruiters.com/FrasersGroup",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "FrasersGroup",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "United Kingdom",
+      "industry": "Retail (Sporting Goods & Fashion)",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "National Vision",
+      "domain": "nationalvision.com",
+      "careers_url": "https://jobs.smartrecruiters.com/NationalVision1",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "NationalVision1",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "US",
+      "industry": "Healthcare / Optical Retail",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Asbury Communities",
+      "domain": "asbury.org",
+      "careers_url": "https://jobs.smartrecruiters.com/AsburyCommunities",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "AsburyCommunities",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "US",
+      "industry": "Healthcare / Senior Living (Nonprofit)",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Wynn Resorts",
+      "domain": "wynnresorts.com",
+      "careers_url": "https://jobs.smartrecruiters.com/WynnResorts",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "WynnResorts",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "US",
+      "industry": "Hospitality / Gaming & Resorts",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Radisson Hotel Group",
+      "domain": "radissonhotels.com",
+      "careers_url": "https://jobs.smartrecruiters.com/RHG",
+      "ats_provider": "smartrecruiters",
+      "source_type": "direct",
+      "source_identifier": "RHG",
+      "ingestion_adapter": "smartrecruiters",
+      "country": "Belgium",
+      "industry": "Hospitality / Hotels",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "DoorDash",
+      "domain": "doordash.com",
+      "careers_url": "https://job-boards.greenhouse.io/doordashusa",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "doordashusa",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Food Delivery / Logistics",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 329"
+      }
+    },
+    {
+      "company": "Block, Inc.",
+      "domain": "block.xyz",
+      "careers_url": "https://block.xyz/careers",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "block",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Fintech / Payments",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 191"
+      }
+    },
+    {
+      "company": "Carvana",
+      "domain": "carvana.com",
+      "careers_url": "https://www.carvana.com/careers",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "carvana",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Automotive Retail / E-commerce",
+      "startup": false,
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list), demandsage.com/fortune-500-companies aggregation of Fortune data, rank 220"
+      }
+    },
+    {
+      "company": "Toast",
+      "domain": "toasttab.com",
+      "careers_url": "https://careers.toasttab.com",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "toast",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Restaurant SaaS / Fintech (POS)",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Klaviyo",
+      "domain": "klaviyo.com",
+      "careers_url": "https://www.klaviyo.com/careers",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "klaviyo",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Marketing SaaS",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Braze",
+      "domain": "braze.com",
+      "careers_url": "https://job-boards.greenhouse.io/braze",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "braze",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Customer Engagement SaaS / MarTech",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Intercom",
+      "domain": "intercom.com",
+      "careers_url": "https://job-boards.greenhouse.io/intercom",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "intercom",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Customer Support SaaS",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Salesloft",
+      "domain": "salesloft.com",
+      "careers_url": "https://www.salesloft.com/company/careers",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "salesloft",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Sales Engagement SaaS / Sales Tech",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Clover Health",
+      "domain": "cloverhealth.com",
+      "careers_url": "https://job-boards.greenhouse.io/cloverhealth",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "cloverhealth",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Healthcare / Health Insurance",
+      "startup": false,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Calendly",
+      "domain": "calendly.com",
+      "careers_url": "https://job-boards.greenhouse.io/calendly",
+      "ats_provider": "greenhouse",
+      "source_type": "direct",
+      "source_identifier": "calendly",
+      "ingestion_adapter": "greenhouse",
+      "country": "US",
+      "industry": "Scheduling SaaS / Productivity",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Outreach",
+      "domain": "outreach.io",
+      "careers_url": "https://jobs.lever.co/outreach",
+      "ats_provider": "lever",
+      "source_type": "direct",
+      "source_identifier": "outreach",
+      "ingestion_adapter": "lever",
+      "country": "US",
+      "industry": "Sales Engagement SaaS / Sales Tech",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Wealthfront",
+      "domain": "wealthfront.com",
+      "careers_url": "https://jobs.lever.co/wealthfront",
+      "ats_provider": "lever",
+      "source_type": "direct",
+      "source_identifier": "wealthfront",
+      "ingestion_adapter": "lever",
+      "country": "US",
+      "industry": "Fintech / Wealth Management",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Anchorage Digital",
+      "domain": "anchorage.com",
+      "careers_url": "https://jobs.lever.co/anchorage",
+      "ats_provider": "lever",
+      "source_type": "direct",
+      "source_identifier": "anchorage",
+      "ingestion_adapter": "lever",
+      "country": "US",
+      "industry": "Fintech / Crypto Custody",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Sierra",
+      "domain": "sierra.ai",
+      "careers_url": "https://jobs.ashbyhq.com/sierra",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "sierra",
+      "ingestion_adapter": "ashby",
+      "country": "US",
+      "industry": "AI / Customer Service Automation",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Decagon",
+      "domain": "decagon.ai",
+      "careers_url": "https://jobs.ashbyhq.com/decagon",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "decagon",
+      "ingestion_adapter": "ashby",
+      "country": "US",
+      "industry": "AI / Customer Support Automation",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Attio",
+      "domain": "attio.com",
+      "careers_url": "https://jobs.ashbyhq.com/attio",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "attio",
+      "ingestion_adapter": "ashby",
+      "country": "GB",
+      "industry": "SaaS / CRM",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Modern Treasury",
+      "domain": "moderntreasury.com",
+      "careers_url": "https://jobs.ashbyhq.com/moderntreasury",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "moderntreasury",
+      "ingestion_adapter": "ashby",
+      "country": "US",
+      "industry": "Fintech / Payments Infrastructure",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Sardine",
+      "domain": "sardine.ai",
+      "careers_url": "https://jobs.ashbyhq.com/sardine",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "sardine",
+      "ingestion_adapter": "ashby",
+      "country": "US",
+      "industry": "Fintech / Fraud Prevention",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Persona",
+      "domain": "withpersona.com",
+      "careers_url": "https://jobs.ashbyhq.com/persona",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "persona",
+      "ingestion_adapter": "ashby",
+      "country": "US",
+      "industry": "Fintech / Identity Verification",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Watershed",
+      "domain": "watershed.com",
+      "careers_url": "https://jobs.ashbyhq.com/watershed",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "watershed",
+      "ingestion_adapter": "ashby",
+      "country": "US",
+      "industry": "Climate Tech / Sustainability SaaS",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Harvey",
+      "domain": "harvey.ai",
+      "careers_url": "https://jobs.ashbyhq.com/harvey",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "harvey",
+      "ingestion_adapter": "ashby",
+      "country": "US",
+      "industry": "AI / Legal Tech",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Assort Health",
+      "domain": "assorthealth.com",
+      "careers_url": "https://jobs.ashbyhq.com/assorthealth",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "assorthealth",
+      "ingestion_adapter": "ashby",
+      "country": "US",
+      "industry": "Healthcare / AI (Patient Access & Scheduling)",
+      "startup": true,
+      "enabled": true,
+      "fortune500": null
+    },
+    {
+      "company": "Cohere",
+      "domain": "cohere.com",
+      "careers_url": "https://jobs.ashbyhq.com/cohere",
+      "ats_provider": "ashby",
+      "source_type": "direct",
+      "source_identifier": "cohere",
+      "ingestion_adapter": "ashby",
+      "country": "CA",
+      "industry": "AI / LLM Infrastructure",
+      "startup": true,
       "enabled": true,
       "fortune500": null
     }

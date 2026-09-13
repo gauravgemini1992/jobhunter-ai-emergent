@@ -75,6 +75,9 @@
         "test:company-source-ingestion": "node tests/jobs/company-source-ingestion.mjs",
         "test:company-source-timeout": "node tests/jobs/company-source-timeout.mjs",
         "test:company-source-bulk-write": "node tests/jobs/company-source-bulk-write.mjs",
+        "test:company-source-health": "node tests/jobs/company-source-health.mjs",
+        "test:company-source-registry": "node tests/jobs/company-source-registry.mjs",
+        "test:company-taxonomy": "node tests/seo/company-taxonomy.mjs",
         "coverage:report": "node scripts/report-fortune500-coverage.mjs",
         "test:search-quality": "node tests/jobs/search-quality.mjs",
         "test:interview-recording-upload": "node --import ./scripts/lib/register-at-alias.mjs tests/interview/interview-recording-upload.mjs"
