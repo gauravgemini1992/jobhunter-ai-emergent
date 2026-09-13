@@ -35,3 +35,55 @@ const APPLIED_OR_LATER = new Set([
 export function isAppliedOrLater(stage) {
   return APPLIED_OR_LATER.has(stage)
 }
+
+// Step 7 (Application Tracking) — deterministic "what should I do next"
+// text per stage (spec section B). Intentionally NOT importing
+// services/applications/config.js's STAGE_LABELS here: that module pulls
+// in systemConfigService (server-only Mongo access), which would break
+// the moment this client-safe utils file is imported into a 'use client'
+// component. A small, independent copy of just the handful of stage names
+// this needs keeps the file dependency-free, matching how the rest of it
+// is written. Deliberately rule-based, not AI-generated — every stage's
+// next step is obvious and doesn't need an LLM to state it.
+const NEXT_ACTION_BY_STAGE = {
+  saved:                'Start preparing this application.',
+  preparing:            'Finish preparing, then open the employer application.',
+  application_started:  'Complete the employer application, then confirm it here.',
+  applied:              "Follow up if you haven't heard back in about a week.",
+  recruiter_viewed:     'Send a short, value-add follow-up to the recruiter.',
+  screening:            'Check on your screening status if it has been a few days.',
+  hr_interview:         'Prepare for your HR interview.',
+  technical_interview:  'Prepare for your technical interview.',
+  assignment:           'Complete and submit the assignment before its deadline.',
+  manager_round:        'Prepare for your manager round.',
+  final_round:          'Prepare for your final round.',
+  offer:                'Review the offer and respond before it expires.',
+  accepted:             'You accepted this offer — worth updating any other active applications.',
+  rejected:             'No action needed — this application is closed.',
+  withdrawn:            'No action needed — you withdrew this application.',
+  closed:               'No action needed — this application is closed.',
+}
+
+export function nextActionForStage(stage) {
+  return NEXT_ACTION_BY_STAGE[stage] || 'Review this application and decide your next step.'
+}
+
+// Step 7 — follow-up urgency bucket, so a reminder's due date is
+// color-coded the SAME way everywhere one is shown (Workspace Follow-up
+// panel, Applications table Follow-up column, KPI header). Pure function
+// of the current clock and the reminder's own due_at — no new state.
+export function reminderUrgency(due_at) {
+  if (!due_at) return null
+  const due = new Date(due_at).getTime()
+  if (!Number.isFinite(due)) return null
+  if (due < Date.now()) return 'overdue'
+  const endOfToday = new Date()
+  endOfToday.setHours(23, 59, 59, 999)
+  return due <= endOfToday.getTime() ? 'today' : 'upcoming'
+}
+
+export const REMINDER_URGENCY_STYLES = {
+  overdue:  { label: 'Overdue',  className: 'text-red-300' },
+  today:    { label: 'Today',    className: 'text-amber-300' },
+  upcoming: { label: 'Upcoming', className: 'text-muted-foreground' },
+}

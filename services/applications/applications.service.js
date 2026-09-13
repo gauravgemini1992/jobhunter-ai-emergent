@@ -12,6 +12,7 @@ import {
   toLegacyStatus,
   fromLegacyStatus,
   isTransitionAllowed,
+  APPLICATIONS_LIST_LIMIT,
 } from './config'
 import { timelineService } from './timeline.service'
 import { remindersService } from './reminders.service'
@@ -35,7 +36,7 @@ export class ApplicationsService {
     // list page can render/sort a real Follow-up column without an N+1
     // reminders fetch per row — one extra list call for the whole page.
     const [rows, pendingReminders] = await Promise.all([
-      repos.application.findByUser(userId, { limit: 200 }),
+      repos.application.findByUser(userId, { limit: APPLICATIONS_LIST_LIMIT }),
       remindersService.list({ userId, state: 'pending', limit: 500 }).catch(() => []),
     ])
     const nextDueByApp = new Map()

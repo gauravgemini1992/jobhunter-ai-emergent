@@ -29,11 +29,27 @@ function computeNudges({ data }) {
       body: `Your ATS readiness is at ${r.resume_ready}. Your Interview readiness sits at ${r.interview_ready || 0}. Twenty minutes now moves the needle.`,
       href: '/interview', cta: 'Start mock' })
   }
-  const followupsDue = b.follow_ups_due?.length || b.follow_ups?.length || 0
+  // Step 7 (Application Tracking): `follow_ups_due` used to be read here
+  // but nothing ever populated it (services/intelligence/career-
+  // intelligence.service.js's dailyBrief() now sets it as a real,
+  // deterministic count from remindersService.due() — see that file).
+  // Kept the `?.length` fallback for a possible future array shape, but
+  // the real value today is a plain number.
+  const followupsDue = typeof b.follow_ups_due === 'number' ? b.follow_ups_due : (b.follow_ups_due?.length || b.follow_ups?.length || 0)
   if (followupsDue > 0) {
-    nudges.push({ id: 'followups', icon: Send, tone: 'cyan', title: `${followupsDue} follow-up${followupsDue > 1 ? 's' : ''} due today`,
+    nudges.push({ id: 'followups', icon: Send, tone: 'cyan', title: `${followupsDue} follow-up${followupsDue > 1 ? 's' : ''} due`,
       body: 'Applications go cold fast. A short, warm note reopens the conversation.',
       href: '/applications', cta: 'Open pipeline' })
+  }
+  // Step 7 — an application sitting in an active stage with no movement
+  // for a while is easy to lose track of. Same deterministic source
+  // (dailyBrief()'s stalled_applications, backed by
+  // applicationAnalyticsService.stalledApplications()).
+  const stalledCount = b.stalled_applications || 0
+  if (stalledCount > 0) {
+    nudges.push({ id: 'stalled', icon: Send, tone: 'purple', title: `${stalledCount} application${stalledCount > 1 ? 's' : ''} gone quiet`,
+      body: "No status change in a while on these. Worth a nudge, or an honest write-off so your pipeline reflects reality.",
+      href: '/applications', cta: 'Review pipeline' })
   }
   if (b.offer_received || (b.offers_pending && b.offers_pending > 0)) {
     nudges.push({ id: 'offer', icon: Trophy, tone: 'gold', title: 'You have an offer to review',

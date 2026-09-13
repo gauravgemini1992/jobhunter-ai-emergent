@@ -20,9 +20,9 @@ import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { toast } from 'sonner'
-import { ArrowLeft, ExternalLink, CheckCircle2, Clock, Building2, Link2, AlertTriangle, FileEdit } from 'lucide-react'
+import { ArrowLeft, ExternalLink, CheckCircle2, Clock, Building2, Link2, AlertTriangle, FileEdit, Target, Sparkles, Briefcase, X } from 'lucide-react'
 import { timeAgo } from '@/packages/utils/format'
-import { isAppliedOrLater } from '@/packages/utils/application-status'
+import { isAppliedOrLater, nextActionForStage, reminderUrgency, REMINDER_URGENCY_STYLES } from '@/packages/utils/application-status'
 import { isSafeExternalUrl } from '@/services/applications/url-safety'
 
 const DEFAULT_CHECKLIST = [
@@ -53,6 +53,15 @@ export default function ApplicationWorkspacePage() {
   const [reminderMsg, setReminderMsg] = useState('')
   const [addingReminder, setAddingReminder] = useState(false)
   const [popupBlocked, setPopupBlocked] = useState(false)
+  // Step 7 (Application Tracking) — read-only signals from OTHER existing,
+  // already-tested engines. Neither of these adds a new backend capability:
+  // interview-progress reuses interviewIntelService.applicationProgress()
+  // (role-matched mock-interview history — zero changes to Interview's own
+  // write path), and offers reuses GET /offers/by-application/:id. Both are
+  // best-effort: a failure here must never block the Workspace itself.
+  const [interviewProgress, setInterviewProgress] = useState(null)
+  const [offers, setOffers] = useState([])
+  const [dismissingReminder, setDismissingReminder] = useState(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -79,6 +88,20 @@ export default function ApplicationWorkspacePage() {
     fetch('/api/resume/list').then(r => r.json()).then(d => setResumes(d.items || [])).catch(() => {})
     fetch('/api/ats/list').then(r => r.json()).then(d => setAtsReports(d.items || [])).catch(() => {})
   }, [])
+  // Step 7 — once the application itself has loaded, pull in the two other
+  // read-only signals. Guarded on the fields each one actually needs so an
+  // application with no linked resume yet, or no offers, does nothing.
+  useEffect(() => {
+    if (!app) return
+    if (app.links?.resumeId) {
+      fetch('/api/interview/application-progress', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resumeId: app.links.resumeId, targetRole: app.role, atsReportId: app.links?.atsReportId || null }),
+      }).then(r => r.json()).then(d => setInterviewProgress(d?.total_mock_sessions ? d : null)).catch(() => setInterviewProgress(null))
+    }
+    fetch(`/api/offers/by-application/${id}`).then(r => r.json()).then(d => setOffers(d.items || [])).catch(() => setOffers([]))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app?.id, app?.links?.resumeId])
 
   async function changeStage(stage) {
     setChangingStage(true)
@@ -165,6 +188,20 @@ export default function ApplicationWorkspacePage() {
     } catch (e) { toast.error(e.message) } finally { setAddingReminder(false) }
   }
 
+  // Step 7 — reminders could always be created here, but never edited or
+  // dismissed from the Workspace even though remindersService.update()/
+  // .remove() (and their PATCH/DELETE routes) already existed. "Dismiss"
+  // covers the directive's "update a follow-up" ask without adding a full
+  // edit-in-place form for a v1.
+  async function dismissReminder(reminderId) {
+    setDismissingReminder(reminderId)
+    try {
+      const r = await fetch(`/api/applications/${id}/reminders/${reminderId}`, { method: 'DELETE' })
+      if (!r.ok) throw new Error('Could not dismiss reminder')
+      load()
+    } catch (e) { toast.error(e.message) } finally { setDismissingReminder(null) }
+  }
+
   // Step 6 section 9 — resume handoff. Reuses the EXACT same sessionStorage
   // handoff the Jobs page's "Optimize Resume for This Job" already uses
   // (ncj:optimize-for-job -> /ats?optimize=1) rather than inventing a second
@@ -224,6 +261,13 @@ export default function ApplicationWorkspacePage() {
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           <Panel title="Take action" subtitle="Nothing here is ever marked Applied automatically — only you confirm a real submission.">
+            {/* Step 7 (Application Tracking) — deterministic "what should I
+                do next", rule-based off the current stage (spec section B).
+                No AI call: every stage's next step is unambiguous. */}
+            <div className="mb-3 flex items-start gap-2 text-sm rounded-xl border border-purple-500/20 bg-purple-500/[0.06] p-3">
+              <Target className="w-4 h-4 mt-0.5 text-purple-300 shrink-0" />
+              <div><span className="text-purple-200 font-medium">Next: </span><span className="text-foreground/90">{nextActionForStage(app.stage)}</span></div>
+            </div>
             {popupBlocked && (
               <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200 flex flex-wrap items-center justify-between gap-2">
                 <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" />Your browser blocked the employer application window.</span>
@@ -297,6 +341,53 @@ export default function ApplicationWorkspacePage() {
             )}
           </Panel>
 
+          {/* Step 7 — this data was already being fetched (detail() has
+              always returned `intelligence`) but never rendered. Job-
+              specific, not the generic resume score above: missing/matched
+              skills computed against THIS job's role/description. */}
+          {app.intelligence?.gap_summary && (app.intelligence.gap_summary.missing?.length > 0) && (
+            <Panel title="Skill gap for this job">
+              <div className="flex flex-wrap gap-1.5">
+                {app.intelligence.gap_summary.missing.slice(0, 8).map((s, i) => (
+                  <Badge key={i} variant="outline" className="text-[10px] border-amber-500/30 text-amber-300">{s}</Badge>
+                ))}
+              </div>
+              {app.intelligence.gap_summary.readiness_pct != null && (
+                <div className="mt-2 text-xs text-muted-foreground">Career readiness for this role: {app.intelligence.gap_summary.readiness_pct}%</div>
+              )}
+            </Panel>
+          )}
+
+          {/* Step 7 — role-matched mock-interview history via the EXISTING
+              interviewIntelService.applicationProgress() (no changes to
+              Interview's own session/recording pipeline). Only shown once
+              there's real data — most applications will show nothing here
+              until Interview practice for this role actually happens. */}
+          {interviewProgress && (
+            <Panel title="Interview prep for this role">
+              <div className="flex items-center gap-4 text-sm">
+                <div className="flex items-center gap-1.5"><Sparkles className="w-3.5 h-3.5 text-purple-300" />{interviewProgress.total_mock_sessions} mock session{interviewProgress.total_mock_sessions > 1 ? 's' : ''}</div>
+                {interviewProgress.average_answer_score != null && <div className="text-muted-foreground">Avg score: {interviewProgress.average_answer_score}%</div>}
+              </div>
+            </Panel>
+          )}
+
+          {/* Step 7 — read-only surfacing of the existing Offer Intelligence
+              (v3.1.8) record linked to this application. No offers UI is
+              built here (out of scope — offer management is its own future
+              phase); this just answers "is there an offer on this one". */}
+          {offers.length > 0 && (
+            <Panel title="Offer">
+              {offers.map(o => (
+                <div key={o.id} className="flex items-center gap-2 text-sm">
+                  <Briefcase className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <Badge variant="outline" className="text-[10px]">{o.status || 'received'}</Badge>
+                  {o.compensation?.base_annual && <span className="text-muted-foreground">{o.currency || ''} {Number(o.compensation.base_annual).toLocaleString()} base</span>}
+                </div>
+              ))}
+            </Panel>
+          )}
+
           <Panel title="Notes">
             <div className="space-y-2 mb-3 max-h-64 overflow-y-auto">
               {(app.notes || []).length === 0 && <div className="text-xs text-muted-foreground">No notes yet.</div>}
@@ -335,9 +426,23 @@ export default function ApplicationWorkspacePage() {
             </div>
             {pendingReminders.length > 0 && (
               <div className="mt-3 space-y-1.5">
-                {pendingReminders.map(r => (
-                  <div key={r.id} className="text-xs p-2 rounded-lg bg-background/40 border border-border/30">{r.message} — <span className="text-muted-foreground">{new Date(r.due_at).toLocaleDateString()}</span></div>
-                ))}
+                {/* Step 7 — urgency coloring (same reminderUrgency() bucket
+                    as the Applications table) plus a Dismiss action; both
+                    reuse the existing reminders architecture — create()/
+                    remove() already existed, only the UI didn't expose
+                    dismiss or any due-date urgency signal. */}
+                {pendingReminders.map(r => {
+                  const urgency = reminderUrgency(r.due_at)
+                  const style = REMINDER_URGENCY_STYLES[urgency] || REMINDER_URGENCY_STYLES.upcoming
+                  return (
+                    <div key={r.id} className="text-xs p-2 rounded-lg bg-background/40 border border-border/30 flex items-start justify-between gap-2">
+                      <div>{r.message} — <span className={style.className}>{new Date(r.due_at).toLocaleDateString()}{urgency === 'overdue' ? ' (overdue)' : urgency === 'today' ? ' (today)' : ''}</span></div>
+                      <button onClick={() => dismissReminder(r.id)} disabled={dismissingReminder === r.id} className="text-muted-foreground hover:text-foreground shrink-0" aria-label="Dismiss reminder" title="Dismiss">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             )}
           </Panel>

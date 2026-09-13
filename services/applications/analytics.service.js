@@ -7,6 +7,11 @@ import { appConfig, LEGACY_TO_STAGE } from './config'
 function _normStage(row) { return row.stage || LEGACY_TO_STAGE[row.status] || 'saved' }
 
 const INTERVIEW_STAGES = new Set(['hr_interview', 'technical_interview', 'manager_round', 'final_round', 'assignment'])
+// Step 7 — "resolved" stages are never "stalled": nothing is expected to
+// move on them again (accepted/rejected/withdrawn/closed can technically
+// be reopened per DEFAULT_TRANSITIONS, but that's a deliberate user action,
+// not a thing to nudge someone about).
+const TERMINAL_STAGES = new Set(['accepted', 'rejected', 'withdrawn', 'closed'])
 
 export const applicationAnalyticsService = {
   async summary(userId) {
@@ -73,6 +78,37 @@ export const applicationAnalyticsService = {
       most_successful_cover_letter: bestCoverLetter ? { coverLetterId: bestCoverLetter[0], ...bestCoverLetter[1] } : null,
       skill_gap_trend: skillGapTrend,
       thresholds, flags,
+    }
+  },
+
+  // Step 7 (Application Tracking) — deterministic "stalled" detection: an
+  // ACTIVE application (not accepted/rejected/withdrawn/closed) whose stage
+  // hasn't moved in `stalled_after_days` (config-driven). Reuses
+  // `last_status_change` — already stamped by changeStage() on every real
+  // transition — falling back to `createdAt` for a record that has never
+  // changed stage. Feeds the Applications page KPI and Nova's daily brief;
+  // no new timestamp field, no new architecture.
+  async stalledApplications(userId) {
+    const [apps, thresholds] = await Promise.all([
+      repos.application.findByUser(userId, { limit: 500 }),
+      appConfig.analyticsThresholds(),
+    ])
+    const days = thresholds.stalled_after_days || 14
+    const cutoff = Date.now() - days * 24 * 3600 * 1000
+    const stalled = apps.filter(a => {
+      if (TERMINAL_STAGES.has(_normStage(a))) return false
+      const lastActivity = a.last_status_change || a.createdAt
+      if (!lastActivity) return false
+      return new Date(lastActivity).getTime() < cutoff
+    })
+    stalled.sort((a, b) => new Date(a.last_status_change || a.createdAt) - new Date(b.last_status_change || b.createdAt))
+    return {
+      count: stalled.length,
+      threshold_days: days,
+      items: stalled.slice(0, 20).map(a => ({
+        id: a.id, company: a.company, role: a.role, stage: _normStage(a),
+        last_activity_at: a.last_status_change || a.createdAt,
+      })),
     }
   },
 

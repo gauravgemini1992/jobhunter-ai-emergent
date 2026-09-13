@@ -147,6 +147,7 @@ export const DEFAULT_ANALYTICS_THRESHOLDS = {
   healthy_offer_rate:     0.05,    // 5% applied -> offer
   low_ats_score:          60,      // avg below this is flagged
   low_interview_readiness:55,      // avg below this is flagged
+  stalled_after_days:     14,      // Step 7: no stage movement in this many days on an active (non-terminal) application is "stalled"
 }
 
 // ---- Document kinds ----
@@ -192,6 +193,15 @@ export function classifyApplicationMethod({ url, source } = {}) {
 
 // ---- Reminder statuses ----
 export const REMINDER_STATES = ['pending', 'sent', 'completed', 'dismissed', 'snoozed']
+
+// ---- List cap (Step 7) ----
+// applicationsService.list() has always capped at this value (no cursor-
+// based pagination exists yet — see docs/audits/06-database-audit.md and
+// the Step 7 audit notes). Exporting the number so the API route can
+// honestly flag `truncated: true` at the cap instead of silently dropping
+// anything past it with zero indication — NOT a pagination implementation,
+// just making an existing limit visible.
+export const APPLICATIONS_LIST_LIMIT = 200
 
 // ---- Runtime accessor (Mongo overrides > defaults) ----
 async function _cfg(key, def) {

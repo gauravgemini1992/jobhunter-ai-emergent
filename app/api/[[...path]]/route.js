@@ -1116,7 +1116,15 @@ async function handler(request, { params }) {
     if (route === '/jobs/recently-viewed' && method === 'POST') return cors(NextResponse.json(await jobsService.recordView(userId, await request.json())))
 
     // ---- Applications (v3.1.7 Application Intelligence Platform) ----
-    if (route === '/applications' && method === 'GET') return cors(NextResponse.json({ items: await applicationsService.list(userId) }))
+    // Step 7 — `list()`'s own cap (see applications.service.js) is unchanged;
+    // this only ADDS an honest `truncated` flag at the response boundary so
+    // the Applications page can say "showing your N most recent" instead of
+    // silently dropping anything past the cap with no indication at all.
+    if (route === '/applications' && method === 'GET') {
+      const items = await applicationsService.list(userId)
+      const { APPLICATIONS_LIST_LIMIT } = await import('@/services/applications/config')
+      return cors(NextResponse.json({ items, truncated: items.length >= APPLICATIONS_LIST_LIMIT }))
+    }
     if (route === '/applications' && method === 'POST') return cors(NextResponse.json(await applicationsService.create(userId, await request.json())))
     // Step 5 (Application Command Center) — the ONLY route the "Apply"
     // button ever calls. Creates/reopens the in-app application record and
@@ -1146,6 +1154,11 @@ async function handler(request, { params }) {
       const days = Math.min(180, Math.max(1, Number(u.searchParams.get('days') || 30)))
       const { applicationAnalyticsService } = await import('@/services/applications/analytics.service')
       return cors(NextResponse.json(await applicationAnalyticsService.timelineDigest(userId, { days })))
+    }
+    // Step 7 (Application Tracking) — deterministic "stalled" applications.
+    if (route === '/applications/analytics/stalled' && method === 'GET') {
+      const { applicationAnalyticsService } = await import('@/services/applications/analytics.service')
+      return cors(NextResponse.json(await applicationAnalyticsService.stalledApplications(userId)))
     }
     if (route === '/applications/by-stage' && method === 'GET') {
       return cors(NextResponse.json(await applicationsService.byStage(userId)))

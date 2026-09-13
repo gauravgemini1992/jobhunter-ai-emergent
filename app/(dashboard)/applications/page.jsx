@@ -16,13 +16,14 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
-import { Plus, Trash2, Building2, ArrowUpDown, LayoutGrid, List, ExternalLink, Bell } from 'lucide-react'
+import { Plus, Trash2, Building2, ArrowUpDown, LayoutGrid, List, ExternalLink, Bell, AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { APPLICATION_STATUS } from '@/packages/config/constants'
 import { motion } from 'framer-motion'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
 import { timeAgo } from '@/packages/utils/format'
+import { reminderUrgency, REMINDER_URGENCY_STYLES } from '@/packages/utils/application-status'
 
 const COLUMN_STYLES = {
   saved: 'from-slate-400/20 to-slate-400/0',
@@ -57,6 +58,7 @@ export default function ApplicationsPage() {
   const router = useRouter()
   const [items, setItems] = useState([])
   const [cfg, setCfg] = useState(null)
+  const [truncated, setTruncated] = useState(false)
   const [company, setCompany] = useState(''); const [role, setRole] = useState('')
   const [view, setView] = useState('table')
   const [q, setQ] = useState('')
@@ -67,6 +69,7 @@ export default function ApplicationsPage() {
     const [ar, cr] = await Promise.all([fetch('/api/applications'), fetch('/api/applications/config')])
     const [ad, cd] = await Promise.all([ar.json(), cr.json().catch(() => null)])
     setItems(ad.items || [])
+    setTruncated(!!ad.truncated)
     setCfg(cd)
   }
   useEffect(() => { load() }, [])
@@ -120,8 +123,17 @@ export default function ApplicationsPage() {
           { label: 'Interviewing', value: items.filter(i => ACTIVE_INTERVIEW_STAGES.includes(i.stage)).length },
           { label: 'Offers', value: items.filter(i => ['offer', 'accepted'].includes(i.stage)).length },
           { label: 'Follow-ups due', value: items.filter(i => i.next_reminder_due_at).length },
+          // Step 7 — same reminderUrgency() bucket used on the Follow-up
+          // column below, so this count and the red dates always agree.
+          { label: 'Overdue', value: items.filter(i => reminderUrgency(i.next_reminder_due_at) === 'overdue').length },
         ]}
       />
+      {truncated && (
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200 flex items-center gap-2">
+          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+          Showing your {items.length} most recent applications. Older ones aren&apos;t deleted — narrowing your search will help until pagination lands here.
+        </div>
+      )}
       <div data-nova-tour="applications-board" className="space-y-6">
 
       <GlassCard strong className="p-4 flex flex-col md:flex-row gap-3">
@@ -179,9 +191,16 @@ export default function ApplicationsPage() {
                       <TableCell className="text-xs text-muted-foreground">{a.applied_at ? timeAgo(a.applied_at) : '—'}</TableCell>
                       <TableCell className="text-xs">{a.resume_score_after ?? a.snapshot?.ats_score ?? '—'}</TableCell>
                       <TableCell className="text-xs">
-                        {a.next_reminder_due_at
-                          ? <span className="inline-flex items-center gap-1 text-amber-300"><Bell className="w-3 h-3" />{new Date(a.next_reminder_due_at).toLocaleDateString()}</span>
-                          : '—'}
+                        {a.next_reminder_due_at ? (() => {
+                          const urgency = reminderUrgency(a.next_reminder_due_at)
+                          const style = REMINDER_URGENCY_STYLES[urgency] || REMINDER_URGENCY_STYLES.upcoming
+                          return (
+                            <span className={`inline-flex items-center gap-1 ${style.className}`} title={style.label}>
+                              <Bell className="w-3 h-3" />{new Date(a.next_reminder_due_at).toLocaleDateString()}
+                              {urgency === 'overdue' && <span className="text-[9px] uppercase tracking-wide">· overdue</span>}
+                            </span>
+                          )
+                        })() : '—'}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground truncate max-w-[120px]">{a.job_source || a.source || '—'}</TableCell>
                       <TableCell className="text-right" onClick={e => e.stopPropagation()}>

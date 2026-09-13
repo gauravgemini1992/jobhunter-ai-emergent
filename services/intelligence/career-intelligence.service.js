@@ -4,6 +4,12 @@
 import { aiService, AIService } from '@/services/ai/ai.service'
 import { repos } from '@/repositories'
 import { coerce, SHAPE_DAILY_BRIEF, SHAPE_COPILOT, SHAPE_CAREER_SCORE } from '@/services/ai/coerce'
+// Step 7 (Application Tracking) — deterministic application-tracking
+// signals for the daily brief (see dailyBrief() below). Both services are
+// leaf-level (no dependency back on this file), so this stays a one-way
+// import with no circularity risk.
+import { remindersService } from '@/services/applications/reminders.service'
+import { applicationAnalyticsService } from '@/services/applications/analytics.service'
 
 export class CareerIntelligenceService {
   constructor(providerName) { this.ai = providerName ? new AIService(providerName) : aiService }
@@ -137,6 +143,22 @@ Return JSON:
     const lastInterview = (await repos.interview.findByUser(userId, { limit: 1 }))?.[0] || null
     const daysSinceInterview = lastInterview ? Math.floor((Date.now() - new Date(lastInterview.createdAt).getTime()) / (24 * 3600e3)) : null
 
+    // Step 7 (Application Tracking) — the missing connection: Nova's
+    // Copilot Nudge rail (packages/ui/copilot/CopilotNudges.jsx) has always
+    // read `brief.follow_ups_due` for its "N follow-ups due" nudge, but
+    // nothing ever populated that field, so the nudge could never fire.
+    // Both counts are real, deterministic, and reuse existing services —
+    // remindersService.due() (already the same query the "reminders due"
+    // API route uses) and the stalledApplications() aggregation added
+    // alongside this. Fetched defensively so a failure here never blocks
+    // the rest of the brief.
+    const [dueReminders, stalled] = await Promise.all([
+      remindersService.due({ userId, limit: 50 }).catch(() => []),
+      applicationAnalyticsService.stalledApplications(userId).catch(() => ({ count: 0 })),
+    ])
+    const followUpsDue = dueReminders.length
+    const stalledCount = stalled.count || 0
+
     // Career Intelligence Score (approximate from dashboard signal)
     const ats = atsList[0]?.overall_ats_score ?? a.ats_score ?? 0
     const funnelEng = Math.min(30, g.applications.length * 1.5)
@@ -155,6 +177,8 @@ CURRENT SIGNALS (deterministic — do not fabricate):
 - Recent saved: ${savedRecent.slice(0, 3).map(j => `${j.title} @ ${j.company}`).join(' | ') || '(none)'}
 - Roadmap present: ${roadmap ? 'yes — target ' + roadmap.target_role : 'no'}
 - Last mock interview: ${lastInterview ? `${daysSinceInterview}d ago (readiness ${lastInterview.readiness_score ?? '—'})` : 'never'}
+- Follow-ups due right now: ${followUpsDue}
+- Applications stalled ${stalled.threshold_days || 14}+ days with no status change: ${stalledCount}
 - Top skill gaps: ${(a.missing_keywords || []).slice(0, 5).join(', ') || '(none flagged)'}
 - Strengths: ${(a.top_strengths || []).slice(0, 3).join('; ')}
 
@@ -193,12 +217,19 @@ STRICT OUTPUT RULES (must follow):
     const shaped = coerce(brief, SHAPE_DAILY_BRIEF)
     return {
       ...shaped,
+      // Step 7 — deterministic, NOT LLM-shaped (added after coerce() on
+      // purpose so a schema meant for the AI-generated fields above can
+      // never strip these). CopilotNudges.jsx reads follow_ups_due
+      // directly; stalled_applications feeds its own nudge.
+      follow_ups_due: followUpsDue,
+      stalled_applications: stalledCount,
       _meta: {
         generated_at: new Date().toISOString(),
         signals: {
           cis, ats, ats_delta: atsDelta, applications_total: g.applications.length, applications_today: applicationsToday,
           saved_total: g.saved_jobs.length, saved_recent: savedRecent.length,
           has_roadmap: !!roadmap, days_since_interview: daysSinceInterview,
+          follow_ups_due: followUpsDue, stalled_applications: stalledCount,
         },
         disclaimer: 'Brief compiled from your Career Graph. All figures are deterministic — not AI estimates.',
       },
