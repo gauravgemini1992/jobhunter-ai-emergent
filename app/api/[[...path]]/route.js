@@ -1156,7 +1156,7 @@ async function handler(request, { params }) {
       return cors(NextResponse.json({ items: await remindersService.due({ userId, before: u.searchParams.get('before'), limit: Math.min(100, Math.max(1, Number(u.searchParams.get('limit') || 50))) }) }))
     }
     {
-      const m = route.match(/^\/applications\/([^/]+)\/(stage|link|unlink|notes|reminders|documents|timeline|intelligence|interviews|events|snapshot)(?:\/([^/]+))?$/)
+      const m = route.match(/^\/applications\/([^/]+)\/(stage|link|unlink|notes|reminders|documents|timeline|intelligence|interviews|events|snapshot|launch)(?:\/([^/]+))?$/)
       if (m) {
         const [, id, sub, subId] = m
         const bodyOrEmpty = async () => { try { return await request.json() } catch { return {} } }
@@ -1164,6 +1164,17 @@ async function handler(request, { params }) {
           const b = await bodyOrEmpty()
           try { return cors(NextResponse.json(await applicationsService.changeStage({ id, userId, stage: b.stage, note: b.note, force: !!b.force }))) }
           catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'STAGE_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
+        }
+        // Step 6 (External Career Portal Workspace) — the ONLY route that
+        // authorizes opening an employer's external application URL. Takes
+        // no body at all: the client cannot supply or influence the URL —
+        // the server re-derives it from the stored, ownership-checked
+        // application record (applicationsService.launchExternal()) and
+        // returns it for the client to window.open(). Never trust a
+        // client-provided URL for this (section 4/21 of the Step 6 spec).
+        if (sub === 'launch' && method === 'POST') {
+          try { return cors(NextResponse.json(await applicationsService.launchExternal({ id, userId }))) }
+          catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'LAUNCH_FAILED' }, { status: e.code === 'APP_NOT_FOUND' ? 404 : e.code ? 400 : 500 })) }
         }
         if (sub === 'link' && method === 'POST') {
           const b = await bodyOrEmpty()

@@ -20,12 +20,10 @@ import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { toast } from 'sonner'
-import { ArrowLeft, ExternalLink, CheckCircle2, Clock, Building2, Link2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, CheckCircle2, Clock, Building2, Link2, AlertTriangle, FileEdit } from 'lucide-react'
 import { timeAgo } from '@/packages/utils/format'
-
-// Stages that mean "already applied or further along" — used only to decide
-// whether "Mark as Applied" should still be offered as an action.
-const APPLIED_OR_LATER = ['applied', 'recruiter_viewed', 'screening', 'hr_interview', 'technical_interview', 'assignment', 'manager_round', 'final_round', 'offer', 'accepted']
+import { isAppliedOrLater } from '@/packages/utils/application-status'
+import { isSafeExternalUrl } from '@/services/applications/url-safety'
 
 const DEFAULT_CHECKLIST = [
   { id: 'review_jd', label: 'Read the full job description carefully', done: false },
@@ -54,6 +52,7 @@ export default function ApplicationWorkspacePage() {
   const [reminderDate, setReminderDate] = useState('')
   const [reminderMsg, setReminderMsg] = useState('')
   const [addingReminder, setAddingReminder] = useState(false)
+  const [popupBlocked, setPopupBlocked] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -96,10 +95,37 @@ export default function ApplicationWorkspacePage() {
   // whole app. Opening it honestly means "Application Started" — never
   // "Applied." That still requires the user's own explicit confirmation via
   // markApplied() below; nothing here fakes a real submission.
+  //
+  // Step 6 (External Career Portal Workspace) — two changes from the Step 5
+  // version:
+  //  1. Popup-safety (section 17): window.open() is called synchronously,
+  //     right here in the click handler, using the URL already on the
+  //     ownership-checked `app` object (never a fetch first — an awaited
+  //     round-trip before window.open() can lose the browser's "this came
+  //     from a real user click" attribution and get auto-blocked). Its
+  //     return value is checked: a falsy result means the browser didn't
+  //     actually open anything, so nothing is recorded as a success — no
+  //     stage change, no event — and a visible retry banner is shown
+  //     instead of a toast that vanishes.
+  //  2. The actual "this counts as Application Started" decision moves
+  //     server-side (POST .../launch -> applicationsService.launchExternal()):
+  //     it re-derives and re-validates the URL from the stored record (never
+  //     trusts anything this client sends), records a dedicated
+  //     external_portal_opened timeline event on every launch, and advances
+  //     the stage via the same changeStage() used everywhere else.
   function openEmployerApplication() {
-    if (!app?.url) { toast.error('No application URL on file for this job — add one via Link below, or edit it from the Applications list.'); return }
-    window.open(app.url, '_blank', 'noopener,noreferrer')
-    if (app.stage === 'saved' || app.stage === 'preparing') changeStage('application_started')
+    if (!app?.url || !isSafeExternalUrl(app.url)) {
+      toast.error('No valid application URL on file for this job — add one via Link below, or edit it from the Applications list.')
+      return
+    }
+    const win = window.open(app.url, '_blank', 'noopener,noreferrer')
+    if (!win) {
+      setPopupBlocked(true)
+      toast.error('Your browser blocked the employer application window.')
+      return
+    }
+    setPopupBlocked(false)
+    fetch(`/api/applications/${id}/launch`, { method: 'POST' }).catch(() => {}).finally(() => load())
   }
 
   async function markApplied() { await changeStage('applied') }
@@ -137,6 +163,22 @@ export default function ApplicationWorkspacePage() {
       toast.success('Follow-up reminder set')
       load()
     } catch (e) { toast.error(e.message) } finally { setAddingReminder(false) }
+  }
+
+  // Step 6 section 9 — resume handoff. Reuses the EXACT same sessionStorage
+  // handoff the Jobs page's "Optimize Resume for This Job" already uses
+  // (ncj:optimize-for-job -> /ats?optimize=1) rather than inventing a second
+  // mechanism, so the receiving /ats page needs no changes at all.
+  function optimizeForThisJob() {
+    try {
+      sessionStorage.setItem('ncj:optimize-for-job', JSON.stringify({
+        jobDescription: app?.job_description || '',
+        jobTitle: app?.role, company: app?.company,
+        url: app?.url || null, source: app?.job_source || app?.source || 'application_workspace',
+        externalId: app?.job_external_id || null,
+      }))
+    } catch { /* sessionStorage unavailable (private mode etc) — /ats still works manually */ }
+    router.push('/ats?optimize=1')
   }
 
   const checklist = app?.checklist?.length ? app.checklist : DEFAULT_CHECKLIST
@@ -182,21 +224,48 @@ export default function ApplicationWorkspacePage() {
       <div className="grid lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           <Panel title="Take action" subtitle="Nothing here is ever marked Applied automatically — only you confirm a real submission.">
+            {popupBlocked && (
+              <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" />Your browser blocked the employer application window.</span>
+                <Button size="sm" onClick={openEmployerApplication} className="rounded-xl bg-amber-500 hover:bg-amber-600 text-black">Open Employer Application</Button>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2 items-center">
               <Button onClick={openEmployerApplication} className="rounded-2xl gap-2 bg-purple-500 hover:bg-purple-600"><ExternalLink className="w-4 h-4" />Open Employer Application</Button>
-              <Button onClick={markApplied} disabled={changingStage || APPLIED_OR_LATER.includes(app.stage)} variant="outline" className="rounded-2xl gap-2">
-                <CheckCircle2 className="w-4 h-4" />{APPLIED_OR_LATER.includes(app.stage) ? 'Already marked Applied' : 'Mark as Applied'}
+              <Button onClick={markApplied} disabled={changingStage || isAppliedOrLater(app.stage)} variant="outline" className="rounded-2xl gap-2">
+                <CheckCircle2 className="w-4 h-4" />{isAppliedOrLater(app.stage) ? 'Already marked Applied' : 'Mark as Applied'}
               </Button>
               <select value={app.stage} onChange={e => changeStage(e.target.value)} disabled={changingStage || !stages.length} className="h-10 rounded-xl bg-secondary/60 border border-border/60 px-3 text-sm">
                 {(stages.length ? stages : [app.stage]).map(s => <option key={s} value={s}>{stageLabels[s] || s}</option>)}
               </select>
             </div>
             {app.url ? (
-              <div className="mt-3 text-xs text-muted-foreground truncate">Portal: <a href={app.url} target="_blank" rel="noreferrer" className="text-purple-300 hover:underline">{app.url}</a></div>
+              // Step 6 audit fix: this used to be a raw <a href={app.url}
+              // target="_blank"> — a second, untracked way to open the
+              // portal that bypassed openEmployerApplication() entirely (no
+              // popup-safety check, no application_started stage change, no
+              // external_portal_opened event). Now routes through the exact
+              // same handler as the main button above.
+              <div className="mt-3 text-xs text-muted-foreground truncate">Portal: <button type="button" onClick={openEmployerApplication} className="text-purple-300 hover:underline truncate">{app.url}</button></div>
             ) : (
               <div className="mt-3 text-xs text-amber-300">No application URL on file for this job.</div>
             )}
           </Panel>
+
+          {/* Step 6 section 7 — Return experience. Shown every time the
+              candidate is on the workspace while the portal has been opened
+              but not yet confirmed submitted; "Not yet" genuinely does
+              nothing (server-side stage stays Application Started either
+              way) rather than hiding this permanently on a client-only flag. */}
+          {app.stage === 'application_started' && (
+            <Panel title="Application Started" subtitle="You opened the employer's application page.">
+              <div className="text-sm mb-3">Did you complete the employer application?</div>
+              <div className="flex gap-2">
+                <Button onClick={markApplied} disabled={changingStage} className="rounded-2xl bg-emerald-500 hover:bg-emerald-600 gap-2"><CheckCircle2 className="w-4 h-4" />Mark as Applied</Button>
+                <Button variant="outline" onClick={() => toast.message("Okay — we'll check back later.")} className="rounded-2xl">Not yet</Button>
+              </div>
+            </Panel>
+          )}
 
           <Panel title="Checklist">
             <div className="space-y-2">
@@ -211,12 +280,21 @@ export default function ApplicationWorkspacePage() {
 
           <Panel title="Resume &amp; ATS" right={<Button size="sm" variant="outline" onClick={() => { setLinkResumeId(app.links?.resumeId || ''); setLinkAtsId(app.links?.atsReportId || ''); setLinkOpen(true) }} className="rounded-xl gap-1.5"><Link2 className="w-3.5 h-3.5" />Link</Button>}>
             {app.links?.resumeId || app.links?.atsReportId ? (
-              <div className="flex flex-wrap gap-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
                 {app.links?.resumeId && <Badge variant="outline">Resume: {resumes.find(r => r.id === app.links.resumeId)?.file_name || 'linked'}</Badge>}
                 {app.resume_score_before != null && <Badge variant="outline">Before: {app.resume_score_before}%</Badge>}
                 {app.resume_score_after != null && <Badge variant="outline">After: {app.resume_score_after}%</Badge>}
+                {/* Step 6 section 9 — a real, existing route (no fabricated
+                    resume-id deep link or download endpoint — this repo has
+                    no verified per-resume URL contract to link to yet). */}
+                <Button size="sm" variant="ghost" onClick={() => router.push('/resume')} className="h-7 rounded-lg text-purple-300 hover:text-purple-200">View in Resume Intelligence</Button>
               </div>
-            ) : <div className="text-xs text-muted-foreground">No resume or ATS report linked yet.</div>}
+            ) : (
+              <div className="space-y-2">
+                <div className="text-xs text-muted-foreground">No resume or ATS report linked yet.</div>
+                <Button size="sm" onClick={optimizeForThisJob} className="rounded-xl gap-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300"><FileEdit className="w-3.5 h-3.5" />Optimize Resume for This Job</Button>
+              </div>
+            )}
           </Panel>
 
           <Panel title="Notes">
@@ -269,6 +347,7 @@ export default function ApplicationWorkspacePage() {
               <div><span className="text-foreground/80">Company:</span> {app.company || '—'}</div>
               <div><span className="text-foreground/80">Role:</span> {app.role || '—'}</div>
               <div><span className="text-foreground/80">Source:</span> {app.job_source || app.source || '—'}</div>
+              <div><span className="text-foreground/80">Application method:</span> {app.application_method === 'external_portal' ? 'Employer career portal' : app.application_method === 'internal' ? 'NotCookedJobs' : app.application_method === 'email' ? 'Email' : app.application_method ? 'Other' : '—'}</div>
               <div><span className="text-foreground/80">Added:</span> {app.createdAt ? timeAgo(app.createdAt) : '—'}</div>
               {app.application_started_at && <div><span className="text-foreground/80">Portal opened:</span> {timeAgo(app.application_started_at)}</div>}
               {app.applied_at && <div><span className="text-foreground/80">Applied:</span> {timeAgo(app.applied_at)}</div>}

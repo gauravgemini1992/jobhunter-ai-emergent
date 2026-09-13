@@ -8,12 +8,13 @@ import { EmptyState } from '@/packages/ui/feedback/EmptyState'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
-import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ExternalLink, ArrowUpDown, Loader2, Save, Eye, FileEdit, AlertTriangle, Globe2, Wifi, ShieldCheck, Send } from 'lucide-react'
+import { Search, MapPin, Star, StarOff, Bookmark, BookmarkCheck, Clock, TrendingUp, Zap, Filter, ArrowUpDown, Loader2, Save, Eye, FileEdit, AlertTriangle, Globe2, Wifi, ShieldCheck, Send, CheckCircle2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { OpportunityIntelligenceDialog } from '@/packages/ui/intelligence/OpportunityIntelligenceDialog'
 import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
 import { NovaLoader } from '@/packages/ui/nova/NovaLoader'
 import { LocationPicker, buildGlobalLocation, buildRemoteLocation } from '@/packages/ui/jobs/LocationPicker'
+import { applyButtonLabel, isAppliedOrLater } from '@/packages/utils/application-status'
 
 const PAGE_SIZES = [20, 50, 100]
 
@@ -76,17 +77,11 @@ function locationToRequestParams(loc) {
   if (loc.type === 'city') return { location: loc.cityName, country: loc.countryCode, scope: 'city' }
   return { location: '', country: '', scope: '' }
 }
-// Step 5 (Application Command Center) — labels the primary action button per
-// job based on the application_stage jobs.service.js's search() now attaches
-// (see legacyJobKey enrichment). A job with no application yet always says
-// "Apply"; once one exists the label reflects where it honestly stands
-// instead of ever re-offering a plain "Apply" that would look like starting
-// over.
-function applyButtonLabel(stage) {
-  if (!stage) return 'Apply'
-  if (stage === 'preparing' || stage === 'application_started') return 'Continue Application'
-  return 'View Application'
-}
+// Step 5/6 (Application Command Center / External Career Portal Workspace) —
+// button-state logic now lives in packages/utils/application-status.js,
+// shared with the Opportunity Intelligence dialog so both entry points show
+// identical labels for the same application_stage (jobs.service.js's
+// search() attaches application_stage via the legacyJobKey enrichment).
 
 const SORTS = [
   { code: 'best_match',      label: 'Best Match' },
@@ -383,8 +378,21 @@ export default function JobsPage() {
             <GlassCard className="p-4">
               <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 inline-flex items-center gap-1.5"><Eye className="w-3 h-3" />Recently viewed</div>
               <div className="space-y-1.5">
+                {/* Step 6 audit fix: this used to be a raw <a href={r.url}
+                    target="_blank"> straight to the employer's site — a
+                    direct-external-navigation path that completely bypassed
+                    the Application Command Center (no application record,
+                    no tracking, exactly the "click -> disappear into
+                    LinkedIn" behavior Step 5/6 exist to remove). Every one
+                    of these jobs already went through openJob() to get here
+                    (that's what records a "view" at all), so reusing
+                    openJob() just reopens the same in-app application and
+                    lands back in its Workspace — never opens r.url directly. */}
                 {recentlyViewed.slice(0, 4).map(r => (
-                  <a key={r.external_id} href={r.url} target="_blank" rel="noreferrer" className="text-xs flex items-center gap-2 hover:text-purple-300 truncate"><ExternalLink className="w-3 h-3 shrink-0" /><span className="truncate"><span className="font-medium">{r.title}</span> · {r.company}</span></a>
+                  <button key={r.external_id} onClick={() => openJob(r)} disabled={applying === r.external_id} className="w-full text-left text-xs flex items-center gap-2 hover:text-purple-300 truncate disabled:opacity-60">
+                    {applying === r.external_id ? <Loader2 className="w-3 h-3 shrink-0 animate-spin" /> : <Eye className="w-3 h-3 shrink-0" />}
+                    <span className="truncate"><span className="font-medium">{r.title}</span> · {r.company}</span>
+                  </button>
                 ))}
               </div>
             </GlassCard>
@@ -458,6 +466,14 @@ export default function JobsPage() {
                       does. Label reflects application_stage from the search
                       enrichment so a job already applied to never re-offers a bare
                       "Apply" that would look like starting over. */}
+                  {/* Step 6 section 15: an already-applied job shows both an
+                      "Applied" status badge AND a still-clickable "Open
+                      Application" button (never a bare re-offered "Apply",
+                      and never disabled — the Workspace stays reachable for
+                      follow-up/notes/status changes after applying). */}
+                  {isAppliedOrLater(j.application_stage) && (
+                    <Badge className="h-9 px-3 rounded-xl bg-emerald-500/15 text-emerald-300 border-emerald-500/30 inline-flex items-center gap-1"><CheckCircle2 className="w-3.5 h-3.5" />Applied</Badge>
+                  )}
                   <Button size="sm" onClick={() => openJob(j)} disabled={applying === j.external_id} className="h-9 rounded-xl bg-purple-500 hover:bg-purple-600 text-white gap-1.5">
                     {applying === j.external_id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                     {applyButtonLabel(j.application_stage)}

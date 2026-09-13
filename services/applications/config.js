@@ -155,6 +155,11 @@ export const DOCUMENT_KINDS = [
 ]
 
 // ---- Event catalogue for timeline ----
+// Step 6: `external_portal_opened` and `marked_applied` are ADDITIVE,
+// human-readable events fired alongside (never instead of) the generic
+// `stage_changed` event that already accompanies every transition — the
+// Workspace timeline can render "Employer portal opened" / "Marked applied"
+// as their own distinct lines instead of just "preparing -> application_started".
 export const TIMELINE_EVENT_TYPES = [
   'created', 'stage_changed', 'note_added',
   'resume_linked', 'ats_linked', 'cover_letter_linked', 'roadmap_linked', 'interview_linked',
@@ -162,8 +167,28 @@ export const TIMELINE_EVENT_TYPES = [
   'reminder_created', 'reminder_completed', 'reminder_dismissed',
   'interview_scheduled', 'interview_completed', 'offer_received', 'offer_accepted', 'offer_rejected',
   'follow_up_sent',
+  'external_portal_opened', 'marked_applied',
   'custom',
 ]
+
+// ---- Application method (Step 6) ----
+// Honest classification of how an application actually gets submitted.
+// 'internal' is deliberately never assigned by classifyApplicationMethod()
+// below — NotCookedJobs has no real in-app submission mechanism today, so
+// claiming one would be dishonest (see Step 6 spec, section 19). It exists
+// in the enum only so the field is forward-compatible if a real internal
+// submission path is ever built.
+export const APPLICATION_METHODS = ['internal', 'external_portal', 'email', 'other_supported']
+
+export function classifyApplicationMethod({ url, source } = {}) {
+  // A validated https:// destination from a real job source is an external
+  // portal, full stop — every current source (Greenhouse/Lever/Ashby/
+  // Workday/SmartRecruiters/aggregator providers) works this way.
+  if (url) return 'external_portal'
+  // No known destination (e.g. a manually-tracked application with no
+  // portal link on file) — honestly "other", never "internal".
+  return 'other_supported'
+}
 
 // ---- Reminder statuses ----
 export const REMINDER_STATES = ['pending', 'sent', 'completed', 'dismissed', 'snoozed']

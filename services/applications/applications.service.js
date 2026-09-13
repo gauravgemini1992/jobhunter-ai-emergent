@@ -18,6 +18,8 @@ import { remindersService } from './reminders.service'
 import { documentsService } from './documents.service'
 import { applicationIntelligenceService } from './intelligence.service'
 import { legacyJobKey } from '@/services/jobs/sources/canonical-job'
+import { safeExternalUrlOrNull, isSafeExternalUrl } from './url-safety'
+import { classifyApplicationMethod } from './config'
 
 function _decorate(row) {
   if (!row) return row
@@ -57,12 +59,18 @@ export class ApplicationsService {
     if (!stage) stage = 'saved'
     if (!status || !APPLICATION_STATUS.includes(status)) status = toLegacyStatus(stage)
 
+    // Step 6 — the server, not the client, decides what's a safe external
+    // destination. A URL that doesn't survive isSafeExternalUrl() (bad
+    // scheme, javascript:/data:, malformed) is silently dropped to null
+    // rather than persisted — this path is reused by both the legacy manual
+    // "Add" form and applyToJob() below, so neither can store a dangerous URL.
+    const safeUrl = safeExternalUrlOrNull(data.url)
     const payload = {
       userId,
       status, stage,
       company: data.company || null,
       role: data.role || data.title || null,
-      url: data.url || null,
+      url: safeUrl,
       job_description: data.job_description || data.jobDescription || null,
       source: data.source || null,
       links: data.links || {},
@@ -76,6 +84,8 @@ export class ApplicationsService {
       job_key: data.job_key || null,
       job_source: data.job_source || null,
       job_external_id: data.job_external_id || null,
+      // Step 6 — honest application-method classification (section 19).
+      application_method: classifyApplicationMethod({ url: safeUrl, source: data.source || null }),
     }
     const row = await repos.application.create(payload)
     await timelineService.record({ applicationId: row.id, userId, type: 'created', actor: 'user', source: 'api', detail: `Application created at stage ${stage}.` })
@@ -123,13 +133,30 @@ export class ApplicationsService {
     }
   }
 
+  // Step 6 hardening: this is the backing method for the GENERIC catch-all
+  // PATCH /applications/:id route — the one endpoint that used to accept
+  // whatever fields a client's request body happened to contain. That's a
+  // real gap the same class of bug section 21 calls out: a client could
+  // previously overwrite `url` (opening a phishing link the next time
+  // "Open Employer Application" is clicked), `job_key` (colliding with or
+  // escaping duplicate protection), or `applied_at`/`application_started_at`
+  // directly (fabricating a timeline with no real event behind it),
+  // completely bypassing changeStage()/link()/addNote()/launchExternal()'s
+  // validation, timestamps, and event recording.
+  //
+  // Fix: an explicit ALLOWLIST, same pattern remindersService.update()
+  // already uses elsewhere in this codebase — safer than a blocklist that
+  // could miss the next sensitive field someone adds to the model. Today
+  // the only legitimate generic-PATCH use is the Application Workspace's
+  // checklist. Stage changes must go through changeStage() (transition
+  // validation + first-arrival-wins timestamps + timeline + reminders) —
+  // grep confirms nothing in this codebase currently sends stage/status
+  // through this generic path, so removing that old handling here closes
+  // the gap with no behavior change for any real caller.
   async update(id, userId, patch = {}) {
-    if (patch.stage && !APPLICATION_STAGES.includes(patch.stage)) delete patch.stage
-    if (patch.status && !APPLICATION_STATUS.includes(patch.status)) delete patch.status
-    // Keep legacy status <-> new stage in sync.
-    if (patch.stage && !patch.status) patch.status = toLegacyStatus(patch.stage)
-    if (patch.status && !patch.stage) patch.stage = fromLegacyStatus(patch.status)
-    const row = await repos.application.update(id, userId, patch)
+    const allowed = {}
+    if (Array.isArray(patch.checklist)) allowed.checklist = patch.checklist
+    const row = await repos.application.update(id, userId, allowed)
     return row ? _decorate(row) : null
   }
 
@@ -181,9 +208,50 @@ export class ApplicationsService {
     if (stage === 'applied' && !app.applied_at) patch.applied_at = now
     const row = await repos.application.update(id, userId, patch)
     await timelineService.record({ applicationId: id, userId, type: 'stage_changed', actor: 'user', source: 'api', detail: `${from || 'unset'} \u2192 ${stage}`, meta: { from, to: stage, forced: !!force, note } })
+    // Step 6 \u2014 a distinct, human-readable event on top of the generic
+    // stage_changed one, only for the moment the user explicitly confirms
+    // a real submission (never fired just for reaching application_started
+    // \u2014 that has its own external_portal_opened event from launchExternal()).
+    if (stage === 'applied' && patch.applied_at) {
+      await timelineService.record({ applicationId: id, userId, type: 'marked_applied', actor: 'user', source: 'api', detail: 'Marked as Applied.' })
+    }
     // Auto-create rule-based reminders.
     try { await remindersService.createFromStage({ applicationId: id, userId, stage }) } catch {}
     return _decorate(row)
+  }
+
+  // ------------ Step 6: External Career Portal Workspace ------------
+  // The ONLY method that may open an employer's external application URL.
+  // Never trusts a client-supplied URL \u2014 always re-derives the canonical
+  // destination from the stored, ownership-checked application record, and
+  // re-validates it (isSafeExternalUrl) even though applyToJob()/create()
+  // already validated it at write time, in case a record was ever written
+  // by a path that didn't. Records a distinct `external_portal_opened`
+  // timeline event on every launch (not just the first), and advances the
+  // stage to `application_started` via the existing changeStage() \u2014 so the
+  // transition matrix, first-arrival-wins timestamp, generic stage_changed
+  // event, and rule-based reminders all stay centralized in one place
+  // rather than duplicated here.
+  async launchExternal({ id, userId }) {
+    const app = await this.get(id, userId)
+    if (!app) { const e = new Error('Application not found'); e.code = 'APP_NOT_FOUND'; throw e }
+    if (!app.url || !isSafeExternalUrl(app.url)) {
+      const e = new Error('No valid application URL on file for this application.')
+      e.code = 'NO_SAFE_URL'
+      throw e
+    }
+    await timelineService.record({ applicationId: id, userId, type: 'external_portal_opened', actor: 'user', source: 'api', detail: 'Opened the employer application in a new tab.' })
+    let result = app
+    if (app.stage === 'saved' || app.stage === 'preparing') {
+      try { result = await this.changeStage({ id, userId, stage: 'application_started' }) }
+      catch (e) {
+        // A transition somehow not allowed (e.g. config was edited to
+        // remove it) shouldn't hide the fact that the portal DID open \u2014
+        // the event above already recorded that honestly. Surface the
+        // un-advanced application rather than failing the whole launch.
+      }
+    }
+    return { application: _decorate(result), url: app.url }
   }
 
   // ------------ v3.1.7: links (resume version, ATS, cover letter, roadmap, interview session) ------------

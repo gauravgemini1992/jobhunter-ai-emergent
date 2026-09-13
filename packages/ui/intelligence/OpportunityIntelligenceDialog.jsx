@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { Sparkles, Loader2, Target, Shield, MessageSquare, Award, TrendingUp, AlertTriangle, CheckCircle2, ChevronRight, FileEdit, Mail, Users, X, ExternalLink, Info } from 'lucide-react'
+import { Sparkles, Loader2, Target, Shield, MessageSquare, Award, TrendingUp, AlertTriangle, CheckCircle2, ChevronRight, FileEdit, Mail, Users, X, Info } from 'lucide-react'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -11,6 +11,7 @@ import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
 import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
 import { toast } from 'sonner'
 import { cn } from '@/packages/utils/cn'
+import { applyButtonLabel } from '@/packages/utils/application-status'
 
 const ACTION_STYLE = {
   apply_now:          { icon: CheckCircle2, color: 'bg-emerald-500 text-white' },
@@ -214,8 +215,13 @@ export function OpportunityIntelligenceDialog({ open, onOpenChange, job }) {
               <div className="text-[10px] text-muted-foreground flex items-center gap-1"><Info className="w-3 h-3" /> {result._meta?.disclaimer}</div>
 
               <div className="flex gap-2">
+                {/* Step 6: label matches the Jobs page exactly (shared
+                    packages/utils/application-status.js) — this button never
+                    opened job.url directly even before Step 6, but it used to
+                    always say "Apply" regardless of an already-existing
+                    application, which could look like starting over. */}
                 <Button onClick={applyToJob} disabled={applying} className="flex-1 bg-purple-500 hover:bg-purple-600 rounded-2xl gap-2">
-                  {applying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />} Apply
+                  {applying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ChevronRight className="w-3.5 h-3.5" />} {applyButtonLabel(job?.application_stage)}
                 </Button>
                 <Button variant="outline" onClick={() => onOpenChange(false)} className="rounded-2xl">Close</Button>
               </div>
