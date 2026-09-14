@@ -93,7 +93,7 @@ function depthTierToDifficulty(tier) {
 // the caller's competency-selection step, lintQuestionTextForCategoryDrift()
 // after generation here) -- the prompt is the first line of defense, the
 // lint is the safety net, matching this module's own header.
-export function buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, memory, priorQuestionTexts, allowHybridWith = [] } = {}) {
+export function buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith = [] } = {}) {
   const memorySummary = summarizeMemory(memory)
   const semantics = TYPE_SEMANTICS[type] || 'stay strictly within the declared interview type'
   const hybridNote = allowHybridWith.length ? ` This round is explicitly configured as a ${[type, ...allowHybridWith].join('+')} hybrid round, so overlap with ${allowHybridWith.join(', ')} framing is allowed.` : ''
@@ -106,6 +106,7 @@ Competency description: ${competency?.description || 'n/a'}
 What good evidence looks like: ${competency?.goodEvidence || 'n/a'}
 ${competency?.depth_guidance ? `\nDEPTH CALIBRATION (shape the actual scope of reasoning/ownership/scale expected -- not just vocabulary):\n${competency.depth_guidance}` : ''}
 ${jobDescription ? `\nJOB DESCRIPTION (ground the question in this when it genuinely helps; never invent a requirement not implied by it):\n${jobDescription.slice(0, 1500)}` : ''}
+${companyBrief && !companyBrief._error ? `\nCOMPANY CONTEXT (${companyBrief._disclaimer || 'best-effort, verify before relying on it'}):\nInterview style: ${companyBrief.interview_style || 'unknown'}\nCulture pillars: ${(companyBrief.culture_pillars || []).join(', ') || 'unknown'}\nWhat they likely value: ${(companyBrief.strengths_for_candidate || []).join(', ') || 'unknown'}` : ''}
 ${memorySummary ? `\nWHAT WE ALREADY KNOW FROM EARLIER IN THIS INTERVIEW (do not re-ask anything already covered here):\n${memorySummary}` : ''}
 ${Array.isArray(priorQuestionTexts) && priorQuestionTexts.length ? `\nQUESTIONS ALREADY ASKED THIS INTERVIEW (never repeat or closely rephrase any of these):\n${priorQuestionTexts.slice(-8).map((q) => `- ${q}`).join('\n')}` : ''}
 
@@ -249,6 +250,7 @@ async function defaultGenerateJSON(args) {
  * @param {object} [input.roleProfile] - role-profile.js's resolveRoleProfile() output
  * @param {object} [input.persona] - interviewer-persona.js's generateInterviewerPersona() output
  * @param {string} [input.jobDescription]
+ * @param {object} [input.companyBrief] - companies.service.js's summarize() output (best-effort; a failed/absent brief is silently omitted from the prompt)
  * @param {object} [input.memory] - a conversation-memory.js memory object
  * @param {string[]} [input.priorQuestionTexts] - question texts already asked this interview, to avoid repetition
  * @param {string[]} [input.allowHybridWith] - other types explicitly permitted to overlap for this round
@@ -256,7 +258,7 @@ async function defaultGenerateJSON(args) {
  * @param {string} [input.userId]
  * @param {Function} [input.generateJSON] - injectable for tests; defaults to the real AI provider
  */
-export async function generateCompetencyQuestion({ competency, type, roleProfile, persona, jobDescription, memory, priorQuestionTexts, allowHybridWith = [], depthTier, userId, generateJSON } = {}) {
+export async function generateCompetencyQuestion({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith = [], depthTier, userId, generateJSON } = {}) {
   if (!competency || typeof competency.label !== 'string' || !competency.label.trim()) {
     return { ...buildTemplateFallbackQuestion({ competency, type, depthTier }), generation_meta: { method: 'template_fallback_missing_competency' } }
   }
@@ -264,7 +266,7 @@ export async function generateCompetencyQuestion({ competency, type, roleProfile
     return { ...baseQuestionShape({ competency, type, depthTier }), generation_meta: { method: 'error_invalid_type' } }
   }
 
-  const { system, user } = buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, memory, priorQuestionTexts, allowHybridWith })
+  const { system, user } = buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith })
   const call = generateJSON || defaultGenerateJSON
 
   let lastLint = null

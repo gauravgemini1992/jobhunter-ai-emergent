@@ -79,6 +79,24 @@ function section1() {
   const jdPrompt = buildCompetencyQuestionPrompt({ competency: SAMPLE_COMPETENCY, type: 'technical', jobDescription: 'Must have 5+ years of Kubernetes experience.' })
   assert(jdPrompt.user.includes('Kubernetes'), 'a supplied jobDescription is included in the prompt')
 
+  // companyBrief threading (Part C, interview.service.js integration) --
+  // mirrors the OLD batch-generation prompt's own company-context rendering
+  // (interview.service.js's startSession(), pre-rebuild) field-for-field, so
+  // a company brief already resolved by companies.service.js reaches the
+  // per-competency generator exactly as it used to reach the batch one.
+  const brief = { interview_style: 'Case-study heavy, expect a whiteboard exercise', culture_pillars: ['Customer obsession', 'Bias for action'], strengths_for_candidate: ['Ownership stories', 'Data-driven decisions'] }
+  const withCompanyBrief = buildCompetencyQuestionPrompt({ competency: SAMPLE_COMPETENCY, type: 'behavioral', companyBrief: brief })
+  assert(withCompanyBrief.user.includes('COMPANY CONTEXT'), 'a supplied companyBrief includes the company-context section')
+  assert(withCompanyBrief.user.includes('Case-study heavy, expect a whiteboard exercise'), 'the company brief\'s interview_style reaches the prompt')
+  assert(withCompanyBrief.user.includes('Customer obsession, Bias for action'), 'the company brief\'s culture_pillars are joined into the prompt')
+  assert(withCompanyBrief.user.includes('Ownership stories, Data-driven decisions'), 'the company brief\'s strengths_for_candidate are joined into the prompt')
+
+  const noBriefPrompt = buildCompetencyQuestionPrompt({ competency: SAMPLE_COMPETENCY, type: 'behavioral' })
+  assert(!noBriefPrompt.user.includes('COMPANY CONTEXT'), 'a missing companyBrief omits the company-context section entirely')
+
+  const erroredBrief = buildCompetencyQuestionPrompt({ competency: SAMPLE_COMPETENCY, type: 'behavioral', companyBrief: { _error: true, interview_style: 'should never surface' } })
+  assert(!erroredBrief.user.includes('COMPANY CONTEXT'), 'a companyBrief carrying _error is treated as absent, exactly like a failed companies.service.js lookup')
+
   let mem = createConversationMemory()
   mem = recordMetric(mem, { label: 'team_size', value: 6, unit: 'people', context: 'leading the checkout redesign' })
   const withMemory = buildCompetencyQuestionPrompt({ competency: SAMPLE_COMPETENCY, type: 'behavioral', memory: mem })
@@ -234,6 +252,7 @@ async function section5() {
     type: 'behavioral',
     roleProfile: { role: 'Customer Success Manager', role_family: { label: 'Customer Success / Support' }, seniority: { label: 'Senior', source: 'explicit_hint' }, industry: { label: 'SaaS', source: 'jd_role_company_terms' }, jd_skills: [] },
     persona: { communicationStyle: 'warm and direct', interviewRound: 'hiring_manager', technicalDepth: 'low' },
+    companyBrief: { interview_style: 'Fast-paced, expect rapid-fire follow-ups', culture_pillars: ['Move fast'], strengths_for_candidate: ['Scrappiness'] },
     depthTier: 'senior',
     userId: 'user-test-1',
     generateJSON: fakeGenerateJSON,
@@ -243,6 +262,7 @@ async function section5() {
   assert(Array.isArray(capturedArgs.messages) && capturedArgs.messages.length === 2, 'the AI call is built as a system+user message pair')
   assert(capturedArgs.messages[0].role === 'system' && capturedArgs.messages[1].role === 'user', 'messages are in system-then-user order')
   assert(capturedArgs.operation === 'interview_competency_question', 'the call is tagged with the dedicated INTERVIEW_COMPETENCY_QUESTION operation')
+  assert(capturedArgs.messages[1].content.includes('Fast-paced, expect rapid-fire follow-ups'), 'generateCompetencyQuestion() forwards a supplied companyBrief all the way into the actual AI call')
   assert(result.question === canned.question, 'the generated question text is returned verbatim (clean, non-drifting text)')
   assert(result.generation_meta.method === 'ai', 'a clean first-pass generation is tagged generation_meta.method:"ai"')
   assert(result.generation_meta.lint_flagged_first_pass === false, 'a clean first-pass generation reports lint_flagged_first_pass:false')

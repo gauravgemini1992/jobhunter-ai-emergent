@@ -95,11 +95,12 @@ function safeTransition(turnState, event, meta) {
  * @param {object} [input.roleProfile]
  * @param {object} [input.persona]
  * @param {string} [input.jobDescription]
+ * @param {object} [input.companyBrief] - companies.service.js's summarize() output, forwarded to generateCompetencyQuestion()
  * @param {string} [input.resumeText]
  * @param {string} [input.userId]
  * @param {Function} [input.generateQuestionJSON] - injectable, forwarded to generateCompetencyQuestion()
  */
-export async function startInterviewTurns({ competencyPlan, roleProfile, persona, jobDescription, resumeText, userId, generateQuestionJSON } = {}) {
+export async function startInterviewTurns({ competencyPlan, roleProfile, persona, jobDescription, companyBrief, resumeText, userId, generateQuestionJSON } = {}) {
   let turnState = createInterviewTurnState()
   turnState = safeTransition(turnState, 'start')
 
@@ -113,6 +114,7 @@ export async function startInterviewTurns({ competencyPlan, roleProfile, persona
     roleProfile,
     persona,
     jobDescription,
+    companyBrief,
     depthTier: competencyPlan?.depth_tier,
     userId,
     generateJSON: generateQuestionJSON,
@@ -138,6 +140,7 @@ export async function startInterviewTurns({ competencyPlan, roleProfile, persona
  * @param {object} [input.roleProfile]
  * @param {object} [input.persona]
  * @param {string} [input.jobDescription]
+ * @param {object} [input.companyBrief] - companies.service.js's summarize() output, forwarded to generateCompetencyQuestion() on the priority 2-5 (next-competency) path only — the priority-1 follow-up path never calls the generator at all (see this file's header)
  * @param {string} [input.resumeText]
  * @param {object} [input.memory] - a conversation-memory.js memory object
  * @param {object} [input.coverage] - a competency-coverage.js tracker
@@ -152,7 +155,7 @@ export async function startInterviewTurns({ competencyPlan, roleProfile, persona
  * @param {Function} [input.generateQuestionJSON] - injectable, forwarded to generateCompetencyQuestion()
  */
 export async function processAnswerTurn({
-  answer, currentQuestion, roleProfile, persona, jobDescription, resumeText,
+  answer, currentQuestion, roleProfile, persona, jobDescription, companyBrief, resumeText,
   memory, coverage, turnState, competencyPlan, priorQuestionTexts, allowHybridWith = [],
   maxPrimaryQuestions, askedPrimaryCount, userId, generateAnalysisJSON, generateQuestionJSON,
 } = {}) {
@@ -235,7 +238,7 @@ export async function processAnswerTurn({
 
   const fullCompetency = findCompetencyInPlan(competencyPlan, nextItem.id) || nextItem
   const nextQuestion = await generateCompetencyQuestion({
-    competency: fullCompetency, type, roleProfile, persona, jobDescription,
+    competency: fullCompetency, type, roleProfile, persona, jobDescription, companyBrief,
     memory: nextMemory, priorQuestionTexts, allowHybridWith,
     depthTier: competencyPlan?.depth_tier, userId, generateJSON: generateQuestionJSON,
   })

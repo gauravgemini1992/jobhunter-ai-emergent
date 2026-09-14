@@ -66,6 +66,7 @@ async function section1() {
 
   const result = await startInterviewTurns({
     competencyPlan: plan, roleProfile: ROLE_PROFILE, persona: PERSONA,
+    companyBrief: { interview_style: 'Panel-style, multiple rounds back to back', culture_pillars: [], strengths_for_candidate: [] },
     userId: 'user-1', generateQuestionJSON: fakeQ,
   })
 
@@ -79,6 +80,7 @@ async function section1() {
   assert(capturedArgs !== null, 'the injected generateQuestionJSON was actually invoked')
   assert(result.question.competency_id === 'ownership', 'with no JD/resume signal favoring any one competency, the FIRST plan-order competency (ownership) is asked about first')
   assert(capturedArgs.messages[1].content.includes('Takes personal responsibility for outcomes'), 'the FULL competency record (its real description) was resolved via findCompetencyInPlan(), not just a bare {id,label} stub')
+  assert(capturedArgs.messages[1].content.includes('Panel-style, multiple rounds back to back'), 'a companyBrief passed into startInterviewTurns() reaches the opening question\'s generation call')
   assert(result.question.question === 'Tell me about a real time you took ownership of something outside your formal role.', 'the generated question text is returned')
   assert(result.question.is_follow_up === false, 'the opening question is never itself a follow-up')
   assert(result.question.interview_type === 'behavioral', 'interview_type is threaded through from the plan')
@@ -245,6 +247,7 @@ async function section6() {
   const result = await processAnswerTurn({
     answer: 'We had to work with three other teams to ship on time.',
     currentQuestion, roleProfile: ROLE_PROFILE, persona: PERSONA, jobDescription,
+    companyBrief: { interview_style: 'Two 45-minute rounds, no take-home', culture_pillars: [], strengths_for_candidate: [] },
     memory: createConversationMemory(), coverage, turnState, competencyPlan: plan,
     priorQuestionTexts: ['UNIQUEMARKERPRIORQ: a question already asked earlier this interview'],
     allowHybridWith: ['scenario'],
@@ -256,6 +259,7 @@ async function section6() {
   assert(questionArgs.messages[1].content.includes('UNIQUEMARKERCLAIM987'), 'generateCompetencyQuestion() is called with NEXT-turn memory (which already includes this turn\'s freshly extracted claim), not the stale pre-turn memory')
   assert(questionArgs.messages[1].content.includes('UNIQUEMARKERPRIORQ'), 'priorQuestionTexts is forwarded through to the question generator')
   assert(questionArgs.messages[0].content.includes('hybrid round, so overlap with scenario'), 'allowHybridWith is forwarded through to the question generator')
+  assert(questionArgs.messages[1].content.includes('Two 45-minute rounds, no take-home'), 'a companyBrief passed into processAnswerTurn() reaches the priority 2-5 next-competency generation call')
   assert(result.next_question.difficulty === 'hard', 'the next competency question\'s difficulty is derived from the PLAN\'s depth_tier ("manager"->hard), not the just-answered question\'s own depth_tier ("entry"->easy)')
 
   assert(result.coverage.items.collaboration.status === 'weak', 'the just-answered competency\'s status is updated')

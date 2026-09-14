@@ -2,23 +2,92 @@
 // Integrates with the user's Career Graph: Resume + ATS + Target Job + Target Company.
 // Supports Technical / Behavioral / HR / Scenario question types.
 // STAR framework evaluation for behavioral answers.
+//
+// Part C (Sept 2026) — REWIRED onto the live turn-orchestration pipeline
+// (interview-orchestrator.js). startSession() no longer pre-generates a
+// fixed batch of `questionCount` questions from one freeform prompt: it
+// resolves a competency plan (competency-matrix.js), an interviewer persona
+// (interviewer-persona.js), and fresh conversation memory
+// (conversation-memory.js), then asks the orchestrator for the FIRST
+// question, one competency at a time. evaluateAnswer() is now the live
+// per-turn endpoint: it scores the just-submitted answer (STAR framework,
+// unchanged in spirit) AND advances the conversation engine (analyze ->
+// memory -> coverage -> follow-up decision -> next question) via
+// processAnswerTurn() — two genuinely separate engines, run in parallel,
+// never merged into one AI call (governing directive Section 16: "keep
+// scoring and conversation engines separate"). A session created before
+// this rebuild (no `current_question` persisted) has none of this live
+// state and is still served by the original fixed-array logic, unchanged,
+// so no in-flight legacy session breaks on deploy. See
+// interview-orchestrator.js's own header for the full pipeline this
+// composes.
+import { v4 as uuidv4 } from 'uuid'
 import { aiService, AIService } from '@/services/ai/ai.service'
-import { AI_OPERATIONS } from '@/services/ai/task-routing'
 import { repos } from '@/repositories'
 import { careerIntelligenceService } from '@/services/intelligence/career-intelligence.service'
 import { companiesService } from '@/services/companies/companies.service'
-import { resolveRoleProfile, describeRoleProfile } from '@/services/interview/role-profile'
+import { resolveRoleProfile } from '@/services/interview/role-profile'
 import { normalizeInterviewMode, buildLivePresenceRecord } from '@/services/interview/video-session-model'
 import { selectNextQuestionIndex } from '@/services/interview/adaptive-engine'
+import { resolveCompetencyPlan } from '@/services/interview/competency-matrix'
+import { generateInterviewerPersona } from '@/services/interview/interviewer-persona'
+import { createConversationMemory } from '@/services/interview/conversation-memory'
+import { toPublicCoverageView } from '@/services/interview/competency-coverage'
+import { describeState } from '@/services/interview/interview-state-machine'
+import { startInterviewTurns, processAnswerTurn } from '@/services/interview/interview-orchestrator'
 
 export const QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scenario']
+
+// interview.service.js's own `difficulty` param ('easy'|'medium'|'hard' —
+// the live product's actual vocabulary, per the 'medium' default below,
+// which is not a member of the OTHER scale mentioned next) does not share a
+// vocabulary with interviewer-persona.js's DIFFICULTY_LEVELS
+// ('beginner'|'intermediate'|'advanced', mirrored by hand from config.js —
+// see that file's header for why it keeps its own literal copy rather than
+// importing config.js directly). Left unmapped, generateInterviewerPersona()
+// would silently degrade any unrecognized value to 'intermediate' — this
+// explicit mapping preserves the caller's actual intent instead.
+const DIFFICULTY_TO_PERSONA_LEVEL = { easy: 'beginner', medium: 'intermediate', hard: 'advanced' }
+
+// Client-safe view of a session document. Strips server-only orchestration
+// state that must never reach the client mid-session — most importantly
+// conversation-memory's narrative strengths/weaknesses/contradictions (see
+// competency-coverage.js's own header for why that boundary matters), plus
+// the full competency plan (an implementation detail; the client only ever
+// needs the coverage AGGREGATE, via toPublicCoverageView below) and the raw
+// resume text (a server-side orchestration input, never needed back).
+// coverage and turn_state are replaced with their existing purpose-built
+// "safe to show the client" transforms rather than simply deleted, since
+// the client does need a progress signal. A pre-Part-C legacy session (none
+// of these fields ever persisted) passes through unchanged — every access
+// here is optional-safe. Exported (only) so
+// scripts/smoke-test-interview-service.mjs can verify the privacy boundary
+// directly and deterministically -- the rest of this file genuinely needs a
+// live Mongo/AI provider/career-graph and is intentionally not
+// unit-tested, matching this codebase's established discipline (see e.g.
+// interview-orchestrator.js's own header) of testing the pure logic
+// directly and relying on live/simulated end-to-end flow testing (priority
+// K) for the AI/DB-orchestrating surface.
+export function toPublicSessionView(session) {
+  if (!session) return session
+  const { memory, competency_plan, resume_text, ...rest } = session
+  return {
+    ...rest,
+    coverage: session.coverage ? toPublicCoverageView(session.coverage) : null,
+    turn_state: session.turn_state ? { state: session.turn_state.state, description: describeState(session.turn_state.state) } : null,
+  }
+}
 
 export class InterviewIntelligenceService {
   constructor(providerName) { this.ai = providerName ? new AIService(providerName) : aiService }
 
   /**
    * Start a mock interview session — personalized to the user's Career Graph.
-   * Returns the first N questions targeted at their role/experience.
+   * Resolves a competency plan + interviewer persona + fresh conversation
+   * memory, then asks the turn orchestrator for the FIRST question (one
+   * competency at a time — see interview-orchestrator.js). Returns a
+   * client-safe view of the created session, with that first question as
+   * `current_question`.
    */
   async startSession({ userId, type = 'behavioral', targetRole, targetCompany, jobDescription, questionCount = 5, difficulty = 'medium', mode }) {
     if (!QUESTION_TYPES.includes(type)) throw new Error(`Invalid interview type: ${type}`)
@@ -28,6 +97,7 @@ export class InterviewIntelligenceService {
     const analysis = graph.latest_resume.analysis || {}
     const cp = graph.career_profile || {}
     const role = targetRole || graph.latest_resume.job_title || cp.target_role || 'the target role'
+    const resumeText = graph.latest_resume.resume_text || ''
 
     // Phase 7 — Universal Role Intelligence: resolve seniority/industry/role
     // family dynamically from whatever role/JD/resume signal is available,
@@ -40,7 +110,7 @@ export class InterviewIntelligenceService {
       role,
       company: targetCompany,
       jobDescription,
-      resumeText: graph.latest_resume.resume_text || '',
+      resumeText,
       seniorityHint: cp.seniority || null,
       industryHint: Array.isArray(cp.industries) ? cp.industries[0] : (cp.industries || null),
     })
@@ -54,56 +124,43 @@ export class InterviewIntelligenceService {
     if (targetCompany) {
       try { companyBrief = await companiesService.summarize({ userId, name: targetCompany }) } catch { /* best-effort */ }
     }
+    const resolvedCompanyBrief = companyBrief && !companyBrief._error ? companyBrief : null
 
-    const { provider: p, model } = this.ai.providerFor(AI_OPERATIONS.INTERVIEW_BLUEPRINT)
-    const system = `You are JobHunter AI's Interview Intelligence Engine. Generate PERSONALIZED interview questions for a specific candidate based on their real resume, target role, and target company. Output STRICT JSON. Never generic. Always tailor to their skills, experience level, and industry.`
-    const user = `CANDIDATE CONTEXT:
-Target Role: ${role}
-${targetCompany ? `Target Company: ${targetCompany}` : ''}
-Seniority: ${cp.seniority || analysis.experience_level || 'mid'}
-Years: ${cp.years_experience || analysis.years_of_experience || '?'}
-Key Skills: ${(analysis.skills || analysis.top_skills || []).slice(0, 15).join(', ')}
-Top Strengths: ${(analysis.top_strengths || []).slice(0, 3).join('; ')}
-Industries: ${(cp.industries || []).join(', ') || 'general'}
-${jobDescription ? `\nJob Description (excerpt): ${jobDescription.slice(0, 1500)}` : ''}
+    // Part C — competency-driven live interview (governing directive,
+    // priorities E-I): resolve WHICH competencies this session probes
+    // (competency-matrix.js — `count` caps the plan to `questionCount`
+    // competencies, which doubles as this session's primary-question budget
+    // below; see interview-orchestrator.js's header for why a fixed
+    // competency-list size and a primary-question ceiling are two views of
+    // the same intent), which of the 9 rotating interviewer
+    // characters/persona this candidate gets this time
+    // (interviewer-persona.js — computed once here and persisted, NEVER
+    // re-rolled), and stand up fresh conversation memory + a coverage
+    // tracker + turn state + the FIRST question via the turn orchestrator,
+    // instead of pre-generating a fixed batch of questions from one
+    // freeform prompt.
+    const competencyPlan = resolveCompetencyPlan({ roleProfile, type, count: questionCount })
 
-RESOLVED ROLE PROFILE (dynamically classified — use this to calibrate difficulty, vocabulary, and question mix; do not contradict it):
-${describeRoleProfile(roleProfile)}
-${companyBrief && !companyBrief._error ? `\nCOMPANY CONTEXT (${companyBrief._disclaimer || 'best-effort, verify before relying on it'}):\nInterview style: ${companyBrief.interview_style || 'unknown'}\nCulture pillars: ${(companyBrief.culture_pillars || []).join(', ') || 'unknown'}\nWhat they likely value: ${(companyBrief.strengths_for_candidate || []).join(', ') || 'unknown'}` : ''}
+    const priorInterviewCount = await repos.interview.count(userId, { kind: { $ne: 'mock' } })
+    const interviewNumber = priorInterviewCount + 1
+    const persona = generateInterviewerPersona({
+      interviewNumber,
+      roleProfile,
+      interviewType: type,
+      interviewRound: type,
+      difficulty: DIFFICULTY_TO_PERSONA_LEVEL[difficulty] || 'intermediate',
+    })
 
-TASK: Generate ${questionCount} ${type} interview questions at ${difficulty} difficulty for this specific candidate applying for ${role}${targetCompany ? ` at ${targetCompany}` : ''}.
-
-Question type semantics:
-- technical: role-specific hands-on questions (code, systems, tools, domain concepts)
-- behavioral: past-experience questions requiring STAR-format answers
-- hr: culture-fit, motivation, compensation, notice period
-- scenario: hypothetical situation-based problem-solving
-
-Return JSON:
-{
-  "session_meta": {
-    "type": "${type}",
-    "target_role": "${role}",
-    "target_company": ${targetCompany ? `"${targetCompany}"` : null},
-    "difficulty": "${difficulty}"
-  },
-  "questions": [
-    {
-      "id": "q1",
-      "question": "the actual interview question",
-      "why_asked": "why an interviewer would ask THIS candidate this question",
-      "what_theyre_evaluating": "the skill/trait being assessed",
-      "answer_framework": "STAR|CARL|technical_walkthrough|first_principles",
-      "hints": ["2-3 hints for a good answer"],
-      "green_flags": ["things a strong answer would include"],
-      "red_flags": ["things to avoid"],
-      "sample_strong_answer_outline": "3-5 bullet outline (not a script)",
-      "difficulty": "easy|medium|hard",
-      "expected_duration_sec": 60-300
-    }
-  ]
-}`
-    const raw = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.55, model, userId, operation: AI_OPERATIONS.INTERVIEW_BLUEPRINT })
+    const memory = createConversationMemory()
+    const { turnState, coverage, question } = await startInterviewTurns({
+      competencyPlan, roleProfile, persona, jobDescription, resumeText, companyBrief: resolvedCompanyBrief, userId,
+    })
+    // The generator never assigns an id of its own (see
+    // question-generation.service.js's baseQuestionShape()) — this is the
+    // one stable identifier the client round-trips back via evaluateAnswer's
+    // questionId, so it is assigned here, once, at the moment a question is
+    // persisted as the session's current_question.
+    const currentQuestion = { ...question, id: uuidv4() }
 
     // Persist session
     const session = await repos.interview.create({
@@ -113,7 +170,10 @@ Return JSON:
       target_company: targetCompany || null,
       job_description: jobDescription || null,
       difficulty,
-      questions: raw.questions,
+      // Legacy batch-question fields, kept present-but-empty: the live turn
+      // loop drives entirely off current_question + coverage + turn_state
+      // now (see this file's header). Never populated for a new session.
+      questions: [],
       answers: [],
       status: 'in_progress',
       readiness_score: null,
@@ -121,7 +181,7 @@ Return JSON:
       // questions were generated from, kept for transparency and so later
       // phases (adaptive difficulty, audio/video) don't have to re-resolve it.
       role_profile: roleProfile,
-      company_brief: companyBrief && !companyBrief._error ? companyBrief : null,
+      company_brief: resolvedCompanyBrief,
       // Phase 9, additive: which presentation mode this session was run in
       // (text / audio / video). Question generation and evaluation below are
       // IDENTICAL regardless of mode -- this is a label for analytics and
@@ -135,30 +195,65 @@ Return JSON:
       // actually resolved camera/mic permission -- never guessed at session
       // creation time, and never blocking question generation on it.
       video_presence: null,
+      // Part C, additive: the live turn-orchestration state. `resume_text`
+      // is cached here (rather than re-fetched from the career graph on
+      // every turn) so evaluateAnswer() can pass it straight into
+      // selectNextCompetency()'s JD/resume relevance scoring without an
+      // extra getCareerGraph() round-trip on every answer.
+      competency_plan: competencyPlan,
+      coverage,
+      memory,
+      turn_state: turnState,
+      persona,
+      interview_number: interviewNumber,
+      question_count_target: questionCount,
+      resume_text: resumeText,
+      current_question: currentQuestion,
+      primary_questions_asked_count: 1,
+      asked_question_texts: currentQuestion.question ? [currentQuestion.question] : [],
     })
     try {
       const { notificationsService } = await import('@/services/notifications/notifications.service')
       await notificationsService.push({
         userId, type: 'interview_reminder',
         title: 'Interview practice session ready',
-        body: `${(raw.questions || []).length} tailored ${type} questions for ${role}. Start when you're ready.`,
+        body: `Your ${type} interview with ${persona?.character?.displayName || 'your interviewer'} is ready. Start when you're ready.`,
         url: `/interview/${session.id}`,
         dedupeKey: `interview:start:${session.id}`,
       })
     } catch {}
-    return { ...session, meta: raw.session_meta }
+    return toPublicSessionView(session)
   }
 
   /**
-   * Evaluate a single answer against STAR / technical framework criteria.
-   * Returns a per-question score + feedback.
+   * Submit an answer to the CURRENT question and advance the interview.
+   * Runs two genuinely separate engines in parallel (directive Section 16 —
+   * "keep scoring and conversation engines separate", never merged into one
+   * AI call): (1) STAR/technical-framework scoring of THIS answer, for the
+   * candidate's own feedback and the eventual readiness report — unchanged
+   * in spirit from before this rebuild, minus a `follow_up_question` field
+   * that used to live in this schema. That decision now belongs solely to
+   * the conversation engine below; a second, independently-generated
+   * suggestion here could only ever silently disagree with it, and it was
+   * never wired to anything even when this field existed. (2)
+   * processAnswerTurn() (interview-orchestrator.js) — analyzes the answer,
+   * updates conversation memory + competency coverage, and decides the next
+   * question (a follow-up, the next competency, or session completion).
+   *
+   * A session created before this rebuild (no `current_question` persisted)
+   * has none of the live turn-orchestration state this needs, and is served
+   * by the original fixed-array logic instead, unchanged, so no in-flight
+   * legacy session breaks on deploy.
    */
   async evaluateAnswer({ userId, sessionId, questionId, answer }) {
     const session = await repos.interview.findById(sessionId, userId)
     if (!session) throw new Error('Session not found')
-    const q = (session.questions || []).find(x => x.id === questionId)
-    if (!q) throw new Error('Question not found')
     if (!answer || !answer.trim()) throw new Error('Answer required')
+
+    const isLive = !!session.current_question
+    const q = isLive ? session.current_question : (session.questions || []).find(x => x.id === questionId)
+    if (!q) throw new Error('Question not found')
+    if (isLive && q.id !== questionId) throw new Error('Question not found')
 
     const p = this.ai.provider()
     const system = `You are JobHunter AI's Interview Evaluator. Score a candidate's answer against the ${q.answer_framework || 'STAR'} framework. Be honest but constructive. Output STRICT JSON.`
@@ -193,23 +288,76 @@ Return JSON:
   },
   "strengths": [strings],
   "improvements": [strings],
-  "improved_answer_outline": "3-6 bullet outline of an upgraded answer",
-  "follow_up_question": "a follow-up an interviewer might ask"
+  "improved_answer_outline": "3-6 bullet outline of an upgraded answer"
 }`
-    const evalRes = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3, userId, operation: 'interview_evaluation' })
+
+    if (!isLive) {
+      // Pre-Part-C legacy session — identical to this method's original
+      // behavior, unchanged.
+      const evalRes = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3, userId, operation: 'interview_evaluation' })
+      const answers = [...(session.answers || []).filter(a => a.questionId !== questionId), { questionId, answer, evaluation: evalRes, answeredAt: new Date().toISOString() }]
+      await repos.interview.update(sessionId, userId, { answers })
+      const askedIndices = session.questions.map((_, i) => i).filter((i) => answers.some((a) => a.questionId === session.questions[i].id))
+      const recentScores = answers.map((a) => a.evaluation?.overall_score).filter((v) => typeof v === 'number')
+      const recommended_next_index = selectNextQuestionIndex({ questions: session.questions, askedIndices, recentScores })
+      return { ...evalRes, recommended_next_index }
+    }
+
+    // Two genuinely separate engines, run concurrently rather than serially
+    // to keep live-interview latency down -- neither depends on the other's
+    // output (Section 16).
+    const [evalRes, turn] = await Promise.all([
+      p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3, userId, operation: 'interview_evaluation' }),
+      processAnswerTurn({
+        answer,
+        currentQuestion: session.current_question,
+        roleProfile: session.role_profile,
+        persona: session.persona,
+        jobDescription: session.job_description,
+        resumeText: session.resume_text,
+        memory: session.memory,
+        coverage: session.coverage,
+        turnState: session.turn_state,
+        competencyPlan: session.competency_plan,
+        priorQuestionTexts: session.asked_question_texts,
+        companyBrief: session.company_brief,
+        maxPrimaryQuestions: session.question_count_target,
+        askedPrimaryCount: session.primary_questions_asked_count,
+        userId,
+      }),
+    ])
+
     const answers = [...(session.answers || []).filter(a => a.questionId !== questionId), { questionId, answer, evaluation: evalRes, answeredAt: new Date().toISOString() }]
-    await repos.interview.update(sessionId, userId, { answers })
+    // Same id-assignment rationale as startSession() above -- the
+    // orchestrator's question shape never carries its own id.
+    const nextQuestion = turn.next_question ? { ...turn.next_question, id: uuidv4() } : null
+    const isNewPrimary = !!nextQuestion && turn.source === 'next_competency'
 
-    // Phase 10 — Adaptive Interviewing: recommend which of the remaining,
-    // already-generated questions to ask next based on the candidate's
-    // recent scores, instead of always the next array index. Additive field
-    // -- the client falls back to its own original-order logic if this is
-    // ever absent, so no existing consumer of this endpoint breaks.
-    const askedIndices = session.questions.map((_, i) => i).filter((i) => answers.some((a) => a.questionId === session.questions[i].id))
-    const recentScores = answers.map((a) => a.evaluation?.overall_score).filter((v) => typeof v === 'number')
-    const recommended_next_index = selectNextQuestionIndex({ questions: session.questions, askedIndices, recentScores })
+    await repos.interview.update(sessionId, userId, {
+      answers,
+      memory: turn.memory,
+      coverage: turn.coverage,
+      turn_state: turn.turnState,
+      current_question: nextQuestion,
+      asked_question_texts: nextQuestion?.question ? [...(session.asked_question_texts || []), nextQuestion.question] : (session.asked_question_texts || []),
+      primary_questions_asked_count: isNewPrimary ? (session.primary_questions_asked_count || 0) + 1 : session.primary_questions_asked_count,
+    })
 
-    return { ...evalRes, recommended_next_index }
+    // Deliberately flat (mirrors this method's original {...evalRes,
+    // recommended_next_index} shape) rather than re-sending the whole
+    // session on every answer -- the client already has the session from
+    // startSession()/getSession() and only needs this turn's delta.
+    // `is_complete: true` is the client's signal to call
+    // POST /interview/:id/complete next (completeSession(), unchanged by
+    // this rebuild) -- this method deliberately never touches `status`
+    // itself, exactly matching its pre-rebuild behavior.
+    return {
+      ...evalRes,
+      is_complete: turn.is_complete,
+      next_question: nextQuestion,
+      coverage: turn.coverage ? toPublicCoverageView(turn.coverage) : null,
+      turn_state: turn.turnState ? { state: turn.turnState.state, description: describeState(turn.turnState.state) } : null,
+    }
   }
 
   /**
@@ -280,8 +428,13 @@ Return JSON:
   // rendering as a broken row. Excluding kind:'mock' costs nothing for users
   // who never touched System 2 and fixes real mis-rendering risk for anyone
   // who did — no data is deleted or migrated, it's purely a read-side filter.
-  async listSessions(userId) { return repos.interview.findByUser(userId, { limit: 20, filter: { kind: { $ne: 'mock' } } }) }
-  async getSession(id, userId) { return repos.interview.findById(id, userId) }
+  //
+  // Part C: both listSessions() and getSession() now pass their result(s)
+  // through toPublicSessionView() -- see that function's own header for why
+  // (conversation memory must never reach the client, even on a re-fetch of
+  // an existing session).
+  async listSessions(userId) { return (await repos.interview.findByUser(userId, { limit: 20, filter: { kind: { $ne: 'mock' } } })).map(toPublicSessionView) }
+  async getSession(id, userId) { return toPublicSessionView(await repos.interview.findById(id, userId)) }
 
   /**
    * Phase 9 — record that the browser actually resolved camera/microphone
