@@ -43,6 +43,11 @@ import { BaseAIProvider } from './base.provider.js'
 //     per OpenAI's published API contract, not verified live. The final
 //     report marks this BLOCKED, not PASS.
 const TRANSCRIPTION_MODEL = process.env.TRANSCRIPTION_MODEL || 'whisper-1'
+// Part C avatar layer. gpt-4o-mini-tts is the current lowest-latency model
+// documented to support the full realtime-appropriate response_format set
+// (including 'pcm'); overridable the same way TRANSCRIPTION_MODEL is above.
+const TTS_MODEL = process.env.INTERVIEW_TTS_MODEL || 'gpt-4o-mini-tts'
+const TTS_VOICE = process.env.INTERVIEW_TTS_VOICE || 'alloy'
 
 export class OpenAIProvider extends BaseAIProvider {
   constructor({ apiKey, baseURL, defaultModel = 'gpt-4o-mini', timeout, maxRetries } = {}) {
@@ -98,6 +103,44 @@ export class OpenAIProvider extends BaseAIProvider {
       // Never leak raw provider internals to the caller beyond a message —
       // consistent with every other provider error path in this file.
       throw Object.assign(new Error(e?.message || 'Transcription failed.'), { code: e?.code || 'transcription-failed', status: e?.status })
+    }
+  }
+
+  supportsTTS() { return true }
+
+  /**
+   * Part C avatar layer — real-time interviewer voice. Deliberately requests
+   * `response_format: 'pcm'`: OpenAI's documented PCM output is raw 24kHz
+   * 16-bit signed little-endian mono samples, with no container/header to
+   * strip — the cheapest possible handoff into a real-time avatar pipeline
+   * (Simli's realtime input is PCM16 too, just at 16kHz — see
+   * services/interview/avatar/pcm-resample.js for the 24kHz->16kHz step;
+   * that mismatch is real and is NOT solved here, deliberately, so this
+   * method stays a thin, honest wrapper around OpenAI's actual contract
+   * rather than silently baking in another provider's assumptions).
+   * NOT exercised against the real API in this sandbox (no OPENAI_API_KEY
+   * configured here) — implemented strictly per OpenAI's published API
+   * contract, matching this file's own transcribe() precedent above.
+   *
+   * @param {{ text: string, voice?: string, model?: string, userId?: string }} params
+   * @returns {Promise<{ bytes: Buffer, sampleRate: number, format: 'pcm_s16le', channels: number, model: string, voice: string, requestedAt: string }>}
+   */
+  async synthesizeSpeech({ text, voice = TTS_VOICE, model = TTS_MODEL, userId } = {}) {
+    if (!this._apiKeyConfigured) throw Object.assign(new Error('OpenAI speech synthesis is not configured (no OPENAI_API_KEY).'), { code: 'provider-unavailable' })
+    const trimmed = (text || '').trim()
+    if (!trimmed) throw Object.assign(new Error('No text supplied for speech synthesis.'), { code: 'empty-text' })
+    const requestedAt = new Date().toISOString()
+    const started = Date.now()
+    try {
+      const res = await this.client.audio.speech.create({ model, voice, input: trimmed, response_format: 'pcm' })
+      const bytes = Buffer.from(await res.arrayBuffer())
+      const latency = Date.now() - started
+      if (userId) { try { const { repos } = await import('@/repositories'); await repos.aiUsage.logCall({ userId, provider: this.name, model, operation: 'tts', prompt_chars: trimmed.length, response_chars: 0, latency_ms: latency }) } catch {} }
+      return { bytes, sampleRate: 24000, format: 'pcm_s16le', channels: 1, model, voice, requestedAt }
+    } catch (e) {
+      const latency = Date.now() - started
+      if (userId) { try { const { repos } = await import('@/repositories'); await repos.aiUsage.logCall({ userId, provider: this.name, model, operation: 'tts', prompt_chars: trimmed.length, response_chars: 0, latency_ms: latency, error: e.message }) } catch {} }
+      throw Object.assign(new Error(e?.message || 'Speech synthesis failed.'), { code: e?.code || 'tts-failed', status: e?.status })
     }
   }
 }

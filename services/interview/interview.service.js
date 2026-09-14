@@ -35,6 +35,8 @@ import { createConversationMemory } from '@/services/interview/conversation-memo
 import { toPublicCoverageView } from '@/services/interview/competency-coverage'
 import { describeState } from '@/services/interview/interview-state-machine'
 import { startInterviewTurns, processAnswerTurn } from '@/services/interview/interview-orchestrator'
+import { getAvatarProvider } from '@/services/interview/avatar/index.js'
+import { resolveCharacterAsset } from '@/services/interview/avatar/character-assets.js'
 
 export const QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scenario']
 
@@ -71,10 +73,22 @@ const DIFFICULTY_TO_PERSONA_LEVEL = { easy: 'beginner', medium: 'intermediate', 
 export function toPublicSessionView(session) {
   if (!session) return session
   const { memory, competency_plan, resume_text, ...rest } = session
+  const characterId = session.persona?.character?.id
   return {
     ...rest,
     coverage: session.coverage ? toPublicCoverageView(session.coverage) : null,
     turn_state: session.turn_state ? { state: session.turn_state.state, description: describeState(session.turn_state.state) } : null,
+    // Part C avatar layer, additive: whether THIS session's already-assigned
+    // character (persona.character.id, resolved once at creation by
+    // interviewer-persona.js's deterministic rotation, never re-rolled) has
+    // a real, usable real-time avatar asset right now. `available: false`
+    // is the expected, honest default for every session today (requirement
+    // 12) — the client uses this to decide whether to offer the avatar
+    // presentation at all, never to fake one.
+    avatar: characterId ? (() => {
+      const asset = resolveCharacterAsset(characterId)
+      return { character_id: characterId, available: asset.available, reason: asset.available ? undefined : asset.reason, provider: getAvatarProvider().providerName }
+    })() : null,
   }
 }
 
@@ -455,6 +469,52 @@ Return JSON:
     const video_presence = buildLivePresenceRecord({ cameraGranted, microphoneGranted })
     await repos.interview.update(sessionId, userId, { video_presence })
     return video_presence
+  }
+
+  /**
+   * Part C — REAL-TIME AI INTERVIEWER AVATAR, requirement 5/9: mint a
+   * short-lived, browser-safe realtime avatar session for THIS session's
+   * already-assigned character. The character comes from the session's own
+   * persisted persona.character.id (resolved once, at creation, by
+   * interviewer-persona.js's deterministic rotation) — there is no
+   * characterId parameter here to accept from the client, deliberately:
+   * the avatar can never be pointed at a different identity than the one
+   * this candidate was already assigned.
+   */
+  async createAvatarSession({ userId, sessionId }) {
+    const session = await repos.interview.findById(sessionId, userId)
+    if (!session) throw new Error('Session not found')
+    const characterId = session.persona?.character?.id
+    if (!characterId) throw Object.assign(new Error('This session has no assigned interviewer character.'), { code: 'avatar-no-character' })
+
+    const provider = getAvatarProvider()
+    if (!provider.isConfigured()) throw Object.assign(new Error('The AI interviewer avatar is not configured yet.'), { code: 'avatar-unavailable' })
+
+    const asset = resolveCharacterAsset(characterId)
+    if (!asset.available) throw Object.assign(new Error('This interviewer\'s avatar identity is not available yet.'), { code: 'avatar-unavailable', reason: asset.reason })
+
+    return provider.createRealtimeSession({ faceId: asset.faceId, sessionAggregator: `interview:${sessionId}` })
+  }
+
+  /**
+   * Part C — REAL-TIME AI INTERVIEWER AVATAR, requirement 5: turn the
+   * conversation engine's already-decided interviewer text into audio for
+   * the realtime avatar. Reads current_question.question straight off the
+   * session record — there is no `text` parameter here either, for the
+   * same reason as createAvatarSession() above: nothing the client sends
+   * can make the avatar say anything other than what processAnswerTurn()
+   * (or startInterviewTurns() for the opening question) already decided.
+   */
+  async prepareAvatarSpeech({ userId, sessionId }) {
+    const session = await repos.interview.findById(sessionId, userId)
+    if (!session) throw new Error('Session not found')
+    const text = session.current_question?.question
+    if (!text) throw Object.assign(new Error('This session has no current question to speak.'), { code: 'avatar-no-question' })
+
+    const provider = getAvatarProvider()
+    if (!provider.isConfigured()) throw Object.assign(new Error('The AI interviewer avatar is not configured yet.'), { code: 'avatar-unavailable' })
+
+    return provider.prepareSpeechAudio({ text, userId })
   }
 }
 

@@ -1462,7 +1462,7 @@ async function handler(request, { params }) {
     // ---- Interview Intelligence ----
     if (route === '/interview/start' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.startSession({ ...b, userId }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
     if (route === '/interview/sessions' && method === 'GET') return cors(NextResponse.json({ items: await interviewIntelligenceService.listSessions(userId) }))
-    const im = route.match(/^\/interview\/([^/]+)(?:\/(evaluate|complete|video-presence))?$/)
+    const im = route.match(/^\/interview\/([^/]+)(?:\/(evaluate|complete|video-presence|avatar\/session|avatar\/speech))?$/)
     if (im) {
       const [, id, sub] = im
       if (!sub && method === 'GET') { const d = await interviewIntelligenceService.getSession(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
@@ -1471,6 +1471,16 @@ async function handler(request, { params }) {
       // Phase 9 — records that the browser resolved camera/mic permission for
       // a video-mode session. No AI call, no rate limit needed (cheap write).
       if (sub === 'video-presence' && method === 'POST') { const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.recordVideoPresence({ userId, sessionId: id, cameraGranted: !!b.cameraGranted, microphoneGranted: !!b.microphoneGranted }))) } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) } }
+      // Part C — REAL-TIME AI INTERVIEWER AVATAR. Both routes take NO body:
+      // the character and the text to speak are read server-side off the
+      // session's own already-decided state (persona.character.id,
+      // current_question.question) — see interview.service.js's
+      // createAvatarSession()/prepareAvatarSpeech() header comments for why
+      // that is deliberate, not an oversight. Rate-limited like
+      // evaluate/complete/start: both hit a metered third-party API (Simli
+      // for session, OpenAI TTS for speech).
+      if (sub === 'avatar/session' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.createAvatarSession({ userId, sessionId: id }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'avatar-unavailable' ? 503 : 400 })) } }
+      if (sub === 'avatar/speech' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.prepareAvatarSpeech({ userId, sessionId: id }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'avatar-unavailable' ? 503 : 400 })) } }
     }
 
     // ---- Phase E — Interview Recording Upload + Server-Verifiable

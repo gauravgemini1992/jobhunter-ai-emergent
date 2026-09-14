@@ -21,6 +21,13 @@ export class BaseAIProvider {
   // than assuming every provider in the registry can transcribe.
   supportsTranscription() { return false }
   async transcribe() { throw Object.assign(new Error(`${this.name} does not support transcription.`), { code: 'unsupported' }) }
+  // Part C avatar layer — text-to-speech, the mirror image of
+  // supportsTranscription() above. Same reasoning: Gemini's OpenAI-compat
+  // endpoint is chat-completions only, so this defaults to false and only
+  // OpenAIProvider overrides it, rather than assuming every registry entry
+  // can synthesize speech.
+  supportsTTS() { return false }
+  async synthesizeSpeech() { throw Object.assign(new Error(`${this.name} does not support speech synthesis.`), { code: 'unsupported' }) }
 
   /**
    * Generate a chat completion.

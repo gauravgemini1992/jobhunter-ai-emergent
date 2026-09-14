@@ -47,10 +47,12 @@ import { useNovaVoice } from '@/hooks/useNovaVoice'
 import { useNovaVideo } from '@/hooks/useNovaVideo'
 import { useInterviewRecording } from '@/hooks/useInterviewRecording'
 import { useMicHealth, PermissionState } from '@/hooks/useMicHealth'
+import { useInterviewAvatar } from '@/hooks/useInterviewAvatar'
 import {
   VideoConsentGate, CameraPreviewTile, VideoControlsBar, NetworkStatusChip,
   VideoCountdown, PauseResumeButton, VideoDiagnosticsNote,
 } from '@/packages/ui/nova/NovaVideoPresence'
+import { InterviewerAvatarStage } from '@/packages/ui/interview/InterviewerAvatarStage'
 import { nova } from '@/packages/config/nova.js'
 
 const TYPES = [
@@ -174,6 +176,23 @@ export default function InterviewPage() {
   // page-load. Set inside `beginQuestioning` (during a user gesture) so
   // subsequent auto-starts don't need to re-request on iOS Safari.
   const micGrantedRef = useRef(false)
+
+  // Part C — REAL-TIME AI INTERVIEWER AVATAR. Additive and video-mode-only:
+  // avatar.available stays false for every text/voice interview and for a
+  // video interview whose assigned character has no usable avatar asset yet
+  // (the honest, expected default today — see services/interview/avatar/
+  // character-assets.js), and every effect/render below that checks it is a
+  // complete no-op in that case, leaving text/voice/video mode exactly as
+  // they were before this feature existed. See hooks/useInterviewAvatar.js.
+  const avatar = useInterviewAvatar({ sessionId: session?.id, avatarMeta: session?.avatar })
+  const avatarErrorToastedRef = useRef(false)
+  useEffect(() => {
+    if (avatar.status === 'error' && !avatarErrorToastedRef.current) {
+      avatarErrorToastedRef.current = true
+      toast.error('The live interviewer avatar could not connect. Continuing with the standard voice interview.')
+    }
+    if (avatar.status !== 'error') avatarErrorToastedRef.current = false
+  }, [avatar.status])
 
   // ---- Setup Phase ---------------------------------------------------------
   const start = async () => {
@@ -348,6 +367,12 @@ export default function InterviewPage() {
     if (novaSpokenForQid === activeQid) return
     setTranscript('')
     durationRef.current = { start: null, elapsed: 0 }
+    // Part C avatar layer — when a real avatar is presenting this interview,
+    // ITS pipeline (server TTS -> Simli realtime audio; see the dedicated
+    // effect below) is the interviewer's voice. Browser TTS must stay
+    // silent here or the candidate would hear two overlapping voices ask
+    // the same question at once.
+    if (videoMode && avatar.available) { setNovaSpokenForQid(activeQid); return }
     if (voice.canSpeak && !voice.isMuted) {
       setNovaSpokenForQid(activeQid)
       voice.speak(activeQuestionText).catch(() => {})
@@ -359,7 +384,25 @@ export default function InterviewPage() {
     // else: voice.canSpeak is still hydrating — leave the guard unset so
     // this effect re-fires once it (or isMuted) settles.
     return () => { try { voice.cancelSpeak() } catch {} }
-  }, [phase, activeQid, activeQuestionText, textMode, voice.canSpeak, voice.isMuted, voice.supported])
+  }, [phase, activeQid, activeQuestionText, textMode, voice.canSpeak, voice.isMuted, voice.supported, videoMode, avatar.available])
+
+  // Part C avatar layer — mirrors the browser-TTS effect immediately above,
+  // but for the real-time avatar pipeline. Fires once per question change,
+  // only once the avatar's WebRTC connection is actually ready to receive
+  // audio (status flips 'connecting' -> 'ready' asynchronously after
+  // LivePhase mounts the avatar's <video>/<audio> elements — this effect
+  // re-fires when that happens because avatar.status is a dependency).
+  // Reuses the SAME "Mute Nova" toggle as browser TTS (voice.isMuted) so
+  // that control has one consistent meaning regardless of which pipeline is
+  // actually speaking.
+  const avatarSpokenForQidRef = useRef(null)
+  useEffect(() => {
+    if (phase !== 'live' || !activeQid || !videoMode || !avatar.available || voice.isMuted) return
+    if (avatar.status !== 'ready' && avatar.status !== 'speaking') return
+    if (avatarSpokenForQidRef.current === activeQid) return
+    avatarSpokenForQidRef.current = activeQid
+    avatar.speakActiveQuestion()
+  }, [phase, activeQid, videoMode, avatar.available, avatar.status, avatar.speakActiveQuestion, voice.isMuted])
 
   // Mic control. The browser provider passes CUMULATIVE final buffer each
   // time — so we OVERWRITE transcript with `f`, never append. Interim results
@@ -407,7 +450,16 @@ export default function InterviewPage() {
   }, [voice])
 
   const replayQuestion = () => {
-    if (!activeQuestionText || !voice.canSpeak) return
+    if (!activeQuestionText) return
+    // Part C avatar layer — replay through whichever pipeline is actually
+    // presenting the interviewer, same reasoning as the two effects above:
+    // replaying via browser TTS while an avatar is active would produce a
+    // second, overlapping voice.
+    if (videoMode && avatar.available) {
+      if (avatar.status === 'ready' || avatar.status === 'speaking') avatar.speakActiveQuestion()
+      return
+    }
+    if (!voice.canSpeak) return
     voice.cancelSpeak()
     voice.speak(activeQuestionText).catch(() => {})
   }
@@ -486,6 +538,10 @@ export default function InterviewPage() {
       // Privacy default: the camera has no reason to stay on once the
       // interview is over. Stops every track (see useNovaVideo.stopPreview).
       if (videoMode) video.stopPreview()
+      // Part C avatar layer — same privacy/resource default: a live Simli
+      // WebRTC session has no reason to stay open once the interview is
+      // over. A no-op if the avatar was never connected.
+      avatar.disconnect()
       // Sept 2026 Section 1 fix: same privacy default for the mic-health
       // monitoring stream — it has no reason to stay open once the
       // interview is over either.
@@ -556,6 +612,13 @@ export default function InterviewPage() {
     // never an active-recording teardown, just releasing any lingering
     // stream/blob state. Safe to call even if nothing was ever started.
     recording.reset()
+    // Part C avatar layer — same defensive/idempotent hygiene reasoning as
+    // recording.reset() above: restart() is only ever reachable before any
+    // avatar connection could exist (welcome phase) or after complete()
+    // already disconnected it (completed phase), never mid-interview. Safe
+    // to call even if the avatar was never connected.
+    avatar.disconnect()
+    avatarSpokenForQidRef.current = null
     setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setTranscript(''); setNovaSpokenForQid(null); setTextMode(false)
     setVideoModeRaw(false); setShowCountdown(false); setPaused(false); setRecordingId(null)
   }
@@ -621,7 +684,7 @@ export default function InterviewPage() {
               voice={voice}
               micHealth={micHealth}
               textMode={textMode} setTextMode={setTextMode}
-              videoMode={videoMode} video={video}
+              videoMode={videoMode} video={video} avatar={avatar}
               paused={paused} onPause={pauseInterview} onResume={resumeInterview}
               showTranscript={showTranscript} setShowTranscript={setShowTranscript}
               editingTranscript={editingTranscript} setEditingTranscript={setEditingTranscript}
@@ -983,11 +1046,21 @@ function WelcomePhase({
 function LivePhase({
   session, askedCount, isFollowUp, activeQuestionText,
   transcript, setTranscript, voice, micHealth, textMode, setTextMode,
-  videoMode, video, paused, onPause, onResume,
+  videoMode, video, avatar, paused, onPause, onResume,
   showTranscript, setShowTranscript, editingTranscript, setEditingTranscript,
   startMic, stopMic, replayQuestion,
   submitAnswer, evaluating, endEarly, completing,
 }) {
+  // Part C avatar layer — true only when a real, connected-or-connecting
+  // avatar is actually presenting this interview; every other mode
+  // (text/voice, or video with no configured avatar) leaves this false and
+  // every branch below collapses to exactly today's existing behaviour.
+  // Status 'error' deliberately falls back to the plain NovaAvatar rather
+  // than showing a broken tile for the rest of the interview (requirement
+  // 12: fail explicitly, never fake — the honest failure already surfaced
+  // once via the page-level toast in InterviewPage).
+  const avatarActive = videoMode && avatar.available && avatar.status !== 'error'
+  const interviewerSpeaking = avatarActive ? avatar.speaking : voice.isSpeaking
   // Part C rebuild — session.questions (the old fixed-array model) is
   // always [] for a live orchestrator-driven session. question_count_target
   // is the same value the server used to size competencyPlan/
@@ -1112,10 +1185,13 @@ function LivePhase({
     if (voice.isListening) return
     // Reset per-question when the question text changes.
     if (autoStartedRef.current === activeQuestionText) return
-    if (voice.isSpeaking) return  // wait for TTS to finish
+    // Part C avatar layer — wait for whichever pipeline is actually voicing
+    // the interviewer right now. In every mode other than a connected
+    // avatar this is exactly voice.isSpeaking, unchanged from before.
+    if (interviewerSpeaking) return
 
     const shouldStartAfterTTS = wasSpeakingRef.current
-    // Delay 700ms if TTS just ended, 3500ms if we're using the fallback path.
+    // Delay 700ms if TTS/avatar speech just ended, 3500ms if we're using the fallback path.
     const delay = shouldStartAfterTTS ? 700 : 3500
     const t = setTimeout(() => {
       if (voice.isListening) return
@@ -1124,12 +1200,13 @@ function LivePhase({
       handleStartMicClick()
     }, delay)
     return () => clearTimeout(t)
-  }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, textMode, paused, activeQuestionText, startMic, evaluating, completing])
+  }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, textMode, paused, activeQuestionText, startMic, evaluating, completing, interviewerSpeaking])
 
-  // Record that Nova started speaking for this question.
+  // Record that the interviewer (Nova's browser TTS, or the real avatar)
+  // started speaking for this question.
   useEffect(() => {
-    if (voice.isSpeaking) wasSpeakingRef.current = true
-  }, [voice.isSpeaking])
+    if (interviewerSpeaking) wasSpeakingRef.current = true
+  }, [interviewerSpeaking])
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
@@ -1209,12 +1286,22 @@ function LivePhase({
           </motion.div>
         )}
 
-        {/* Nova avatar — the hero */}
+        {/* Interviewer — the hero. Part C avatar layer: a real, connected
+            Simli avatar replaces the decorative NovaAvatar circle only in
+            video mode with an available character asset; every other case
+            (text/voice, video without a configured avatar, or a runtime
+            avatar error) renders the exact same NovaAvatar as before this
+            feature existed — never a fake/placeholder avatar in its place
+            (requirement 12). */}
         <div className="relative z-10">
-          <NovaAvatar speaking={voice.isSpeaking} size="lg" />
+          {avatarActive ? (
+            <InterviewerAvatarStage avatar={avatar} size="lg" />
+          ) : (
+            <NovaAvatar speaking={interviewerSpeaking} size="lg" />
+          )}
           <div className="mt-3 text-[10px] uppercase tracking-[0.32em] text-primary/80">
-            {voice.isSpeaking ? `${nova.name} is asking…` : voice.isListening ? 'Listening…' : evaluating ? 'Thinking…' : `${nova.name} asks`}
-            {isFollowUp && !voice.isSpeaking ? ' · follow-up' : ''}
+            {interviewerSpeaking ? `${nova.name} is asking…` : voice.isListening ? 'Listening…' : evaluating ? 'Thinking…' : `${nova.name} asks`}
+            {isFollowUp && !interviewerSpeaking ? ' · follow-up' : ''}
           </div>
         </div>
 
@@ -1329,7 +1416,7 @@ function LivePhase({
               {evaluating ? `${nova.name} is evaluating…` :
                requestingMic ? 'Requesting microphone access…' :
                voice.isListening ? 'Recording — pause when done, I\'ll take it from there.' :
-               voice.isSpeaking ? `${nova.name} is speaking…` :
+               interviewerSpeaking ? `${nova.name} is speaking…` :
                canListen ? 'Tap the mic to answer.' :
                textMode ? 'Type your answer above, hit Enter to submit.' :
                'Voice not available.'}
@@ -1345,7 +1432,12 @@ function LivePhase({
             {videoMode && (
               <PauseResumeButton paused={paused} onPause={onPause} onResume={onResume} disabled={completing} />
             )}
-            <IconGhostBtn onClick={replayQuestion} disabled={!voice.canSpeak || voice.isMuted || voice.isSpeaking} label="Replay question" title="Replay question">
+            <IconGhostBtn
+              onClick={replayQuestion}
+              disabled={avatarActive ? (avatar.status !== 'ready' && avatar.status !== 'speaking') : (!voice.canSpeak || voice.isMuted || voice.isSpeaking)}
+              label="Replay question"
+              title="Replay question"
+            >
               <RotateCcw className="w-4 h-4" />
             </IconGhostBtn>
             <IconGhostBtn onClick={() => setTextMode((v) => !v)} label={textMode ? 'Voice mode' : 'Type instead'} title={textMode ? 'Voice mode' : 'Type instead'}>
