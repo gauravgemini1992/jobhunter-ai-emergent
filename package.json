@@ -101,7 +101,10 @@
         "test:admin-config-pages": "node --import ./scripts/lib/register-at-alias.mjs tests/admin/config-pages.mjs",
         "test:security-admin-config-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/admin-config-ownership.mjs",
         "test:interview-readiness": "node --import ./scripts/lib/register-at-alias.mjs tests/interview/readiness-improvement-plan.mjs",
-        "test:security-interview-readiness-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/interview-readiness-ownership.mjs"
+        "test:security-interview-readiness-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/interview-readiness-ownership.mjs",
+        "test:interviewer-persona": "node scripts/smoke-test-interviewer-persona.mjs",
+        "test:conversation-memory": "node scripts/smoke-test-conversation-memory.mjs",
+        "test:interview-state-machine": "node scripts/smoke-test-interview-state-machine.mjs"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1126.0",
