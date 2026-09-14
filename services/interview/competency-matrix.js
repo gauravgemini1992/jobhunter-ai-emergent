@@ -52,7 +52,11 @@ export const INTERVIEW_QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scena
 // hits a real entry, recognized or not.
 export const GENERIC_FAMILY_LABEL = 'General / Specialist'
 
-function wordMatch(text, phrase) {
+// Exported so sibling pure modules (e.g. competency-coverage.js's JD/resume
+// relevance scoring) can reuse the exact same word-boundary technique
+// instead of re-implementing it -- see role-profile.js's classifyRoleFamily()
+// header for why bare substring matching is unsafe for this kind of check.
+export function wordMatch(text, phrase) {
   const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return new RegExp(`\\b${escaped}\\b`, 'i').test(text)
 }

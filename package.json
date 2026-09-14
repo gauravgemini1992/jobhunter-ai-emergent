@@ -107,7 +107,9 @@
         "test:interview-state-machine": "node scripts/smoke-test-interview-state-machine.mjs",
         "test:answer-analysis": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-answer-analysis.mjs",
         "test:competency-matrix": "node scripts/smoke-test-competency-matrix.mjs",
-        "test:question-generation": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-question-generation.mjs"
+        "test:question-generation": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-question-generation.mjs",
+        "test:competency-coverage": "node scripts/smoke-test-competency-coverage.mjs",
+        "test:interview-orchestrator": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-interview-orchestrator.mjs"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1126.0",
