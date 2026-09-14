@@ -59,6 +59,22 @@ export const ROLE_FAMILIES = [
   { family: 'Executive / Leadership', keywords: ['director', 'vp ', 'vice president', 'chief', 'head of', 'ceo', 'coo', 'cto', 'cfo'] },
 ]
 
+// Word-boundary keyword match, mirroring services/ats/engine/analyzers.js's
+// highestSeniorityLevel() (same file, same technique). ROLE_FAMILIES' short
+// keywords ('cto', 'coo', 'ceo', 'cfo', 'hr'...) are exactly the kind that
+// collide as bare substrings -- 'cto' inside "Direc-cto-r", 'coo' inside
+// "Coo-rdinator" -- discovered via Part C's competency-matrix multi-role
+// tests misclassifying "Director of Customer Success" into
+// "Executive / Leadership" (matched 'director' AND an accidental 'cto'
+// inside "Director" itself) instead of "Customer Success / Support". `\b`
+// boundaries fix this outright, so the old manual padding workarounds on a
+// couple of keywords ('vp ', ' hr ') are no longer needed -- trim() here
+// instead of touching the ROLE_FAMILIES data above.
+function keywordMatches(text, keyword) {
+  const escaped = keyword.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`\\b${escaped}\\b`, 'i').test(text)
+}
+
 /**
  * Classify freeform text against ROLE_FAMILIES by keyword hit count.
  * Mirrors the pattern of services/ats/engine/analyzers.js's classifyIndustry.
@@ -68,9 +84,9 @@ export const ROLE_FAMILIES = [
  * do when it doesn't."
  */
 export function classifyRoleFamily(text) {
-  const t = ` ${(text || '').toLowerCase()} `
+  const t = (text || '').toLowerCase()
   if (!t.trim()) return null
-  const hits = ROLE_FAMILIES.map(f => ({ family: f.family, matched: f.keywords.filter(k => t.includes(k)) }))
+  const hits = ROLE_FAMILIES.map(f => ({ family: f.family, matched: f.keywords.filter(k => keywordMatches(t, k)) }))
     .filter(h => h.matched.length > 0)
     .sort((a, b) => b.matched.length - a.matched.length)
   if (!hits.length) return null

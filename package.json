@@ -105,7 +105,8 @@
         "test:interviewer-persona": "node scripts/smoke-test-interviewer-persona.mjs",
         "test:conversation-memory": "node scripts/smoke-test-conversation-memory.mjs",
         "test:interview-state-machine": "node scripts/smoke-test-interview-state-machine.mjs",
-        "test:answer-analysis": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-answer-analysis.mjs"
+        "test:answer-analysis": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-answer-analysis.mjs",
+        "test:competency-matrix": "node scripts/smoke-test-competency-matrix.mjs"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1126.0",
