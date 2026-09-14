@@ -36,6 +36,15 @@ assertEqual(resolveRouting(AI_OPERATIONS.INTERVIEW_EVALUATION), { providerName: 
 assertEqual(isHeavyOperation(AI_OPERATIONS.INTERVIEW_EVALUATION), true, 'INTERVIEW_EVALUATION is classified heavy')
 assertEqual(isHeavyOperation(AI_OPERATIONS.RESUME_EXTRACTION), false, 'RESUME_EXTRACTION is classified light')
 
+// 2b) Interview Intelligence Rebuild (Part C, Sept 2026): the adaptive
+// follow-up understanding step (services/interview/answer-analysis.service.js)
+// was deliberately escalated to the heavy model table — a generic
+// "tell me more" follow-up is exactly the failure mode a cheap default
+// model risks, and the governing directive requires a specific, answer-
+// grounded follow-up question instead.
+assertEqual(isHeavyOperation(AI_OPERATIONS.INTERVIEW_ADAPTIVE_QUESTION), true, 'INTERVIEW_ADAPTIVE_QUESTION is classified heavy')
+assertEqual(resolveRouting(AI_OPERATIONS.INTERVIEW_ADAPTIVE_QUESTION), { providerName: 'openai', model: 'gpt-4o' }, 'INTERVIEW_ADAPTIVE_QUESTION escalates to gpt-4o by default')
+
 // 3) DEFAULT_AI_PROVIDER changes the resolved provider for a heavy op's model table too
 process.env.DEFAULT_AI_PROVIDER = 'gemini'
 assertEqual(resolveRouting(AI_OPERATIONS.CAREER_INTELLIGENCE), { providerName: 'gemini', model: 'gemini-2.0-pro' }, 'DEFAULT_AI_PROVIDER=gemini routes heavy op to gemini heavy model')

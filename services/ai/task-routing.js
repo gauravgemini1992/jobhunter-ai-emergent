@@ -42,6 +42,13 @@ const HEAVY_OPERATIONS = new Set([
   AI_OPERATIONS.INTERVIEW_EVALUATION,
   AI_OPERATIONS.CAREER_INTELLIGENCE,
   AI_OPERATIONS.RESUME_TAILORING,
+  // Interview Intelligence Rebuild (Part C, Sept 2026): genuine per-answer
+  // understanding + a specific, non-generic follow-up question grounded in
+  // what the candidate actually said (services/interview/answer-analysis.service.js)
+  // is exactly the kind of nuanced-reasoning task this escalation exists
+  // for — the cheap default model is what produced the generic "tell me
+  // more" style follow-ups this rebuild is explicitly replacing.
+  AI_OPERATIONS.INTERVIEW_ADAPTIVE_QUESTION,
 ])
 
 // Only used when an operation is in HEAVY_OPERATIONS and no explicit
