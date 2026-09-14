@@ -243,11 +243,25 @@ export function NetworkStatusChip({ online }) {
 // ---------------------------------------------------------------------------
 export function VideoCountdown({ seconds = 3, onDone }) {
   const [n, setN] = useState(seconds)
+  // BUGFIX (2026-09-14) — `onDone` is an inline callback re-created on every
+  // parent render (InterviewPage re-renders continuously while a video-mode
+  // preview stream's mic-level meter is live — see the emit-rate fix in
+  // browser-video-provider.js/browser-media-controller.js). With `onDone` in
+  // this effect's dependency array, EVERY parent render tore down the
+  // in-flight 800ms setTimeout via cleanup and immediately rescheduled a
+  // fresh one, so the timer could never survive long enough to fire and the
+  // countdown froze at its initial value forever ("starting in 3…", reported
+  // live in production). Stash the latest `onDone` in a ref instead — kept
+  // current on every render via a plain (non-effect) assignment — so the
+  // timer effect depends only on `n` and is immune to callback-identity
+  // churn from the parent, however frequent.
+  const onDoneRef = useRef(onDone)
+  onDoneRef.current = onDone
   useEffect(() => {
-    if (n <= 0) { onDone?.(); return }
+    if (n <= 0) { onDoneRef.current?.(); return }
     const t = setTimeout(() => setN((v) => v - 1), 800)
     return () => clearTimeout(t)
-  }, [n, onDone])
+  }, [n])
   return (
     <div className="grid place-items-center py-10" aria-live="assertive" role="status">
       <AnimatePresence mode="wait">

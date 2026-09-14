@@ -279,6 +279,21 @@ export function createBrowserMediaController() {
         analyser.fftSize = 512
         source.connect(analyser)
         const data = new Uint8Array(analyser.frequencyBinCount)
+        // BUGFIX (2026-09-14) — this doc comment always promised "~10x/sec"
+        // (see line 54) but the loop below emitted on every rAF tick
+        // (~60x/sec) with no throttle. onLevel drives a React setState
+        // (useMediaController's setMicLevel), so an unthrottled 60x/sec
+        // emit re-renders the owning page continuously for as long as the
+        // stream is live. The sibling copy of this function in
+        // packages/video/browser-video-provider.js caused exactly this
+        // shape of bug in production (a countdown UI frozen forever because
+        // every render tore down and rescheduled its setTimeout before it
+        // could fire) — fixing both copies for consistency before this
+        // controller's own stream is live for an entire recording session.
+        // Keep sampling every frame for a responsive RMS read, but only
+        // emit to the caller at the doc-promised ~10x/sec.
+        const EMIT_INTERVAL_MS = 100
+        let lastEmit = 0
         const tick = () => {
           if (stopped) return
           analyser.getByteTimeDomainData(data)
@@ -289,7 +304,11 @@ export function createBrowserMediaController() {
           }
           const rms = Math.sqrt(sumSquares / data.length)
           const level = Math.min(100, Math.round(rms * 100 * 3.2))
-          onLevel?.(level)
+          const now = (hasWindow() && window.performance?.now) ? window.performance.now() : Date.now()
+          if (now - lastEmit >= EMIT_INTERVAL_MS) {
+            lastEmit = now
+            onLevel?.(level)
+          }
           raf = window.requestAnimationFrame(tick)
         }
         raf = window.requestAnimationFrame(tick)

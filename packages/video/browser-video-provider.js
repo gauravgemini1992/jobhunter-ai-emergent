@@ -118,6 +118,20 @@ export function createBrowserVideoProvider() {
         analyser.fftSize = 512
         source.connect(analyser)
         const data = new Uint8Array(analyser.frequencyBinCount)
+        // BUGFIX (2026-09-14) — this doc comment always promised "~10x/sec"
+        // but the loop below emitted on every rAF tick (~60x/sec) with no
+        // throttle at all. onLevel ultimately drives a React setState
+        // (useNovaVideo's setMicLevel / useMediaController's setMicLevel),
+        // so an unthrottled 60x/sec emit re-renders the ENTIRE owning page
+        // continuously for as long as the stream is live — in production
+        // this froze the video-mode "starting in 3…" countdown forever,
+        // because every one of those renders tore down and rescheduled the
+        // countdown's setTimeout before it could ever fire (see the
+        // VideoCountdown fix in packages/ui/nova/NovaVideoPresence.jsx).
+        // Keep sampling every frame for a responsive RMS read, but only
+        // emit to the caller at the doc-promised ~10x/sec.
+        const EMIT_INTERVAL_MS = 100
+        let lastEmit = 0
         const tick = () => {
           if (stopped) return
           analyser.getByteTimeDomainData(data)
@@ -130,7 +144,11 @@ export function createBrowserVideoProvider() {
           // Scale to a 0-100 UI-friendly range; RMS for normal speech tops
           // out well under 1.0, so amplify for a visually responsive meter.
           const level = Math.min(100, Math.round(rms * 100 * 3.2))
-          onLevel?.(level)
+          const now = (hasWindow() && window.performance?.now) ? window.performance.now() : Date.now()
+          if (now - lastEmit >= EMIT_INTERVAL_MS) {
+            lastEmit = now
+            onLevel?.(level)
+          }
           raf = window.requestAnimationFrame(tick)
         }
         raf = window.requestAnimationFrame(tick)
