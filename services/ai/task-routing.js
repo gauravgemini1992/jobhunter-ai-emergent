@@ -23,6 +23,7 @@ export const AI_OPERATIONS = Object.freeze({
   RESUME_TAILORING: 'resume_tailoring',
   INTERVIEW_BLUEPRINT: 'interview_blueprint',
   INTERVIEW_ADAPTIVE_QUESTION: 'interview_adaptive_question',
+  INTERVIEW_COMPETENCY_QUESTION: 'interview_competency_question',
   INTERVIEW_EVALUATION: 'interview_evaluation',
   CAREER_INTELLIGENCE: 'career_intelligence',
   NOVA_CHAT: 'nova_chat',
@@ -49,6 +50,19 @@ const HEAVY_OPERATIONS = new Set([
   // for — the cheap default model is what produced the generic "tell me
   // more" style follow-ups this rebuild is explicitly replacing.
   AI_OPERATIONS.INTERVIEW_ADAPTIVE_QUESTION,
+  // Part C, priority C: a single, competency-targeted, type-bounded
+  // question (services/interview/question-generation.service.js) is the
+  // SAME caliber of nuanced-reasoning task as the adaptive follow-up above
+  // -- arguably more structurally constrained, since it must respect a
+  // strict interview-type boundary (directive Section 2) and an explicit
+  // seniority depth calibration (Section 4) at once. Kept as its own
+  // operation (distinct from INTERVIEW_ADAPTIVE_QUESTION) rather than
+  // reusing that one, because they are genuinely different generation
+  // steps -- "ask something new about this competency" vs. "understand
+  // this answer and maybe follow up on it" -- and this codebase's AI usage
+  // dashboard is meant to tell them apart (directive Section 5:
+  // explainable provenance).
+  AI_OPERATIONS.INTERVIEW_COMPETENCY_QUESTION,
 ])
 
 // Only used when an operation is in HEAVY_OPERATIONS and no explicit

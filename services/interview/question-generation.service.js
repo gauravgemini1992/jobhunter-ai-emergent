@@ -1,0 +1,314 @@
+// Interview Intelligence Rebuild (Part C, Sept 2026) — Competency Question
+// Generation. Governing directive priority C: "REAL, MULTI-ROLE QUESTION
+// GENERATION." Generates ONE question at a time, targeted at a SPECIFIC
+// competency (a single entry from competency-matrix.js's
+// resolveCompetencyPlan().competencies), rather than
+// interview.service.js's startSession(), which generates a batch of
+// `questionCount` questions upfront from one freeform prompt. This is what
+// lets a live interview move one competency at a time and slot a genuine
+// follow-up (answer-analysis.service.js, commit 801429d) in between turns,
+// instead of only ever working through a fixed pre-generated list -- the
+// "disconnected modules" gap Gaurav's governing directive opens with.
+//
+// SCOPE (per the governing directive's explicit A-K priority order): this
+// file is priority C, plus D (seniority-aware depth) via the competency's
+// own `depth_guidance` (already resolved by the caller through
+// resolveCompetencyPlan() in competency-matrix.js). It does NOT decide
+// WHICH competency to ask about next, or when a competency counts as
+// "covered" -- that is the coverage engine, priority E, not yet built. It
+// does NOT wire itself into the live session route -- that is priority
+// F-I. Given an already-resolved competency, it produces one real,
+// type-bounded, depth-calibrated question for it. Composes with, never
+// replaces:
+//   - competency-matrix.js: supplies INTERVIEW_QUESTION_TYPES/DEPTH_TIERS
+//     (imported directly, not re-declared, so there is exactly one source
+//     of truth for both) and lintQuestionTextForCategoryDrift() to enforce
+//     directive Section 2's "reject or regenerate a question if it crosses
+//     the configured boundary."
+//   - role-profile.js / interviewer-persona.js: role + voice context,
+//     consumed the same way answer-analysis.service.js already does.
+//   - conversation-memory.js: avoid repeating already-covered ground.
+//
+// QUESTION SHAPE deliberately matches (a superset of)
+// interview.service.js's existing startSession() batch-question shape --
+// question / why_asked / what_theyre_evaluating / answer_framework / hints
+// / green_flags / red_flags / sample_strong_answer_outline /
+// expected_duration_sec / difficulty -- so evaluateAnswer() and the
+// existing UI can consume a question produced here with zero further
+// adaptation once priority I wires this in. Per Section 12: extend rather
+// than replace.
+//
+// NEVER LEAVES THE CANDIDATE STUCK (directive Section 10): a generated
+// question that keeps drifting across the type boundary after one
+// corrective retry, or an AI call that fails outright, degrades to
+// buildTemplateFallbackQuestion() -- a deterministic, structurally
+// type-correct question built directly from the competency's own
+// label/description/goodEvidence. Every returned question carries a
+// `generation_meta.method` so the caller/telemetry can tell a real
+// generation from a fallback (directive Section 5: explainable
+// provenance) -- mirrors answer-analysis.service.js's own
+// never-block-the-interview discipline.
+//
+// TESTABILITY: same discipline as answer-analysis.service.js -- this
+// genuinely needs an LLM call for the real-generation path, so it is NOT
+// plain-node-smoke-testable. Every AI-calling function accepts an
+// injectable `generateJSON` (defaulting to the real provider), so
+// scripts/smoke-test-question-generation.mjs exercises the FULL
+// orchestration -- prompt building, schema validation, defensive
+// normalization, drift-lint retry, template fallback -- with a fake,
+// deterministic response and zero network/API-key dependency. Run via:
+//   node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-question-generation.mjs
+import { z } from 'zod'
+import { aiService } from '@/services/ai/ai.service'
+import { AI_OPERATIONS } from '@/services/ai/task-routing'
+import { describeRoleProfile } from './role-profile.js'
+import { summarizeMemory } from './conversation-memory.js'
+import { INTERVIEW_QUESTION_TYPES, DEPTH_TIERS, lintQuestionTextForCategoryDrift } from './competency-matrix.js'
+
+export const ANSWER_FRAMEWORKS = ['STAR', 'CARL', 'technical_walkthrough', 'first_principles']
+
+// Mirrors interview.service.js's own "Question type semantics" comment
+// verbatim (see that file's startSession()) so the batch generator and this
+// per-question generator never drift into two different definitions of the
+// same 4 types.
+const TYPE_SEMANTICS = {
+  technical: 'role-specific hands-on questions (code, systems, tools, domain concepts) -- probing actual professional/technical/domain knowledge, never a career/motivation question and never a hypothetical scenario',
+  behavioral: 'a past-experience question requiring a real, specific STAR-format story about something that actually happened to this candidate -- never a bare technical-term definition, never a hypothetical',
+  hr: 'culture-fit, motivation, compensation, notice-period, and other career/employment/HR topics -- never technical depth, never a system/architecture design ask',
+  scenario: 'a hypothetical situation the candidate has not necessarily lived, framed as "if X happened, what would you do" -- never simply "tell me about a time" unless the round is explicitly configured as a behavioral+scenario hybrid',
+}
+
+function depthTierToDifficulty(tier) {
+  const t = DEPTH_TIERS.find((d) => d.tier === tier)
+  const rank = t ? t.rank : 2 // unrecognized/absent tier: treat as roughly 'mid', matching competency-matrix.js's own LEVEL_DEFAULT_TIER mid-default
+  if (rank <= 1) return 'easy' // entry, junior
+  if (rank <= 3) return 'medium' // mid, senior
+  return 'hard' // lead, manager, director, vp_executive
+}
+
+// -------- Prompt construction (pure) --------
+//
+// Deliberately grounds the model in the SAME structural boundary
+// competency-matrix.js enforces mechanically (isCompetencyValidForType() at
+// the caller's competency-selection step, lintQuestionTextForCategoryDrift()
+// after generation here) -- the prompt is the first line of defense, the
+// lint is the safety net, matching this module's own header.
+export function buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, memory, priorQuestionTexts, allowHybridWith = [] } = {}) {
+  const memorySummary = summarizeMemory(memory)
+  const semantics = TYPE_SEMANTICS[type] || 'stay strictly within the declared interview type'
+  const hybridNote = allowHybridWith.length ? ` This round is explicitly configured as a ${[type, ...allowHybridWith].join('+')} hybrid round, so overlap with ${allowHybridWith.join(', ')} framing is allowed.` : ''
+  const system = `You are an expert, fair interviewer conducting a real ${type} interview round. Your ONLY job right now is to write ONE excellent, specific interview question that probes the named competency -- nothing else. STRICT RULE: a ${type} question means ${semantics}.${hybridNote} Never cross into a different interview type's territory. Never fabricate or presuppose any fact about this specific candidate's background, employers, or projects that was not given to you -- ask an open question that lets them supply their own real experience. Never write a generic, low-effort question -- make it specific enough that a vague, rehearsed answer would be obviously inadequate. Output STRICT JSON only.`
+  const user = `INTERVIEWER STYLE: ${persona?.communicationStyle || 'professional and fair'} (round: ${persona?.interviewRound || 'general'}, technical depth: ${persona?.technicalDepth || 'moderate'})
+${roleProfile ? `\nCANDIDATE / ROLE CONTEXT:\n${describeRoleProfile(roleProfile)}` : ''}
+
+COMPETENCY TO PROBE: ${competency?.label || 'General fit'}
+Competency description: ${competency?.description || 'n/a'}
+What good evidence looks like: ${competency?.goodEvidence || 'n/a'}
+${competency?.depth_guidance ? `\nDEPTH CALIBRATION (shape the actual scope of reasoning/ownership/scale expected -- not just vocabulary):\n${competency.depth_guidance}` : ''}
+${jobDescription ? `\nJOB DESCRIPTION (ground the question in this when it genuinely helps; never invent a requirement not implied by it):\n${jobDescription.slice(0, 1500)}` : ''}
+${memorySummary ? `\nWHAT WE ALREADY KNOW FROM EARLIER IN THIS INTERVIEW (do not re-ask anything already covered here):\n${memorySummary}` : ''}
+${Array.isArray(priorQuestionTexts) && priorQuestionTexts.length ? `\nQUESTIONS ALREADY ASKED THIS INTERVIEW (never repeat or closely rephrase any of these):\n${priorQuestionTexts.slice(-8).map((q) => `- ${q}`).join('\n')}` : ''}
+
+TASK: Write ONE ${type} interview question that probes "${competency?.label || 'this competency'}" for this specific candidate.
+
+Return JSON:
+{
+  "question": "the actual interview question -- one question, not several stacked together",
+  "why_asked": "why an interviewer would ask THIS candidate THIS question right now",
+  "what_theyre_evaluating": "the specific skill/trait being assessed (should map to the named competency)",
+  "answer_framework": "STAR|CARL|technical_walkthrough|first_principles",
+  "hints": ["2-3 hints for a good answer"],
+  "green_flags": ["things a strong answer would include"],
+  "red_flags": ["things to avoid"],
+  "sample_strong_answer_outline": "3-5 bullet outline (not a script)",
+  "expected_duration_sec": 60-300
+}`
+  return { system, user }
+}
+
+// Appended to the user prompt on a corrective retry, naming the SPECIFIC
+// drift reason(s) lintQuestionTextForCategoryDrift() found in the previous
+// attempt -- a targeted correction, not a generic "try again."
+function buildDriftCorrectionAddendum(reasons) {
+  const why = (reasons || []).map((r) => `- crossed into ${r.foreignType} territory: ${r.why}`).join('\n')
+  return `\n\nYOUR PREVIOUS ATTEMPT WAS REJECTED for crossing the configured interview-type boundary:\n${why || '- drifted outside the declared type'}\nRewrite the question so it stays strictly within the declared type this time, while still probing the same competency.`
+}
+
+// -------- Response schema + defensive normalization --------
+
+const GeneratedQuestionSchema = z.object({
+  question: z.string().min(1),
+  why_asked: z.string().optional(),
+  what_theyre_evaluating: z.string().optional(),
+  answer_framework: z.string().optional(),
+  hints: z.array(z.string()).optional(),
+  green_flags: z.array(z.string()).optional(),
+  red_flags: z.array(z.string()).optional(),
+  sample_strong_answer_outline: z.string().optional(),
+  expected_duration_sec: z.number().optional(),
+})
+
+// The complete, safe question shape every path through this module returns
+// -- real generation, template fallback, or an outright guard/error. Having
+// one shared shape-builder means every caller can rely on every field
+// existing, always, regardless of which path produced the question.
+function baseQuestionShape({ competency, type, depthTier } = {}) {
+  return {
+    question: '',
+    why_asked: '',
+    what_theyre_evaluating: competency?.label || '',
+    answer_framework: 'STAR',
+    hints: [],
+    green_flags: [],
+    red_flags: [],
+    sample_strong_answer_outline: '',
+    difficulty: depthTierToDifficulty(depthTier),
+    expected_duration_sec: 120,
+    interview_type: type ?? null,
+    competency_id: competency?.id || null,
+    competency_label: competency?.label || null,
+    depth_tier: depthTier || null,
+    // Distinguishes a fresh competency question from one generated as a
+    // follow-up (answer-analysis.service.js's follow_up_question) once
+    // priority F/I composes the two into one live turn sequence.
+    is_follow_up: false,
+  }
+}
+
+// Coerces WHATEVER comes back (schema-validated, raw, or partially
+// malformed) into the complete safe shape above. Pure, synchronous, never
+// throws -- matching answer-analysis.service.js's normalizeAnalysisResponse()
+// discipline exactly.
+export function normalizeGeneratedQuestion(raw, { competency, type, depthTier } = {}) {
+  const r = raw && typeof raw === 'object' ? raw : {}
+  const strArray = (v) => Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : []
+  const base = baseQuestionShape({ competency, type, depthTier })
+  const question = typeof r.question === 'string' ? r.question.trim() : ''
+  const duration = Number.isFinite(Number(r.expected_duration_sec)) ? Math.max(30, Math.min(600, Math.round(Number(r.expected_duration_sec)))) : base.expected_duration_sec
+  return {
+    ...base,
+    question,
+    why_asked: typeof r.why_asked === 'string' ? r.why_asked.trim() : base.why_asked,
+    what_theyre_evaluating: typeof r.what_theyre_evaluating === 'string' && r.what_theyre_evaluating.trim() ? r.what_theyre_evaluating.trim() : base.what_theyre_evaluating,
+    answer_framework: ANSWER_FRAMEWORKS.includes(r.answer_framework) ? r.answer_framework : base.answer_framework,
+    hints: strArray(r.hints),
+    green_flags: strArray(r.green_flags),
+    red_flags: strArray(r.red_flags),
+    sample_strong_answer_outline: typeof r.sample_strong_answer_outline === 'string' ? r.sample_strong_answer_outline.trim() : base.sample_strong_answer_outline,
+    expected_duration_sec: duration,
+  }
+}
+
+// Deterministic, zero-AI fallback built directly from the competency's own
+// library entry -- structurally type-correct by construction (it is built
+// from a competency already validated for this type by
+// isCompetencyValidForType() at the caller's selection step), so it needs
+// no drift-lint pass of its own. This is what guarantees directive Section
+// 10's "the candidate must never become stuck between questions" even under
+// a total AI outage.
+const TEMPLATE_OPENERS = {
+  technical: (label) => `Walk me through how you'd approach ${label.toLowerCase()} in practice -- talk through your actual reasoning, not just the end result.`,
+  behavioral: (label) => `Tell me about a real time you had to demonstrate ${label.toLowerCase()}. What was the situation, what did you specifically do, and what happened as a result?`,
+  hr: (label) => `Let's talk about ${label.toLowerCase()} -- what's genuinely driving this for you right now?`,
+  scenario: (label) => `Imagine a situation where ${label.toLowerCase()} is suddenly at risk. What would your first few moves be, and why those specifically?`,
+}
+
+export function buildTemplateFallbackQuestion({ competency, type, depthTier } = {}) {
+  const label = competency?.label || 'this area'
+  const opener = (TEMPLATE_OPENERS[type] || TEMPLATE_OPENERS.behavioral)(label)
+  return normalizeGeneratedQuestion({
+    question: opener,
+    why_asked: 'A direct, competency-grounded question, used because live generation was unavailable this turn.',
+    what_theyre_evaluating: label,
+    answer_framework: type === 'technical' ? 'technical_walkthrough' : 'STAR',
+    hints: competency?.goodEvidence ? [competency.goodEvidence] : [],
+    green_flags: competency?.goodEvidence ? [competency.goodEvidence] : [],
+    red_flags: ['A vague, generic answer with no specific, concrete detail'],
+    sample_strong_answer_outline: '',
+    expected_duration_sec: 120,
+  }, { competency, type, depthTier })
+}
+
+async function defaultGenerateJSON(args) {
+  const { provider, model } = aiService.providerFor(AI_OPERATIONS.INTERVIEW_COMPETENCY_QUESTION)
+  return provider.generateJSON({ ...args, model })
+}
+
+/**
+ * Generate ONE question targeting a specific, already-resolved competency.
+ * Never throws and never returns an unusable question: a drift-flagged
+ * generation gets one corrective retry; a still-flagged retry, an outright
+ * AI failure, or a missing/invalid competency/type all degrade to
+ * buildTemplateFallbackQuestion() rather than blocking the interview.
+ * `generation_meta.method` always says which path actually produced the
+ * returned question.
+ *
+ * @param {object} input
+ * @param {object} input.competency - one entry from resolveCompetencyPlan().competencies (competency-matrix.js) -- {id, label, description, goodEvidence, questionTypes, depth_guidance}
+ * @param {string} input.type - one of competency-matrix.js's INTERVIEW_QUESTION_TYPES
+ * @param {object} [input.roleProfile] - role-profile.js's resolveRoleProfile() output
+ * @param {object} [input.persona] - interviewer-persona.js's generateInterviewerPersona() output
+ * @param {string} [input.jobDescription]
+ * @param {object} [input.memory] - a conversation-memory.js memory object
+ * @param {string[]} [input.priorQuestionTexts] - question texts already asked this interview, to avoid repetition
+ * @param {string[]} [input.allowHybridWith] - other types explicitly permitted to overlap for this round
+ * @param {string} [input.depthTier] - one of competency-matrix.js's DEPTH_TIERS tier ids
+ * @param {string} [input.userId]
+ * @param {Function} [input.generateJSON] - injectable for tests; defaults to the real AI provider
+ */
+export async function generateCompetencyQuestion({ competency, type, roleProfile, persona, jobDescription, memory, priorQuestionTexts, allowHybridWith = [], depthTier, userId, generateJSON } = {}) {
+  if (!competency || typeof competency.label !== 'string' || !competency.label.trim()) {
+    return { ...buildTemplateFallbackQuestion({ competency, type, depthTier }), generation_meta: { method: 'template_fallback_missing_competency' } }
+  }
+  if (!INTERVIEW_QUESTION_TYPES.includes(type)) {
+    return { ...baseQuestionShape({ competency, type, depthTier }), generation_meta: { method: 'error_invalid_type' } }
+  }
+
+  const { system, user } = buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, memory, priorQuestionTexts, allowHybridWith })
+  const call = generateJSON || defaultGenerateJSON
+
+  let lastLint = null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let raw
+    try {
+      const promptUser = attempt === 0 ? user : user + buildDriftCorrectionAddendum(lastLint?.reasons)
+      raw = await call({
+        messages: [{ role: 'system', content: system }, { role: 'user', content: promptUser }],
+        temperature: 0.6,
+        userId,
+        operation: AI_OPERATIONS.INTERVIEW_COMPETENCY_QUESTION,
+        schema: GeneratedQuestionSchema,
+      })
+    } catch (e) {
+      // A hard call failure (rate limit, provider outage, schema
+      // validation throw) isn't a drift problem a corrective retry could
+      // fix -- go straight to the template rather than burning a second
+      // attempt. Logged so a real outage stays observable, matching
+      // answer-analysis.service.js's own soft-failure logging pattern.
+      console.warn('[interview/question-generation] generation call failed, using template fallback:', e?.message || e)
+      break
+    }
+
+    const normalized = normalizeGeneratedQuestion(raw, { competency, type, depthTier })
+    if (!normalized.question) {
+      lastLint = { suspicious: true, reasons: [{ foreignType: type, why: 'model returned no usable question text' }] }
+      console.warn(`[interview/question-generation] generation returned no usable question text (attempt ${attempt + 1})`)
+      continue
+    }
+    const lint = lintQuestionTextForCategoryDrift(normalized.question, type, { allowHybridWith })
+    if (!lint.suspicious) {
+      return { ...normalized, generation_meta: { method: attempt === 0 ? 'ai' : 'ai_retry_after_drift', lint_flagged_first_pass: attempt > 0 } }
+    }
+    lastLint = lint
+    console.warn(`[interview/question-generation] generated question flagged for category-boundary drift (attempt ${attempt + 1}):`, lint.reasons)
+  }
+
+  // Every attempt either failed outright or kept drifting across the
+  // configured type boundary -- never leave the candidate stuck (directive
+  // Section 10): fall back to a deterministic, structurally type-correct
+  // question built directly from the competency itself.
+  return {
+    ...buildTemplateFallbackQuestion({ competency, type, depthTier }),
+    generation_meta: { method: 'template_fallback_after_drift', last_drift_reasons: lastLint?.reasons || null },
+  }
+}
