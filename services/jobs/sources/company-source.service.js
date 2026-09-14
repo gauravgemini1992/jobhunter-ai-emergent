@@ -35,6 +35,55 @@ import { canonicalDedupKey } from './canonical-job.js'
 // appearing in new search results (see getActiveJobs below).
 const STALE_AFTER_MS = 26 * 60 * 60 * 1000 // ~1 day + buffer past a missed hourly run
 
+// Sept 2026 Emergent-shutdown-readiness-audit fix: bound how many companies'
+// ingestOne() calls (fetch + JSON parse + Mongo bulkWrite + sync-state
+// update) run AT ONCE. Live production evidence (Render logs on
+// notcookedjobs-production-company-ingestion, every hourly run from
+// 2026-09-13T07:01Z through the run immediately before this fix): 100% of
+// runs failing with HTTP_STATUS:502 after ~50-60s server response time,
+// starting almost exactly one cron tick after commit d4188d8 expanded the
+// registry from 13 to 66 companies. Root cause: `ingestAll()` previously
+// dispatched all 66 `ingestOne()` calls at once with zero cap (see below);
+// each one can bulkWrite hundreds of job documents (a single company has
+// live-confirmed as many as ~800 -- see the bulkWrite comment in ingestOne),
+// so 66 companies firing their fetch+parse+bulkWrite concurrently is enough
+// simultaneous CPU/Mongo-write pressure on this service's single 0.5
+// CPU/512MB instance to make it stop responding to Render's proxy long
+// enough to 502 -- consistent with the responseTimeMS values logged for
+// every failing run. A worker-pool (below) keeps genuine concurrency (still
+// nowhere near the pre-b90e74e sequential-sum-of-66 case) while capping how
+// many companies are mid-flight at once. Env-overridable, matching this
+// file's existing COMPANY_SOURCE_FETCH_TIMEOUT_MS convention, so this can be
+// tuned without a code change if live evidence after deploy says otherwise.
+const COMPANY_SOURCE_INGEST_CONCURRENCY = Number(process.env.COMPANY_SOURCE_INGEST_CONCURRENCY) || 8
+
+/** Bounded-concurrency drop-in replacement for
+ * `Promise.allSettled(items.map(fn))`: at most `limit` calls to `fn` are
+ * in flight at once. Unlike naive sequential batching (await a batch of N,
+ * THEN start the next N), this is a real worker pool -- the moment any
+ * in-flight call settles, the next queued item starts immediately, so fast
+ * items are never held up waiting on an unrelated slow item that happened
+ * to land in an earlier "batch". Preserves input order in the returned
+ * array (each entry shaped exactly like a Promise.allSettled result), and
+ * never throws itself -- a rejection from `fn` is captured per-item, same
+ * contract as Promise.allSettled. */
+async function mapWithConcurrencyLimit(items, limit, fn) {
+  const results = new Array(items.length)
+  let nextIndex = 0
+  async function worker() {
+    while (nextIndex < items.length) {
+      const i = nextIndex++
+      try {
+        results[i] = { status: 'fulfilled', value: await fn(items[i], i) }
+      } catch (reason) {
+        results[i] = { status: 'rejected', reason }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker))
+  return results
+}
+
 // Sept 2026 — Directive #2 Step 3 added workday + smartrecruiters (both
 // verified live against real employer boards this round — see
 // registry.json). iCIMS was deliberately NOT added: it has no self-service
@@ -123,13 +172,19 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
    * concurrent companies never write the same document.
    *
    * ingestOne() already never throws (its own try/catch always returns a
-   * {company, ok, ...} result), so Promise.allSettled here is a defensive
-   * belt-and-suspenders, not a strict requirement -- either way, this always
-   * returns exactly one result per enabled company, never fewer, so a
-   * timed-out or failed source is reported, never silently dropped. */
+   * {company, ok, ...} result), so the allSettled-shaped result from
+   * mapWithConcurrencyLimit below is a defensive belt-and-suspenders, not a
+   * strict requirement -- either way, this always returns exactly one
+   * result per enabled company, never fewer, so a timed-out or failed
+   * source is reported, never silently dropped.
+   *
+   * Concurrency is capped at COMPANY_SOURCE_INGEST_CONCURRENCY (see that
+   * constant's comment for the live production incident this addresses) --
+   * still fully concurrent dispatch relative to any one worker's queue
+   * position, just bounded in how many companies are mid-flight at once. */
   async ingestAll() {
     const companies = loadRegistry().companies.filter(c => c.enabled)
-    const settled = await Promise.allSettled(companies.map(c => this.ingestOne(c)))
+    const settled = await mapWithConcurrencyLimit(companies, COMPANY_SOURCE_INGEST_CONCURRENCY, c => this.ingestOne(c))
     const results = settled.map((r, i) =>
       r.status === 'fulfilled'
         ? r.value
