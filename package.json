@@ -110,7 +110,8 @@
         "test:question-generation": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-question-generation.mjs",
         "test:competency-coverage": "node scripts/smoke-test-competency-coverage.mjs",
         "test:interview-orchestrator": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-interview-orchestrator.mjs",
-        "test:interview-service": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-interview-service.mjs"
+        "test:interview-service": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-interview-service.mjs",
+        "test:interview-full-simulation": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-interview-full-simulation.mjs"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1126.0",
