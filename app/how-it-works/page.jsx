@@ -1,7 +1,7 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd, FAQJsonLd } from '@/packages/seo/JsonLd'
 
-const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 const FAQ = [
   { q: 'Do I need to upload my resume to try Not Cooked Jobs?', a: 'No. The live demo requires no signup and no upload. Once you sign in, you can upload a resume or start from a template.' },

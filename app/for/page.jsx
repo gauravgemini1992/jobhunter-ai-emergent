@@ -4,7 +4,7 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { AUDIENCES } from '@/content/audiences'
 import { Users, ArrowRight } from 'lucide-react'
 
-const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: 'For Every Career Path · Use Cases · Not Cooked Jobs',

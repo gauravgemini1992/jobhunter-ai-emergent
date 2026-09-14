@@ -8,7 +8,7 @@ import { BLUEPRINTS } from '@/content/blueprints'
 import { COMPARISONS } from '@/content/comparisons'
 import { COURSES } from '@/content/courses'
 
-const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: 'Search everything · Not Cooked Jobs',

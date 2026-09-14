@@ -8,7 +8,7 @@ export const revalidate = 3600
 function xmlEscape(s = '') { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;') }
 
 export async function GET() {
-  const base = (process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com').replace(/\/$/, '')
+  const base = (process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com').replace(/\/$/, '')
   const articles = listAll()
   const items = articles.map(a => `  <item>
     <title>${xmlEscape(a.title)}</title>

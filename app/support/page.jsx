@@ -3,7 +3,7 @@ import { BreadcrumbJsonLd, OrganizationJsonLd, FAQJsonLd } from '@/packages/seo/
 import Link from 'next/link'
 import { Clock, ShieldCheck, MessageSquare, Bug, LifeBuoy } from 'lucide-react'
 
-const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: 'Support Center · Not Cooked Jobs',

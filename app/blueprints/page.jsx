@@ -4,7 +4,7 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { BLUEPRINTS } from '@/content/blueprints'
 import { Trophy, ArrowRight } from 'lucide-react'
 
-const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: 'Success Blueprints · Transform, not just apply · Not Cooked Jobs',

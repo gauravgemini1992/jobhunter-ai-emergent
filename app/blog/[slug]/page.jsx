@@ -6,7 +6,7 @@ import { getBySlug, listAll, listRelated, CATEGORIES } from '@/content/articles'
 import { Clock, Share2 } from 'lucide-react'
 import { ReadingProgressBar, ArticleToolbar, StickyTOC } from '@/packages/reading/ReadingExperience'
 
-const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export function generateStaticParams() {
   return listAll().map(a => ({ slug: a.slug }))

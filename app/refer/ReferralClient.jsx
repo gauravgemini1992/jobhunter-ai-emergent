@@ -5,7 +5,7 @@ import { Copy, Share2, Trophy, Users, Sparkles, ArrowRight, Crown } from 'lucide
 import Link from 'next/link'
 
 export function ReferralClient({ referralCode = 'FOUNDING100' }) {
-  const base = typeof window !== 'undefined' ? window.location.origin : 'https://notcookedjobs.com'
+  const base = typeof window !== 'undefined' ? window.location.origin : 'https://www.notcookedjobs.com'
   const [invited, setInvited] = useState(0)
   const link = `${base}/refer?code=${referralCode}`
   const copy = async () => { try { await navigator.clipboard.writeText(link); toast.success('Referral link copied.') } catch { toast.error('Copy failed — select and copy manually.') } }

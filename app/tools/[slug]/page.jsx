@@ -4,7 +4,7 @@ import { BreadcrumbJsonLd, OrganizationJsonLd, FAQJsonLd } from '@/packages/seo/
 import { getTool, listTools } from '@/content/tools'
 import { InteractiveCalculator } from '@/packages/tools/InteractiveCalculator'
 
-const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export function generateStaticParams() {
   return listTools().map(t => ({ slug: t.slug }))

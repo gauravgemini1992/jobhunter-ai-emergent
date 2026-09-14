@@ -4,7 +4,7 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { getAudience, AUDIENCES } from '@/content/audiences'
 import Link from 'next/link'
 
-const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export function generateStaticParams() { return AUDIENCES.map(a => ({ slug: a.slug })) }
 

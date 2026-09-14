@@ -14,7 +14,7 @@ function escapeHtml(s) {
 }
 
 export function renderNotificationEmail({ title, body, url, baseUrl }) {
-  const base = baseUrl || process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+  const base = baseUrl || process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
   const link = url ? `${base}${url}` : base
   const subject = title
   const text = `${title}\n\n${body || ''}\n\nOpen: ${link}\n\n— ${BRAND_NAME}\n\nYou're receiving this because of your notification preferences in ${BRAND_NAME} Settings.`

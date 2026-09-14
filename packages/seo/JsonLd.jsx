@@ -11,7 +11,7 @@ function Json({ data }) {
 }
 
 export function OrganizationJsonLd() {
-  const base = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+  const base = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
   return (
     <Json data={{
       '@context': 'https://schema.org',
@@ -36,7 +36,7 @@ export function OrganizationJsonLd() {
 }
 
 export function WebsiteJsonLd() {
-  const base = process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'
+  const base = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
   // ROUND 6 SEO FIX: this previously declared a SearchAction pointing at
   // `${base}/jobs?q=...` — but /jobs is the authenticated, signed-in-only
   // job search dashboard, disallowed in robots.txt and unreachable by
@@ -93,7 +93,7 @@ export function ArticleJsonLd({ headline, description, datePublished, dateModifi
       // NEXT_PUBLIC_BASE_URL unset it would emit a bare "/icon.png" with no
       // protocol/host, which schema.org's ImageObject.url requires to be
       // absolute.
-      publisher: { '@type': 'Organization', name: 'Not Cooked Jobs', logo: { '@type': 'ImageObject', url: `${process.env.NEXT_PUBLIC_BASE_URL || 'https://notcookedjobs.com'}/icon.svg` } },
+      publisher: { '@type': 'Organization', name: 'Not Cooked Jobs', logo: { '@type': 'ImageObject', url: `${process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'}/icon.svg` } },
     }} />
   )
 }
