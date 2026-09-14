@@ -74,10 +74,15 @@ test.describe('video interview presence layer', () => {
     await page.getByRole('button', { name: /interview mode: video/i }).click()
     // Setup → start a session (mocked network so this never depends on a
     // live resume/AI backend).
+    // Part C rebuild (priority J): the live page now renders from
+    // session.current_question / question_count_target, not a fixed
+    // session.questions array — see interview.service.js's
+    // toPublicSessionView(). Mocked to match that real shape.
     await page.route('**/api/interview/start', (route) => route.fulfill({
       json: {
         id: 'sess-e2e-video-1', type: 'behavioral', target_role: 'Software Engineer', difficulty: 'medium',
-        questions: [{ id: 'q1', question: 'Tell me about a challenging project.', answer_framework: 'STAR' }],
+        questions: [], question_count_target: 1,
+        current_question: { id: 'q1', question: 'Tell me about a challenging project.', competency_id: 'ownership', competency_label: 'Ownership', interview_type: 'behavioral', is_follow_up: false },
       },
     }))
     await page.getByRole('button', { name: /start video interview/i }).click()
@@ -103,7 +108,10 @@ test.describe('video interview presence layer', () => {
     await page.goto('/interview')
     await page.getByRole('button', { name: /interview mode: video/i }).click()
     await page.route('**/api/interview/start', (route) => route.fulfill({
-      json: { id: 'sess-e2e-video-2', type: 'behavioral', questions: [{ id: 'q1', question: 'Q1', answer_framework: 'STAR' }] },
+      json: {
+        id: 'sess-e2e-video-2', type: 'behavioral', questions: [], question_count_target: 1,
+        current_question: { id: 'q1', question: 'Q1', competency_id: 'ownership', competency_label: 'Ownership', interview_type: 'behavioral', is_follow_up: false },
+      },
     }))
     await page.getByRole('button', { name: /start video interview/i }).click()
     await page.getByRole('button', { name: /enable camera/i }).click()

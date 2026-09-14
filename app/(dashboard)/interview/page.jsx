@@ -153,16 +153,14 @@ export default function InterviewPage() {
   // Session state
   const [starting, setStarting] = useState(false)
   const [session, setSession] = useState(null)
-  const [currentIdx, setCurrentIdx] = useState(0) // primary-question index — into session.questions, NOT a simple counter under adaptive ordering (see Phase 10)
-  // Phase 10 — Adaptive Interviewing: indices into session.questions already
-  // asked, in the order asked. `currentIdx` alone can no longer double as a
-  // "how far through the interview" counter once question ORDER adapts
-  // (askedIndices.length is the counter; currentIdx is which question is
-  // showing right now, which may jump around session.questions).
-  const [askedIndices, setAskedIndices] = useState([])
-  const [followUp, setFollowUp] = useState(null)  // string | null — active follow-up question
-  const [askedFollowUpFor, setAskedFollowUpFor] = useState({}) // qid -> true
-  const [answers, setAnswers] = useState({})      // { qid_or_followupKey: { answer, evaluation, transcript_meta } }
+  // Part C rebuild (priority J) — the client no longer owns question
+  // sequencing, order, or the follow-up decision. session.current_question
+  // (server-assigned, always a fresh uuid — see interview.service.js) IS
+  // the question to show; there is no more session.questions array to
+  // index into, no client-side weak/hasFollowUp/alreadyAsked logic, and no
+  // recommended_next_index to chase. See currentQuestion/activeQuestionText/
+  // isFollowUp below, derived straight from session.current_question.
+  const [answers, setAnswers] = useState({})      // { questionId: { answer, evaluation, transcript_meta, is_followup } }
   const [transcript, setTranscript] = useState('')
   const [evaluating, setEvaluating] = useState(false)
   const [completing, setCompleting] = useState(false)
@@ -188,11 +186,7 @@ export default function InterviewPage() {
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Failed')
       setSession(d)
-      setCurrentIdx(0)
-      setAskedIndices([])
-      setFollowUp(null)
       setAnswers({})
-      setAskedFollowUpFor({})
       setTranscript('')
       setPhase('welcome')
     } catch (e) { toast.error(e.message) } finally { setStarting(false) }
@@ -202,13 +196,13 @@ export default function InterviewPage() {
   useEffect(() => {
     if (phase !== 'welcome' || !session || textMode) return
     // Nova reads the welcome + interview brief once.
-    const durationEst = (session.questions?.length || 5) * 3
+    const durationEst = (session.question_count_target || 5) * 3
     const brief = `Hello, I'm ${nova.name}, your interview coach. ` +
       `This is a ${session.type} interview` +
       (session.target_role ? ` for a ${session.target_role} role` : '') +
       (session.target_company ? ` at ${session.target_company}` : '') +
       `. Difficulty is ${session.difficulty || 'medium'}. ` +
-      `We will cover ${session.questions?.length || 5} questions and it should take about ${durationEst} minutes. ` +
+      `We will cover ${session.question_count_target || 5} questions and it should take about ${durationEst} minutes. ` +
       `When you are ready, tap "I'm ready" and we will begin.`
     if (voice.canSpeak && !voice.isMuted) voice.speak(brief).catch(() => {})
     return () => { try { voice.cancelSpeak() } catch {} }
@@ -329,9 +323,10 @@ export default function InterviewPage() {
   }
 
   // ---- Live Phase — question orchestration ---------------------------------
-  const currentPrimary = session?.questions?.[currentIdx]
-  const activeQuestionText = followUp || currentPrimary?.question
-  const activeQid = followUp ? `${currentPrimary?.id}::followup` : currentPrimary?.id
+  const currentQuestion = session?.current_question
+  const activeQuestionText = currentQuestion?.question
+  const activeQid = currentQuestion?.id
+  const isFollowUp = !!currentQuestion?.is_follow_up
 
   // Speak the active question once per qid change.
   //
@@ -419,59 +414,60 @@ export default function InterviewPage() {
 
   // Submit the current transcript as an answer → evaluate → decide next step.
   const submitAnswer = async () => {
+    // Reentrancy guard — the auto-submit-on-silence timer and the Enter key
+    // in TextModeInput could previously race and fire a double submit
+    // against the same question. The server is now the sole authority on
+    // question sequencing, so a double submit here would desync the client
+    // from session.current_question.
+    if (evaluating || completing) return
     const ans = (transcript || '').trim()
     if (!ans) { toast.error('Please answer before submitting.'); return }
     if (voice.isListening) stopMic()
     const elapsedMs = durationRef.current.elapsed + (durationRef.current.start ? Date.now() - durationRef.current.start : 0)
     const pace = computePaceWPM(ans, Math.max(elapsedMs, 3000))
     const fillers = countFillers(ans)
+    const questionId = currentQuestion.id
+    const wasFollowUp = isFollowUp
 
     setEvaluating(true)
     try {
       const r = await fetch(`/api/interview/${session.id}/evaluate`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ questionId: currentPrimary.id, answer: ans }),
+        body: JSON.stringify({ questionId, answer: ans }),
       })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Evaluation failed')
       setAnswers((a) => ({
         ...a,
-        [activeQid]: {
+        [questionId]: {
           answer: ans,
           evaluation: d,
           transcript_meta: { wpm: pace, filler_count: fillers.count, filler_breakdown: fillers.breakdown, duration_ms: elapsedMs },
-          is_followup: !!followUp,
+          is_followup: wasFollowUp,
         },
       }))
-      // Follow-up logic — only on the primary question, only once.
-      const weak = d.verdict === 'weak' || d.verdict === 'needs_improvement'
-      const hasFollowUp = !!(d.follow_up_question && d.follow_up_question.trim())
-      const alreadyAsked = !!askedFollowUpFor[currentPrimary.id]
-      if (!followUp && weak && hasFollowUp && !alreadyAsked) {
-        setAskedFollowUpFor((m) => ({ ...m, [currentPrimary.id]: true }))
-        setFollowUp(d.follow_up_question.trim())
-        return
-      }
-      // Move to next primary question (or complete).
-      // Phase 10 — Adaptive Interviewing: prefer the server's
-      // recommended_next_index (computed from this session's actual answer
-      // scores — see interview.service.js's evaluateAnswer). Falls back to
-      // "first not-yet-asked index" — the exact pre-Phase-10 order — if the
-      // field is ever missing, out of range, or already asked, so this can
-      // never regress to a broken or repeated question.
-      setFollowUp(null)
-      const newAsked = askedIndices.includes(currentIdx) ? askedIndices : [...askedIndices, currentIdx]
-      if (newAsked.length < session.questions.length) {
-        setAskedIndices(newAsked)
-        const recommended = d.recommended_next_index
-        const recommendedValid = typeof recommended === 'number' && recommended >= 0 && recommended < session.questions.length && !newAsked.includes(recommended)
-        const nextIdx = recommendedValid ? recommended : session.questions.findIndex((_, i) => !newAsked.includes(i))
-        setCurrentIdx(nextIdx)
-      } else {
-        setAskedIndices(newAsked)
+      setTranscript('')
+      // The orchestrator (interview-orchestrator.js's processAnswerTurn(),
+      // wired in via interview.service.js's evaluateAnswer()) is now the
+      // SOLE authority on what happens next — follow-up-or-move-on,
+      // competency coverage, and when the interview is actually done. The
+      // client just renders whatever it hands back; no more client-side
+      // weak/hasFollowUp/alreadyAsked or index-juggling logic.
+      setSession((s) => s ? {
+        ...s,
+        current_question: d.next_question ?? null,
+        coverage: d.coverage ?? s.coverage,
+        turn_state: d.turn_state ?? s.turn_state,
+      } : s)
+      if (d.is_complete || !d.next_question) {
         await complete()
       }
-    } catch (e) { toast.error(e.message) } finally { setEvaluating(false) }
+    } catch (e) {
+      // Answer preservation — the transcript is deliberately left untouched
+      // on failure (only cleared on success above) so nothing typed/spoken
+      // is lost, and a real retry (not just a re-render) is one click away.
+      toast.error(e.message, { action: { label: 'Retry', onClick: () => submitAnswer() } })
+    } finally { setEvaluating(false) }
   }
 
   const complete = async () => {
@@ -560,7 +556,7 @@ export default function InterviewPage() {
     // never an active-recording teardown, just releasing any lingering
     // stream/blob state. Safe to call even if nothing was ever started.
     recording.reset()
-    setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setCurrentIdx(0); setAskedIndices([]); setFollowUp(null); setTranscript(''); setAskedFollowUpFor({}); setNovaSpokenForQid(null); setTextMode(false)
+    setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setTranscript(''); setNovaSpokenForQid(null); setTextMode(false)
     setVideoModeRaw(false); setShowCountdown(false); setPaused(false); setRecordingId(null)
   }
 
@@ -613,13 +609,12 @@ export default function InterviewPage() {
             />
           )}
 
-          {phase === 'live' && session && currentPrimary && (
+          {phase === 'live' && session && currentQuestion && (
             <LivePhase
               key="live"
               session={session}
-              currentIdx={currentIdx}
-              askedCount={askedIndices.length}
-              followUp={followUp}
+              askedCount={Object.keys(answers).length}
+              isFollowUp={isFollowUp}
               activeQuestionText={activeQuestionText}
               transcript={transcript}
               setTranscript={setTranscript}
@@ -902,7 +897,7 @@ function WelcomePhase({
   session, voice, textMode, setTextMode, onReady, onCancel,
   videoMode, video, showCountdown, onEnableVideo, onUseAudioInstead, onCountdownDone,
 }) {
-  const durationEst = (session.questions?.length || 5) * 3
+  const durationEst = (session.question_count_target || 5) * 3
   // Video mode needs the camera preview stream resolved before "I'm ready"
   // can meaningfully start the countdown -- the consent gate handles that.
   const videoNeedsConsent = videoMode && !video.stream
@@ -926,13 +921,13 @@ function WelcomePhase({
               Ready when you are.
             </h2>
             <p className="mt-2 text-sm text-muted-foreground max-w-2xl leading-relaxed">
-              I'll speak each question aloud. You answer with your voice — your transcript builds live on screen. If a response is thin, I'll ask a follow-up before we move on.
+              I&apos;ll speak each question aloud. You answer with your voice — your transcript builds live on screen. If a response is thin, I&apos;ll ask a follow-up before we move on.
             </p>
 
             <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3">
               <BriefStat label="Interview type" value={capitalize(session.type)} />
               <BriefStat label="Difficulty"    value={capitalize(session.difficulty || 'medium')} />
-              <BriefStat label="Questions"     value={String(session.questions?.length || 5)} />
+              <BriefStat label="Questions"     value={String(session.question_count_target || 5)} />
               {session.target_role    && <BriefStat label="Target role" value={session.target_role} />}
               {session.target_company && <BriefStat label="Company"     value={session.target_company} />}
               <BriefStat label="Duration"      value={`~${durationEst} min`} />
@@ -951,7 +946,7 @@ function WelcomePhase({
             ) : (
               <div className="mt-6 flex items-center gap-2 flex-wrap">
                 <Button onClick={onReady} className="bg-purple-500 hover:bg-purple-600 rounded-2xl h-11 px-6 gap-2 purple-glow">
-                  <Mic className="w-4 h-4" /> I'm ready — begin
+                  <Mic className="w-4 h-4" /> I&apos;m ready — begin
                 </Button>
                 <button
                   type="button"
@@ -986,14 +981,21 @@ function WelcomePhase({
 }
 
 function LivePhase({
-  session, currentIdx, askedCount, followUp, activeQuestionText,
+  session, askedCount, isFollowUp, activeQuestionText,
   transcript, setTranscript, voice, micHealth, textMode, setTextMode,
   videoMode, video, paused, onPause, onResume,
   showTranscript, setShowTranscript, editingTranscript, setEditingTranscript,
   startMic, stopMic, replayQuestion,
   submitAnswer, evaluating, endEarly, completing,
 }) {
-  const total = session.questions.length
+  // Part C rebuild — session.questions (the old fixed-array model) is
+  // always [] for a live orchestrator-driven session. question_count_target
+  // is the same value the server used to size competencyPlan/
+  // maxPrimaryQuestions (see interview.service.js's startSession()), so
+  // it's the right total for the progress bar; coverage.total (competency
+  // count) is the fallback for any legacy session that lacks it, then a
+  // hardcoded 5 last.
+  const total = session.question_count_target || session.coverage?.total || 5
   const canListen = voice.canListen && !textMode
 
   // ROUND 7 — explicit "requesting permission" UI state. The getUserMedia
@@ -1161,9 +1163,9 @@ function LivePhase({
 
       {/* Slim progress bar */}
       <div className="flex items-center gap-3 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-        <span className="text-purple-300">Q {askedCount + 1} / {total}{followUp ? ' · follow-up' : ''}</span>
+        <span className="text-purple-300">Q {askedCount + 1} / {total}{isFollowUp ? ' · follow-up' : ''}</span>
         <div className="flex-1 h-1 rounded-full bg-white/5 overflow-hidden">
-          <div className="h-full gradient-purple transition-all" style={{ width: `${((askedCount + (followUp ? 0.5 : 0)) / total) * 100}%` }} />
+          <div className="h-full gradient-purple transition-all" style={{ width: `${session.coverage?.percent_covered != null ? session.coverage.percent_covered : ((askedCount + (isFollowUp ? 0.5 : 0)) / total) * 100}%` }} />
         </div>
         {videoMode && <span className="tabular-nums normal-case tracking-normal text-foreground/70">{timerLabel}</span>}
         {videoMode && <NetworkStatusChip online={video.online} />}
@@ -1212,7 +1214,7 @@ function LivePhase({
           <NovaAvatar speaking={voice.isSpeaking} size="lg" />
           <div className="mt-3 text-[10px] uppercase tracking-[0.32em] text-primary/80">
             {voice.isSpeaking ? `${nova.name} is asking…` : voice.isListening ? 'Listening…' : evaluating ? 'Thinking…' : `${nova.name} asks`}
-            {followUp && !voice.isSpeaking ? ' · follow-up' : ''}
+            {isFollowUp && !voice.isSpeaking ? ' · follow-up' : ''}
           </div>
         </div>
 
@@ -1231,19 +1233,19 @@ function LivePhase({
             <span>
               {transcript && <span>{transcript} </span>}
               {voice.partial && <span className="italic text-muted-foreground">{voice.partial}</span>}
-              {!transcript && !voice.partial && <span className="text-muted-foreground/70 italic">Speak now — I'm listening.</span>}
+              {!transcript && !voice.partial && <span className="text-muted-foreground/70 italic">Speak now — I&apos;m listening.</span>}
             </span>
-          ) : transcript ? (
-            <span>{transcript}</span>
           ) : evaluating ? (
             <span className="text-muted-foreground/70 italic">Evaluating your answer…</span>
           ) : textMode ? (
             <TextModeInput value={transcript} onChange={setTranscript} onSubmit={submitAnswer} />
+          ) : transcript ? (
+            <span>{transcript}</span>
           ) : canListen ? (
             <span className="text-muted-foreground/70">Tap the mic to start answering.</span>
           ) : (
             <span className="text-amber-300 text-sm">
-              Voice input isn't available in this browser. <button className="underline" onClick={() => setTextMode(true)}>Use text instead</button>.
+              Voice input isn&apos;t available in this browser. <button className="underline" onClick={() => setTextMode(true)}>Use text instead</button>.
             </span>
           )}
         </div>
@@ -1333,7 +1335,7 @@ function LivePhase({
                'Voice not available.'}
             </div>
             <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mt-0.5">
-              {followUp ? 'Follow-up · answers auto-submit on silence' : `Question ${askedCount + 1} of ${total} · answers auto-submit on silence`}
+              {isFollowUp ? 'Follow-up · answers auto-submit on silence' : `Question ${askedCount + 1} of ${total} · answers auto-submit on silence`}
             </div>
           </div>
 
@@ -1496,7 +1498,7 @@ function FinalReport({ report, restart, answers, recordingId }) {
         )}
 
         {report.confidence_booster && (
-          <div className="text-sm italic text-purple-300 border-l-2 border-purple-500 pl-3 mb-4">"{report.confidence_booster}"</div>
+          <div className="text-sm italic text-purple-300 border-l-2 border-purple-500 pl-3 mb-4">&quot;{report.confidence_booster}&quot;</div>
         )}
 
         {/* Sept 2026 Section 4 fix — the already-implemented, already-tested

@@ -88,11 +88,16 @@ async function installFakeSpeechAPIs(page) {
   })
 }
 
+// Part C rebuild (priority J): the live page now renders from
+// session.current_question / question_count_target, not a fixed
+// session.questions array — see interview.service.js's
+// toPublicSessionView(). Mocked to match that real shape.
 async function mockStartRoute(page, sessionId = 'sess-mic-e2e') {
   await page.route('**/api/interview/start', (route) => route.fulfill({
     json: {
       id: sessionId, type: 'behavioral', difficulty: 'medium', target_role: null, target_company: null,
-      questions: [{ id: 'q1', question: 'Tell me about a challenging project.' }],
+      questions: [], question_count_target: 1,
+      current_question: { id: 'q1', question: 'Tell me about a challenging project.', competency_id: 'ownership', competency_label: 'Ownership', interview_type: 'behavioral', is_follow_up: false },
     },
   }))
 }

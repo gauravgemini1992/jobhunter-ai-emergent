@@ -109,6 +109,14 @@ async function mockInterviewApis(page) {
   const uploadRequests = []
   const audioUploadRequests = []
 
+  // Part C rebuild (priority J) — the client is now driven entirely by
+  // session.current_question / question_count_target / coverage / turn_state
+  // (see interview.service.js's toPublicSessionView()) rather than a fixed
+  // session.questions array + recommended_next_index. This single-question
+  // fixture mirrors that real shape: one primary question, answered once,
+  // and the orchestrator immediately reports is_complete so the existing
+  // "answer -> complete()" assertions below still exercise the exact same
+  // recording-lifecycle path.
   await page.route('**/api/interview/start', (route) => route.fulfill({
     json: {
       id: SESSION_ID,
@@ -116,12 +124,22 @@ async function mockInterviewApis(page) {
       difficulty: 'medium',
       target_role: null,
       target_company: null,
-      questions: [{ id: 'q1', question: 'Tell me about a time you solved a hard problem.' }],
+      questions: [],
+      question_count_target: 1,
+      current_question: { id: 'q1', question: 'Tell me about a time you solved a hard problem.', competency_id: 'ownership', competency_label: 'Ownership', interview_type: 'behavioral', is_follow_up: false },
+      coverage: { total: 1, covered: 0, partial: 0, weak: 0, unanswered: 1, percent_covered: 0 },
+      turn_state: { state: 'INTRO', description: 'Getting started.' },
     },
   }))
   await page.route(`**/api/interview/${SESSION_ID}/video-presence`, (route) => route.fulfill({ json: { ok: true } }))
   await page.route(`**/api/interview/${SESSION_ID}/evaluate`, (route) => route.fulfill({
-    json: { verdict: 'strong', follow_up_question: null, recommended_next_index: null },
+    json: {
+      verdict: 'strong',
+      is_complete: true,
+      next_question: null,
+      coverage: { total: 1, covered: 1, partial: 0, weak: 0, unanswered: 0, percent_covered: 100 },
+      turn_state: { state: 'COMPLETE', description: 'Interview complete.' },
+    },
   }))
   await page.route(`**/api/interview/${SESSION_ID}/complete`, (route) => route.fulfill({
     json: {
