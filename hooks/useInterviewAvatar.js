@@ -181,6 +181,23 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
     }
   }, [sessionId])
 
+  // Sept 2026 fix: a candidate manually starting their answer (clicking the
+  // mic) must stop the INTERVIEWER's voice regardless of which pipeline is
+  // speaking — the pre-existing voice.cancelSpeak() call only ever covered
+  // browser TTS. Without this, starting to talk while the avatar was still
+  // mid-utterance left the avatar's audio playing under the candidate's own
+  // recording (a real double-audio/no-interruption gap, found by code
+  // review, not by a report). Reuses the exact same speechTokenRef
+  // supersession mechanism speakActiveQuestion() already uses between
+  // questions, plus the same ClearBuffer() call already used there before
+  // starting a new utterance. Deliberately does NOT call disconnect() — an
+  // interruption should not cost the rest of the interview a whole new,
+  // separately-billed Simli session.
+  const interrupt = useCallback(() => {
+    speechTokenRef.current += 1
+    try { clientRef.current?.ClearBuffer?.() } catch { /* best-effort */ }
+  }, [])
+
   // Cleanup — never leave a Simli WebRTC connection open.
   useEffect(() => () => { speechTokenRef.current += 1; teardownClient() }, [teardownClient])
   useEffect(() => {
@@ -198,6 +215,6 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
     supported, available, status, error,
     speaking: status === 'speaking',
     videoRef, audioRef,
-    connect, disconnect, speakActiveQuestion,
-  }), [supported, available, status, error, connect, disconnect, speakActiveQuestion])
+    connect, disconnect, speakActiveQuestion, interrupt,
+  }), [supported, available, status, error, connect, disconnect, speakActiveQuestion, interrupt])
 }

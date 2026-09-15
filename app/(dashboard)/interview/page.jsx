@@ -372,7 +372,38 @@ export default function InterviewPage() {
     // effect below) is the interviewer's voice. Browser TTS must stay
     // silent here or the candidate would hear two overlapping voices ask
     // the same question at once.
-    if (videoMode && avatar.available) { setNovaSpokenForQid(activeQid); return }
+    //
+    // Sept 2026 fix: this used to be `if (videoMode && avatar.available) {
+    // setNovaSpokenForQid(activeQid); return }` — it consumed the "spoken"
+    // guard the INSTANT avatar.available (a static, session-level "this
+    // character has a configured asset" flag) was true, before the LIVE
+    // connection's outcome was even known. The avatar-speaking effect right
+    // below only ever actually speaks once avatar.status reaches
+    // 'ready'/'speaking' — so if the connection went on to fail (missing or
+    // invalid provider credentials, a Simli outage, a rate limit — status
+    // lands on 'error', which is permanent for the rest of the interview,
+    // see hooks/useInterviewAvatar.js), NOTHING ever spoke that question,
+    // and because the guard was already gone, EVERY question for the rest
+    // of the interview went completely silent too — no avatar audio, no
+    // browser-TTS fallback, nothing telling the candidate why. Found by
+    // code review while validating the avatar layer end-to-end, not
+    // reported — see tests/e2e/interview-avatar-fallback.spec.js's second
+    // scenario for the regression test.
+    //
+    // Fix: wait for a real outcome (avatar.status is now a dependency
+    // below, so this effect correctly re-fires as it changes) instead of
+    // deciding immediately. While the connection is still pending
+    // (idle/connecting), leave the guard unset and do nothing yet — never
+    // speak via browser TTS here, or a moment-later successful avatar
+    // connection would produce genuine double audio. Once the avatar is
+    // genuinely presenting (ready/speaking), defer to it exactly as
+    // before. Only once it has DEFINITIVELY failed ('error') does this now
+    // fall through to the same browser-TTS fallback every other mode
+    // already uses below.
+    if (videoMode && avatar.available) {
+      if (avatar.status === 'idle' || avatar.status === 'connecting') return
+      if (avatar.status !== 'error') { setNovaSpokenForQid(activeQid); return }
+    }
     if (voice.canSpeak && !voice.isMuted) {
       setNovaSpokenForQid(activeQid)
       voice.speak(activeQuestionText).catch(() => {})
@@ -384,7 +415,7 @@ export default function InterviewPage() {
     // else: voice.canSpeak is still hydrating — leave the guard unset so
     // this effect re-fires once it (or isMuted) settles.
     return () => { try { voice.cancelSpeak() } catch {} }
-  }, [phase, activeQid, activeQuestionText, textMode, voice.canSpeak, voice.isMuted, voice.supported, videoMode, avatar.available])
+  }, [phase, activeQid, activeQuestionText, textMode, voice.canSpeak, voice.isMuted, voice.supported, videoMode, avatar.available, avatar.status])
 
   // Part C avatar layer — mirrors the browser-TTS effect immediately above,
   // but for the real-time avatar pipeline. Fires once per question change,
@@ -411,6 +442,12 @@ export default function InterviewPage() {
   // never skip the getUserMedia gate (the mic-button click IS a user gesture).
   const startMic = useCallback(() => {
     try { voice.cancelSpeak() } catch {}
+    // Sept 2026 fix: voice.cancelSpeak() only ever stopped browser TTS.
+    // When the avatar pipeline is the one actually speaking, clicking the
+    // mic to start an answer left the avatar's voice playing underneath the
+    // candidate's own recording — a real interruption/double-audio gap.
+    // Harmless no-op when the avatar isn't connected or isn't speaking.
+    try { avatar.interrupt() } catch {}
     durationRef.current.start = Date.now()
     // Sept 2026 Section 1 fix: if useMicHealth already holds a confirmed,
     // live grant (from beginQuestioning(), or a prior retry), skip
@@ -439,7 +476,7 @@ export default function InterviewPage() {
         }
       },
     })
-  }, [voice, micHealth.permission, micHealth.active])
+  }, [voice, micHealth.permission, micHealth.active, avatar.interrupt])
 
   const stopMic = useCallback(() => {
     voice.stopListen()

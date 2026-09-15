@@ -3,21 +3,64 @@ const parseList = (s) => (s || '').split(',').map(x => x.trim()).filter(Boolean)
 
 // Hosts that this app can be reached at (preview + production + custom domain).
 // Keep this list explicit — do NOT use '*' in production once the app has real users.
-const DEFAULT_ORIGINS = [
-  // Live domains
+//
+// Sept 2026 fix: TWO different Next.js config surfaces read from these
+// hosts below, and they use TWO different, INCOMPATIBLE entry formats
+// (ground-truthed against the real Next.js 15.5.18 docs, not assumed):
+//   - allowedDevOrigins matches ONLY the Origin header's hostname — no
+//     scheme, no port (a 'host:port' entry never matches anything, ever,
+//     silently — the docs are explicit: "Write your entries that way too,
+//     without https:// and without a port").
+//   - experimental.serverActions.allowedOrigins matches the Origin header's
+//     full host — hostname AND port TOGETHER whenever the origin carries
+//     one (the docs' own table: entry 'my-proxy.com' does NOT match
+//     'my-proxy.com:8443' — the port has to be written out).
+// This file used to share ONE array (with ':3000' suffixes, for the local-
+// dev entries) for both. That satisfies neither correctly for local dev,
+// and in practice meant allowedDevOrigins never actually matched
+// 127.0.0.1/localhost here: every Playwright E2E test that needs real
+// client-side hydration (not just a bare page load) got a 403 on every
+// /_next/static/* chunk and the page never hydrated, so no button ever
+// appeared for any test in tests/e2e/ that targets an authenticated,
+// client-rendered page like /interview — found and root-caused while
+// validating the avatar layer (Sept 2026), reproduced directly with curl
+// against a live dev server: `curl -H 'Origin: http://127.0.0.1:3000'
+// .../_next/static/chunks/webpack.js` returned 403 even with
+// '127.0.0.1:3000' already listed. The production domains are unaffected
+// either way (always reached over the standard HTTPS port, so a bare
+// hostname is correct for both surfaces there) — only the local-dev
+// entries actually need the two different treatments below.
+const PRODUCTION_HOSTS = [
   'jobhunter-ai.com',
   'www.jobhunter-ai.com',
   'notcookedjobs.com',
   'www.notcookedjobs.com',
-  // Local dev
-  'localhost:3000',
-  '127.0.0.1:3000',
 ]
 const extraOrigins = parseList(process.env.NEXT_ALLOWED_ORIGINS)
-const allDevOrigins = [...new Set([...DEFAULT_ORIGINS, ...extraOrigins])]
 
-// Server Actions allowed origins (Next.js 15 CSRF hardening)
-const serverActionsOrigins = allDevOrigins
+// allowedDevOrigins — hostname only, no port.
+const allDevOrigins = [...new Set([
+  ...PRODUCTION_HOSTS,
+  'localhost',
+  '127.0.0.1',
+  ...extraOrigins.map((o) => o.replace(/:\d+$/, '')),
+])]
+
+// Server Actions allowed origins (Next.js 15 CSRF hardening) — host AND
+// port together where a port applies. Deliberately its OWN array now, not
+// reused from allDevOrigins — the two configs need opposite port
+// conventions, so one shared list cannot satisfy both. The
+// localhost:3000/127.0.0.1:3000 entries here are harmless defensive
+// entries (a genuine same-origin request is already allowed regardless of
+// this list); the load-bearing entries are the production hosts, for the
+// documented x-forwarded-host/Kubernetes-ingress preview-cluster mismatch
+// this was originally added to fix.
+const serverActionsOrigins = [...new Set([
+  ...PRODUCTION_HOSTS,
+  'localhost:3000',
+  '127.0.0.1:3000',
+  ...extraOrigins,
+])]
 
 const nextConfig = {
   output: 'standalone',
