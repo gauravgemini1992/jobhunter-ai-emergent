@@ -31,6 +31,7 @@
 //     is under-covered here, never mis-reported as fully covered.
 import { toCanonicalJob } from '../canonical-job.js'
 import { fetchWithTimeout } from '../fetch-with-timeout.js'
+import { mapLimit, DETAIL_FETCH_CONCURRENCY } from '../concurrency.js'
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
 // greenhouse.adapter.js's identical constant for the full explanation.
@@ -85,7 +86,17 @@ export const workdayAdapter = {
     // enough from the list response alone (title, a rough location, a
     // constructed-but-real apply URL) to be a usable, honest job record --
     // never a fabricated description in its place.
-    const detailed = await Promise.all(capped.map(async (p) => {
+    //
+    // Oct 2026 production-OOM fix: concurrency is BOUNDED (DETAIL_FETCH_
+    // CONCURRENCY, default 20), not the previous unbounded `Promise.all` over
+    // up to 100 jobs. With 15 Workday tenants and the orchestrator running
+    // several companies at once, the old shape could hold ~800 simultaneous
+    // HTTPS sockets and as many buffered 10-20KB job-description bodies at the
+    // moment the web instance was closest to its 512MB limit (see
+    // company-source.service.js's incident comment for the evidence). Order and
+    // per-job fault-tolerance are unchanged -- mapLimit preserves input order
+    // and the callback below still never throws.
+    const detailed = await mapLimit(capped, DETAIL_FETCH_CONCURRENCY, async (p) => {
       try {
         const dRes = await fetchWithTimeout(`${base}${p.externalPath}`, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS)
         if (!dRes.ok) return { posting: p, detail: null }
@@ -94,7 +105,7 @@ export const workdayAdapter = {
       } catch {
         return { posting: p, detail: null }
       }
-    }))
+    })
 
     return detailed.map(({ posting: p, detail: d }) => {
       const postedAt = d?.startDate && !Number.isNaN(Date.parse(d.startDate)) ? new Date(d.startDate).toISOString() : null

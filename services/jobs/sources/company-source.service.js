@@ -28,6 +28,9 @@ import { ashbyAdapter } from './adapters/ashby.adapter.js'
 import { workdayAdapter } from './adapters/workday.adapter.js'
 import { smartrecruitersAdapter } from './adapters/smartrecruiters.adapter.js'
 import { canonicalDedupKey } from './canonical-job.js'
+import { mapWithConcurrencyLimit } from './concurrency.js'
+import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } from './memory-guard.js'
+import { jobContentHash, approxJobBytes, hasFallbackPostedAt } from './job-fingerprint.js'
 
 // A job not re-confirmed by any ingestion run for this long is marked
 // 'stale' rather than deleted outright — deleting could destroy a job a
@@ -39,50 +42,68 @@ const STALE_AFTER_MS = 26 * 60 * 60 * 1000 // ~1 day + buffer past a missed hour
 // ingestOne() calls (fetch + JSON parse + Mongo bulkWrite + sync-state
 // update) run AT ONCE. Live production evidence (Render logs on
 // notcookedjobs-production-company-ingestion, every hourly run from
-// 2026-09-13T07:01Z through the run immediately before this fix): 100% of
+// 2026-09-13T07:01Z through the run immediately before that fix): 100% of
 // runs failing with HTTP_STATUS:502 after ~50-60s server response time,
 // starting almost exactly one cron tick after commit d4188d8 expanded the
 // registry from 13 to 66 companies. Root cause: `ingestAll()` previously
-// dispatched all 66 `ingestOne()` calls at once with zero cap (see below);
-// each one can bulkWrite hundreds of job documents (a single company has
-// live-confirmed as many as ~800 -- see the bulkWrite comment in ingestOne),
-// so 66 companies firing their fetch+parse+bulkWrite concurrently is enough
-// simultaneous CPU/Mongo-write pressure on this service's single 0.5
-// CPU/512MB instance to make it stop responding to Render's proxy long
-// enough to 502 -- consistent with the responseTimeMS values logged for
-// every failing run. A worker-pool (below) keeps genuine concurrency (still
-// nowhere near the pre-b90e74e sequential-sum-of-66 case) while capping how
-// many companies are mid-flight at once. Env-overridable, matching this
-// file's existing COMPANY_SOURCE_FETCH_TIMEOUT_MS convention, so this can be
-// tuned without a code change if live evidence after deploy says otherwise.
-const COMPANY_SOURCE_INGEST_CONCURRENCY = Number(process.env.COMPANY_SOURCE_INGEST_CONCURRENCY) || 8
-
-/** Bounded-concurrency drop-in replacement for
- * `Promise.allSettled(items.map(fn))`: at most `limit` calls to `fn` are
- * in flight at once. Unlike naive sequential batching (await a batch of N,
- * THEN start the next N), this is a real worker pool -- the moment any
- * in-flight call settles, the next queued item starts immediately, so fast
- * items are never held up waiting on an unrelated slow item that happened
- * to land in an earlier "batch". Preserves input order in the returned
- * array (each entry shaped exactly like a Promise.allSettled result), and
- * never throws itself -- a rejection from `fn` is captured per-item, same
- * contract as Promise.allSettled. */
-async function mapWithConcurrencyLimit(items, limit, fn) {
-  const results = new Array(items.length)
-  let nextIndex = 0
-  async function worker() {
-    while (nextIndex < items.length) {
-      const i = nextIndex++
-      try {
-        results[i] = { status: 'fulfilled', value: await fn(items[i], i) }
-      } catch (reason) {
-        results[i] = { status: 'rejected', reason }
-      }
-    }
-  }
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker))
-  return results
-}
+// dispatched all 66 `ingestOne()` calls at once with zero cap; a worker pool
+// (mapWithConcurrencyLimit, services/jobs/sources/concurrency.js) now caps
+// how many companies are mid-flight. Env-overridable so it can be tuned
+// without a code change.
+//
+// Oct 2026 production-OOM fix -- default lowered 8 -> 4, and bounded one level
+// further down (per-job detail calls, see concurrency.js). That Sept fix
+// stopped the 502s but NOT the memory problem behind them.
+//
+// LIVE EVIDENCE (Render events + metrics, notcookedjobs-production, 512MiB
+// instance, limit 536870900 B): the web process was OOM-killed ("server_failed",
+// oomKilled) five times in 19 hours on 7-8 Oct -- 16:01, 19:01, 00:01, 03:01
+// and 11:01 UTC -- always at :01 past the hour, i.e. the moment the hourly
+// ingestion run starts. Between kills, memory only ever moved UP, one step per
+// run, and never came back down: 124MiB right after the 03:01 restart ->
+// 307MiB after the 04:00 run -> 350MiB after the 05:00 run -> 389MiB after the
+// 07:00 run -> 405MiB at 11:00 (107MiB of headroom left) -> the 11:00 run
+// peaked above 512MiB and the kernel killed the process, taking every
+// in-flight user request with it.
+//
+// WHAT IT IS NOT: a JS-object leak, and not "no heap cap". Node 22 sizes its
+// default V8 heap from the cgroup limit (measured: 259MiB on a 512MiB
+// container), so the heap is already bounded -- and in the offline
+// reproduction below, heapUsed after a forced GC was ~120MiB (of which ~100MiB
+// is the ballast standing in for Next.js) while RSS was 313-454MiB. The growth
+// is native / external memory -- TLS sockets, gzip inflate state, BSON
+// buffers, buffered response bodies, glibc malloc arenas -- that the allocator
+// keeps after the work is done ("sticky" RSS), driven by how many requests are
+// in flight at the same moment.
+//
+// WHERE THE REQUESTS CAME FROM: 30 of the 66 registry companies are Workday or
+// SmartRecruiters, which fire one detail request per job -- up to 100 at once
+// per company, x8 companies at once (the old default) = up to ~800 sockets and
+// response bodies live simultaneously. Greenhouse boards fetched with
+// `?content=true` are multi-MB (Carvana ~1,800 jobs) and every job was also
+// copied into an `ops` array for the whole board before the first write.
+//
+// HOW THE FIX WAS MEASURED (no production access to a profiler, so it was
+// reproduced offline): synthetic 66-company / 10,628-job load with the real
+// registry and payload sizes, served over TLS with gzip, pinned to one CPU,
+// inside a mount-namespace-emulated 512MiB cgroup with Node's own default
+// 259MiB heap (so process.constrainedMemory() reports 512MiB and this guard is
+// live), 100MiB of ballast standing in for Next.js itself, four consecutive
+// runs. Peak / resting RSS in MiB:
+//     before (8 companies x 100 details, no chunking)   400-500 / 363-454
+//     restructured only (chunked writes, same fan-out)  453-485 / 399-443
+//     4 companies x 100 details                         394-424 / 350-388
+//     8 companies x 20 details                          377-393 / 322-342
+//     4 companies x 20 details                          374-381 / 321-337
+//     + MALLOC_ARENA_MAX=2                              338-365 / 296-323
+//     shipped config incl. memory guard                 349-359 / 301-319
+// i.e. peak dropped ~20% and, more importantly, resting RSS stopped ratcheting
+// (to ~300MiB instead of 450+). With 150MiB of ballast the guard serialized the
+// run up to 5x and peak stayed 356-377. Absolute numbers on Render will differ
+// -- the first deploy's `memory` log line (see ingestAll) is the real
+// measurement. Detail concurrency 20 vs 10 was ~25% faster with no measurable
+// peak difference, so 20 is the default (concurrency.js).
+const COMPANY_SOURCE_INGEST_CONCURRENCY = Number(process.env.COMPANY_SOURCE_INGEST_CONCURRENCY) || 4
 
 // Sept 2026 — Directive #2 Step 3 added workday + smartrecruiters (both
 // verified live against real employer boards this round — see
@@ -144,7 +165,22 @@ function loadRegistry() {
 // staleness/coverage logic against a lightweight in-memory fake collection
 // instead of requiring a live MongoDB instance. Production code uses the
 // default export below, which is unchanged from a plain singleton.
-export function createCompanySourceService({ getDb = realGetDb } = {}) {
+//
+// Oct 2026: also takes an injectable `memoryGuard` factory (and `log`) so
+// tests/jobs/company-source-memory-guard.mjs can drive the memory guard
+// deterministically; production uses the defaults.
+//
+// `changeOnlyWrites` is the kill switch for the Oct 2026 bandwidth fix (see
+// job-fingerprint.js): set COMPANY_SOURCE_CHANGE_ONLY_WRITES=0 on the web
+// service to go back to upserting every job in full on every run (the
+// pre-fix behaviour) without a code revert. Stored documents keep carrying
+// their content_hash either way, so turning it back on needs no migration.
+export function createCompanySourceService({
+  getDb = realGetDb,
+  createGuard = createMemoryGuard,
+  log = console.log,
+  changeOnlyWrites = process.env.COMPANY_SOURCE_CHANGE_ONLY_WRITES !== '0',
+} = {}) {
   async function jobsCol() { return (await getDb()).collection(COLLECTIONS.INGESTED_COMPANY_JOBS) }
   async function syncCol() { return (await getDb()).collection(COLLECTIONS.COMPANY_SOURCE_SYNC_STATE) }
 
@@ -181,17 +217,76 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
    * Concurrency is capped at COMPANY_SOURCE_INGEST_CONCURRENCY (see that
    * constant's comment for the live production incident this addresses) --
    * still fully concurrent dispatch relative to any one worker's queue
-   * position, just bounded in how many companies are mid-flight at once. */
+   * position, just bounded in how many companies are mid-flight at once.
+   *
+   * Oct 2026 production-OOM fix: every run now
+   *  (1) asks a memory guard for a slot before starting each company. Below the
+   *      soft ceiling (70% of the container limit) companies run up to the
+   *      concurrency cap as before; between the soft and hard ceilings (70-88%)
+   *      they are admitted ONE AT A TIME (the run slows down but keeps making
+   *      progress); and if the process is still above the hard ceiling with
+   *      nothing of this run in flight, the rest of the run is SKIPPED
+   *      (ok:false, skipped:true, reported, retried next hour) instead of
+   *      letting the kernel OOM-kill the whole web server mid-request;
+   *  (2) returns a `memory` block (container limit, guard ceilings, V8 heap
+   *      limit, before/after/peak rss, how often the guard throttled or
+   *      skipped) and prints it, so the cron's own log shows exactly how close
+   *      each run came -- see memory-guard.js; and
+   *  (3) writes only what changed: a `writes` block says how many jobs were
+   *      sent to Atlas in full vs. only touched, and roughly how many MB went
+   *      over the wire -- see job-fingerprint.js. */
   async ingestAll() {
     const companies = loadRegistry().companies.filter(c => c.enabled)
-    const settled = await mapWithConcurrencyLimit(companies, COMPANY_SOURCE_INGEST_CONCURRENCY, c => this.ingestOne(c))
+    const guard = createGuard()
+    const before = readMemoryMb()
+    const sampler = startPeakSampler()
+    const settled = await mapWithConcurrencyLimit(companies, COMPANY_SOURCE_INGEST_CONCURRENCY, async (c) => {
+      const slot = await guard.admit()
+      if (!slot.ok) {
+        // No sync-state write: a skipped company keeps its previous health/
+        // last_successful_sync untouched rather than being falsely marked failed.
+        return { company: c.company, ok: false, skipped: true, error: 'skipped_memory_pressure', reason: slot.reason, rss_mb: slot.rss_mb, ceiling_mb: slot.ceiling_mb }
+      }
+      try { return await this.ingestOne(c) } finally { slot.release() }
+    })
     const results = settled.map((r, i) =>
       r.status === 'fulfilled'
         ? r.value
         : { company: companies[i].company, ok: false, error: r.reason?.message || 'unknown error' }
     )
     await this.markStaleJobs()
-    return { ran_at: new Date().toISOString(), companies: results }
+    const peak = sampler.stop()
+    const memory = {
+      container_limit_mb: guard.limitMb,
+      guard_soft_ceiling_mb: guard.softCeilingMb,
+      guard_hard_ceiling_mb: guard.hardCeilingMb,
+      heap_size_limit_mb: heapSizeLimitMb(),
+      before,
+      after: readMemoryMb(),
+      peak_rss_mb: peak.peak_rss_mb,
+      peak_heap_used_mb: peak.peak_heap_used_mb,
+      throttled: guard.throttled,
+      skipped_for_memory: guard.skipped,
+    }
+    // What the run actually put on the wire to Atlas (see job-fingerprint.js):
+    // jobs_rewritten were new/changed and went up in full, jobs_unchanged only
+    // had their last_seen/last_verified timestamps refreshed.
+    const sum = key => results.reduce((n, r) => n + (r[key] || 0), 0)
+    const writes = {
+      jobs_total: sum('job_count'),
+      jobs_rewritten: sum('jobs_rewritten'),
+      jobs_unchanged: sum('jobs_unchanged'),
+      approx_upload_mb: Math.round(sum('approx_upload_kb') / 1024 * 10) / 10,
+    }
+    // Greppable lines in the web service's own logs as well as in the response
+    // body the cron job prints (the memory line says so if the guard had to act).
+    try {
+      const note = guard.skipped ? ` -- MEMORY GUARD SKIPPED ${guard.skipped} COMPANIES`
+        : guard.throttled ? ` -- memory guard serialized the run ${guard.throttled}x` : ''
+      log(`[company-source] ingestion memory ${JSON.stringify(memory)}${note}`)
+      log(`[company-source] ingestion writes ${JSON.stringify(writes)}`)
+    } catch { /* logging must never fail a run */ }
+    return { ran_at: new Date().toISOString(), companies: results, memory, writes }
   },
 
   async ingestOne(company) {
@@ -248,28 +343,74 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
       // $set and $setOnInsert must never target the same field in one
       // operation, so first_seen_at is stripped from the job spread before
       // it goes into $set.
-      const ops = jobs.map(job => {
-        const key = canonicalDedupKey(job)
+      //
+      // Oct 2026 production-OOM fix: build each chunk's ops lazily, right before
+      // it is written, instead of materializing an `ops` array (a second and
+      // third object copy of EVERY job on the board -- `{ ...job }` plus the
+      // `$set` spread) for the whole board up front. A 1,800-job Greenhouse
+      // board (Carvana) used to hold all 1,800 x 3 job-object copies, plus the
+      // BSON buffers for the first write, at once; now only CHUNK_SIZE of them
+      // exist at a time and the earlier chunks are garbage before the next is
+      // built. Same documents, same ops, same chunk boundaries (500) -- only
+      // WHEN they are constructed changes.
+      //
+      // Oct 2026 bandwidth fix (see job-fingerprint.js for the evidence): a job
+      // that is new or whose content changed is upserted in full, exactly as
+      // before, and now also carries a `content_hash`. A job whose stored hash
+      // matches what this run just fetched is only "touched" -- last_seen_at,
+      // last_verified_at and status (plus posted_at for an undated job, which
+      // is re-stamped every run) are refreshed and nothing else is re-sent. The
+      // stored document ends up identical to what a full upsert would have
+      // left, at ~150 bytes instead of ~8KB per unchanged job.
+      const toUpsertOp = (job, key, hash) => {
         const jobFields = { ...job }
         delete jobFields.first_seen_at
         return {
           updateOne: {
             filter: { dedup_key: key },
             update: {
-              $set: { ...jobFields, dedup_key: key, last_seen_at: job.last_verified_at, status: 'active' },
+              $set: { ...jobFields, dedup_key: key, content_hash: hash, last_seen_at: job.last_verified_at, status: 'active' },
               $setOnInsert: { created_at: now, first_seen_at: job.last_verified_at },
             },
             upsert: true,
           },
         }
-      })
+      }
+      const toTouchOp = (job, key) => {
+        const $set = { last_seen_at: job.last_verified_at, last_verified_at: job.last_verified_at, status: 'active' }
+        if (hasFallbackPostedAt(job)) $set.posted_at = job.posted_at
+        return { updateOne: { filter: { dedup_key: key }, update: { $set } } } // no upsert: the stored hash proved it exists
+      }
       // Chunked defensively -- realistic board sizes are in the hundreds
-      // (largest seen live: ~800), well under one chunk, but this keeps any
-      // single bulkWrite call's payload bounded regardless of registry growth.
+      // (largest seen live: ~1,800), but this keeps any single bulkWrite
+      // call's payload bounded regardless of registry growth.
       const CHUNK_SIZE = 500
-      for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
-        const chunk = ops.slice(i, i + CHUNK_SIZE)
-        if (chunk.length) await col.bulkWrite(chunk, { ordered: false })
+      let jobsRewritten = 0
+      let jobsUnchanged = 0
+      let approxUploadBytes = 0
+      let hashLookupFailed = false
+      for (let i = 0; i < jobs.length; i += CHUNK_SIZE) {
+        const slice = jobs.slice(i, i + CHUNK_SIZE)
+        const keys = slice.map(canonicalDedupKey)
+        // Stored fingerprints for just this chunk (one read of a few KB). If
+        // the lookup fails for any reason -- or the kill switch is off --
+        // nothing is "known unchanged", so the whole chunk is upserted in
+        // full: the pre-change behaviour.
+        const stored = new Map()
+        if (changeOnlyWrites) {
+          try {
+            const existing = await col.find({ dedup_key: { $in: keys } }, { projection: { _id: 0, dedup_key: 1, content_hash: 1 } }).toArray()
+            for (const d of existing) if (d.content_hash) stored.set(d.dedup_key, d.content_hash)
+          } catch { hashLookupFailed = true }
+        }
+        const ops = slice.map((job, j) => {
+          const hash = jobContentHash(job)
+          if (stored.get(keys[j]) === hash) { jobsUnchanged++; return toTouchOp(job, keys[j]) }
+          jobsRewritten++
+          approxUploadBytes += approxJobBytes(job)
+          return toUpsertOp(job, keys[j], hash)
+        })
+        await col.bulkWrite(ops, { ordered: false })
       }
       const upserts = jobs.length
       const health = computeSourceHealth({ enabled: company.enabled, hasAttempted: true, hasError: false, hasEverSucceeded: true, lastJobCount: upserts })
@@ -281,7 +422,12 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
         },
         { upsert: true }
       )
-      return { company: company.company, ok: true, job_count: upserts, response_time_ms: responseTimeMs }
+      return {
+        company: company.company, ok: true, job_count: upserts, response_time_ms: responseTimeMs,
+        jobs_rewritten: jobsRewritten, jobs_unchanged: jobsUnchanged,
+        approx_upload_kb: Math.round(approxUploadBytes / 1024),
+        ...(hashLookupFailed ? { hash_lookup_failed: true } : {}),
+      }
     } catch (e) {
       const responseTimeMs = Date.now() - startedAt
       // One extra read, ONLY on the failure path of ONE company (never
@@ -317,7 +463,7 @@ export function createCompanySourceService({ getDb = realGetDb } = {}) {
   async getActiveJobs({ location = '', country = null } = {}) {
     const col = await jobsCol()
     const docs = await col.find({ status: 'active' }).limit(1000).toArray()
-    let jobs = docs.map(({ _id, dedup_key, created_at, ...rest }) => rest)
+    let jobs = docs.map(({ _id, dedup_key, created_at, content_hash, ...rest }) => rest)
     // Same lightweight free-text location narrowing the frontend already
     // applies via `filters.location` for aggregator results (jobs.service.js
     // applyFilters) — kept intentionally simple and honest: a substring

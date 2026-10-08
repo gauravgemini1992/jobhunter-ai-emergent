@@ -27,6 +27,7 @@
 //     paginating the same public board).
 import { toCanonicalJob } from '../canonical-job.js'
 import { fetchWithTimeout } from '../fetch-with-timeout.js'
+import { mapLimit, DETAIL_FETCH_CONCURRENCY } from '../concurrency.js'
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
 // greenhouse.adapter.js's identical constant for the full explanation.
@@ -48,7 +49,12 @@ export const smartrecruitersAdapter = {
     // A failed detail call still leaves enough from the list response alone
     // (title, structured location, a real posted date) for a usable, honest
     // job record -- never a fabricated description in its place.
-    const detailed = await Promise.all(content.map(async (item) => {
+    //
+    // Oct 2026 production-OOM fix: concurrency is BOUNDED (DETAIL_FETCH_
+    // CONCURRENCY, default 20) instead of an unbounded `Promise.all` over up to
+    // 100 jobs -- see workday.adapter.js's identical call site for the full
+    // explanation. Order and per-job fault-tolerance are unchanged.
+    const detailed = await mapLimit(content, DETAIL_FETCH_CONCURRENCY, async (item) => {
       try {
         const dRes = await fetchWithTimeout(`${base}/postings/${encodeURIComponent(item.id)}`, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS)
         if (!dRes.ok) return { item, detail: null }
@@ -56,7 +62,7 @@ export const smartrecruitersAdapter = {
       } catch {
         return { item, detail: null }
       }
-    }))
+    })
 
     return detailed.map(({ item, detail: d }) => {
       const loc = d?.location || item.location || {}

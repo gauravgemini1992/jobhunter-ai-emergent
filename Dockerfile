@@ -250,5 +250,26 @@ EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0
 
+# Oct 2026 production-OOM fix -- runtime memory settings for Render's 512MB
+# (0.5 CPU) instance. Context: the web process was OOM-killed every 3-8 hours,
+# always during the hourly in-process company-source ingestion run (evidence
+# and the code-level fixes: services/jobs/sources/company-source.service.js).
+#  * MALLOC_ARENA_MAX=2: glibc gives every thread its own malloc arena and
+#    rarely hands freed memory back. The ingestion run does TLS, gzip and BSON
+#    work on libuv worker threads; in an offline replay of the production load
+#    (encrypted + compressed responses, simulated 512MB container, 4 runs each)
+#    capping the arenas at 2 lowered the ORIGINAL code's resting RSS by ~40MB
+#    and its peaks by ~25MB on average. Nothing else this image runs is
+#    sensitive to it.
+#  * --max-old-space-size=256 (CMD below, server process only so the migration
+#    CLIs run from a Render Shell are not capped): an explicit V8 heap ceiling.
+#    Node 22 derives ~259MB by itself when it can read a 512MB cgroup limit
+#    (checked against a simulated one), so on a normal container this changes
+#    nothing; it just makes the ceiling deterministic instead of depending on
+#    what the platform exposes. It is a ceiling, not the fix. If this service
+#    is ever moved to a bigger instance, raise or drop it (Render dashboard ->
+#    Docker Command overrides this CMD without a code change).
+ENV MALLOC_ARENA_MAX=2
+
 # Next.js standalone output writes server.js at the project root.
-CMD ["node", "server.js"]
+CMD ["node", "--max-old-space-size=256", "server.js"]
