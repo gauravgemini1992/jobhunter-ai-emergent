@@ -13,19 +13,38 @@
 // simply kept.
 //
 // What is deliberately NOT in this table (user-owned data, billing, the security
-// audit trail, or the job inventory): users, resumes, resume_versions,
+// audit trail, or sync state): users, resumes, resume_versions,
 // ats_reports, applications (+ timeline / reminders / documents), offers,
 // subscriptions, payments, payment_events, subscription_logs, admin_audit_log,
 // encryption_audit, ai_feedback, activity_log, notifications, interview_sessions,
-// coach_conversations, career_profiles, ingested_company_jobs,
-// company_source_sync_state, feature_usage, usage_history. tests/maintenance
-// asserts that none of them can ever be added by accident.
+// coach_conversations, career_profiles, company_source_sync_state,
+// feature_usage, usage_history. tests/maintenance asserts that none of them can
+// ever be added by accident.
+//
+// The one slice of the job inventory that IS swept (30 Oct 2026): CLOSED
+// listings in ingested_company_jobs. The first production storage report showed
+// that table at 67,235 rows / 498 of the 506 MB in use -- about 56,000 of them
+// listings that have disappeared from a company's careers page. markStaleJobs()
+// flips such a row to status 'stale' after ~26h but never deletes it; nothing
+// reads it (job search reads status 'active' only, see getActiveJobs); the row is
+// rebuilt by the next hourly ingestion if the listing ever returns; and the
+// data-migration runbook classes the table as REGENERATE. So the policy matches
+// ONLY `status: 'stale'` rows whose last_seen_at is more than 14 days old. An
+// ACTIVE listing is never matched, whatever its timestamp says (during an
+// ingestion outage every active row looks old).
 //
 // Windows are chosen to stay comfortably above the longest window any admin
 // analytics view can ask for (90 days, see the /admin/visits and business
 // intelligence routes).
 
+// `match` (optional) is an extra exact-equality filter, e.g. { status: 'stale' }.
+// It is applied together with the age condition, never instead of it.
 export const RETENTION_POLICIES = Object.freeze([
+  // First on purpose: it is the only table big enough to fill the cluster, so the
+  // run's time and size budget goes here before the small telemetry tables.
+  { collection: 'ingested_company_jobs', field: 'last_seen_at', maxAgeDays: 14,
+    match: Object.freeze({ status: 'stale' }),
+    why: 'closed listings: flagged stale ~26h after they leave the careers page, never read again, rebuilt by ingestion if the listing returns' },
   { collection: 'perf_samples', field: 'createdAt', maxAgeDays: 45,
     why: 'web-vitals beacons; admin performance charts only read recent samples' },
   { collection: 'client_errors', field: 'createdAt', maxAgeDays: 90,

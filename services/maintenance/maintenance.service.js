@@ -15,6 +15,9 @@
 //   DB_USAGE_REPORT=0               skip the storage report
 //   RETENTION_SWEEP=on|dry-run|off  default on; unknown values fail safe to dry-run
 //   RETENTION_MAX_DELETES_PER_RUN   default 20000
+//   RETENTION_TIME_BUDGET_MS        time box for the sweep; default 20000, clamped to
+//                                   1000-60000 (raise it to drain a big backlog of
+//                                   closed job listings faster, no code deploy needed)
 //   ATLAS_STORAGE_LIMIT_MB          quota used for the percentage; default 512 (free M0)
 import { collectDbUsage, logDbUsage, resolveStorageLimitMb } from './db-usage.service.js'
 import { runRetentionSweep } from './retention.service.js'
@@ -26,6 +29,14 @@ const describeError = e => String(e?.message || e).slice(0, 200)
 function positiveInt(raw, fallback) {
   const n = Math.floor(Number(raw))
   return Number.isFinite(n) && n > 0 ? n : fallback
+}
+
+// A positive integer clamped into [min, max]; anything else (unset, 0, negative,
+// text) falls back to the default instead of disabling or unbounding the sweep.
+function clampedPositiveInt(raw, { min, max, fallback }) {
+  const n = Math.floor(Number(raw))
+  if (!Number.isFinite(n) || n <= 0) return fallback
+  return Math.min(max, Math.max(min, n))
 }
 
 export function createMaintenanceService({
@@ -70,6 +81,7 @@ export function createMaintenanceService({
         now: now(),
         mode: resolveRetentionMode(env.RETENTION_SWEEP),
         maxPerRun: positiveInt(env.RETENTION_MAX_DELETES_PER_RUN, 20000),
+        timeBudgetMs: clampedPositiveInt(env.RETENTION_TIME_BUDGET_MS, { min: 1000, max: 60000, fallback: 20000 }),
         log,
         ...(sleep ? { sleep } : {}),
         ...(clock ? { clock } : {}),

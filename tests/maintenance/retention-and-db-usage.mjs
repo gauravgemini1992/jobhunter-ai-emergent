@@ -8,14 +8,24 @@
 //      write was blocked for 10+ days, and nobody could see which collection was
 //      responsible without opening Atlas.
 //   2. services/maintenance/retention.service.js (+ retention.policy.js) -- a
-//      bounded, batched sweep that deletes ONLY old telemetry / cache rows.
+//      bounded, batched sweep that deletes ONLY old telemetry / cache rows and
+//      CLOSED job listings. The first production storage report (30 Oct 2026)
+//      showed ingested_company_jobs at 67,235 rows / 498 of the 506 MB in use:
+//      markStaleJobs() only flags a listing 'stale' after ~26h and nothing ever
+//      deleted it, nothing reads it (search reads status 'active' only) and the
+//      migration runbook classes the table as REGENERATE. So rows with status
+//      'stale' that have not been seen for 14+ days may now go -- nothing else
+//      in that table (above all: ACTIVE listings) is ever touched.
 //      TTL indexes are not an option here: every timestamp in this codebase is
 //      an ISO *string*, and MongoDB TTL indexes only expire real Date values.
 //
 // Safety properties these tests pin down (each one is an assertion below):
-//   - only the 6 telemetry/cache collections are ever touched; user-owned,
-//     billing, security-audit and job-inventory collections are never queried;
+//   - only the 6 telemetry/cache collections and the closed-listings slice of
+//     ingested_company_jobs are ever touched; user-owned, billing,
+//     security-audit and sync-state collections are never queried;
 //   - rows with a missing / non-string timestamp are never deleted;
+//   - an ACTIVE job listing is never deleted, however old its timestamp, and a
+//     listing revived between the id lookup and the delete survives;
 //   - audit_logs is limited to the noisy entitlement/quota events (payment and
 //     subscription history is kept);
 //   - deletes go through batched `_id` lists, are capped per run, and are
@@ -105,6 +115,9 @@ function makeFakeDb(seed = {}, cfg = {}) {
     async deleteMany(filter) {
       rec(name, 'deleteMany', { filter })
       const err = injected(name, 'deleteMany'); if (err) throw err.error
+      // Test hook: mutate the store between the sweep's id lookup and its delete
+      // (e.g. an ingestion run that revives a listing in the meantime).
+      if (cfg.beforeDelete) cfg.beforeDelete(name, store)
       if (cfg.deleteNoop) return { deletedCount: 0 }
       const before = (store[name] || []).length
       store[name] = (store[name] || []).filter(d => !matches(d, filter))
@@ -166,9 +179,12 @@ const PROTECTED = [
   'application_reminders', 'application_documents', 'offers', 'subscriptions', 'payments',
   'payment_events', 'subscription_logs', 'admin_audit_log', 'encryption_audit', 'ai_feedback',
   'activity_log', 'activity', 'notifications', 'interview_sessions', 'coach_conversations',
-  'career_profiles', 'ingested_company_jobs', 'company_source_sync_state', 'feature_usage',
+  'career_profiles', 'company_source_sync_state', 'feature_usage',
   'usage_history', 'beta_waitlist', 'admin_users',
 ]
+// 30 Oct 2026: ingested_company_jobs used to be in the list above. It is now
+// swept, but ONLY for status 'stale' rows unseen for 14+ days -- see the seed
+// rows and assertions for it below. company_source_sync_state stays protected.
 
 function seedAll() {
   const seed = {
@@ -194,22 +210,41 @@ function seedAll() {
       { _id: 'l7', event: 'entitlement.decision', created_at: iso(119) },
     ],
     ats_report_cache: [{ _id: 'k1', updated_at: iso(60) }, { _id: 'k2', updated_at: iso(46) }, { _id: 'k3', updated_at: iso(44) }],
+    // The job inventory: ONLY closed ('stale') listings unseen for more than 14 days may go.
+    ingested_company_jobs: [
+      { _id: 'j1', status: 'stale', last_seen_at: iso(20) },                       // closed 20 days ago      -> deleted
+      { _id: 'j2', status: 'stale', last_seen_at: iso(15) },                       // closed 15 days ago      -> deleted
+      { _id: 'j3', status: 'stale', last_seen_at: iso(13) },                       // closed recently         -> kept
+      { _id: 'j4', status: 'active', last_seen_at: iso(40) },                      // ACTIVE, however old     -> kept
+      { _id: 'j5', status: 'stale' },                                              // no timestamp            -> kept
+      { _id: 'j6', status: 'stale', last_seen_at: null },                          // null timestamp          -> kept
+      { _id: 'j7', status: 'stale', last_seen_at: new Date(NOW - 100 * DAY) },     // a Date, not ISO string  -> kept
+      { _id: 'j8', status: 'closed', last_seen_at: iso(100) },                     // any status but 'stale'  -> kept
+      { _id: 'j9', status: 'stale', last_seen_at: iso(14) },                       // exactly on the cutoff   -> kept (strictly older only)
+    ],
   }
   // Ancient rows in protected collections: must survive and must never be queried.
   for (const name of PROTECTED) seed[name] = [{ _id: `${name}-ancient`, createdAt: iso(900), created_at: iso(900), updated_at: iso(900), last_seen_at: iso(900) }]
   return seed
 }
 const ids = (store, name) => (store[name] || []).map(d => d._id).sort()
+const EXPECTED_DELETED = 14 // 12 expired telemetry / cache rows + 2 closed job listings in seedAll()
 
 // ===================================================== 1. policy table (static)
 {
   const names = RETENTION_POLICIES.map(p => p.collection)
-  assert(names.length === 6 && ['perf_samples', 'client_errors', 'visits', 'ai_usage', 'audit_logs', 'ats_report_cache'].every(n => names.includes(n)),
-    'policy table covers exactly the 6 telemetry/cache collections')
-  assert(RETENTION_POLICIES.every(p => Number.isInteger(p.maxAgeDays) && p.maxAgeDays >= 30 && typeof p.field === 'string' && p.field.length > 0),
-    'every policy has an integer window of at least 30 days and a timestamp field')
+  assert(names.length === 7 && ['ingested_company_jobs', 'perf_samples', 'client_errors', 'visits', 'ai_usage', 'audit_logs', 'ats_report_cache'].every(n => names.includes(n)),
+    'policy table covers exactly the 6 telemetry/cache collections plus the closed-listings slice of ingested_company_jobs')
+  assert(RETENTION_POLICIES.every(p => Number.isInteger(p.maxAgeDays) && p.maxAgeDays >= (p.collection === 'ingested_company_jobs' ? 7 : 30) && typeof p.field === 'string' && p.field.length > 0),
+    'every policy has an integer window (30+ days; 7+ for closed listings) and a timestamp field')
   assert(PROTECTED.every(n => !names.includes(n)),
-    'no user-owned, billing, security-audit or job-inventory collection is in the policy table')
+    'no user-owned, billing, security-audit or sync-state collection is in the policy table')
+  const jobsPolicy = RETENTION_POLICIES.find(p => p.collection === 'ingested_company_jobs')
+  assert(!!jobsPolicy && jobsPolicy.field === 'last_seen_at' && jobsPolicy.match?.status === 'stale' && Object.keys(jobsPolicy.match).join() === 'status',
+    'job listings are only ever matched on status "stale" (closed), aged by last_seen_at')
+  assert(jobsPolicy?.maxAgeDays === 14, 'closed listings are kept for 14 days after they were last seen')
+  assert(RETENTION_POLICIES[0].collection === 'ingested_company_jobs', 'the closed-listings purge runs first, so the run budget goes to the table that fills the cluster')
+  assert(!!jobsPolicy?.match && Object.isFrozen(jobsPolicy.match), 'the status match clause is frozen')
   const win = n => RETENTION_POLICIES.find(p => p.collection === n)?.maxAgeDays
   assert(win('visits') >= 90 && win('ai_usage') >= 90, 'visits and ai_usage keep at least the 90-day window the admin analytics can ask for')
   assert(RETENTION_POLICIES.find(p => p.collection === 'ats_report_cache').field === 'updated_at', 'the ATS report cache is aged by updated_at')
@@ -237,7 +272,9 @@ const ids = (store, name) => (store[name] || []).map(d => d._id).sort()
 {
   const { db, store, calls } = makeFakeDb(seedAll())
   const summary = await runRetentionSweep({ db, now: NOW, mode: 'on', sleep: noopSleep, log: silentLog })
-  assert(summary.mode === 'on' && summary.totalDeleted === 12, `default sweep deletes exactly the 12 expired rows (got ${summary.totalDeleted})`)
+  assert(summary.mode === 'on' && summary.totalDeleted === EXPECTED_DELETED, `default sweep deletes exactly the ${EXPECTED_DELETED} expired rows (got ${summary.totalDeleted})`)
+  assert(ids(store, 'ingested_company_jobs').join() === 'j3,j4,j5,j6,j7,j8,j9',
+    'ingested_company_jobs: only CLOSED (stale) listings unseen for more than 14 days go; recently-closed, ACTIVE, timestamp-less / null / Date-typed, other-status and exactly-on-cutoff rows stay')
   assert(ids(store, 'visits').join() === 'v4,v5,v6,v7', 'visits: only rows older than 120 days go; the 119-day row, fresh row, timestamp-less row and Date-typed row stay')
   assert(ids(store, 'perf_samples').join() === 'p3,p4', 'perf_samples: 45-day window (46 days deleted, 44 days kept)')
   assert(ids(store, 'client_errors').join() === 'c2', 'client_errors: 90-day window (100 days deleted, 89 days kept)')
@@ -247,9 +284,64 @@ const ids = (store, name) => (store[name] || []).map(d => d._id).sort()
   assert(calls.filter(c => PROTECTED.includes(c.collection)).length === 0, 'protected collections are never queried, counted or deleted from')
   assert(PROTECTED.every(n => store[n].length === 1), 'every protected collection still holds its ancient row')
   const deleteCalls = calls.filter(c => c.op === 'deleteMany')
-  assert(deleteCalls.length > 0 && deleteCalls.every(c => Object.keys(c.filter).join() === '_id' && Array.isArray(c.filter._id.$in)),
-    'every delete is an explicit _id list (never a bare timestamp filter)')
+  assert(deleteCalls.length > 0 && deleteCalls.every(c => Array.isArray(c.filter._id?.$in) && Object.keys(c.filter).length >= 2),
+    'every delete is an explicit _id list that ALSO repeats the age filter (never a bare timestamp filter, never ids alone)')
   assert(calls.every(c => ['find', 'deleteMany', 'countDocuments'].includes(c.op)), 'the sweep only uses find / deleteMany / countDocuments')
+  const jobCalls = calls.filter(c => c.collection === 'ingested_company_jobs')
+  assert(jobCalls.length > 0 && jobCalls.every(c => c.filter.status === 'stale' && typeof c.filter.last_seen_at?.$lt === 'string'),
+    'every find and delete against the job listings carries status "stale" and a last_seen_at cutoff')
+}
+
+// ===================================================== 3b. closed job listings: races, backlog, quota
+{
+  const jobsOnly = RETENTION_POLICIES.filter(p => p.collection === 'ingested_company_jobs')
+  const closed = (n, prefix = 's') => Array.from({ length: n }, (_, i) => ({ _id: `${prefix}${i}`, status: 'stale', last_seen_at: iso(30) }))
+
+  // A listing that comes back (status active again) between the id lookup and the delete must survive:
+  // the delete repeats the stale + age filter instead of trusting the ids alone.
+  let f = makeFakeDb({ ingested_company_jobs: closed(3) }, {
+    beforeDelete: (name, store) => { if (name === 'ingested_company_jobs') store[name].find(d => d._id === 's1').status = 'active' },
+  })
+  let s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, batchSize: 10, sleep: noopSleep, log: silentLog })
+  assert(ids(f.store, 'ingested_company_jobs').join() === 's1' && s.totalDeleted === 2,
+    'a listing revived between the id lookup and the delete is NOT deleted')
+
+  // The same race for an age-based policy: a cache entry rewritten in the meantime survives.
+  f = makeFakeDb({ ats_report_cache: [{ _id: 'k1', updated_at: iso(60) }, { _id: 'k2', updated_at: iso(60) }] }, {
+    beforeDelete: (name, store) => { store[name].find(d => d._id === 'k2').updated_at = iso(0) },
+  })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: RETENTION_POLICIES.filter(p => p.collection === 'ats_report_cache'), sleep: noopSleep, log: silentLog })
+  assert(ids(f.store, 'ats_report_cache').join() === 'k2', 'a cache entry refreshed between lookup and delete is NOT deleted')
+
+  // A backlog drains in default-size batches (the real table holds ~56,000 closed listings).
+  f = makeFakeDb({ ingested_company_jobs: closed(1250, 'b') })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, sleep: noopSleep, log: silentLog })
+  assert(s.totalDeleted === 1250 && f.store.ingested_company_jobs.length === 0 && f.calls.filter(c => c.op === 'deleteMany').length === 3,
+    '1,250 closed listings drain in 3 default-size batches (500, 500, 250)')
+
+  // The per-run cap bounds a huge backlog; the next hourly run carries on.
+  f = makeFakeDb({ ingested_company_jobs: closed(1250, 'c') })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, maxPerRun: 700, sleep: noopSleep, log: silentLog })
+  assert(s.totalDeleted === 700 && s.capped === true && f.store.ingested_company_jobs.length === 550, 'maxPerRun caps the closed-listings purge; the rest waits for the next hour')
+
+  // Active listings are never deleted, even when every one of them looks ancient (e.g. during an ingestion outage).
+  const allActive = Array.from({ length: 6 }, (_, i) => ({ _id: `a${i}`, status: 'active', last_seen_at: iso(400) }))
+  f = makeFakeDb({ ingested_company_jobs: allActive })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, sleep: noopSleep, log: silentLog })
+  assert(s.totalDeleted === 0 && f.store.ingested_company_jobs.length === 6, 'a table of ACTIVE listings is left completely alone, however old their timestamps')
+
+  // dry-run counts the closed listings without deleting
+  f = makeFakeDb({ ingested_company_jobs: [...closed(4), ...allActive] })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'dry-run', policies: jobsOnly, sleep: noopSleep, log: silentLog })
+  assert(s.totalWouldDelete === 4 && s.totalDeleted === 0 && f.calls.every(c => c.op === 'countDocuments' && c.filter.status === 'stale'),
+    'dry-run counts only the closed listings and deletes nothing')
+
+  // A full cluster refusing the delete stops the sweep at the job table (it runs first).
+  const quotaErr = Object.assign(new Error('you are over your space quota'), { code: 8000 })
+  f = makeFakeDb(seedAll(), { errors: [{ collection: 'ingested_company_jobs', op: 'deleteMany', error: quotaErr }] })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', sleep: noopSleep, log: silentLog })
+  assert(s.blocked === true && s.totalDeleted === 0 && f.calls.every(c => c.collection === 'ingested_company_jobs'),
+    'a write-blocked cluster stops the sweep at the first (job listings) delete without touching anything else')
 }
 
 // ===================================================== 4. batching
@@ -282,7 +374,8 @@ const ids = (store, name) => (store[name] || []).map(d => d._id).sort()
   let f = makeFakeDb(seedAll())
   let s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'dry-run', sleep: noopSleep, log: silentLog })
   assert(f.calls.filter(c => c.op === 'deleteMany').length === 0 && s.totalDeleted === 0, 'dry-run never deletes')
-  assert(s.totalWouldDelete === 12, `dry-run reports the 12 rows it would delete (got ${s.totalWouldDelete})`)
+  assert(s.totalWouldDelete === EXPECTED_DELETED, `dry-run reports the ${EXPECTED_DELETED} rows it would delete (got ${s.totalWouldDelete})`)
+  assert(s.collections.find(c => c.collection === 'ingested_company_jobs')?.wouldDelete === 2, 'dry-run reports the 2 closed job listings it would delete')
   assert(ids(f.store, 'visits').length === 7, 'dry-run leaves every visits row in place')
 
   f = makeFakeDb(seedAll())
@@ -406,14 +499,14 @@ const USAGE_SEED = { ingested_company_jobs: [], ats_report_cache: [], visits: []
 }
 
 // ===================================================== 13. maintenance orchestration
-function makeSvc({ seed = seedAll(), cfg = {}, env = {}, getDbImpl } = {}) {
+function makeSvc({ seed = seedAll(), cfg = {}, env = {}, getDbImpl, clock } = {}) {
   const f = makeFakeDb(seed, { dbStats: DB_STATS, collStats: { ...COLL_STATS, perf_samples: { size: 1, storageSize: 1, totalIndexSize: 1, count: 4 } }, noAggCollStats: true, ...cfg })
   const lines = []
   const capture = level => (...a) => lines.push(`${level}:${a.join(' ')}`)
   let getDbCalls = 0
   const svc = createMaintenanceService({
     getDb: async () => { getDbCalls++; if (getDbImpl) return getDbImpl(f.db); return f.db },
-    env, now: () => NOW, sleep: noopSleep,
+    env, now: () => NOW, sleep: noopSleep, ...(clock ? { clock } : {}),
     log: { log: capture('log'), warn: capture('warn'), error: capture('error') },
   })
   return { svc, f, lines, getDbCalls: () => getDbCalls }
@@ -421,7 +514,7 @@ function makeSvc({ seed = seedAll(), cfg = {}, env = {}, getDbImpl } = {}) {
 {
   const { svc, f, lines } = makeSvc()
   const res = await svc.runHourly()
-  assert(res.usage?.ok === true && res.retention?.totalDeleted === 12, 'runHourly returns the usage report and the sweep summary')
+  assert(res.usage?.ok === true && res.retention?.totalDeleted === EXPECTED_DELETED, 'runHourly returns the usage report and the sweep summary')
   const iUsage = lines.findIndex(l => l.includes('[db-usage]'))
   const iSweep = lines.findIndex(l => l.includes('[retention]'))
   assert(iUsage > -1 && iSweep > -1 && iUsage < iSweep, 'the read-only usage report is logged BEFORE the sweep deletes anything')
@@ -431,10 +524,10 @@ function makeSvc({ seed = seedAll(), cfg = {}, env = {}, getDbImpl } = {}) {
   // usage failure does not stop the sweep
   let { svc, f } = makeSvc({ cfg: { dbStatsError: new Error('boom'), noCollStats: true } })
   let res = await svc.runHourly()
-  assert(res.usage?.ok === false && res.retention?.totalDeleted === 12, 'a failing usage report does not stop the retention sweep')
+  assert(res.usage?.ok === false && res.retention?.totalDeleted === EXPECTED_DELETED, 'a failing usage report does not stop the retention sweep')
 
   // sweep failure does not throw
-  ;({ svc, f } = makeSvc({ cfg: { errors: ['perf_samples', 'client_errors', 'visits', 'ai_usage', 'audit_logs', 'ats_report_cache'].map(c => ({ collection: c, op: 'find', error: new Error('mongo went away') })) } }))
+  ;({ svc, f } = makeSvc({ cfg: { errors: ['ingested_company_jobs', 'perf_samples', 'client_errors', 'visits', 'ai_usage', 'audit_logs', 'ats_report_cache'].map(c => ({ collection: c, op: 'find', error: new Error('mongo went away') })) } }))
   let threw = false
   try { res = await svc.runHourly() } catch { threw = true }
   assert(!threw && res.usage?.ok === true, 'a failing sweep never throws out of runHourly and the usage report is still returned')
@@ -458,15 +551,37 @@ function makeSvc({ seed = seedAll(), cfg = {}, env = {}, getDbImpl } = {}) {
 
   r = makeSvc({ env: { DB_USAGE_REPORT: '0' } })
   res = await r.svc.runHourly()
-  assert(res.usage?.skipped === true && res.retention?.totalDeleted === 12, 'DB_USAGE_REPORT=0 skips the report but still runs retention')
+  assert(res.usage?.skipped === true && res.retention?.totalDeleted === EXPECTED_DELETED, 'DB_USAGE_REPORT=0 skips the report but still runs retention')
 
   r = makeSvc({ env: { RETENTION_SWEEP: 'dry-run' } })
   res = await r.svc.runHourly()
-  assert(res.retention?.mode === 'dry-run' && res.retention?.totalDeleted === 0 && res.retention?.totalWouldDelete === 12, 'RETENTION_SWEEP=dry-run reports but deletes nothing')
+  assert(res.retention?.mode === 'dry-run' && res.retention?.totalDeleted === 0 && res.retention?.totalWouldDelete === EXPECTED_DELETED, 'RETENTION_SWEEP=dry-run reports but deletes nothing')
 
   r = makeSvc({ env: { ATLAS_STORAGE_LIMIT_MB: '5120' } })
   res = await r.svc.runHourly()
   assert(res.usage?.limitMb === 5120, 'ATLAS_STORAGE_LIMIT_MB sets the quota used for the percentage')
+}
+{
+  // RETENTION_TIME_BUDGET_MS: the sweep's time box. Default 20 s; tunable from the Render dashboard
+  // (no code deploy) so the one-off backlog of closed listings can be drained faster if needed.
+  // A fake clock that advances 1,000 ms per reading makes the budget observable.
+  const tick = () => { let t = 0; return () => (t += 1000) }
+  let r = makeSvc({ clock: tick() })
+  let res = await r.svc.runHourly()
+  assert(res.retention?.timeBudgetExhausted === false && res.retention?.totalDeleted === EXPECTED_DELETED, 'by default the sweep has a 20 s budget (a full normal run fits)')
+
+  r = makeSvc({ clock: tick(), env: { RETENTION_TIME_BUDGET_MS: '2500' } })
+  res = await r.svc.runHourly()
+  assert(res.retention?.timeBudgetExhausted === true && res.retention?.totalDeleted > 0 && res.retention?.totalDeleted < EXPECTED_DELETED,
+    'RETENTION_TIME_BUDGET_MS shortens the budget (the sweep stops part-way)')
+
+  r = makeSvc({ clock: tick(), env: { RETENTION_TIME_BUDGET_MS: 'banana' } })
+  res = await r.svc.runHourly()
+  assert(res.retention?.timeBudgetExhausted === false && res.retention?.totalDeleted === EXPECTED_DELETED, 'a garbage RETENTION_TIME_BUDGET_MS falls back to the default')
+
+  r = makeSvc({ clock: tick(), env: { RETENTION_TIME_BUDGET_MS: '0' } })
+  res = await r.svc.runHourly()
+  assert(res.retention?.timeBudgetExhausted === false && res.retention?.totalDeleted === EXPECTED_DELETED, 'a zero RETENTION_TIME_BUDGET_MS falls back to the default instead of disabling the sweep')
 }
 
 // ===================================================== 14. static guards on the source

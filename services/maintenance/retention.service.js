@@ -4,7 +4,10 @@
 // Safety properties (each is asserted in tests/maintenance/retention-and-db-usage.mjs):
 //   * only collections listed in the policy table are ever queried;
 //   * deletes are always an explicit `_id` list found by a prior `find`, never a
-//     bare timestamp filter, in batches of `batchSize`;
+//     bare timestamp filter, in batches of `batchSize` -- and the delete ALSO
+//     repeats the policy's own filter (age, status, events), so a row that
+//     changed between the lookup and the delete (a closed job listing that came
+//     back 'active', a cache entry that was rewritten) survives;
 //   * capped per run (`maxPerRun`) and time-boxed (`timeBudgetMs`) so it can never
 //     dominate the hourly ingestion request it runs inside;
 //   * a write-blocked cluster (Atlas error code 8000) stops the whole sweep at the
@@ -30,7 +33,7 @@ export async function runRetentionSweep({
   policies = RETENTION_POLICIES,
   batchSize = 500,
   maxPerRun = 20000,
-  timeBudgetMs = 10000,
+  timeBudgetMs = 20000,
   pauseMs = 50,
   clock = Date.now,
   sleep = defaultSleep,
@@ -49,7 +52,9 @@ export async function runRetentionSweep({
     if (summary.blocked || summary.capped || summary.timeBudgetExhausted) break
 
     const cutoff = new Date(now - policy.maxAgeDays * DAY_MS).toISOString()
-    const filter = { [policy.field]: { $lt: cutoff } }
+    // `match` (e.g. status: 'stale') goes in first so nothing in it can ever
+    // override the age condition or the event list that follow.
+    const filter = { ...(policy.match || {}), [policy.field]: { $lt: cutoff } }
     if (Array.isArray(policy.events) && policy.events.length) filter.event = { $in: [...policy.events] }
     const entry = { collection: policy.collection, maxAgeDays: policy.maxAgeDays, cutoff }
     summary.collections.push(entry)
@@ -73,7 +78,9 @@ export async function runRetentionSweep({
         const docs = await col.find(filter, { projection: { _id: 1 } }).limit(take).toArray()
         if (!docs.length) break
 
-        const res = await col.deleteMany({ _id: { $in: docs.map(d => d._id) } })
+        // The filter is repeated next to the ids: a row that stopped matching since
+        // the lookup is left alone. `_id` is last so the filter can never replace it.
+        const res = await col.deleteMany({ ...filter, _id: { $in: docs.map(d => d._id) } })
         const n = Number(res?.deletedCount) || 0
         entry.deleted += n
         summary.totalDeleted += n
