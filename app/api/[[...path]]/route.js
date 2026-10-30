@@ -109,6 +109,14 @@ async function handler(request, { params }) {
       const secret = process.env.CRON_SECRET
       const auth = request.headers.get('authorization') || ''
       if (!secret || auth !== `Bearer ${secret}`) return cors(NextResponse.json({ error: 'Unauthorized' }, { status: 401 }))
+      // Housekeeping first (Oct 2026 "Atlas full" incident): a read-only storage
+      // report plus a bounded sweep of old telemetry / cache rows. Time-boxed and
+      // best-effort -- it is wrapped so it can never fail or block the ingestion
+      // below. See services/maintenance/maintenance.service.js.
+      try {
+        const maintenance = await import('@/services/maintenance/maintenance.service')
+        await maintenance.maintenanceService.runHourly()
+      } catch (e) { console.warn('[maintenance] skipped:', e?.message || e) }
       const { companySourceService } = await import('@/services/jobs/sources/company-source.service')
       const result = await companySourceService.ingestAll()
       return cors(NextResponse.json(result))
