@@ -31,6 +31,8 @@
 //      (requires SIMLI_API_KEY) to mint a real Simli faceId via their
 //      Trinity pipeline, then set SIMLI_CHARACTER_01_FACE_ID to the result.
 import { INTERVIEWER_CHARACTERS } from '../interviewer-persona.js'
+import { getInternalLook } from './internal/looks.js'
+import { internalFaceId } from './internal/internal-provider.js'
 
 // characterId (1-9) -> the env var name holding its Simli faceId, once
 // minted. Only character 1 is listed today — requirement 8 is explicit
@@ -39,17 +41,33 @@ import { INTERVIEWER_CHARACTERS } from '../interviewer-persona.js'
 const CHARACTER_FACE_ID_ENV = { 1: 'SIMLI_CHARACTER_01_FACE_ID' }
 
 /**
+ * Does this character have a usable face for the provider in use?
+ *
+ * - 'internal' (the free in-house avatar): all nine characters have a portrait drawn in code
+ *   (services/interview/avatar/internal/looks.js), so every roster id is available.
+ * - 'null' (avatar switched off): nothing is available, and it says so.
+ * - anything else / omitted (Simli): the original behaviour, unchanged.
+ *
  * @param {number} characterId - 1-9, from resolveInterviewerForNumber()/session.persona.character.id
+ * @param {string} [providerName] - InterviewAvatarProvider#providerName
+ * @param {Record<string, string | undefined>} [env] - injectable for tests; defaults to process.env
  * @returns {{ characterId: number, available: boolean, faceId: string|null, reason?: string }}
  */
-export function resolveCharacterAsset(characterId) {
+export function resolveCharacterAsset(characterId, providerName, env = process.env) {
   const character = INTERVIEWER_CHARACTERS.find((c) => c.id === characterId)
   if (!character) return { characterId, available: false, faceId: null, reason: 'unknown_character' }
+
+  if (providerName === 'null') return { characterId, available: false, faceId: null, reason: 'avatar_disabled' }
+
+  if (providerName === 'internal') {
+    if (!getInternalLook(characterId)) return { characterId, available: false, faceId: null, reason: 'asset_not_yet_created' }
+    return { characterId, available: true, faceId: internalFaceId(characterId) }
+  }
 
   const envVar = CHARACTER_FACE_ID_ENV[characterId]
   if (!envVar) return { characterId, available: false, faceId: null, reason: 'asset_not_yet_created' }
 
-  const faceId = process.env[envVar]
+  const faceId = env?.[envVar]
   if (!faceId) return { characterId, available: false, faceId: null, reason: 'face_id_not_configured' }
 
   return { characterId, available: true, faceId }

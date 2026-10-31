@@ -89,8 +89,14 @@ async function section2() {
   // This sandbox genuinely has no SIMLI_API_KEY configured -- an honest,
   // real assertion, not a contrived one.
   assert(!process.env.SIMLI_API_KEY, 'sanity check: SIMLI_API_KEY is genuinely unset in this test environment')
+  // The free in-house avatar is the default now (docs/internal-avatar.md): with nothing configured the
+  // interview gets the animated portraits, never the paid provider and never a broken avatar.
   const selected = getAvatarProvider()
-  assert(selected.providerName === 'null', 'getAvatarProvider() selects NullAvatarProvider when no SIMLI_API_KEY is configured', `got "${selected.providerName}"`)
+  assert(selected.providerName === 'internal', 'getAvatarProvider() selects the free in-house avatar when nothing is configured', `got "${selected.providerName}"`)
+  assert(getAvatarProvider({ SIMLI_API_KEY: 'k' }).providerName === 'internal', 'a Simli key on its own never switches on the paid avatar')
+  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli' }).providerName === 'null', 'opting in to Simli without a key selects NullAvatarProvider (honest "unavailable")')
+  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: 'k' }).providerName === 'simli', 'opting in to Simli with a key selects it')
+  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'none' }).providerName === 'null', 'INTERVIEW_AVATAR_PROVIDER=none selects NullAvatarProvider')
 
   const configured = new SimliAvatarProvider({ apiKey: 'fake-key-for-test' })
   assert(configured.isConfigured() === true, 'SimliAvatarProvider with an apiKey reports isConfigured() === true')

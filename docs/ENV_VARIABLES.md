@@ -51,6 +51,12 @@ On Emergent deployment, `.env` is injected automatically.
 | `RESEND_API_KEY` | Daily briefs, receipts, interview reminders. |
 | `RESEND_FROM_EMAIL` | Verified sender address. |
 
+## Video-interview avatar (all optional, nothing to set for the free default)
+| Var | Effect |
+|---|---|
+| `INTERVIEW_AVATAR_PROVIDER` | Unset / empty / `internal` = the free in-house avatars drawn in the browser (no key, no cost). `simli` = the paid Simli video avatars, only if `SIMLI_API_KEY` is also set. `none` (or `off`, `disabled`, `false`, `0`) = switch avatars off and show the plain Nova orb. See `docs/internal-avatar.md`. |
+| `SIMLI_API_KEY` | Only used when `INTERVIEW_AVATAR_PROVIDER=simli`. A key on its own never turns the paid provider on. |
+
 ## Deployment / CORS
 | Var | Purpose |
 |---|---|

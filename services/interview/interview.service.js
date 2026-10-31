@@ -35,7 +35,7 @@ import { createConversationMemory } from '@/services/interview/conversation-memo
 import { toPublicCoverageView } from '@/services/interview/competency-coverage'
 import { describeState } from '@/services/interview/interview-state-machine'
 import { startInterviewTurns, processAnswerTurn } from '@/services/interview/interview-orchestrator'
-import { getAvatarProvider } from '@/services/interview/avatar/index.js'
+import { getAvatarProvider, toPublicAvatarView } from '@/services/interview/avatar/index.js'
 import { resolveCharacterAsset } from '@/services/interview/avatar/character-assets.js'
 
 export const QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scenario']
@@ -81,14 +81,13 @@ export function toPublicSessionView(session) {
     // Part C avatar layer, additive: whether THIS session's already-assigned
     // character (persona.character.id, resolved once at creation by
     // interviewer-persona.js's deterministic rotation, never re-rolled) has
-    // a real, usable real-time avatar asset right now. `available: false`
-    // is the expected, honest default for every session today (requirement
-    // 12) — the client uses this to decide whether to offer the avatar
-    // presentation at all, never to fake one.
-    avatar: characterId ? (() => {
-      const asset = resolveCharacterAsset(characterId)
-      return { character_id: characterId, available: asset.available, reason: asset.available ? undefined : asset.reason, provider: getAvatarProvider().providerName }
-    })() : null,
+    // a usable avatar right now, and which kind: 'internal' (the free,
+    // in-house animated portrait the browser draws itself — the default),
+    // 'simli' (paid, opt-in only) or 'null' (switched off). `available:
+    // false` is reported honestly (requirement 12) — the client uses this to
+    // decide whether to offer the avatar presentation at all, never to fake
+    // one. Never carries a face id or any credential.
+    avatar: toPublicAvatarView(characterId),
   }
 }
 
@@ -490,10 +489,10 @@ Return JSON:
     const provider = getAvatarProvider()
     if (!provider.isConfigured()) throw Object.assign(new Error('The AI interviewer avatar is not configured yet.'), { code: 'avatar-unavailable' })
 
-    const asset = resolveCharacterAsset(characterId)
+    const asset = resolveCharacterAsset(characterId, provider.providerName)
     if (!asset.available) throw Object.assign(new Error('This interviewer\'s avatar identity is not available yet.'), { code: 'avatar-unavailable', reason: asset.reason })
 
-    return provider.createRealtimeSession({ faceId: asset.faceId, sessionAggregator: `interview:${sessionId}` })
+    return provider.createRealtimeSession({ faceId: asset.faceId, characterId, sessionAggregator: `interview:${sessionId}` })
   }
 
   /**
