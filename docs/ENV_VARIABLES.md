@@ -51,11 +51,16 @@ On Emergent deployment, `.env` is injected automatically.
 | `RESEND_API_KEY` | Daily briefs, receipts, interview reminders. |
 | `RESEND_FROM_EMAIL` | Verified sender address. |
 
-## Video-interview avatar (all optional, nothing to set for the free default)
+## Video-interview avatar (all optional; nothing to set for the default)
 | Var | Effect |
 |---|---|
-| `INTERVIEW_AVATAR_PROVIDER` | Unset / empty / `internal` = the free in-house avatars drawn in the browser (no key, no cost). `simli` = the paid Simli video avatars, only if `SIMLI_API_KEY` is also set. `none` (or `off`, `disabled`, `false`, `0`) = switch avatars off and show the plain Nova orb. See `docs/internal-avatar.md`. |
-| `SIMLI_API_KEY` | Only used when `INTERVIEW_AVATAR_PROVIDER=simli`. A key on its own never turns the paid provider on. |
+| `INTERVIEW_AVATAR_PROVIDER` | Unset / empty / `none` / a typo = no avatar, the plain Nova voice orb (default and kill switch). `simli` = **realistic** lip-synced human faces, one face and voice per interviewer, only if `SIMLI_API_KEY` is also set. `internal` = the free illustrated portraits drawn in the browser (opt-in). See `docs/interview-avatars.md`. |
+| `SIMLI_API_KEY` | Only used when `INTERVIEW_AVATAR_PROVIDER=simli`. A key on its own never turns the paid provider on. Paste it into Render yourself; never commit it. |
+| `SIMLI_MONTHLY_MINUTES_CAP` | Most streamed Simli minutes per calendar month. Default `45` (inside the free plan's 50). Checked against Simli's own history before each session; unreadable usage means no avatar. `0` switches the avatar off. |
+| `SIMLI_CAMERA_ZOOM` | Optional starting camera zoom (above 0, at most 4). Empty = Simli's own framing. |
+| `SIMLI_CHARACTER_01_FACE_ID` ... `SIMLI_CHARACTER_09_FACE_ID` | Optional custom face (paid Simli plan) replacing the ready-made face for that interviewer. |
+| `SIMLI_BASE_URL` | Leave empty for Simli's default. |
+| `INTERVIEW_TTS_MODEL`, `INTERVIEW_TTS_VOICE` | Speech model (default `gpt-4o-mini-tts`) and fallback voice. Each interviewer has their own voice; tone instructions go to `gpt-4o*` models only. |
 
 ## Deployment / CORS
 | Var | Purpose |

@@ -1,6 +1,8 @@
-# In-house interviewer avatars (free)
+# In-house illustrated interviewer avatars (free, opt-in)
 
-The video interview has nine AI interviewers. Each one is a portrait **drawn in code and animated live in the candidate's own browser**, and each one speaks with a **voice the candidate's device already has**. There is no video service, no API key, no per-minute bill and no audio file to host. The paid Simli avatars still exist as an explicit opt-in; they are no longer the default.
+> **Status.** These illustrated portraits are **not the default and not what candidates see**. They were judged too stylised for the product, which wants realistic faces: see [interview-avatars.md](./interview-avatars.md) for the realistic (Simli) avatars and for the switch that decides everything. This avatar stays in the code as a zero-cost option (`INTERVIEW_AVATAR_PROVIDER=internal`), loaded only when selected.
+
+The video interview has nine AI interviewers. Each one is a portrait **drawn in code and animated live in the candidate's own browser**, and each one speaks with a **voice the candidate's device already has**. There is no video service, no API key, no per-minute bill and no audio file to host.
 
 ## What the candidate sees and hears
 
@@ -10,17 +12,17 @@ The video interview has nine AI interviewers. Each one is a portrait **drawn in 
 - With "reduce motion" switched on in the operating system, all the idle movement stops. The mouth still follows the speech, because that is content, not decoration.
 - Hidden browser tab: the animation pauses and costs nothing.
 
-## Turning it on, off, or back to Simli
+## Turning it on
 
 One environment variable decides everything. It is read on the server for every session, so a change on Render takes effect on the next deploy or restart with no code change.
 
 | `INTERVIEW_AVATAR_PROVIDER` | Result |
 |---|---|
-| unset, empty, `internal`, `auto` or any typo | **Free in-house avatars (default).** Nothing else to configure. |
-| `none`, `off`, `null`, `disabled`, `false`, `0` | **Kill switch.** No avatar; the interview page shows the plain Nova voice orb it always had. |
-| `simli` | **Paid** photoreal Simli avatars, but only if `SIMLI_API_KEY` is also set. Without the key it falls back to the plain orb, never to a surprise bill. |
+| `internal` | **These illustrated avatars.** Nothing else to configure. |
+| unset, empty, `none`, `auto` or any typo | **No avatar (default).** The interview page shows the plain Nova voice orb it always had. |
+| `simli` | The realistic Simli avatars, see [interview-avatars.md](./interview-avatars.md). |
 
-A `SIMLI_API_KEY` that happens to be lying around never switches the paid provider on by itself. The browser never receives a face id or a credential: the session view only carries `avatar = { character_id, available, provider }`.
+The browser never receives a face id or a credential: the session view only carries `avatar = { character_id, available, provider }`. This avatar's code (face, animation, lip-sync) is loaded on demand, only for a session whose provider is `internal`, so it adds nothing to the interview page for anyone else.
 
 ## How it works
 
@@ -65,15 +67,15 @@ interview page asks a question ────────────────�
 
 ```
 npm run build:avatar-gallery        # writes ./internal-avatar-gallery.html (one self-contained page)
-npm run test:internal-avatar        # every offline suite for the avatar system, plain node + jsdom
-npm run test:avatar-provider        # the provider switch (default internal, simli opt-in, none kill switch)
+npm run test:internal-avatar        # every offline suite for this illustrated avatar, plain node + jsdom
+npm run test:avatars                # all avatar suites: provider switch, realistic avatars, this one
 ```
 
 The gallery shows all nine interviewers; press **Speak** on one or **Hear all nine** to compare the voices your own device gives them. It runs exactly the modules the live interview runs, so it is also the quickest way to look at a change to a portrait, an expression or a voice. Open it in Chrome, Edge or Safari. Nothing needs a network.
 
 ## Honest limits
 
-- **Stylised, not photoreal.** These are illustrated portraits. Simli is photoreal video; that is what the opt-in is for.
+- **Stylised, not photoreal.** These are illustrated portraits, which is why they are not the default. The realistic faces come from Simli (see [interview-avatars.md](./interview-avatars.md)).
 - **Voices depend on the device.** A Mac, a Windows PC and a phone each ship different free voices, from natural neural voices to plainly robotic ones. The mapping is stable per device, not identical across devices. English voices only.
 - **Lip-sync is estimated** from the words and the browser's timing events, not from the audio. It reads as natural speech but is not phoneme-exact.
 - **No audio is generated, stored or uploaded**, and no new network call, cookie or storage key was added.
