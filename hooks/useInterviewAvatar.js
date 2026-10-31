@@ -93,7 +93,11 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
     setSupported(typeof window !== 'undefined' && !!window.RTCPeerConnection)
   }, [])
 
-  const available = !!avatarMeta?.available
+  // This hook is the PAID Simli path only. When the session's avatar is the free in-house one
+  // (provider 'internal' -- see hooks/useInternalAvatar.js) the browser draws it itself, so there is
+  // nothing to connect to and `available` stays false: every Simli-specific branch in the
+  // interview page stays inert and the browser's own voice speaks, exactly as without an avatar.
+  const available = !!avatarMeta?.available && avatarMeta?.provider !== 'internal'
 
   const teardownClient = useCallback(() => {
     try { clientRef.current?.stop?.() } catch { /* best-effort */ }

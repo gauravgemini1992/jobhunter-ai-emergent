@@ -48,11 +48,13 @@ import { useNovaVideo } from '@/hooks/useNovaVideo'
 import { useInterviewRecording } from '@/hooks/useInterviewRecording'
 import { useMicHealth, PermissionState } from '@/hooks/useMicHealth'
 import { useInterviewAvatar } from '@/hooks/useInterviewAvatar'
+import { useInternalAvatar } from '@/hooks/useInternalAvatar'
 import {
   VideoConsentGate, CameraPreviewTile, VideoControlsBar, NetworkStatusChip,
   VideoCountdown, PauseResumeButton, VideoDiagnosticsNote,
 } from '@/packages/ui/nova/NovaVideoPresence'
 import { InterviewerAvatarStage } from '@/packages/ui/interview/InterviewerAvatarStage'
+import { InternalInterviewerFace } from '@/packages/ui/interview/InternalInterviewerFace'
 import { nova } from '@/packages/config/nova.js'
 
 const TYPES = [
@@ -185,6 +187,10 @@ export default function InterviewPage() {
   // complete no-op in that case, leaving text/voice/video mode exactly as
   // they were before this feature existed. See hooks/useInterviewAvatar.js.
   const avatar = useInterviewAvatar({ sessionId: session?.id, avatarMeta: session?.avatar })
+  // The FREE in-house avatar (nine animated portraits the browser draws itself, speaking with the
+  // browser's own voice -- no vendor, no cost). Active only for a video interview whose session says
+  // provider 'internal' (the default). It does not touch the Simli path above, which stays inert for it.
+  const internalAvatar = useInternalAvatar({ avatarMeta: session?.avatar, enabled: videoMode })
   const avatarErrorToastedRef = useRef(false)
   useEffect(() => {
     if (avatar.status === 'error' && !avatarErrorToastedRef.current) {
@@ -406,7 +412,9 @@ export default function InterviewPage() {
     }
     if (voice.canSpeak && !voice.isMuted) {
       setNovaSpokenForQid(activeQid)
-      voice.speak(activeQuestionText).catch(() => {})
+      // With the in-house avatar the question is asked in the interviewer's own voice, and the face
+      // follows it. optionsFor() is undefined (plain Nova speech) when that avatar is not active.
+      voice.speak(activeQuestionText, internalAvatar.optionsFor(activeQuestionText)).catch(() => {})
     } else if (!voice.supported || voice.isMuted) {
       // Genuinely can't/shouldn't speak (unsupported browser, or muted) —
       // consume the guard so we don't keep re-running for this qid forever.
@@ -498,7 +506,7 @@ export default function InterviewPage() {
     }
     if (!voice.canSpeak) return
     voice.cancelSpeak()
-    voice.speak(activeQuestionText).catch(() => {})
+    voice.speak(activeQuestionText, internalAvatar.optionsFor(activeQuestionText)).catch(() => {})
   }
 
   // Submit the current transcript as an answer → evaluate → decide next step.
@@ -721,7 +729,7 @@ export default function InterviewPage() {
               voice={voice}
               micHealth={micHealth}
               textMode={textMode} setTextMode={setTextMode}
-              videoMode={videoMode} video={video} avatar={avatar}
+              videoMode={videoMode} video={video} avatar={avatar} internalAvatar={internalAvatar}
               paused={paused} onPause={pauseInterview} onResume={resumeInterview}
               showTranscript={showTranscript} setShowTranscript={setShowTranscript}
               editingTranscript={editingTranscript} setEditingTranscript={setEditingTranscript}
@@ -1083,7 +1091,7 @@ function WelcomePhase({
 function LivePhase({
   session, askedCount, isFollowUp, activeQuestionText,
   transcript, setTranscript, voice, micHealth, textMode, setTextMode,
-  videoMode, video, avatar, paused, onPause, onResume,
+  videoMode, video, avatar, internalAvatar, paused, onPause, onResume,
   showTranscript, setShowTranscript, editingTranscript, setEditingTranscript,
   startMic, stopMic, replayQuestion,
   submitAnswer, evaluating, endEarly, completing,
@@ -1098,6 +1106,8 @@ function LivePhase({
   // once via the page-level toast in InterviewPage).
   const avatarActive = videoMode && avatar.available && avatar.status !== 'error'
   const interviewerSpeaking = avatarActive ? avatar.speaking : voice.isSpeaking
+  // With the in-house avatar the interviewer has a name and a face; otherwise it is Nova, as before.
+  const askerName = internalAvatar.active && internalAvatar.displayName ? internalAvatar.displayName : nova.name
   // Part C rebuild — session.questions (the old fixed-array model) is
   // always [] for a live orchestrator-driven session. question_count_target
   // is the same value the server used to size competencyPlan/
@@ -1333,11 +1343,24 @@ function LivePhase({
         <div className="relative z-10">
           {avatarActive ? (
             <InterviewerAvatarStage avatar={avatar} size="lg" />
+          ) : internalAvatar.active ? (
+            // The free in-house avatar: this session's interviewer, drawn in code, speaking with the
+            // browser's own voice. If it ever fails it hands over to the plain orb below.
+            <InternalInterviewerFace
+              characterId={internalAvatar.characterId}
+              controller={internalAvatar.controller}
+              speaking={voice.isSpeaking}
+              listening={voice.isListening}
+              thinking={evaluating || completing}
+              speechText={activeQuestionText}
+              size="lg"
+              fallback={<NovaAvatar speaking={voice.isSpeaking} size="lg" />}
+            />
           ) : (
             <NovaAvatar speaking={interviewerSpeaking} size="lg" />
           )}
           <div className="mt-3 text-[10px] uppercase tracking-[0.32em] text-primary/80">
-            {interviewerSpeaking ? `${nova.name} is asking…` : voice.isListening ? 'Listening…' : evaluating ? 'Thinking…' : `${nova.name} asks`}
+            {interviewerSpeaking ? `${askerName} is asking…` : voice.isListening ? 'Listening…' : evaluating ? 'Thinking…' : `${askerName} asks`}
             {isFollowUp && !interviewerSpeaking ? ' · follow-up' : ''}
           </div>
         </div>
@@ -1453,7 +1476,7 @@ function LivePhase({
               {evaluating ? `${nova.name} is evaluating…` :
                requestingMic ? 'Requesting microphone access…' :
                voice.isListening ? 'Recording — pause when done, I\'ll take it from there.' :
-               interviewerSpeaking ? `${nova.name} is speaking…` :
+               interviewerSpeaking ? `${askerName} is speaking…` :
                canListen ? 'Tap the mic to answer.' :
                textMode ? 'Type your answer above, hit Enter to submit.' :
                'Voice not available.'}

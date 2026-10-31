@@ -176,17 +176,25 @@ export function useNovaVoice() {
     setError(null)
     try {
       setIsSpeaking(true)
+      // `voiceProfile` / `onBoundary` and the extra onStart/onEnd/onError listeners are for the
+      // in-house interviewer avatar (hooks/useInternalAvatar.js): a profile makes the provider pick
+      // that interviewer's own voice, so it must also be the one to choose rate and pitch unless the
+      // caller set them explicitly. Without a profile nothing here changes.
+      const profiled = !!opts.voiceProfile
       await provider.speak(text, {
-        rate: opts.rate ?? 1.02,
-        pitch: opts.pitch ?? 1.0,
+        rate: profiled ? opts.rate : (opts.rate ?? 1.02),
+        pitch: profiled ? opts.pitch : (opts.pitch ?? 1.0),
         volume: opts.volume ?? 1.0,
         voice: opts.voice,
         lang:  opts.lang,
-        onStart: () => setIsSpeaking(true),
-        onEnd:   () => setIsSpeaking(false),
+        voiceProfile: opts.voiceProfile,
+        onBoundary: opts.onBoundary,
+        onStart: (info) => { setIsSpeaking(true); try { opts.onStart?.(info) } catch {} },
+        onEnd:   () => { setIsSpeaking(false); try { opts.onEnd?.() } catch {} },
         onError: (e) => {
           setIsSpeaking(false); setError(e)
           trackEvent('nova_voice_synthesis_failed', { message: e?.error || e?.message })
+          try { opts.onError?.(e) } catch {}
         },
       })
     } catch (e) {

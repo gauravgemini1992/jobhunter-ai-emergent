@@ -13,6 +13,16 @@
 //
 // ZERO cost. Uses only `speechSynthesis` and `SpeechRecognition`.
 // Everything is guarded so SSR imports do not throw.
+//
+// speak() also accepts, all optional and additive:
+//   voiceProfile   { gender, slot, pitch, rate } -- speak as one particular interviewer. The voice is
+//                  chosen deterministically from what this device has installed (see
+//                  voice-selection.js) so the same interviewer always sounds the same.
+//   onStart(info)  info = { voiceKey, rate, pitch, lang } -- which voice is really speaking
+//   onBoundary(e)  every word boundary the browser reports (e.charIndex is where the word starts),
+//                  so a face can move its mouth in time with the voice
+// An explicit `voice`, `rate` or `pitch` always wins over the profile.
+import { resolveSpeechVoice } from './voice-selection.js'
 
 // ────────────────────────────────────────────────────────────────
 // Human-readable translation for browser SpeechRecognition error codes.
@@ -44,6 +54,17 @@ function hasSynthesis() {
 }
 
 function hasRecognition() { return !!getSpeechRecognition() }
+
+// The visitor's own language, so a regional voice matching it can be preferred (en-GB for a UK visitor).
+function localeHint() {
+  try { const l = hasWindow() && window.navigator && window.navigator.language; return typeof l === 'string' ? l : undefined } catch { return undefined }
+}
+
+// A caller's listener must never be able to break the speech itself.
+function safely(fn, ...args) {
+  if (typeof fn !== 'function') return
+  try { fn(...args) } catch { /* ignore: a UI bug must not stop the interview from speaking */ }
+}
 
 // ────────────────────────────────────────────────────────────────
 // Voice selection — pick the most natural voice available on device.
@@ -124,22 +145,30 @@ export function createBrowserVoiceProvider() {
       // Cancel anything already speaking so we never stack.
       this.cancelSpeak()
       const voices = await loadVoicesAsync()
-      const voice = bestVoice(voices, opts.voice)
+      // Speaking as a particular interviewer: the profile picks the voice (and its pitch and rate).
+      const profile = opts.voiceProfile && typeof opts.voiceProfile === 'object' ? opts.voiceProfile : null
+      const resolved = profile ? resolveSpeechVoice(voices, profile, { localeHint: localeHint() }) : null
+      const named = opts.voice ? voices.find((v) => v.voiceURI === opts.voice || v.name === opts.voice) : null
+      const voice = named || (resolved ? resolved.voice : bestVoice(voices, opts.voice))
       return new Promise((resolve, reject) => {
         try {
           const u = new window.SpeechSynthesisUtterance(String(text))
           if (voice) u.voice = voice
-          u.rate   = typeof opts.rate   === 'number' ? opts.rate   : 1.0
-          u.pitch  = typeof opts.pitch  === 'number' ? opts.pitch  : 1.0
+          u.rate   = typeof opts.rate   === 'number' ? opts.rate   : resolved ? resolved.rate  : 1.0
+          u.pitch  = typeof opts.pitch  === 'number' ? opts.pitch  : resolved ? resolved.pitch : 1.0
           u.volume = typeof opts.volume === 'number' ? opts.volume : 1.0
           if (opts.lang) u.lang = opts.lang
-          u.onstart = () => { opts.onStart?.() }
-          u.onend   = () => { currentUtterance = null; opts.onEnd?.(); resolve() }
+          else if (resolved) u.lang = resolved.lang
+          u.onstart = () => {
+            safely(opts.onStart, { voiceKey: voice ? String(voice.voiceURI || voice.name || 'voice') : 'default', rate: u.rate, pitch: u.pitch, lang: u.lang || voice?.lang || '' })
+          }
+          if (typeof opts.onBoundary === 'function') u.onboundary = (e) => safely(opts.onBoundary, e)
+          u.onend   = () => { currentUtterance = null; safely(opts.onEnd); resolve() }
           u.onerror = (e) => {
             currentUtterance = null
             // 'canceled' + 'interrupted' are expected — do not reject.
             if (e?.error === 'canceled' || e?.error === 'interrupted') { resolve(); return }
-            opts.onError?.(e); reject(new Error(e?.error || 'speech-synthesis-failed'))
+            safely(opts.onError, e); reject(new Error(e?.error || 'speech-synthesis-failed'))
           }
           u.onpause  = () => opts.onPause?.()
           u.onresume = () => opts.onResume?.()
