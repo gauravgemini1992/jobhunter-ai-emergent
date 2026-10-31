@@ -7,7 +7,7 @@ import { diag } from '@/services/observability/rc22-log'
 // exercised directly under plain `node` (tests/jobs/search-quality.mjs)
 // without pulling in the "@/"-aliased repository layer above, which only
 // resolves under the Next.js/webpack build (see jsconfig.json).
-import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo } from './search-helpers.js'
+import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo, queryRelevance } from './search-helpers.js'
 import { legacyJobKey } from './sources/canonical-job.js'
 
 // v3.1.0 — Enterprise search engine.
@@ -92,15 +92,10 @@ function matchScore(job, resumeAnalysis, careerProfile) {
   return Math.min(99, Math.max(20, Math.round(skillCoverage + titleAlignment + industryHit + missingBonus + locationBonus + remoteBonus)))
 }
 
-// Query-relevance (independent of user profile) for BEST_MATCH sort on anon or
-// generic queries. Simple token-overlap on title + company.
-function queryRelevance(job, query) {
-  const q = String(query || '').toLowerCase().trim(); if (!q) return 0
-  const tokens = q.split(/\s+/).filter(t => t.length > 1)
-  const hay = `${job.title || ''} ${job.company || ''}`.toLowerCase()
-  let hits = 0; for (const t of tokens) if (hay.includes(t)) hits++
-  return Math.round((hits / Math.max(tokens.length, 1)) * 100)
-}
+// queryRelevance() (title + company token overlap, independent of the user's
+// profile) now lives in search-helpers.js: the direct-source search index ranks
+// with that same function, so the ranking and the `query_relevance` number
+// attached to each result below can never disagree.
 
 // Round 23 — direct company career-source jobs (services/jobs/sources/).
 // Read-only against an already-ingested Mongo collection (populated on an
@@ -111,11 +106,17 @@ function queryRelevance(job, query) {
 // a local dev/test run with no MONGO_URL), direct-source jobs are simply
 // omitted rather than failing the whole search — the aggregator pipeline
 // works completely independently of this.
-async function fetchDirectSourceJobs({ location, country }) {
+//
+// Oct 2026 coverage fix: this used to call getActiveJobs(), which returned the
+// first 1,000 live jobs in natural order whatever the query was, so only ~1,000
+// of ~10,300 live jobs were ever searchable. searchActiveJobs() takes the query
+// and ranks ALL live jobs against it (see sources/job-search-index.js), handing
+// back the best matches as full documents in the same row shape.
+async function fetchDirectSourceJobs({ query, location, country }) {
   try {
     const { companySourceService } = await import('./sources/company-source.service.js')
     const { toLegacySearchShape } = await import('./sources/canonical-job.js')
-    const jobs = await companySourceService.getActiveJobs({ location, country })
+    const jobs = await companySourceService.searchActiveJobs({ query, location, country })
     return jobs.map(toLegacySearchShape)
   } catch (e) {
     diag.start('jobs.directSource.fetch', { location, country }).fail(e)
@@ -135,7 +136,7 @@ async function fetchProviders({ query, location, country }) {
     // quietly restricting every "worldwide" or country-less search to India.
     const [res, directJobs] = await Promise.all([
       providerRegistry.searchAll({ query, location, country, limit: 25 }),
-      fetchDirectSourceJobs({ location, country }),
+      fetchDirectSourceJobs({ query, location, country }),
     ])
     t.ok({ jobs_count: res.jobs?.length || 0, direct_source_count: directJobs.length, skipped: res.skipped_country_locked || [] })
     // Direct-source jobs are listed FIRST — dedupeJobs() (below) keeps the

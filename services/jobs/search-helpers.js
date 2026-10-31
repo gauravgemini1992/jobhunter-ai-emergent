@@ -81,3 +81,41 @@ export function applySort(jobs, sort) {
     default:                return copy.sort(byMatch)
   }
 }
+
+// ---- Query relevance (title + company token overlap) ------------------------
+//
+// Oct 2026: moved here from jobs.service.js (where it was a private function)
+// so the in-process job search index (sources/job-search-index.js) ranks
+// direct-source jobs with the SAME function that fills each result's
+// `query_relevance` field -- one definition, no chance of the ranking and the
+// number shown next to a job drifting apart. Behaviour is unchanged: the three
+// helpers below are the old function cut into pieces (tokenise, build the text
+// to match against, score) so the index can tokenise a query once and pre-build
+// each job's text once, instead of redoing both for all ~10k jobs per search.
+// tests/jobs/job-search-coverage.mjs pins queryRelevance() against a verbatim
+// copy of the old implementation.
+
+// Lower-cased query words of 2+ characters; [] when the query is blank or only
+// has 1-character words (the old function scored those 0 for every job).
+export function queryTokens(query) {
+  const q = String(query || '').toLowerCase().trim()
+  return q ? q.split(/\s+/).filter(t => t.length > 1) : []
+}
+
+// The text a query is matched against.
+export function jobSearchHaystack(job) {
+  return `${job.title || ''} ${job.company || ''}`.toLowerCase()
+}
+
+// 0..100: the share of query tokens that occur as substrings of the haystack.
+export function scoreAgainstTokens(hay, tokens) {
+  let hits = 0; for (const t of tokens) if (hay.includes(t)) hits++
+  return Math.round((hits / Math.max(tokens.length, 1)) * 100)
+}
+
+// Query-relevance (independent of user profile) for BEST_MATCH sort on anon or
+// generic queries. Simple token-overlap on title + company.
+export function queryRelevance(job, query) {
+  const tokens = queryTokens(query)
+  return tokens.length ? scoreAgainstTokens(jobSearchHaystack(job), tokens) : 0
+}

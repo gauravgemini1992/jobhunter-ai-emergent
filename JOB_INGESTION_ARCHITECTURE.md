@@ -205,6 +205,38 @@ not guessed here) moves to `status: 'stale'`, then `'removed'` after a
 further grace period — never hard-deleted immediately, so a transient ATS
 API hiccup doesn't wrongly disappear a still-live posting.
 
+## Search read path (Oct 2026)
+
+Search used to read `ingested_company_jobs` with
+`find({ status: 'active' }).limit(1000)` — the first 1,000 live jobs in
+natural order, whatever the query — so ~9,300 of ~10,300 live jobs could
+never be found. `companySourceService.searchActiveJobs()` replaces it
+(`getActiveJobs()` stays as the degraded-mode read):
+
+- A **light in-process index** (`services/jobs/sources/job-search-index.js`)
+  holds one small row per live job (title + company text, lower-cased
+  location, remote flag, `posted_at`; ~4 MB for ~10.3k jobs), loaded by one
+  projection-only read — descriptions, metadata and URLs are never loaded.
+  No Mongo index is added and no per-search `$regex` scan runs.
+- A search ranks those rows with `queryRelevance()` (the same function that
+  fills each result's `query_relevance`), keeps the top 500, and fetches only
+  those full documents by `_id`. A blank query browses newest-first. Closed
+  jobs never appear: scans and hydration both require `status: 'active'`.
+- The index lives 10 minutes, then refreshes in the background
+  (stale-while-revalidate, single-flight). A failed refresh keeps serving the
+  last good index and is retried after 30 s; a failed cold start falls back to
+  the old bounded read. Look for `[job-search-index]` lines in the web logs.
+- Tuning / kill switch (web service env): `JOB_SEARCH_INDEX=off` restores the
+  old bounded read, `JOB_SEARCH_INDEX_TTL_MS` (30 s – 1 h),
+  `JOB_SEARCH_DIRECT_LIMIT` (20 – 1,000 results per search),
+  `JOB_SEARCH_INDEX_MAX_ROWS` (1,000 – 200,000; the index is capped there and
+  logs `TRUNCATED` if the collection outgrows it).
+
+Cost: one projection scan of the collection per web instance per refresh
+interval while searches are happening (it reads every live document
+server-side but returns only ~2 MB), plus one `_id` lookup of at most 500
+documents per distinct search.
+
 ## Refresh cadence: hourly, as specified — with an honest capacity note
 
 An hourly target is achievable for a modest number of tracked companies

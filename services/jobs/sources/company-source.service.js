@@ -31,6 +31,7 @@ import { canonicalDedupKey } from './canonical-job.js'
 import { mapWithConcurrencyLimit } from './concurrency.js'
 import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } from './memory-guard.js'
 import { jobContentHash, approxJobBytes, hasFallbackPostedAt } from './job-fingerprint.js'
+import { createJobSearchIndex, resolveSearchIndexConfig } from './job-search-index.js'
 
 // A job not re-confirmed by any ingestion run for this long is marked
 // 'stale' rather than deleted outright — deleting could destroy a job a
@@ -175,16 +176,27 @@ function loadRegistry() {
 // service to go back to upserting every job in full on every run (the
 // pre-fix behaviour) without a code revert. Stored documents keep carrying
 // their content_hash either way, so turning it back on needs no migration.
+//
+// Oct 2026 job-search coverage fix: `searchIndexOptions` tunes (or, in tests,
+// fakes the clock of) the in-process search index behind searchActiveJobs() --
+// see job-search-index.js. Production passes nothing: the defaults come from
+// JOB_SEARCH_INDEX / JOB_SEARCH_INDEX_TTL_MS / JOB_SEARCH_DIRECT_LIMIT /
+// JOB_SEARCH_INDEX_MAX_ROWS (JOB_SEARCH_INDEX=off is the kill switch).
 export function createCompanySourceService({
   getDb = realGetDb,
   createGuard = createMemoryGuard,
   log = console.log,
   changeOnlyWrites = process.env.COMPANY_SOURCE_CHANGE_ONLY_WRITES !== '0',
+  searchIndexOptions = {},
 } = {}) {
   async function jobsCol() { return (await getDb()).collection(COLLECTIONS.INGESTED_COMPANY_JOBS) }
   async function syncCol() { return (await getDb()).collection(COLLECTIONS.COMPANY_SOURCE_SYNC_STATE) }
 
+  // Read-only, in-process, built lazily on the first search (nothing is read at construction).
+  const searchIndex = createJobSearchIndex({ getCollection: jobsCol, log, ...resolveSearchIndexConfig(), ...searchIndexOptions })
+
   return {
+  searchIndex,
   listRegistry() { return loadRegistry().companies },
 
   /** Ingest every enabled registry entry once. Safe to call repeatedly
@@ -473,6 +485,30 @@ export function createCompanySourceService({
       jobs = jobs.filter(j => String(j.location || '').toLowerCase().includes(q) || j.workplace_type === 'remote')
     }
     return jobs
+  },
+
+  /** Search-time read used by jobs.service.js (Oct 2026 coverage fix).
+   *
+   * getActiveJobs() above can only ever return the first 1,000 live jobs in
+   * natural order and ignores the user's query, so ~9,300 of ~10,300 live jobs
+   * could never be found. This ranks ALL live jobs against the query -- with
+   * the same relevance function that fills each result's `query_relevance`
+   * (search-helpers.js queryRelevance) -- over a light in-process index, then
+   * returns only the top `limit` (default 500) as FULL documents, in exactly
+   * the row shape getActiveJobs() returns, so toLegacySearchShape() and the
+   * API response are unchanged. A blank query browses newest-first.
+   *
+   * Whatever the index cannot serve -- switched off (JOB_SEARCH_INDEX=off), a
+   * cold start that failed, a failed hydration -- falls back to
+   * getActiveJobs(), i.e. to exactly the old behaviour, rather than failing
+   * the search. `country` is accepted for symmetry with getActiveJobs() and
+   * ignored there too. See job-search-index.js for the design. */
+  async searchActiveJobs({ query = '', location = '', country = null, limit } = {}) {
+    if (!searchIndex.enabled) return this.getActiveJobs({ location, country })
+    const docs = await searchIndex.search({ query, location, limit })
+    if (docs === null) return this.getActiveJobs({ location, country }) // nothing to serve from (the index already logged why)
+    // Same internal-field stripping as getActiveJobs().
+    return docs.map(({ _id, dedup_key, created_at, content_hash, ...rest }) => rest)
   },
 
   /** Honest coverage summary for Part 5/9/13 reporting and the
