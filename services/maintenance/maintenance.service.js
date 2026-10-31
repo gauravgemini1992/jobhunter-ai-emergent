@@ -18,7 +18,9 @@
 //   RETENTION_TIME_BUDGET_MS        time box for the sweep; default 20000, clamped to
 //                                   1000-60000 (raise it to drain a big backlog of
 //                                   closed job listings faster, no code deploy needed)
-//   ATLAS_STORAGE_LIMIT_MB          quota used for the percentage; default 512 (free M0)
+//   ATLAS_STORAGE_LIMIT_MB          quota used for the percentage; default 512 (free M0). The
+//                                   percentage is of the LOGICAL size (data + index), which
+//                                   is what Atlas enforces; on-disk size is logged beside it
 import { collectDbUsage, logDbUsage, resolveStorageLimitMb } from './db-usage.service.js'
 import { runRetentionSweep } from './retention.service.js'
 import { resolveRetentionMode } from './retention.policy.js'

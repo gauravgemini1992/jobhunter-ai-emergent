@@ -1,5 +1,5 @@
-// READ-ONLY database storage report, logged as `[db-usage] report {...}` once per
-// hourly ingestion run.
+// READ-ONLY database storage report, logged as `[db-usage] report <summary> | {...}`
+// once per hourly ingestion run (see logDbUsage for the exact line).
 //
 // Why it exists (Oct 2026): the production Atlas cluster hit 512/512 MB and every
 // write was blocked for 10+ days. Which collection was responsible could only be
@@ -11,10 +11,21 @@
 // estimatedDocumentCount / read-only aggregations (tests/maintenance asserts that
 // no write verb appears in this file).
 //
-// Which number does Atlas's quota actually use? The error text only says "using
-// 512 MB of 512 MB". So the report logs all of them -- logical data, on-disk
-// storage and index sizes -- and computes `usedMb` from the LARGER of
-// (data + index) and (storage + index), which is the conservative reading.
+// Which number does Atlas's quota use? The LOGICAL size: dbStats dataSize + indexSize.
+// The on-disk size (storageSize + indexSize) is NOT what the 512 MB free-tier quota is
+// measured against -- WiredTiger keeps the file space allocated after documents are
+// deleted, so on-disk stays high after a purge while the quota figure drops. Example,
+// figures reported for the production cluster on 31 Oct 2026: data 144.7 MB + index 6.7 MB
+// = 151.4 MB logical = 29.6% of 512 MB, but 270.3 MB on disk (storage + index) = 52.8%.
+// Until then the headline was the LARGER of the two, which showed that cluster at 52.8%.
+//
+// So the headline `usedMb`, `pctOfLimit` and the severity `level` (>= 80% warn, >= 95%
+// error) are all computed from the logical figure, and the on-disk figure is reported
+// separately as `onDiskMb` -- next to the raw dataMb / storageMb / indexMb -- so the two can
+// be compared at a glance. The log line prints both:
+//   [db-usage] report logical 151.4 MB / 29.6% of 512 MB quota; on-disk 270.3 MB | {json}
+// Nothing in the codebase acts on these numbers other than that log line and its level:
+// the retention sweep does not read them.
 //
 // Per-collection numbers come from, in order: the collStats command, the $collStats
 // aggregation stage, and finally a sampled estimate (count x average BSON size of a
@@ -37,7 +48,9 @@ function toRow(name, s, source) {
   const indexMb = mb(s.totalIndexSize)
   return {
     name, count: Number(s.count) || 0, dataMb, storageMb, indexMb, source,
-    weight: Math.max(dataMb, storageMb) + indexMb, // sort key only; stripped before output
+    // Sort key only (stripped before output): what the collection costs in QUOTA, i.e. the
+    // logical size -- the same measure as the headline -- not the file space it still holds.
+    weight: dataMb + indexMb,
   }
 }
 
@@ -80,15 +93,15 @@ export async function collectDbUsage({
 
   try {
     const s = await db.command({ dbStats: 1, scale: 1 })
-    const logical = (Number(s.dataSize) || 0) + (Number(s.indexSize) || 0)
-    const physical = (Number(s.storageSize) || 0) + (Number(s.indexSize) || 0)
-    const usedBytes = Math.max(logical, physical)
+    const logicalBytes = (Number(s.dataSize) || 0) + (Number(s.indexSize) || 0) // what the Atlas quota counts
+    const onDiskBytes = (Number(s.storageSize) || 0) + (Number(s.indexSize) || 0) // allocated file space; does not shrink after deletes
     out.dataMb = mb(s.dataSize)
     out.storageMb = mb(s.storageSize)
     out.indexMb = mb(s.indexSize)
-    out.totalMb = mb(s.totalSize ?? physical)
-    out.usedMb = mb(usedBytes)
-    out.pctOfLimit = Math.round((usedBytes / (limitMb * MiB)) * 1000) / 10
+    out.totalMb = mb(s.totalSize ?? onDiskBytes) // dbStats' own total, which is the on-disk figure; kept for existing log readers
+    out.usedMb = mb(logicalBytes) // HEADLINE: logical size
+    out.onDiskMb = mb(onDiskBytes)
+    out.pctOfLimit = Math.round((logicalBytes / (limitMb * MiB)) * 1000) / 10 // share of the quota, from the logical size
     out.level = out.pctOfLimit >= 95 ? 'error' : out.pctOfLimit >= 80 ? 'warn' : 'info'
     out.objects = Number(s.objects) || 0
     out.ok = true
@@ -116,8 +129,18 @@ export async function collectDbUsage({
   return out
 }
 
+// The human-readable half of the log line: the logical size (the quota figure) and the
+// on-disk size side by side. Never contains braces, so the JSON that follows it on the same
+// line always starts at the first '{'. (A failed report's error text stays in the JSON only:
+// Mongo auth errors quote the command as `{ dbStats: 1 ... }`.)
+export function formatDbUsageSummary(report) {
+  if (!report?.ok) return 'totals unavailable (see error)'
+  const fixed = n => (Number(n) || 0).toFixed(1)
+  return `logical ${fixed(report.usedMb)} MB / ${fixed(report.pctOfLimit)}% of ${report.limitMb} MB quota; on-disk ${fixed(report.onDiskMb)} MB`
+}
+
 export function logDbUsage(report, log = console) {
   const level = !report?.ok ? 'warn' : (report.level || 'info')
   const write = level === 'error' ? log.error : level === 'warn' ? log.warn : log.log
-  write.call(log, '[db-usage] report', JSON.stringify(report))
+  write.call(log, '[db-usage] report', `${formatDbUsageSummary(report)} |`, JSON.stringify(report))
 }

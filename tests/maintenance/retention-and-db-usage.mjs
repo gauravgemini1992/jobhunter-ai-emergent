@@ -33,7 +33,13 @@
 //     immediately instead of hammering every collection;
 //   - modes: on | dry-run | off (unknown values fail SAFE to dry-run);
 //   - neither job can throw into, or run past a budget inside, the ingestion
-//     cron route, and the route calls them BEFORE ingestAll().
+//     cron route, and the route calls them BEFORE ingestAll();
+//   - the storage report's headline figure -- and so its 80% / 95% severity -- is the
+//     LOGICAL size (data + index), which is what Atlas's 512 MB quota is enforced on.
+//     The on-disk size WiredTiger keeps allocated (it does not shrink after deletes) is
+//     reported separately as onDiskMb. Before 31 Oct 2026 the headline was the larger
+//     of the two, so it read 52.8% for a cluster whose quota usage was 29.6% (151.4 MB
+//     logical, 270.3 MB on disk).
 //
 // Fully offline: Mongo is an in-memory fake whose Proxy THROWS on any method the
 // jobs are not supposed to use (drop, insert, update, ...).
@@ -49,7 +55,7 @@ const root = path.resolve(here, '../..')
 
 const { RETENTION_POLICIES, resolveRetentionMode } = await import('../../services/maintenance/retention.policy.js')
 const { runRetentionSweep } = await import('../../services/maintenance/retention.service.js')
-const { collectDbUsage } = await import('../../services/maintenance/db-usage.service.js')
+const { collectDbUsage, logDbUsage } = await import('../../services/maintenance/db-usage.service.js')
 const { createMaintenanceService } = await import('../../services/maintenance/maintenance.service.js')
 
 let failures = 0
@@ -449,7 +455,8 @@ const USAGE_SEED = { ingested_company_jobs: [], ats_report_cache: [], visits: []
   const f = makeFakeDb(USAGE_SEED, { dbStats: DB_STATS, collStats: COLL_STATS })
   const r = await collectDbUsage({ db: f.db, limitMb: 512, topN: 2 })
   assert(r.ok === true && r.dataMb === 300 && r.indexMb === 40 && r.storageMb === 320, 'dbStats are reported in MB')
-  assert(r.usedMb === 360 && r.pctOfLimit === 70.3 && r.level === 'info', 'used = the larger of (data+index) and (storage+index); 360 of 512 MB = 70.3% -> info')
+  assert(r.usedMb === 340 && r.pctOfLimit === 66.4 && r.level === 'info', 'headline used = LOGICAL size (data + index): 340 of 512 MB = 66.4% -> info (not the 360 MB on disk = 70.3%)')
+  assert(r.onDiskMb === 360 && r.totalMb === 360, 'the on-disk size (storage + index) is reported separately as onDiskMb; totalMb is unchanged')
   assert(r.collections.length === 2 && r.collections[0].name === 'ingested_company_jobs' && r.collections[1].name === 'ats_report_cache', 'top-N collections are sorted biggest first')
   assert(r.collections[0].count === 10347 && r.collections[0].dataMb === 200 && r.collections[0].storageMb === 210 && r.collections[0].indexMb === 25 && r.collections[0].source === 'collStats',
     'each collection row carries count, data / storage / index MB and where the number came from')
@@ -463,6 +470,85 @@ const USAGE_SEED = { ingested_company_jobs: [], ats_report_cache: [], visits: []
   assert(r.pctOfLimit === 99.6 && r.level === 'error', '510 of 512 MB (99.6%) -> error')
   r = await collectDbUsage({ db: hi(420, 20).db, limitMb: 5120 })
   assert(r.pctOfLimit === 8.6 && r.level === 'info', 'the quota is configurable (5 GB tier: 440 MB = 8.6% -> info)')
+}
+
+// 31 Oct 2026: Atlas M0 enforces the 512 MB quota on LOGICAL size (data + index), not on the
+// on-disk size WiredTiger keeps allocated after deletes. The figures reported for the
+// production cluster: data 144.7 + index 6.7 = 151.4 MB logical (29.6%) but 270.3 MB on disk
+// (storage 263.6 + index 6.7 = 52.8%) -- and the report headlined the larger, on-disk figure.
+const diskVsLogical = (dataMb, storageMb, indexMb) => makeFakeDb(USAGE_SEED, {
+  dbStats: {
+    dataSize: Math.round(dataMb * MiB), storageSize: Math.round(storageMb * MiB), indexSize: Math.round(indexMb * MiB),
+    totalSize: Math.round((storageMb + indexMb) * MiB), objects: 10347, collections: 4,
+  },
+  collStats: COLL_STATS,
+})
+{
+  const r = await collectDbUsage({ db: diskVsLogical(144.7, 263.6, 6.7).db, limitMb: 512 })
+  assert(r.usedMb === 151.4 && r.pctOfLimit === 29.6 && r.level === 'info',
+    'after the purge the headline is the logical 151.4 MB = 29.6% of the 512 MB quota, not the 270.3 MB on-disk figure (52.8%)')
+  assert(r.onDiskMb === 270.3, 'the on-disk figure (270.3 MB) is still reported, as its own field')
+  assert(r.dataMb === 144.7 && r.storageMb === 263.6 && r.indexMb === 6.7 && r.totalMb === 270.3, 'data / storage / index / total MB keep their meaning')
+}
+{
+  // severity thresholds use the logical figure: on-disk bloat alone must not raise an alarm...
+  let r = await collectDbUsage({ db: diskVsLogical(200, 500, 10).db, limitMb: 512 })
+  assert(r.usedMb === 210 && r.pctOfLimit === 41 && r.level === 'info' && r.onDiskMb === 510,
+    '510 MB allocated on disk (99.6%) but only 210 MB logical (41%) -> info, not error')
+  // ...and a logically full cluster is flagged even when compression keeps it small on disk
+  r = await collectDbUsage({ db: diskVsLogical(480, 150, 20).db, limitMb: 512 })
+  assert(r.usedMb === 500 && r.pctOfLimit === 97.7 && r.level === 'error' && r.onDiskMb === 170,
+    '500 MB logical (97.7%) -> error even though only 170 MB is on disk')
+  r = await collectDbUsage({ db: diskVsLogical(400, 100, 15).db, limitMb: 512 })
+  assert(r.usedMb === 415 && r.pctOfLimit === 81.1 && r.level === 'warn' && r.onDiskMb === 115, '415 MB logical (81.1%) -> warn')
+  r = await collectDbUsage({ db: diskVsLogical(200, 500, 10).db, limitMb: 5120 })
+  assert(r.pctOfLimit === 4.1 && r.level === 'info', 'the logical percentage honours a configurable quota (5 GB tier: 210 MB = 4.1%)')
+}
+{
+  // without dbStats.totalSize the on-disk figure is still storage + index, and the headline still logical
+  const f = makeFakeDb(USAGE_SEED, { dbStats: { dataSize: 100 * MiB, storageSize: 120 * MiB, indexSize: 10 * MiB, objects: 1, collections: 4 }, collStats: COLL_STATS })
+  const r = await collectDbUsage({ db: f.db, limitMb: 512 })
+  assert(r.usedMb === 110 && r.onDiskMb === 130 && r.totalMb === 130, 'with no dbStats.totalSize: logical 110 MB, on-disk 130 MB (storage + index)')
+}
+{
+  // the per-collection ranking follows the same measure: what a collection costs in quota (logical),
+  // not the free space its file still holds after deletes. Both sizes stay visible in its row.
+  const stats = {
+    fragmented: { size: 10 * MiB, storageSize: 300 * MiB, totalIndexSize: 1 * MiB, count: 50 },
+    dense: { size: 100 * MiB, storageSize: 100 * MiB, totalIndexSize: 5 * MiB, count: 5000 },
+  }
+  const f = makeFakeDb({ fragmented: [], dense: [] }, { dbStats: DB_STATS, collStats: stats })
+  const r = await collectDbUsage({ db: f.db, limitMb: 512 })
+  assert(r.collections.map(c => c.name).join() === 'dense,fragmented', 'collections are ranked by logical size (data + index): a mostly-empty file with 300 MB allocated does not outrank a 105 MB one')
+  assert(r.collections[1].dataMb === 10 && r.collections[1].storageMb === 300, "each collection row still shows both its data and its allocated storage")
+}
+{
+  // the log line: logical vs on-disk side by side, severity from the logical level, JSON kept
+  const capture = () => {
+    const out = []
+    const mk = level => (...a) => out.push({ level, line: a.join(' ') })
+    return { out, log: { log: mk('log'), warn: mk('warn'), error: mk('error') } }
+  }
+  const report = await collectDbUsage({ db: diskVsLogical(144.7, 263.6, 6.7).db, limitMb: 512 })
+  let c = capture(); logDbUsage(report, c.log)
+  assert(c.out.length === 1 && c.out[0].level === 'log', 'one info-level line for a healthy cluster')
+  const line = c.out[0].line
+  assert(line.startsWith('[db-usage] report '), 'the line keeps its "[db-usage] report" prefix, so existing log searches still find it')
+  assert(line.includes('logical 151.4 MB / 29.6% of 512 MB quota; on-disk 270.3 MB'), `it says "logical 151.4 MB / 29.6% of 512 MB quota; on-disk 270.3 MB" (got: ${line.slice(0, 120)})`)
+  let parsed = null
+  try { parsed = JSON.parse(line.slice(line.indexOf('{'))) } catch { /* asserted below */ }
+  assert(parsed?.usedMb === 151.4 && parsed?.onDiskMb === 270.3 && parsed?.pctOfLimit === 29.6 && Array.isArray(parsed?.collections), 'the full JSON report is still on the same line and parses')
+
+  c = capture(); logDbUsage(await collectDbUsage({ db: diskVsLogical(400, 100, 15).db, limitMb: 512 }), c.log)
+  assert(c.out.length === 1 && c.out[0].level === 'warn' && c.out[0].line.includes('logical 415.0 MB / 81.1% of 512 MB quota; on-disk 115.0 MB'), 'logical >= 80% logs at warn level')
+  c = capture(); logDbUsage(await collectDbUsage({ db: diskVsLogical(480, 150, 20).db, limitMb: 512 }), c.log)
+  assert(c.out.length === 1 && c.out[0].level === 'error' && c.out[0].line.includes('logical 500.0 MB / 97.7% of 512 MB quota; on-disk 170.0 MB'), 'logical >= 95% logs at error level')
+  c = capture(); logDbUsage(await collectDbUsage({ db: diskVsLogical(200, 500, 10).db, limitMb: 512 }), c.log)
+  assert(c.out.length === 1 && c.out[0].level === 'log', 'a big on-disk allocation with a small logical size stays at info level')
+
+  c = capture(); logDbUsage({ ok: false, error: 'not authorized on admin to execute command dbStats', limitMb: 512, collections: [] }, c.log)
+  assert(c.out.length === 1 && c.out[0].level === 'warn' && c.out[0].line.startsWith('[db-usage] report ') && /totals unavailable/.test(c.out[0].line) && /not authorized/.test(c.out[0].line),
+    'a report without database totals says so in words (and logs at warn level)')
 }
 
 // ===================================================== 12. db-usage fallbacks and failure modes
@@ -518,6 +604,9 @@ function makeSvc({ seed = seedAll(), cfg = {}, env = {}, getDbImpl, clock } = {}
   const iUsage = lines.findIndex(l => l.includes('[db-usage]'))
   const iSweep = lines.findIndex(l => l.includes('[retention]'))
   assert(iUsage > -1 && iSweep > -1 && iUsage < iSweep, 'the read-only usage report is logged BEFORE the sweep deletes anything')
+  assert(lines[iUsage]?.startsWith('log:[db-usage] report ') && lines[iUsage].includes('logical 340.0 MB / 66.4% of 512 MB quota; on-disk 360.0 MB'),
+    'the hourly run logs the logical size and the on-disk size side by side')
+  assert(res.usage?.usedMb === 340 && res.usage?.pctOfLimit === 66.4 && res.usage?.onDiskMb === 360, 'and returns the same figures in the usage result')
   assert(ids(f.store, 'visits').join() === 'v4,v5,v6,v7', 'the orchestrated run actually applied the retention policy')
 }
 {
