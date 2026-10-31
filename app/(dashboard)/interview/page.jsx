@@ -24,6 +24,7 @@
 // Mobile-first: full-height layout, no giant textarea, mic is the hero.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
@@ -54,7 +55,13 @@ import {
   VideoCountdown, PauseResumeButton, VideoDiagnosticsNote,
 } from '@/packages/ui/nova/NovaVideoPresence'
 import { InterviewerAvatarStage } from '@/packages/ui/interview/InterviewerAvatarStage'
-import { InternalInterviewerFace } from '@/packages/ui/interview/InternalInterviewerFace'
+// The in-house illustrated face (opt-in via INTERVIEW_AVATAR_PROVIDER=internal) is loaded only when a
+// session actually uses it, so candidates on the normal or photoreal path never download it.
+const InternalInterviewerFace = dynamic(
+  () => import('@/packages/ui/interview/InternalInterviewerFace').then((m) => m.InternalInterviewerFace),
+  // Until the face's code arrives, show the same plain orb it hands over to if it ever fails.
+  { ssr: false, loading: () => <NovaAvatar speaking={false} size="lg" /> },
+)
 import { nova } from '@/packages/config/nova.js'
 
 const TYPES = [
@@ -1106,8 +1113,10 @@ function LivePhase({
   // once via the page-level toast in InterviewPage).
   const avatarActive = videoMode && avatar.available && avatar.status !== 'error'
   const interviewerSpeaking = avatarActive ? avatar.speaking : voice.isSpeaking
-  // With the in-house avatar the interviewer has a name and a face; otherwise it is Nova, as before.
-  const askerName = internalAvatar.active && internalAvatar.displayName ? internalAvatar.displayName : nova.name
+  // With a photoreal or in-house avatar the interviewer has a name and a face; otherwise it is Nova, as before.
+  const askerName = avatarActive && avatar.displayName ? avatar.displayName
+    : internalAvatar.active && internalAvatar.displayName ? internalAvatar.displayName
+    : nova.name
   // Part C rebuild — session.questions (the old fixed-array model) is
   // always [] for a live orchestrator-driven session. question_count_target
   // is the same value the server used to size competencyPlan/

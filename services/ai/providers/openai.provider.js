@@ -122,17 +122,22 @@ export class OpenAIProvider extends BaseAIProvider {
    * configured here) — implemented strictly per OpenAI's published API
    * contract, matching this file's own transcribe() precedent above.
    *
-   * @param {{ text: string, voice?: string, model?: string, userId?: string }} params
+   * `instructions` is a short description of HOW to say it (tone, pace, warmth). Only the gpt-4o family of
+   * speech models accepts it (the older tts-1 models reject it), so it is sent only to those and quietly
+   * dropped for any other model set through INTERVIEW_TTS_MODEL.
+   *
+   * @param {{ text: string, voice?: string, model?: string, instructions?: string, userId?: string }} params
    * @returns {Promise<{ bytes: Buffer, sampleRate: number, format: 'pcm_s16le', channels: number, model: string, voice: string, requestedAt: string }>}
    */
-  async synthesizeSpeech({ text, voice = TTS_VOICE, model = TTS_MODEL, userId } = {}) {
+  async synthesizeSpeech({ text, voice = TTS_VOICE, model = TTS_MODEL, instructions, userId } = {}) {
     if (!this._apiKeyConfigured) throw Object.assign(new Error('OpenAI speech synthesis is not configured (no OPENAI_API_KEY).'), { code: 'provider-unavailable' })
     const trimmed = (text || '').trim()
     if (!trimmed) throw Object.assign(new Error('No text supplied for speech synthesis.'), { code: 'empty-text' })
     const requestedAt = new Date().toISOString()
     const started = Date.now()
+    const style = typeof instructions === 'string' && instructions.trim() && /^gpt-4o/i.test(String(model)) ? instructions.trim() : null
     try {
-      const res = await this.client.audio.speech.create({ model, voice, input: trimmed, response_format: 'pcm' })
+      const res = await this.client.audio.speech.create({ model, voice, input: trimmed, response_format: 'pcm', ...(style ? { instructions: style } : {}) })
       const bytes = Buffer.from(await res.arrayBuffer())
       const latency = Date.now() - started
       if (userId) { try { const { repos } = await import('@/repositories'); await repos.aiUsage.logCall({ userId, provider: this.name, model, operation: 'tts', prompt_chars: trimmed.length, response_chars: 0, latency_ms: latency }) } catch {} }

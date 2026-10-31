@@ -118,7 +118,9 @@
         "test:avatar-provider": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-avatar-provider.mjs",
         "test:internal-avatar": "node --no-warnings tests/interview/internal-avatar-lipsync.mjs && node --no-warnings tests/interview/internal-avatar-voice.mjs && node --no-warnings tests/interview/internal-avatar-animator.mjs && node --no-warnings tests/interview/internal-avatar-looks.mjs && node --no-warnings tests/interview/internal-avatar-rig.mjs && node --no-warnings tests/interview/internal-avatar-speech.mjs && node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/internal-avatar-provider.mjs && node --no-warnings tests/interview/internal-avatar-driver.mjs && node --no-warnings tests/interview/internal-avatar-client.mjs && node --no-warnings tests/interview/internal-avatar-gallery.mjs",
         "build:avatar-gallery": "node scripts/avatar/build-internal-avatar-gallery.mjs",
-        "test:create-simli-character": "node scripts/avatar/smoke-test-create-simli-character.mjs"
+        "test:create-simli-character": "node scripts/avatar/smoke-test-create-simli-character.mjs",
+        "test:photoreal-avatar": "node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/simli-photoreal.mjs && node --no-warnings tests/interview/simli-photoreal-client.mjs",
+        "test:avatars": "npm run test:avatar-provider && npm run test:photoreal-avatar && npm run test:internal-avatar && npm run test:create-simli-character"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1126.0",

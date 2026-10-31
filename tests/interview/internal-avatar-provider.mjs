@@ -1,13 +1,13 @@
-// Server side of the free, in-house interviewer avatar: the "internal" provider, how the provider is
-// chosen (zero-cost by default, paid Simli only on explicit opt-in, one switch to turn it all off),
-// and what the browser is told about it.
+// Server side of the interviewer avatars: the in-house "internal" provider (illustrated, opt-in), how the
+// provider is chosen (nothing by default, photoreal Simli or the illustrated faces only on an explicit
+// switch), which face plays each character, and what the browser is told about it.
 //
 // Run: node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/internal-avatar-provider.mjs
 import fs from 'node:fs'
 import { createSuite } from './internal-avatar-test-kit.mjs'
 import { InterviewAvatarProvider, NullAvatarProvider } from '../../services/interview/avatar/avatar-provider.js'
 import { InternalAvatarProvider, internalFaceId } from '../../services/interview/avatar/internal/internal-provider.js'
-import { resolveCharacterAsset } from '../../services/interview/avatar/character-assets.js'
+import { resolveCharacterAsset, SIMLI_PRESET_FACES, customFaceEnvVar } from '../../services/interview/avatar/character-assets.js'
 import { getAvatarProvider, avatarProviderMode, toPublicAvatarView } from '../../services/interview/avatar/index.js'
 import { INTERVIEWER_CHARACTERS } from '../../services/interview/interviewer-persona.js'
 
@@ -54,30 +54,35 @@ t.section('1. the internal provider')
 // ---------------------------------------------------------------------------------------------------
 t.section('2. choosing the provider')
 {
-  t.eq(avatarProviderMode({}), 'internal', 'nothing set -> the free in-house avatar')
-  t.eq(avatarProviderMode(undefined), 'internal', 'no env object -> still the free avatar (never a crash)')
-  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: '' }), 'internal', 'empty value -> free avatar')
-  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'auto' }), 'internal', '"auto" means free too: paid is never chosen implicitly')
-  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'internal' }), 'internal', '"internal"')
+  t.eq(avatarProviderMode({}), 'none', 'nothing set -> no avatar: the plain voice orb, exactly as before')
+  t.eq(avatarProviderMode(undefined), 'none', 'no env object -> still none (never a crash)')
+  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: '' }), 'none', 'empty value -> none')
+  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'auto' }), 'none', '"auto" means none: nothing is ever chosen implicitly')
+  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'internal' }), 'internal', '"internal" is the explicit opt-in to the illustrated faces')
   t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: '  INTERNAL ' }), 'internal', 'case and spaces do not matter')
-  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'simli' }), 'simli', '"simli" is the explicit paid opt-in')
+  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'simli' }), 'simli', '"simli" is the explicit opt-in to the photoreal avatars')
   t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'SIMLI' }), 'simli', 'case-insensitive opt-in')
+  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: ' simli ' }), 'simli', 'stray spaces around the value do not break the opt-in')
   for (const off of ['none', 'off', 'null', 'disabled', 'false', '0', ' Off ']) t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: off }), 'none', `"${off}" turns the avatar off`)
-  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'intrnal' }), 'internal', 'a typo falls back to the free avatar rather than to nothing or to paid')
+  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'intrnal' }), 'none', 'a typo means none, never the illustrated faces and never the paid provider')
+  t.eq(avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'similli' }), 'none', 'a typo in "simli" never switches the paid provider on')
 
-  t.eq(getAvatarProvider({}).providerName, 'internal', 'default provider is internal')
+  t.eq(getAvatarProvider({}).providerName, 'null', 'default provider is the null provider (plain orb)')
+  t.ok(getAvatarProvider({}).isConfigured() === false, 'and it reports itself unconfigured, so nothing tries to mint a session')
   t.ok(getAvatarProvider({}) === getAvatarProvider({}), 'the same instance is reused')
-  t.eq(getAvatarProvider({ SIMLI_API_KEY: 'sk-live-123' }).providerName, 'internal', 'a Simli key lying around does NOT switch on a paid avatar')
+  t.eq(getAvatarProvider({ SIMLI_API_KEY: 'sk-live-123' }).providerName, 'null', 'a Simli key lying around does NOT switch on a paid avatar')
   t.eq(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'internal', SIMLI_API_KEY: 'sk-live-123' }).providerName, 'internal', 'explicit internal wins over a key')
   const simli = getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: 'sk-live-123' })
   t.eq(simli.providerName, 'simli', 'opting in with a key gives Simli')
   t.eq(simli.isConfigured(), true, 'and it is configured')
+  t.eq(simli.hasBudgetGuard, true, 'the provider the factory builds always carries the monthly spending guard')
   t.ok(simli === getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: 'sk-live-123' }), 'Simli instance is reused for the same key')
+  t.ok(simli !== getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: 'sk-live-123', SIMLI_MONTHLY_MINUTES_CAP: '900' }), 'a changed cap builds a new provider, so the new cap is honoured')
   t.eq(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli' }).providerName, 'null', 'opting in to Simli with no key degrades to "off", not to a surprise')
   t.eq(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: '__missing__' }).providerName, 'null', 'the registry "__missing__" sentinel counts as no key')
   const off = getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'none', SIMLI_API_KEY: 'sk-live-123' })
   t.ok(off instanceof NullAvatarProvider && off.isConfigured() === false, 'the kill switch beats everything, key included')
-  t.eq(getAvatarProvider().providerName, process.env.INTERVIEW_AVATAR_PROVIDER ? getAvatarProvider(process.env).providerName : 'internal', 'with no argument it reads the real environment')
+  t.eq(getAvatarProvider().providerName, getAvatarProvider(process.env).providerName, 'with no argument it reads the real environment')
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -98,28 +103,52 @@ t.section('3. which characters have a face')
   for (const id of IDS) t.eq(resolveCharacterAsset(id, 'null'), { characterId: id, available: false, faceId: null, reason: 'avatar_disabled' }, `character ${id} with the avatar off`)
   t.eq(resolveCharacterAsset(99, 'null').reason, 'unknown_character', 'an unknown character is still unknown when the avatar is off')
 
-  // the pre-existing Simli behaviour is untouched
-  t.eq(resolveCharacterAsset(1), { characterId: 1, available: false, faceId: null, reason: 'face_id_not_configured' }, 'Simli, one argument, no env: character 1 has no face id yet')
-  t.eq(resolveCharacterAsset(1, 'simli', { SIMLI_CHARACTER_01_FACE_ID: 'face-abc' }), { characterId: 1, available: true, faceId: 'face-abc' }, 'Simli with a face id in the given env')
-  for (let id = 2; id <= 9; id++) t.eq(resolveCharacterAsset(id, 'simli', {}).reason, 'asset_not_yet_created', `Simli character ${id} still has no paid face`)
+  // Simli: every character has a ready-made photoreal face, a custom face id overrides it
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  for (const id of IDS) {
+    const a = resolveCharacterAsset(id, 'simli', {})
+    t.eq(a.available, true, `Simli character ${id}: a ready-made face is available with nothing configured`)
+    t.ok(UUID.test(a.faceId), `Simli character ${id}: the face id is a real id (${a.faceId})`)
+    t.eq(a.faceId, SIMLI_PRESET_FACES[id].id, `Simli character ${id}: it is the preset ${SIMLI_PRESET_FACES[id].name}`)
+  }
+  t.eq(resolveCharacterAsset(1), { characterId: 1, available: true, faceId: SIMLI_PRESET_FACES[1].id }, 'with no provider argument and no env, character 1 has its ready-made face')
+  t.eq(resolveCharacterAsset(1, 'simli', { SIMLI_CHARACTER_01_FACE_ID: 'face-abc' }), { characterId: 1, available: true, faceId: 'face-abc' }, 'a custom face id in the env replaces the preset')
+  t.eq(resolveCharacterAsset(1, 'simli', { SIMLI_CHARACTER_01_FACE_ID: '  face-abc  ' }).faceId, 'face-abc', 'a custom face id is trimmed')
+  t.eq(resolveCharacterAsset(1, 'simli', { SIMLI_CHARACTER_01_FACE_ID: '   ' }).faceId, SIMLI_PRESET_FACES[1].id, 'a blank custom value falls back to the preset instead of breaking the avatar')
+  t.eq(resolveCharacterAsset(1, 'simli', { SIMLI_CHARACTER_01_FACE_ID: '' }).faceId, SIMLI_PRESET_FACES[1].id, 'an empty custom value falls back to the preset')
+  t.eq(resolveCharacterAsset(3, 'simli', { SIMLI_CHARACTER_01_FACE_ID: 'face-abc' }).faceId, SIMLI_PRESET_FACES[3].id, "character 1's custom face never leaks onto character 3")
+  for (const id of IDS) t.eq(resolveCharacterAsset(id, 'simli', { [customFaceEnvVar(id)]: `custom-${id}` }).faceId, `custom-${id}`, `character ${id}: its own env var (${customFaceEnvVar(id)}) overrides its preset`)
+  t.eq(IDS.map(customFaceEnvVar), ['SIMLI_CHARACTER_01_FACE_ID', 'SIMLI_CHARACTER_02_FACE_ID', 'SIMLI_CHARACTER_03_FACE_ID', 'SIMLI_CHARACTER_04_FACE_ID', 'SIMLI_CHARACTER_05_FACE_ID', 'SIMLI_CHARACTER_06_FACE_ID', 'SIMLI_CHARACTER_07_FACE_ID', 'SIMLI_CHARACTER_08_FACE_ID', 'SIMLI_CHARACTER_09_FACE_ID'], 'the override env vars are numbered 01 to 09 (character 1 keeps its original name)')
+  t.eq(new Set(IDS.map(id => SIMLI_PRESET_FACES[id].id)).size, 9, 'nine different faces: no two interviewers look alike')
+  t.eq(Object.keys(SIMLI_PRESET_FACES).length, 9, 'the preset table has exactly the nine roster entries')
+  t.ok(Object.isFrozen(SIMLI_PRESET_FACES) && IDS.every(id => Object.isFrozen(SIMLI_PRESET_FACES[id])), 'the preset table cannot be changed at runtime')
 }
 
 // ---------------------------------------------------------------------------------------------------
 t.section('4. what the browser is told')
 {
   const KEYS = ['character_id', 'available', 'reason', 'provider']
+  const INTERNAL = { INTERVIEW_AVATAR_PROVIDER: 'internal' }
   for (const id of IDS) {
-    const v = toPublicAvatarView(id, {})
-    t.eq(v, { character_id: id, available: true, provider: 'internal' }, `character ${id}: available, drawn in the browser`)
+    const v = toPublicAvatarView(id, INTERNAL)
+    t.eq(v, { character_id: id, available: true, provider: 'internal' }, `character ${id}: available, drawn in the browser (explicit opt-in)`)
     t.ok(Object.keys(JSON.parse(JSON.stringify(v))).every(k => KEYS.includes(k)), `character ${id}: only known, harmless fields`)
+    t.eq(toPublicAvatarView(id, {}), { character_id: id, available: false, reason: 'avatar_disabled', provider: 'null' }, `character ${id}: by default no avatar is offered, the page keeps the plain orb`)
   }
   t.eq(toPublicAvatarView(0, {}), null, 'no character, no avatar block')
   t.eq(toPublicAvatarView(undefined, {}), null, 'missing character id gives null')
   t.eq(toPublicAvatarView(4, { INTERVIEW_AVATAR_PROVIDER: 'none' }), { character_id: 4, available: false, reason: 'avatar_disabled', provider: 'null' }, 'kill switch: the page falls back to the orb')
   t.eq(toPublicAvatarView(2, { INTERVIEW_AVATAR_PROVIDER: 'simli' }), { character_id: 2, available: false, reason: 'avatar_disabled', provider: 'null' }, 'Simli with no key: unavailable and honest')
-  const simliView = toPublicAvatarView(1, { INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: 'k', SIMLI_CHARACTER_01_FACE_ID: 'face-abc' })
-  t.eq(simliView, { character_id: 1, available: true, provider: 'simli' }, 'Simli opted in and configured: the face id stays on the server')
-  t.ok(!JSON.stringify(simliView).includes('face-abc'), 'the Simli face id is never sent to the browser')
+  const SIMLI_ENV = { INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: 'view-test-key' }
+  for (const id of IDS) {
+    const v = toPublicAvatarView(id, SIMLI_ENV)
+    t.eq(v, { character_id: id, available: true, provider: 'simli' }, `character ${id}: Simli opted in and keyed: offered with nothing else to configure`)
+    t.ok(!JSON.stringify(v).includes(SIMLI_PRESET_FACES[id].id), `character ${id}: the face id stays on the server`)
+  }
+  const customView = toPublicAvatarView(1, { ...SIMLI_ENV, SIMLI_CHARACTER_01_FACE_ID: 'face-abc' })
+  t.eq(customView, { character_id: 1, available: true, provider: 'simli' }, 'a custom face changes nothing the browser sees')
+  t.ok(!JSON.stringify(customView).includes('face-abc'), 'a custom Simli face id is never sent to the browser')
+  t.ok(!JSON.stringify(customView).includes('view-test-key'), 'the API key is never sent to the browser')
 }
 
 // ---------------------------------------------------------------------------------------------------

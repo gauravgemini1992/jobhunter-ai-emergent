@@ -41,6 +41,7 @@
 import { InterviewAvatarProvider } from './avatar-provider.js'
 import { getProvider } from '@/services/ai/providers/index.js'
 import { resamplePCM16Mono } from './pcm-resample.js'
+import { DEFAULT_MONTHLY_MINUTES_CAP } from './simli-budget.js'
 
 const DEFAULT_BASE_URL = 'https://api.simli.ai'
 // Documented realtime input rate for Simli's client SDK (see the
@@ -49,14 +50,35 @@ const DEFAULT_BASE_URL = 'https://api.simli.ai'
 // callers who have no actual choice in the matter.
 const SIMLI_REALTIME_SAMPLE_RATE = 16000
 const DEFAULT_MAX_SESSION_LENGTH_SEC = 3600
-const DEFAULT_MAX_IDLE_TIME_SEC = 300
+// How long Simli keeps a stream open with no audio sent to it. A candidate's answer can run several
+// minutes while the avatar has nothing to say, so 5 minutes (Simli's default) is too tight; 8 minutes
+// still ends a forgotten tab promptly, and the page falls back to the normal voice if it ever does end.
+const DEFAULT_MAX_IDLE_TIME_SEC = 480
+
+/** A usable camera zoom for Trinity-2 faces: a number above 0 and at most 4 (Simli's documented range), else null. */
+export function parseCameraZoom(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return null
+  const n = Number(String(value).trim())
+  return Number.isFinite(n) && n > 0 && n <= 4 ? n : null
+}
 
 export class SimliAvatarProvider extends InterviewAvatarProvider {
+  /**
+   * @param {object} [opts]
+   * @param {import('./simli-budget.js').SimliBudget | null} [opts.budget] the monthly spending guard. The
+   *   production factory (index.js) always passes one; without it no cap is enforced, which only the tests
+   *   that exercise request shaping on their own rely on.
+   * @param {number} [opts.capMinutes] monthly cap in minutes, used with `budget`
+   * @param {number | null} [opts.cameraZoom] optional Trinity-2 starting zoom (SIMLI_CAMERA_ZOOM), null = Simli's own framing
+   */
   constructor({
     apiKey = process.env.SIMLI_API_KEY,
     baseUrl = process.env.SIMLI_BASE_URL || DEFAULT_BASE_URL,
     ttsProvider = null,
     fetchImpl = fetch,
+    budget = null,
+    capMinutes = DEFAULT_MONTHLY_MINUTES_CAP,
+    cameraZoom = null,
   } = {}) {
     super()
     this._apiKey = apiKey && apiKey !== '__missing__' ? apiKey : null
@@ -66,6 +88,18 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
     // constructing a SimliAvatarProvider never itself requires OPENAI_API_KEY.
     this._injectedTTSProvider = ttsProvider
     this._fetch = fetchImpl
+    this._budget = budget
+    this._capMinutes = capMinutes
+    this._cameraZoom = parseCameraZoom(cameraZoom)
+  }
+
+  /** True when a spending guard is attached (see simli-budget.js). */
+  get hasBudgetGuard() { return !!this._budget }
+
+  /** Cache-only: why the page should not be offered an avatar right now (e.g. 'monthly_cap'), or null. */
+  blockedReason() {
+    if (!this._budget || !this._apiKey) return null
+    return this._budget.blockedReason({ apiKey: this._apiKey, baseUrl: this._baseUrl, capMinutes: this._capMinutes })
   }
 
   get providerName() { return 'simli' }
@@ -100,6 +134,20 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
     if (!this.isConfigured()) throw Object.assign(new Error('Simli avatar provider is not configured (no SIMLI_API_KEY).'), { code: 'avatar-provider-unavailable' })
     if (!faceId) throw Object.assign(new Error('createRealtimeSession requires a faceId.'), { code: 'avatar-missing-face-id' })
 
+    // The spending guard runs BEFORE anything is minted: no token, no session, no minutes.
+    let sessionLengthSec = maxSessionLengthSec
+    if (this._budget) {
+      const gate = await this._budget.check({ apiKey: this._apiKey, baseUrl: this._baseUrl, capMinutes: this._capMinutes })
+      if (!gate.ok) {
+        const message = gate.reason === 'monthly_cap'
+          ? 'The live interviewer avatar is paused: this month\'s avatar minutes are used up.'
+          : 'The live interviewer avatar is paused: its usage could not be checked.'
+        throw Object.assign(new Error(message), { code: 'avatar-unavailable', reason: gate.reason })
+      }
+      // No session may run past what is left of the month's cap.
+      sessionLengthSec = Math.max(60, Math.min(maxSessionLengthSec, Math.floor(gate.remainingMinutes * 60)))
+    }
+
     const tokenRes = await this._call('/compose/token', {
       method: 'POST',
       body: {
@@ -107,14 +155,16 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
         apiVersion: 'v2',
         ...(sessionAggregator ? { sessionAggregator } : {}),
         handleSilence: true,
-        maxSessionLength: maxSessionLengthSec,
+        maxSessionLength: sessionLengthSec,
         maxIdleTime: maxIdleTimeSec,
         audioInputFormat: 'pcm16',
+        ...(this._cameraZoom ? { camera: { zoom: this._cameraZoom } } : {}),
       },
     })
     if (!tokenRes?.session_token || tokenRes.session_token === 'FAIL TOKEN') {
       throw Object.assign(new Error(tokenRes?.detail || 'Simli did not return a usable session token.'), { code: 'avatar-session-failed' })
     }
+    if (Array.isArray(tokenRes.warnings) && tokenRes.warnings.length) console.warn('[simli] session token warnings:', tokenRes.warnings.join('; '))
 
     const iceServers = await this._call('/compose/ice', { method: 'GET' })
 
@@ -123,16 +173,18 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
       faceId,
       sessionToken: tokenRes.session_token,
       iceServers: Array.isArray(iceServers) ? iceServers : [],
-      maxSessionLengthSec,
+      maxSessionLengthSec: sessionLengthSec,
       maxIdleTimeSec,
     }
   }
 
   /**
-   * @param {{ text: string, userId?: string }} params
+   * @param {{ text: string, userId?: string, voice?: string, instructions?: string }} params
+   *   `voice` and `instructions` are this interviewer's own voice and delivery (see speech-style.js);
+   *   when omitted the text-to-speech provider's defaults apply.
    * @returns {Promise<import('./avatar-provider.js').AvatarSpeechAudio>}
    */
-  async prepareSpeechAudio({ text, userId } = {}) {
+  async prepareSpeechAudio({ text, userId, voice, instructions } = {}) {
     if (!this.isConfigured()) throw Object.assign(new Error('Simli avatar provider is not configured (no SIMLI_API_KEY).'), { code: 'avatar-provider-unavailable' })
     const trimmed = (text || '').trim()
     if (!trimmed) throw Object.assign(new Error('prepareSpeechAudio requires non-empty text.'), { code: 'avatar-empty-text' })
@@ -140,7 +192,12 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
     const tts = this._resolveTTSProvider()
     if (!tts.supportsTTS()) throw Object.assign(new Error(`${tts.name} does not support speech synthesis (needed for the avatar's voice).`), { code: 'avatar-tts-unavailable' })
 
-    const synthesized = await tts.synthesizeSpeech({ text: trimmed, userId })
+    const synthesized = await tts.synthesizeSpeech({
+      text: trimmed,
+      userId,
+      ...(voice ? { voice } : {}),
+      ...(instructions ? { instructions } : {}),
+    })
     const resampled = resamplePCM16Mono(synthesized.bytes, synthesized.sampleRate, SIMLI_REALTIME_SAMPLE_RATE)
     return { audioBase64: resampled.toString('base64'), sampleRate: SIMLI_REALTIME_SAMPLE_RATE, format: 'pcm_s16le', channels: 1 }
   }

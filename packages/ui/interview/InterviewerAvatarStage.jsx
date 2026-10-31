@@ -45,15 +45,19 @@ export function InterviewerAvatarStage({ avatar, size = 'lg', className = '' }) 
     avatar.audioRef.current?.play?.().catch(() => {})
   }, [avatar.status, avatar.videoRef, avatar.audioRef])
 
-  const dims = size === 'lg' ? 'w-40 h-40 sm:w-48 sm:h-48' : size === 'md' ? 'w-28 h-28' : 'w-16 h-16'
+  // A real person on a video call, not a badge: the large size is a roomy rounded tile so the face is
+  // big enough to read expressions and lip movement (the earlier 160-192px circle shrank a waist-up
+  // frame down to a thumbnail). The feed is square (Simli's default 768x768), so the tile stays square.
+  const dims = size === 'lg' ? 'w-60 h-60 sm:w-72 sm:h-72' : size === 'md' ? 'w-32 h-32' : 'w-16 h-16'
+  const shape = size === 'lg' ? 'rounded-3xl' : 'rounded-2xl'
 
   return (
-    <div className={cn('relative rounded-full overflow-hidden border border-white/[0.08] bg-black/60', dims, className)}>
+    <div className={cn('relative overflow-hidden border border-white/[0.08] bg-black/60 shadow-xl shadow-black/30', shape, dims, className)}>
       <video
         ref={avatar.videoRef}
         autoPlay
         playsInline
-        className="w-full h-full object-cover"
+        className="w-full h-full object-cover object-top"
         aria-label="Live AI interviewer"
       />
       <audio ref={avatar.audioRef} autoPlay />
@@ -72,7 +76,7 @@ export function InterviewerAvatarStage({ avatar, size = 'lg', className = '' }) 
         </div>
       )}
       {avatar.speaking && (
-        <span className="absolute inset-0 rounded-full border-2 border-purple-400/70 animate-pulse" aria-hidden="true" />
+        <span className={cn('absolute inset-0 border-2 border-purple-400/70 animate-pulse', shape)} aria-hidden="true" />
       )}
     </div>
   )

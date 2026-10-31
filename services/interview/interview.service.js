@@ -36,6 +36,7 @@ import { toPublicCoverageView } from '@/services/interview/competency-coverage'
 import { describeState } from '@/services/interview/interview-state-machine'
 import { startInterviewTurns, processAnswerTurn } from '@/services/interview/interview-orchestrator'
 import { getAvatarProvider, toPublicAvatarView } from '@/services/interview/avatar/index.js'
+import { avatarSpeechDelivery } from '@/services/interview/avatar/speech-style.js'
 import { resolveCharacterAsset } from '@/services/interview/avatar/character-assets.js'
 
 export const QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scenario']
@@ -513,7 +514,11 @@ Return JSON:
     const provider = getAvatarProvider()
     if (!provider.isConfigured()) throw Object.assign(new Error('The AI interviewer avatar is not configured yet.'), { code: 'avatar-unavailable' })
 
-    return provider.prepareSpeechAudio({ text, userId })
+    // The interviewer's own voice and the delivery that fits this moment (welcoming at the start,
+    // warm after a strong answer, gentle after a weak one). Presentation only: it changes how the
+    // already-decided text is said, never what is said or how anything is scored.
+    const { voice, instructions } = avatarSpeechDelivery(session)
+    return provider.prepareSpeechAudio({ text, userId, voice, instructions })
   }
 }
 

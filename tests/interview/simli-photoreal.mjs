@@ -1,0 +1,588 @@
+// The photoreal (Simli) interviewer avatar: the parts that protect the bill and shape the voice.
+// Everything here runs the real production modules; only the network is faked, so no SIMLI_API_KEY,
+// OPENAI_API_KEY or internet is needed and nothing can reach a real service.
+//
+//   1-4  the monthly minute cap (the spending guard)    services/interview/avatar/simli-budget.js
+//   5-6  the provider obeys the guard, session length   services/interview/avatar/simli-provider.js
+//   7    switch + public view                           services/interview/avatar/index.js
+//   8    voice and tone per interviewer and moment      services/interview/avatar/speech-style.js
+//   9    OpenAI speech "instructions"                   services/ai/providers/openai.provider.js
+//   10   the service wires it all together              services/interview/interview.service.js
+//   11   static guards (client never sees the key, avatar never feeds scoring, lazy loading)
+//
+// Run: node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/simli-photoreal.mjs
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createSuite } from './internal-avatar-test-kit.mjs'
+
+const t = createSuite('simli-photoreal')
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const read = rel => fs.readFileSync(path.join(repoRoot, rel), 'utf8')
+
+const KEY = 'sk-test-simli-key-0123456789'
+const MIN = 60
+
+// ---- a fake network: history, token and ICE answers from Simli; anything else is an error -------------
+const net = { real: null, calls: [], usedSeconds: 0, historyStatus: 200, historyBody: null, token: 'tok-abc', tokenWarnings: undefined, ice: [{ urls: ['stun:stun.example.org:3478'] }] }
+const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
+function installFakeNet() {
+  net.real = globalThis.fetch
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url)
+    net.calls.push({ url: u, opts })
+    if (u.includes('/history/sessions')) {
+      if (net.historyStatus !== 200) return json({ detail: 'history refused' }, net.historyStatus)
+      return json(net.historyBody ?? { sessions: net.usedSeconds ? [{ sessionTotalTime: net.usedSeconds }] : [] })
+    }
+    if (u.endsWith('/compose/token')) return json({ session_token: net.token, ...(net.tokenWarnings ? { warnings: net.tokenWarnings } : {}) })
+    if (u.endsWith('/compose/ice')) return json(net.ice)
+    throw new Error(`unexpected network call to ${u}`)
+  }
+}
+function resetNet() { net.calls.length = 0; net.usedSeconds = 0; net.historyStatus = 200; net.historyBody = null; net.token = 'tok-abc'; net.tokenWarnings = undefined }
+const historyCalls = () => net.calls.filter(c => c.url.includes('/history/sessions'))
+const tokenCalls = () => net.calls.filter(c => c.url.endsWith('/compose/token'))
+const iceCalls = () => net.calls.filter(c => c.url.endsWith('/compose/ice'))
+
+// a Budget that talks to its own fake history (separate from the global fake network) and a fake clock
+function historyFetch(initial = { minutes: 0 }) {
+  const state = { ...initial, calls: [], delayMs: 0 }
+  const fn = async (url, opts) => {
+    state.calls.push({ url, opts })
+    if (state.delayMs) await new Promise(r => setTimeout(r, state.delayMs))
+    if (state.throwError) throw state.throwError
+    if (state.status && state.status !== 200) return json({ detail: 'refused' }, state.status)
+    if (state.rawBody !== undefined) return json(state.rawBody)
+    if (state.badJson) return { ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token <') } }
+    const sessions = state.sessions ?? (state.minutes ? [{ sessionTotalTime: state.minutes * MIN }] : [])
+    return json({ sessions })
+  }
+  fn.state = state
+  fn.calls = state.calls
+  return fn
+}
+function captureLog() { const lines = []; return { lines, info: m => lines.push(`info: ${m}`), warn: m => lines.push(`warn: ${m}`) } }
+
+const [budgetMod, providerMod, indexMod, styleMod, assetsMod, personaMod, openaiMod] = await Promise.all([
+  import('@/services/interview/avatar/simli-budget.js'),
+  import('@/services/interview/avatar/simli-provider.js'),
+  import('@/services/interview/avatar/index.js'),
+  import('@/services/interview/avatar/speech-style.js'),
+  import('@/services/interview/avatar/character-assets.js'),
+  import('@/services/interview/interviewer-persona.js'),
+  import('@/services/ai/providers/openai.provider.js'),
+])
+const { SimliBudget, simliBudget, monthlyMinutesCap, monthStartSeconds, usedMinutesFromHistory, DEFAULT_MONTHLY_MINUTES_CAP, MIN_START_MINUTES, CACHE_MS } = budgetMod
+const { SimliAvatarProvider, parseCameraZoom } = providerMod
+const { getAvatarProvider, toPublicAvatarView, avatarProviderMode } = indexMod
+const { AVATAR_VOICES, FALLBACK_VOICE, voiceForCharacter, momentForSession, speechInstructions, avatarSpeechDelivery, expressionForMoment } = styleMod
+const { SIMLI_PRESET_FACES } = assetsMod
+const { INTERVIEWER_CHARACTERS, getCharacterById } = personaMod
+const { OpenAIProvider } = openaiMod
+
+const envBefore = { provider: process.env.INTERVIEW_AVATAR_PROVIDER, key: process.env.SIMLI_API_KEY, cap: process.env.SIMLI_MONTHLY_MINUTES_CAP, zoom: process.env.SIMLI_CAMERA_ZOOM }
+const restoreEnv = () => {
+  for (const [name, v] of [['INTERVIEW_AVATAR_PROVIDER', envBefore.provider], ['SIMLI_API_KEY', envBefore.key], ['SIMLI_MONTHLY_MINUTES_CAP', envBefore.cap], ['SIMLI_CAMERA_ZOOM', envBefore.zoom]]) {
+    if (v === undefined) delete process.env[name]; else process.env[name] = v
+  }
+}
+for (const n of ['INTERVIEW_AVATAR_PROVIDER', 'SIMLI_API_KEY', 'SIMLI_MONTHLY_MINUTES_CAP', 'SIMLI_CAMERA_ZOOM']) delete process.env[n]
+
+// The shared guard (simliBudget) logs a line per usage read; keep those out of the test output but
+// remember them, so we can check at the end that none of them ever carried the key.
+const budgetLogs = []
+const realConsole = { info: console.info, warn: console.warn }
+for (const level of ['info', 'warn']) {
+  console[level] = (...a) => { const m = a.join(' '); if (m.startsWith('[avatar-budget]')) budgetLogs.push(m); else realConsole[level](...a) }
+}
+
+installFakeNet()
+try {
+  // =========================================================================================================
+  t.section('1. the monthly cap setting')
+  t.eq(DEFAULT_MONTHLY_MINUTES_CAP, 45, 'the default cap is 45 minutes, inside the free plan\'s 50')
+  t.eq(MIN_START_MINUTES, 15, 'a session needs at least 15 minutes left to start')
+  for (const [label, env, expected] of [
+    ['unset', {}, 45], ['null', { SIMLI_MONTHLY_MINUTES_CAP: null }, 45], ['empty', { SIMLI_MONTHLY_MINUTES_CAP: '' }, 45], ['blank', { SIMLI_MONTHLY_MINUTES_CAP: '   ' }, 45],
+    ['text', { SIMLI_MONTHLY_MINUTES_CAP: 'lots' }, 45], ['negative', { SIMLI_MONTHLY_MINUTES_CAP: '-10' }, 45], ['NaN', { SIMLI_MONTHLY_MINUTES_CAP: 'NaN' }, 45], ['Infinity', { SIMLI_MONTHLY_MINUTES_CAP: 'Infinity' }, 45],
+    ['30', { SIMLI_MONTHLY_MINUTES_CAP: '30' }, 30], ['padded', { SIMLI_MONTHLY_MINUTES_CAP: ' 12.5 ' }, 12.5], ['paid plan', { SIMLI_MONTHLY_MINUTES_CAP: '900' }, 900], ['zero switches the avatar off', { SIMLI_MONTHLY_MINUTES_CAP: '0' }, 0],
+  ]) t.eq(monthlyMinutesCap(env), expected, `cap: ${label}`)
+  t.eq(monthlyMinutesCap(undefined), monthlyMinutesCap(process.env), 'cap with no env argument reads the real environment')
+
+  // =========================================================================================================
+  t.section('2. which month, which sessions count')
+  t.eq(monthStartSeconds(Date.UTC(2026, 9, 31, 17, 26, 12)), Date.UTC(2026, 9, 1) / 1000, 'mid-month maps to the 1st of that UTC month (seconds)')
+  t.eq(monthStartSeconds(Date.UTC(2026, 9, 1, 0, 0, 0)), Date.UTC(2026, 9, 1) / 1000, 'the first second of a month is its own month start')
+  t.eq(monthStartSeconds(Date.UTC(2026, 8, 30, 23, 59, 59)), Date.UTC(2026, 8, 1) / 1000, 'one second earlier is still the previous month')
+  t.eq(monthStartSeconds(Date.UTC(2026, 11, 31, 23, 59, 59)), Date.UTC(2026, 11, 1) / 1000, 'December stays December')
+  t.eq(monthStartSeconds(Date.UTC(2027, 0, 1, 0, 0, 0)), Date.UTC(2027, 0, 1) / 1000, 'and January 1st starts the new year\'s month')
+
+  const monthStart = Date.UTC(2026, 9, 1) / 1000
+  t.near(usedMinutesFromHistory({ sessions: [{ sessionTotalTime: 600 }, { sessionTotalTime: 1200 }] }, monthStart), 30, 1e-9, 'two sessions of 10 and 20 minutes add up to 30')
+  t.near(usedMinutesFromHistory([{ sessionTotalTime: 90 }], monthStart), 1.5, 1e-9, 'a bare array is accepted too')
+  t.eq(usedMinutesFromHistory({ sessions: [] }, monthStart), 0, 'no sessions means nothing used')
+  t.near(usedMinutesFromHistory({ sessions: [{ startTime: monthStart + 100, endTime: monthStart + 400 }] }, monthStart), 5, 1e-9, 'without sessionTotalTime the start and end times are used')
+  t.near(usedMinutesFromHistory({ sessions: [{ sessionTotalTime: -50, startTime: monthStart + 100, endTime: monthStart + 220 }] }, monthStart), 2, 1e-9, 'a negative duration falls back to the start and end times')
+  t.eq(usedMinutesFromHistory({ sessions: [null, 'x', 7, {}, { sessionTotalTime: 'abc' }, { sessionTotalTime: NaN }] }, monthStart), 0, 'junk rows count as zero, not as a crash')
+  t.near(usedMinutesFromHistory({ sessions: [{ sessionTotalTime: 600, startTime: monthStart - 3600 }, { sessionTotalTime: 300, startTime: monthStart + 5 }] }, monthStart), 5, 1e-9, 'a session that started before this month is not counted against it')
+  t.eq(usedMinutesFromHistory({ sessions: [{ endTime: monthStart + 10, startTime: monthStart + 200 }] }, monthStart), 0, 'an end before the start counts as zero')
+  for (const [label, body] of [['null', null], ['undefined', undefined], ['a string', 'ok'], ['a number', 5], ['an empty object', {}], ['sessions that is not a list', { sessions: 'none' }], ['an error object', { detail: 'nope' }]]) {
+    t.eq(usedMinutesFromHistory(body, monthStart), null, `${label} is not a history answer (null, so the guard fails closed)`)
+  }
+
+  // =========================================================================================================
+  t.section('3. the guard decides before any minute is spent')
+  const T0 = Date.UTC(2026, 9, 15, 12, 0, 0)
+  let nowMs = T0
+  const mk = (fetchImpl, log = captureLog()) => ({ b: new SimliBudget({ fetchImpl, now: () => nowMs, log }), log })
+  const ask = (b, cap = 45, apiKey = KEY, baseUrl = 'https://api.simli.ai') => b.check({ apiKey, baseUrl, capMinutes: cap })
+  {
+    nowMs = T0
+    const f = historyFetch({ minutes: 10 }); const { b, log } = mk(f)
+    const r = await ask(b)
+    t.eq([r.ok, r.reason], [true, undefined], '10 of 45 minutes used: a session may start')
+    t.near(r.usedMinutes, 10, 1e-9, 'it reports the 10 used minutes'); t.near(r.remainingMinutes, 35, 1e-9, 'and the 35 that are left'); t.eq(r.capMinutes, 45, 'and the cap in force')
+    t.eq(f.calls.length, 1, 'Simli\'s history is asked exactly once')
+    const u = new URL(f.calls[0].url)
+    t.eq(u.origin + u.pathname, 'https://api.simli.ai/history/sessions', 'it asks the documented history endpoint')
+    t.eq(Number(u.searchParams.get('startTime')), monthStartSeconds(T0), 'from the first second of this month')
+    t.eq(Number(u.searchParams.get('endTime')), Math.floor(T0 / 1000) + 60, 'to a minute from now')
+    t.eq(f.calls[0].opts.method, 'GET', 'with GET')
+    t.eq(f.calls[0].opts.headers['x-simli-api-key'], KEY, 'authenticated with the key header')
+    t.ok(log.lines.some(l => l.includes('[avatar-budget] 10 of 45 Simli minutes used this month (2026-10)')), 'one summary line is logged', log.lines.join(' | '))
+    t.ok(!log.lines.some(l => l.includes(KEY)), 'and the key is never in the log')
+
+    await ask(b); nowMs = T0 + 59_000; await ask(b)
+    t.eq(f.calls.length, 1, 'repeat checks within a minute reuse the answer')
+    nowMs = T0 + CACHE_MS.room + 1_000; await ask(b)
+    t.eq(f.calls.length, 2, 'a minute later the history is read again')
+  }
+  {
+    nowMs = T0
+    const f = historyFetch({ minutes: 44 }); const { b } = mk(f)
+    const r = await ask(b)
+    t.eq([r.ok, r.reason], [false, 'monthly_cap'], '44 of 45 minutes used: no new session (not enough left for a real interview)')
+    t.near(r.remainingMinutes, 1, 1e-9, 'one minute is reported as left')
+    nowMs = T0 + 4 * 60_000; await ask(b)
+    t.eq(f.calls.length, 1, 'once capped, the answer is kept for five minutes')
+    nowMs = T0 + CACHE_MS.capped + 1_000; await ask(b)
+    t.eq(f.calls.length, 2, 'and then checked again')
+  }
+  for (const [used, expectOk] of [[30, true], [30.1, false], [29.9, true], [0, true], [45, false], [60, false]]) {
+    nowMs = T0
+    const f = historyFetch({ sessions: [{ sessionTotalTime: Math.round(used * MIN) }] }); const { b } = mk(f)
+    const r = await ask(b)
+    t.eq(r.ok, expectOk, `${used} of 45 minutes used: ${expectOk ? 'allowed' : 'blocked'} (15 must remain)`)
+    t.eq(r.reason, expectOk ? undefined : 'monthly_cap', `${used} of 45: the reason is ${expectOk ? 'none' : 'monthly_cap'}`)
+    t.ok(r.remainingMinutes >= 0, `${used} of 45: remaining is never negative`)
+  }
+  for (const [cap, used, expectOk, why] of [[10, 0, true, 'a 10-minute cap needs only 10 minutes'], [10, 1, false, 'but 9 left is not enough for it'], [0, 0, false, 'a zero cap switches the avatar off'], [-5, 0, false, 'a negative cap never allows a session']]) {
+    nowMs = T0
+    const f = historyFetch({ minutes: used }); const { b } = mk(f)
+    const r = await ask(b, cap)
+    t.eq(r.ok, expectOk, `cap ${cap}, used ${used}: ${why}`)
+  }
+  {
+    // failing closed: every way the answer can be missing means "no avatar", never "unlimited"
+    const cases = [
+      ['HTTP 401', f => { f.state.status = 401 }], ['HTTP 500', f => { f.state.status = 500 }], ['a network error', f => { f.state.throwError = new Error('socket hang up') }],
+      ['an answer that is not a history', f => { f.state.rawBody = { detail: 'who are you' } }], ['a null answer', f => { f.state.rawBody = null }], ['an unreadable body', f => { f.state.badJson = true }],
+    ]
+    for (const [label, tweak] of cases) {
+      nowMs = T0
+      const f = historyFetch({ minutes: 1 }); tweak(f); const { b, log } = mk(f)
+      const r = await ask(b)
+      t.eq([r.ok, r.reason, r.usedMinutes, r.remainingMinutes], [false, 'budget_unknown', null, 0], `${label}: no session (usage unknown)`)
+      t.ok(log.lines.some(l => l.startsWith('warn: [avatar-budget] could not read Simli usage')), `${label}: the reason is logged as a warning`)
+      t.ok(!log.lines.some(l => l.includes(KEY)), `${label}: and the key is not in it`)
+      await ask(b); t.eq(f.calls.length, 1, `${label}: the failure is remembered for 30 seconds, so a busy hour is not a storm of calls`)
+      f.state.status = 200; f.state.throwError = null; f.state.rawBody = undefined; f.state.badJson = false
+      nowMs = T0 + CACHE_MS.unknown + 1_000
+      const again = await ask(b)
+      t.eq(again.ok, true, `${label}: after 30 seconds it tries again and recovers by itself`)
+    }
+  }
+  {
+    // a new month starts a new allowance
+    nowMs = Date.UTC(2026, 9, 31, 23, 59, 0)
+    const f = historyFetch({ minutes: 44 }); const { b } = mk(f)
+    t.eq((await ask(b)).ok, false, 'end of October with 44 minutes used: blocked')
+    f.state.minutes = 0
+    nowMs = Date.UTC(2026, 10, 1, 0, 0, 30)
+    const r = await ask(b)
+    t.eq(r.ok, true, '30 seconds into November the allowance is fresh, even though the October answer had not expired')
+    t.eq(Number(new URL(f.calls[f.calls.length - 1].url).searchParams.get('startTime')), Date.UTC(2026, 10, 1) / 1000, 'and the history is read from the first of November')
+  }
+  {
+    // many visitors at once -> one history call
+    nowMs = T0
+    const f = historyFetch({ minutes: 5 }); f.state.delayMs = 15; const { b } = mk(f)
+    const rs = await Promise.all(Array.from({ length: 8 }, () => ask(b)))
+    t.eq(f.calls.length, 1, 'eight simultaneous checks share one history call')
+    t.ok(rs.every(r => r.ok), 'and all of them get the same decision')
+  }
+  {
+    nowMs = T0
+    const f = historyFetch({ minutes: 5 }); const { b } = mk(f)
+    await ask(b, 45, 'key-one'); await ask(b, 45, 'key-two'); await ask(b, 45, 'key-one', 'https://other.example')
+    t.eq(f.calls.length, 3, 'a different key or server has its own usage record')
+    t.eq(f.calls[0].opts.headers['x-simli-api-key'], 'key-one', 'each call carries its own key')
+    const { b: b2 } = mk(historyFetch({ minutes: 5 }), {})
+    t.eq((await ask(b2)).ok, true, 'a logger without info/warn methods does not break the guard')
+  }
+  {
+    nowMs = T0
+    const f = historyFetch({ minutes: 44 }); const { b } = mk(f)
+    const args = { apiKey: KEY, capMinutes: 45 }
+    t.eq(b.blockedReason(args), null, 'before anything is known the page may try (the real gate is check)')
+    await b.check(args)
+    t.eq(b.blockedReason(args), 'monthly_cap', 'once capped, the page is told at once, without a network call')
+    t.eq(f.calls.length, 1, 'asking costs no extra call')
+    t.eq(b.blockedReason({ ...args, capMinutes: 100 }), null, 'a raised cap lifts the block immediately')
+    nowMs = T0 + CACHE_MS.capped + 1; t.eq(b.blockedReason(args), null, 'an expired answer is not trusted either way')
+    b.reset(); t.eq(b.blockedReason(args), null, 'reset forgets everything')
+    f.state.status = 503; nowMs = T0; await b.check(args)
+    t.eq(b.blockedReason(args), 'budget_unknown', 'a failed read also keeps the avatar from being offered')
+    nowMs = T0 + CACHE_MS.unknown + 1; t.eq(b.blockedReason(args), null, 'for 30 seconds only')
+    f.state.status = 200; f.state.minutes = 1; nowMs = T0
+    const fresh = new SimliBudget({ fetchImpl: f, now: () => nowMs, log: captureLog() })
+    await fresh.check(args); t.eq(fresh.blockedReason(args), null, 'room left: nothing blocks the page')
+  }
+
+  // =========================================================================================================
+  t.section('4. the provider asks the guard first')
+  const simliFetchLog = []
+  const simliApi = (opts = {}) => {
+    const calls = []
+    const fn = async (url, o = {}) => {
+      calls.push({ url: String(url), opts: o })
+      if (String(url).endsWith('/compose/token')) return json({ session_token: opts.token ?? 'tok-xyz', ...(opts.warnings ? { warnings: opts.warnings } : {}) })
+      if (String(url).endsWith('/compose/ice')) return json([{ urls: ['stun:stun.example.org:3478'] }])
+      throw new Error(`unexpected ${url}`)
+    }
+    fn.calls = calls; return fn
+  }
+  const tokenBody = api => JSON.parse(api.calls.find(c => c.url.endsWith('/compose/token')).opts.body)
+  const FACE = SIMLI_PRESET_FACES[1].id
+  {
+    nowMs = T0
+    for (const [label, tweak, reason] of [['monthly allowance used up', f => { f.state.minutes = 44 }, 'monthly_cap'], ['usage cannot be read', f => { f.state.status = 500 }, 'budget_unknown']]) {
+      const hf = historyFetch({ minutes: 0 }); tweak(hf)
+      const api = simliApi()
+      const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api, budget: new SimliBudget({ fetchImpl: hf, now: () => nowMs, log: captureLog() }), capMinutes: 45 })
+      let err = null
+      try { await p.createRealtimeSession({ faceId: FACE }) } catch (e) { err = e }
+      t.eq(err?.code, 'avatar-unavailable', `${label}: the session is refused with the code the page falls back on`)
+      t.eq(err?.reason, reason, `${label}: with the reason ${reason}`)
+      t.ok(/avatar/i.test(err?.message || ''), `${label}: and a plain message`)
+      t.eq(api.calls.length, 0, `${label}: no token is minted and no Simli call is made at all`)
+    }
+  }
+  {
+    nowMs = T0
+    const hf = historyFetch({ minutes: 20 }); const api = simliApi()
+    const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api, budget: new SimliBudget({ fetchImpl: hf, now: () => nowMs, log: captureLog() }), capMinutes: 45 })
+    t.eq(p.hasBudgetGuard, true, 'a provider built with a budget reports the guard')
+    const handle = await p.createRealtimeSession({ faceId: FACE, sessionAggregator: 'interview:abc' })
+    const body = tokenBody(api)
+    t.eq(body.maxSessionLength, 25 * MIN, '25 minutes left: the token\'s session length is cut to exactly that')
+    t.eq(handle.maxSessionLengthSec, 25 * MIN, 'and the handle says so')
+    t.eq([body.faceId, body.apiVersion, body.sessionAggregator, body.handleSilence, body.audioInputFormat, body.maxIdleTime], [FACE, 'v2', 'interview:abc', true, 'pcm16', 480], 'the rest of the token request is unchanged')
+    t.eq(handle.sessionToken, 'tok-xyz', 'the browser gets only the short-lived token'); t.eq(handle.iceServers.length, 1, 'and the connection servers')
+    t.ok(!JSON.stringify(handle).includes(KEY), 'the API key is not in what goes to the browser')
+    t.eq(api.calls.find(c => c.url.endsWith('/compose/token')).opts.headers['x-simli-api-key'], KEY, 'the key travels only in the server-to-Simli header')
+    await p.createRealtimeSession({ faceId: FACE })
+    t.eq(hf.calls.length, 1, 'a second session right after reuses the cached usage (one history call)')
+    t.eq(body.camera, undefined, 'no camera setting is sent unless one is configured')
+  }
+  for (const [capMin, usedMin, asked, expectSec, label] of [[1000, 0, undefined, 3600, 'plenty left: the usual one hour'], [45, 30, undefined, 15 * MIN, 'exactly the 15-minute minimum is left: a 15-minute session'], [45, 0, 600, 600, 'the caller\'s own shorter limit is kept'], [45, 0, undefined, 2700, 'a fresh month on the free cap: 45 minutes']]) {
+    nowMs = T0
+    const hf = historyFetch({ minutes: usedMin }); const api = simliApi()
+    const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api, budget: new SimliBudget({ fetchImpl: hf, now: () => nowMs, log: captureLog() }), capMinutes: capMin })
+    await p.createRealtimeSession({ faceId: FACE, ...(asked ? { maxSessionLengthSec: asked } : {}) })
+    t.eq(tokenBody(api).maxSessionLength, expectSec, `session length: ${label}`)
+  }
+  {
+    const api = simliApi(); const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api })
+    t.eq(p.hasBudgetGuard, false, 'without a budget no guard is reported (only unit tests build providers like this)')
+    await p.createRealtimeSession({ faceId: FACE })
+    t.eq(tokenBody(api).maxSessionLength, 3600, 'and the session length stays at the one-hour default')
+    t.eq(p.blockedReason(), null, 'blockedReason is null without a guard')
+    t.eq(new SimliAvatarProvider({ apiKey: null, budget: simliBudget }).blockedReason(), null, 'and without a key')
+  }
+  {
+    // the 60-second floor, even for a tiny cap
+    nowMs = T0
+    const hf = historyFetch({ minutes: 0 }); const api = simliApi()
+    const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api, budget: new SimliBudget({ fetchImpl: hf, now: () => nowMs, log: captureLog() }), capMinutes: 0.5 })
+    await p.createRealtimeSession({ faceId: FACE })
+    t.eq(tokenBody(api).maxSessionLength, 60, 'a half-minute cap still asks for a valid 60-second session, never zero')
+  }
+  {
+    const warns = []; const realWarn = console.warn; console.warn = (...a) => warns.push(a.join(' '))
+    try {
+      const api = simliApi({ warnings: ['camera zoom ignored', 'face is old'] }); const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api })
+      await p.createRealtimeSession({ faceId: FACE })
+      t.ok(warns.some(w => w.includes('camera zoom ignored') && w.includes('face is old')), 'warnings in Simli\'s token answer are logged for the operator', warns.join(' | '))
+      t.ok(!warns.some(w => w.includes(KEY)), 'without the key')
+    } finally { console.warn = realWarn }
+  }
+  t.eq(parseCameraZoom(undefined), null, 'zoom: unset means Simli\'s own framing')
+  for (const [input, expected] of [[null, null], ['', null], ['   ', null], ['1.5', 1.5], [1.5, 1.5], [' 2 ', 2], ['4', 4], ['0.8', 0.8], ['4.01', null], ['0', null], ['-1', null], ['abc', null], ['NaN', null], ['Infinity', null], [true, null]]) {
+    t.eq(parseCameraZoom(input), expected, `zoom: ${JSON.stringify(input)} -> ${expected}`)
+  }
+  {
+    const api = simliApi(); const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api, cameraZoom: 1.5 })
+    await p.createRealtimeSession({ faceId: FACE })
+    t.eq(tokenBody(api).camera, { zoom: 1.5 }, 'a valid SIMLI_CAMERA_ZOOM is sent as the starting camera zoom')
+    const api2 = simliApi(); const p2 = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api2, cameraZoom: 9 })
+    await p2.createRealtimeSession({ faceId: FACE })
+    t.eq('camera' in tokenBody(api2), false, 'an out-of-range zoom is dropped, never sent')
+  }
+  {
+    // voice + delivery reach the text-to-speech step, and only when given
+    const seen = []
+    const tts = { name: 'fake', supportsTTS: () => true, synthesizeSpeech: async params => { seen.push(params); return { bytes: Buffer.alloc(4800), sampleRate: 24000 } } }
+    const p = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts })
+    await p.prepareSpeechAudio({ text: '  Tell me about yourself.  ', userId: 'u1', voice: 'coral', instructions: 'Be warm.' })
+    t.eq(seen[0], { text: 'Tell me about yourself.', userId: 'u1', voice: 'coral', instructions: 'Be warm.' }, 'text is trimmed and voice + instructions are passed through')
+    await p.prepareSpeechAudio({ text: 'Hello', userId: 'u1' })
+    t.eq(['voice' in seen[1], 'instructions' in seen[1]], [false, false], 'when omitted, the provider\'s own defaults apply (the keys are not sent at all)')
+  }
+
+  // =========================================================================================================
+  t.section('5. the switch and what the page is told')
+  const SIMLI_ENV = { INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: KEY }
+  resetNet()
+  t.eq([avatarProviderMode({}), avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'simli' }), avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: ' INTERNAL ' }), avatarProviderMode({ INTERVIEW_AVATAR_PROVIDER: 'true' })], ['none', 'simli', 'internal', 'none'], 'the mode reads none / simli / internal and treats anything else as none')
+  {
+    const p = getAvatarProvider(SIMLI_ENV)
+    t.eq([p.providerName, p.isConfigured(), p.hasBudgetGuard], ['simli', true, true], 'the production factory always attaches the spending guard')
+    t.ok(getAvatarProvider(SIMLI_ENV) === p, 'the same settings reuse one provider')
+    t.ok(getAvatarProvider({ ...SIMLI_ENV, SIMLI_MONTHLY_MINUTES_CAP: '20' }) !== p, 'a changed cap builds a new provider that honours it')
+    t.ok(getAvatarProvider({ ...SIMLI_ENV, SIMLI_CAMERA_ZOOM: '1.4' }) !== p, 'and so does a changed zoom')
+    t.eq(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: '__missing__' }).providerName, 'null', 'the registry\'s "__missing__" sentinel is not a key')
+  }
+  {
+    const view = toPublicAvatarView(1, SIMLI_ENV)
+    t.eq(view, { character_id: 1, available: true, provider: 'simli' }, 'with a key the page is told a Simli avatar is available')
+    const text = JSON.stringify(view) + JSON.stringify(toPublicAvatarView(5, SIMLI_ENV))
+    t.ok(!text.includes(KEY) && !Object.values(SIMLI_PRESET_FACES).some(f => text.includes(f.id)), 'the view carries neither the key nor any face id')
+    t.eq(toPublicAvatarView(3, { INTERVIEW_AVATAR_PROVIDER: 'internal' }), { character_id: 3, available: true, provider: 'internal' }, 'the opt-in illustrated avatar is offered when asked for')
+    t.eq(toPublicAvatarView(3, {}), { character_id: 3, available: false, reason: 'avatar_disabled', provider: 'null' }, 'by default no avatar is offered (the plain voice orb)')
+    t.eq(toPublicAvatarView(0, SIMLI_ENV), null, 'no character, no avatar block')
+
+    // once the cap is known to be reached the page is told so and shows the voice orb without trying
+    net.usedSeconds = 44 * MIN
+    const p = getAvatarProvider(SIMLI_ENV)
+    let err = null
+    try { await p.createRealtimeSession({ faceId: FACE }) } catch (e) { err = e }
+    t.eq([err?.code, err?.reason], ['avatar-unavailable', 'monthly_cap'], 'through the real factory and the real guard, a used-up month refuses the session')
+    t.eq(tokenCalls().length + iceCalls().length, 0, 'and nothing but the history was asked of Simli')
+    t.eq(toPublicAvatarView(1, SIMLI_ENV), { character_id: 1, available: false, reason: 'monthly_cap', provider: 'simli' }, 'and the session view then says "not available: monthly_cap"')
+    simliBudget.reset(); resetNet(); net.usedSeconds = 5 * MIN
+    t.eq(toPublicAvatarView(1, SIMLI_ENV).available, true, 'after a reset the view offers the avatar again')
+    const ok = await getAvatarProvider(SIMLI_ENV).createRealtimeSession({ faceId: FACE })
+    t.eq([ok.sessionToken, ok.maxSessionLengthSec], ['tok-abc', 40 * MIN], 'with 5 of 45 minutes used a session starts, limited to the remaining 40 minutes')
+    simliBudget.reset(); resetNet(); net.historyStatus = 500
+    let err2 = null
+    try { await getAvatarProvider(SIMLI_ENV).createRealtimeSession({ faceId: FACE }) } catch (e) { err2 = e }
+    t.eq(err2?.reason, 'budget_unknown', 'if Simli\'s history is down, no session starts (fail closed)')
+    t.eq(toPublicAvatarView(1, SIMLI_ENV).reason, 'budget_unknown', 'and the page is not offered the avatar for that moment')
+    simliBudget.reset(); resetNet()
+  }
+
+  // =========================================================================================================
+  t.section('6. each interviewer\'s own voice')
+  const FEMALE = INTERVIEWER_CHARACTERS.filter(c => c.visual.genderPresentation === 'woman').map(c => c.id)
+  const MALE = INTERVIEWER_CHARACTERS.filter(c => c.visual.genderPresentation === 'man').map(c => c.id)
+  const OPENAI_VOICES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'onyx', 'nova', 'sage', 'shimmer', 'verse']
+  t.eq(Object.keys(AVATAR_VOICES).map(Number).sort((a, b) => a - b), INTERVIEWER_CHARACTERS.map(c => c.id), 'every interviewer in the roster has a voice (and no one else)')
+  t.ok(Object.values(AVATAR_VOICES).every(v => OPENAI_VOICES.includes(v)), 'every voice is a real OpenAI voice name', Object.values(AVATAR_VOICES).join(','))
+  t.eq(new Set(Object.values(AVATAR_VOICES)).size, 9, 'no two interviewers share a voice')
+  t.ok(Object.isFrozen(AVATAR_VOICES), 'the mapping cannot be changed at run time')
+  t.eq([FEMALE.length, MALE.length], [5, 4], 'sanity: five women and four men in the roster')
+  const femaleVoices = new Set(FEMALE.map(id => AVATAR_VOICES[id])); const maleVoices = new Set(MALE.map(id => AVATAR_VOICES[id]))
+  t.ok(![...femaleVoices].some(v => maleVoices.has(v)), 'women and men never share a voice')
+  t.ok([...maleVoices].every(v => ['ash', 'ballad', 'echo', 'fable', 'onyx', 'verse'].includes(v)), 'the men use deeper, male-sounding voices', [...maleVoices].join(','))
+  t.ok([...femaleVoices].every(v => ['alloy', 'coral', 'nova', 'sage', 'shimmer'].includes(v)), 'the women use female-sounding voices', [...femaleVoices].join(','))
+  t.eq(voiceForCharacter(1), 'coral', 'Amara speaks with coral'); t.eq(voiceForCharacter(4), 'onyx', 'Peter with onyx')
+  t.eq(voiceForCharacter(99, {}), FALLBACK_VOICE, 'an unknown interviewer gets the neutral fallback voice')
+  t.eq(voiceForCharacter(undefined, { INTERVIEW_TTS_VOICE: ' sage ' }), 'sage', 'or the operator\'s configured default voice')
+  t.eq(voiceForCharacter(3, { INTERVIEW_TTS_VOICE: 'sage' }), AVATAR_VOICES[3], 'a known interviewer keeps their own voice whatever the default is')
+
+  t.section('7. empathy through delivery: the moment of the interview')
+  const ans = (verdict, overall_score) => ({ answer: 'x', evaluation: { ...(verdict !== undefined ? { verdict } : {}), ...(overall_score !== undefined ? { overall_score } : {}) } })
+  for (const [label, session, expected] of [
+    ['no answers yet', { answers: [] }, 'opening'], ['no answers field', {}, 'opening'], ['a missing session', null, 'opening'], ['undefined', undefined, 'opening'],
+    ['an excellent answer', { answers: [ans('excellent')] }, 'after_strong'], ['a strong answer', { answers: [ans('strong')] }, 'after_strong'], ['capital letters', { answers: [ans('STRONG')] }, 'after_strong'],
+    ['a weak answer', { answers: [ans('weak')] }, 'after_weak'], ['needs improvement', { answers: [ans('needs_improvement')] }, 'after_weak'],
+    ['a high score and no verdict', { answers: [ans(undefined, 88)] }, 'after_strong'], ['75 exactly', { answers: [ans(undefined, 75)] }, 'after_strong'], ['a middling score', { answers: [ans(undefined, 60)] }, 'steady'], ['49', { answers: [ans(undefined, 49)] }, 'after_weak'], ['a low score', { answers: [ans(undefined, 20)] }, 'after_weak'],
+    ['an unknown verdict, middling score', { answers: [ans('fine', 60)] }, 'steady'], ['the verdict wins over the score', { answers: [ans('weak', 95)] }, 'after_weak'],
+    ['no evaluation at all', { answers: [{ answer: 'x' }] }, 'steady'], ['an empty evaluation', { answers: [ans()] }, 'steady'], ['a junk answer entry', { answers: [null] }, 'steady'],
+    ['only the LAST answer counts (strong, then weak)', { answers: [ans('excellent'), ans('weak')] }, 'after_weak'], ['only the LAST answer counts (weak, then strong)', { answers: [ans('weak'), ans('strong')] }, 'after_strong'],
+    ['answers that is not a list', { answers: 'nope' }, 'opening'],
+  ]) t.eq(momentForSession(session), expected, `moment: ${label} -> ${expected}`)
+
+  const MOMENTS = ['opening', 'after_strong', 'after_weak', 'steady']
+  const byMoment = Object.fromEntries(MOMENTS.map(m => [m, speechInstructions({ characterId: 1, moment: m })]))
+  t.eq(new Set(MOMENTS.map(m => byMoment[m].instructions)).size, 4, 'the four moments are delivered differently')
+  t.ok(/welcoming/i.test(byMoment.opening.instructions), 'the opening is welcoming and relaxed')
+  t.ok(/appreciative/i.test(byMoment.after_strong.instructions), 'after a strong answer the interviewer sounds genuinely appreciative')
+  t.ok(/gentle/i.test(byMoment.after_weak.instructions) && /patient/i.test(byMoment.after_weak.instructions) && /reassuring/i.test(byMoment.after_weak.instructions), 'after a weak answer the interviewer is gentle, patient and reassuring')
+  t.ok(/never sound disappointed or critical/i.test(byMoment.after_weak.instructions), 'and is told never to sound disappointed or critical')
+  t.ok(MOMENTS.filter(m => m !== 'after_weak').every(m => !/disappoint|critical|sceptic|skeptic|cold|harsh/i.test(byMoment[m].instructions)), 'no other moment mentions a negative tone')
+  t.eq(speechInstructions({ characterId: 1, moment: 'nonsense' }).moment, 'steady', 'an unknown moment is treated as steady')
+  t.eq(speechInstructions({ characterId: 1 }).moment, 'steady', 'and so is a missing one')
+  t.eq(JSON.stringify(speechInstructions({ characterId: 1, moment: 'opening' })), JSON.stringify(speechInstructions({ characterId: 1, moment: 'opening' })), 'the same inputs always give the same instructions')
+  t.eq(expressionForMoment('after_strong'), 'IMPRESSED', 'a strong answer maps to the roster\'s IMPRESSED expression'); t.eq(expressionForMoment('after_weak'), 'SUPPORTIVE', 'a weak answer to SUPPORTIVE (never SKEPTICAL or CONCERNED)')
+  t.ok(!['SKEPTICAL', 'CONCERNED', 'SERIOUS'].includes(MOMENTS.map(expressionForMoment).find(e => ['SKEPTICAL', 'CONCERNED', 'SERIOUS'].includes(e)) ?? ''), 'no moment ever maps to a negative-looking expression')
+  for (const c of INTERVIEWER_CHARACTERS) {
+    const s = speechInstructions({ characterId: c.id, moment: 'steady', warmth: c.personality.baseWarmth })
+    t.eq(s.voice, AVATAR_VOICES[c.id], `${c.displayName}: the voice is theirs`)
+    const style = c.personality.baseCommunicationStyle.split(/\s+[—–-]\s+/)[0]
+    t.ok(s.instructions.includes(style), `${c.displayName}: the instructions carry their own manner ("${style}")`, s.instructions)
+    t.ok(!/undefined|null|NaN|\[object/.test(s.instructions), `${c.displayName}: no stray undefined/null in the instructions`)
+    t.inRange(s.instructions.length, 200, 900, `${c.displayName}: the instructions are a sensible length`)
+  }
+  t.ok(/warmth: high/i.test(speechInstructions({ characterId: 1, warmth: 5 }).instructions) && /warmth: high/i.test(speechInstructions({ characterId: 1, warmth: 4 }).instructions), 'a warmth of 4-5 adds a friendly line')
+  t.ok(/composed and professional/i.test(speechInstructions({ characterId: 1, warmth: 2 }).instructions) && /composed and professional/i.test(speechInstructions({ characterId: 1, warmth: 1 }).instructions), 'a warmth of 1-2 adds a composed line')
+  t.ok(!/warmth:/i.test(speechInstructions({ characterId: 1, warmth: 3 }).instructions) && !/warmth:/i.test(speechInstructions({ characterId: 1 }).instructions), 'a middle or missing warmth adds nothing')
+  t.ok(speechInstructions({ characterId: 99, moment: 'opening' }).instructions.length > 100 && speechInstructions({ characterId: 99 }).voice === FALLBACK_VOICE, 'an unknown interviewer still gets safe instructions and the fallback voice')
+  t.ok(/say exactly the words given/i.test(byMoment.steady.instructions), 'the model is told to say exactly the given words (delivery changes, the words never do)')
+  {
+    const session = { persona: { character: { id: 7 }, warmth: 2 }, answers: [ans('weak', 30)] }
+    const d = avatarSpeechDelivery(session)
+    t.eq([d.voice, d.moment, d.expression], ['shimmer', 'after_weak', 'SUPPORTIVE'], 'avatarSpeechDelivery(session) combines the persona and the last answer')
+    t.ok(/composed and professional/i.test(d.instructions) && /gentle/i.test(d.instructions), 'with Leila\'s composed warmth and a gentle tone')
+    t.eq(avatarSpeechDelivery(null).voice, FALLBACK_VOICE, 'a missing session degrades to the fallback voice')
+    t.eq(avatarSpeechDelivery({ persona: { character: { id: 4 } }, answers: [ans('excellent')] }).voice, 'onyx', 'Peter is onyx whatever the answers were')
+  }
+
+  // =========================================================================================================
+  t.section('8. OpenAI speech "instructions"')
+  {
+    const sent = []
+    const p = new OpenAIProvider({ apiKey: 'sk-test-openai' })
+    p.client.audio.speech.create = async params => { sent.push(params); return { arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer } }
+    const r = await p.synthesizeSpeech({ text: '  Hello there  ', voice: 'coral', instructions: '  Be warm.  ' })
+    t.eq(sent[0], { model: 'gpt-4o-mini-tts', voice: 'coral', input: 'Hello there', response_format: 'pcm', instructions: 'Be warm.' }, 'gpt-4o-mini-tts gets the trimmed text, the voice and the trimmed instructions')
+    t.eq([r.sampleRate, r.format, r.channels, r.voice, r.bytes.length], [24000, 'pcm_s16le', 1, 'coral', 4], 'the result is raw 24 kHz PCM for the resampler')
+    await p.synthesizeSpeech({ text: 'Hi', model: 'tts-1', voice: 'alloy', instructions: 'Be warm.' })
+    t.eq('instructions' in sent[1], false, 'older speech models, which reject instructions, never receive them')
+    await p.synthesizeSpeech({ text: 'Hi', model: 'GPT-4o-mini-tts', instructions: 'Be warm.' })
+    t.eq(sent[2].instructions, 'Be warm.', 'the model name check ignores case')
+    await p.synthesizeSpeech({ text: 'Hi', model: 'gpt-4o-tts-next', instructions: 'Be warm.' })
+    t.eq(sent[3].instructions, 'Be warm.', 'and covers the whole gpt-4o family')
+    for (const [label, instructions] of [['blank', '   '], ['empty', ''], ['a number', 42], ['an object', { a: 1 }], ['null', null], ['undefined', undefined]]) {
+      await p.synthesizeSpeech({ text: 'Hi', instructions })
+      t.eq('instructions' in sent[sent.length - 1], false, `${label} instructions are not sent`)
+    }
+    t.eq(sent[sent.length - 1].voice, 'alloy', 'the default voice is used when none is given')
+    await t.rejects(() => p.synthesizeSpeech({ text: '   ' }), 'blank text is refused before any request', 'empty-text')
+    await t.rejects(() => new OpenAIProvider({ apiKey: '__missing__' }).synthesizeSpeech({ text: 'Hi' }), 'a missing OpenAI key is a clean, coded error', 'provider-unavailable')
+  }
+
+  // =========================================================================================================
+  t.section('9. the interview service puts it together')
+  {
+    const { interviewIntelligenceService: svc } = await import('@/services/interview/interview.service.js')
+    const { repos } = await import('@/repositories')
+    const realInterviewRepo = repos.interview
+    const realSynth = OpenAIProvider.prototype.synthesizeSpeech
+    const ttsCalls = []
+    OpenAIProvider.prototype.synthesizeSpeech = async function (params) { ttsCalls.push(params); return { bytes: Buffer.alloc(4800), sampleRate: 24000, format: 'pcm_s16le', channels: 1, model: 'm', voice: params.voice, requestedAt: '' } }
+    const sessions = {
+      s_open: { persona: { character: { id: 1 }, warmth: 4 }, current_question: { question: 'Tell me about yourself.' }, answers: [] },
+      s_strong: { persona: { character: { id: 4 }, warmth: 4 }, current_question: { question: 'What did you learn from that project?' }, answers: [ans('excellent', 93)] },
+      s_weak: { persona: { character: { id: 7 }, warmth: 2 }, current_question: { question: 'How would you handle that differently?' }, answers: [ans('strong', 80), ans('weak', 31)] },
+      s_noq: { persona: { character: { id: 2 } }, current_question: null, answers: [] },
+      s_nochar: { persona: {}, current_question: { question: 'x' }, answers: [] },
+      s_char2: { persona: { character: { id: 2 } }, current_question: { question: 'x' }, answers: [] },
+    }
+    repos.interview = { findById: async (id, userId) => (userId === 'u1' ? sessions[id] || null : null) }
+    process.env.INTERVIEW_AVATAR_PROVIDER = 'simli'; process.env.SIMLI_API_KEY = KEY
+    try {
+      for (const [id, voice, tone, label] of [['s_open', 'coral', /welcoming/i, 'at the start'], ['s_strong', 'onyx', /appreciative/i, 'after a strong answer'], ['s_weak', 'shimmer', /gentle/i, 'after a weak answer']]) {
+        ttsCalls.length = 0
+        const out = await svc.prepareAvatarSpeech({ userId: 'u1', sessionId: id })
+        t.eq([ttsCalls.length, ttsCalls[0]?.voice], [1, voice], `${label}: one speech request, in this interviewer's voice (${voice})`)
+        t.ok(tone.test(ttsCalls[0]?.instructions || ''), `${label}: delivered in the right tone`, ttsCalls[0]?.instructions)
+        t.eq(ttsCalls[0]?.text, sessions[id].current_question.question, `${label}: the words are exactly the question the engine decided`)
+        t.eq(ttsCalls[0]?.userId, 'u1', `${label}: the request is attributed to the candidate for usage logging`)
+        t.eq([out.sampleRate, out.format, out.channels, typeof out.audioBase64], [16000, 'pcm_s16le', 1, 'string'], `${label}: the answer is 16 kHz PCM for the avatar`)
+      }
+      ttsCalls.length = 0
+      await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 'missing' }), 'an unknown session is refused', undefined)
+      await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'someone-else', sessionId: 's_open' }), 'another user\'s session is refused', undefined)
+      await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_noq' }), 'a session with no question has nothing to say', 'avatar-no-question')
+      t.eq(ttsCalls.length, 0, 'and no speech is paid for in those cases')
+      process.env.INTERVIEW_AVATAR_PROVIDER = 'none'
+      await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_open' }), 'with the avatar switched off, no speech is prepared', 'avatar-unavailable')
+      t.eq(ttsCalls.length, 0, 'and none is paid for')
+
+      // session start: the right face, within the cap
+      process.env.INTERVIEW_AVATAR_PROVIDER = 'simli'; simliBudget.reset(); resetNet(); net.usedSeconds = 10 * MIN
+      const handle = await svc.createAvatarSession({ userId: 'u1', sessionId: 's_char2' })
+      const tok = JSON.parse(tokenCalls()[0].opts.body)
+      t.eq(tok.faceId, SIMLI_PRESET_FACES[2].id, 'interviewer 2 (Rajiv) is played by his own ready-made face')
+      t.eq(tok.sessionAggregator, 'interview:s_char2', 'the Simli session is tagged with the interview')
+      t.eq(handle.maxSessionLengthSec, 35 * MIN, 'a session is limited to what is left of the month (45 - 10 = 35 minutes)')
+      t.ok(!JSON.stringify(handle).includes(KEY) && handle.faceId === SIMLI_PRESET_FACES[2].id, 'the browser receives the token, not the key')
+      await t.rejects(() => svc.createAvatarSession({ userId: 'u1', sessionId: 's_nochar' }), 'a session without an interviewer cannot start an avatar', 'avatar-no-character')
+      simliBudget.reset(); resetNet(); net.usedSeconds = 45 * MIN
+      const before = net.calls.length
+      await t.rejects(() => svc.createAvatarSession({ userId: 'u1', sessionId: 's_char2' }), 'with the month used up, starting a session fails with the code the API turns into 503', 'avatar-unavailable')
+      t.eq(tokenCalls().length + iceCalls().length, 0, 'and no session is minted')
+      t.eq(net.calls.length - before, 1, 'only the history was read')
+      process.env.INTERVIEW_AVATAR_PROVIDER = 'none'
+      await t.rejects(() => svc.createAvatarSession({ userId: 'u1', sessionId: 's_char2' }), 'with the avatar off, no session at all', 'avatar-unavailable')
+    } finally {
+      repos.interview = realInterviewRepo; OpenAIProvider.prototype.synthesizeSpeech = realSynth
+      restoreEnv(); simliBudget.reset(); resetNet()
+    }
+  }
+
+  // =========================================================================================================
+  t.section('10. guards that keep it honest')
+  {
+    const clientFiles = []
+    const walk = (dir) => { for (const e of fs.readdirSync(path.join(repoRoot, dir), { withFileTypes: true })) { const rel = `${dir}/${e.name}`; if (e.isDirectory()) walk(rel); else if (/\.(jsx?|mjs)$/.test(e.name)) clientFiles.push(rel) } }
+    for (const d of ['hooks', 'packages/ui', 'app/(dashboard)']) walk(d)
+    const leaks = clientFiles.filter(f => /SIMLI_API_KEY|x-simli-api-key/.test(read(f)))
+    t.eq(leaks.filter(f => !/^hooks\/useInterviewAvatar\.js$/.test(f)), [], 'no browser-side file mentions the Simli key or its header')
+    t.ok(!/process\.env/.test(read('hooks/useInterviewAvatar.js').replace(/\/\/.*$/gm, '')), 'the avatar hook reads no environment variable (comments aside)')
+    const hookCode = read('hooks/useInterviewAvatar.js').replace(/\/\/.*$/gm, '')
+    t.ok(!/generateSimliSessionToken|generateIceServers/.test(hookCode), 'the browser never calls the SDK helpers that take the API key')
+
+    const page = read('app/(dashboard)/interview/page.jsx')
+    t.ok(/import dynamic from 'next\/dynamic'/.test(page), 'the interview page imports next/dynamic')
+    t.ok(/InternalInterviewerFace\s*=\s*dynamic\(/.test(page), 'the illustrated face is loaded on demand')
+    t.ok(!/import\s*\{[^}]*InternalInterviewerFace[^}]*\}\s*from/.test(page), 'and is not bundled into the page unless used (opt-in only)')
+    t.ok(/avatar\.displayName/.test(page), 'the caption under the face uses the interviewer name from the avatar hook')
+
+    const serviceSrc = read('services/interview/interview.service.js')
+    t.ok(/avatarSpeechDelivery\(session\)/.test(serviceSrc) && /prepareSpeechAudio\(\{ text, userId, voice, instructions \}\)/.test(serviceSrc), 'the service derives voice and delivery from the stored session and passes them on')
+    t.ok(/async prepareAvatarSpeech\(\{ userId, sessionId \}\)/.test(serviceSrc) && /async createAvatarSession\(\{ userId, sessionId \}\)/.test(serviceSrc), 'and still accepts nothing from the client but the session id')
+
+    const scoringFiles = ['services/interview/interview-orchestrator.js', 'services/interview/answer-analysis.service.js', 'services/interview/competency-coverage.js']
+    t.ok(scoringFiles.every(f => !/speech-style|simli|avatar/i.test(read(f))), 'question choice, answer analysis and coverage never reference the avatar or its delivery (empathy is presentation only)')
+    const importers = []
+    const walkSvc = (dir) => { for (const e of fs.readdirSync(path.join(repoRoot, dir), { withFileTypes: true })) { const rel = `${dir}/${e.name}`; if (e.isDirectory()) walkSvc(rel); else if (/\.(jsx?|mjs)$/.test(e.name) && /^\s*(import|export)\b[^;\n]*from\s+['"][^'"]*speech-style(\.js)?['"]/m.test(read(rel))) importers.push(rel) } }
+    walkSvc('services')
+    t.eq(importers.sort(), ['services/interview/avatar/index.js', 'services/interview/interview.service.js'].sort(), 'only the avatar layer\'s index and the interview service import the delivery rules')
+
+    const budgetSrc = read('services/interview/avatar/simli-budget.js')
+    t.ok(!/\$\{[^}]*apiKey[^}]*\}/.test(budgetSrc.split('\n').filter(l => /_log\.(info|warn)/.test(l)).join('\n')), 'no log line in the spending guard interpolates the API key')
+    t.ok(/INTERVIEW_AVATAR_PROVIDER/.test(read('.env.example')) && /^#\s+none\s+kill switch/m.test(read('.env.example')), '.env.example documents the switch and its kill-switch value')
+  }
+  t.ok(budgetLogs.length >= 4, 'the shared guard reports each usage read in the log', String(budgetLogs.length))
+  t.ok(budgetLogs.every(l => !l.includes(KEY) && !/sk-/.test(l)), 'and none of those lines carries the key')
+} finally {
+  console.info = realConsole.info; console.warn = realConsole.warn
+  if (net.real) globalThis.fetch = net.real
+  restoreEnv()
+  simliBudget.reset()
+}
+t.finish()

@@ -60,6 +60,7 @@
 //     /api/interview/:id/avatar/session).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SimliClient, LogLevel } from 'simli-client'
+import { getCharacterById } from '@/services/interview/interviewer-persona.js'
 
 const PACE_CHUNK_BYTES = 640 // 20ms @ 16kHz mono 16-bit PCM (16000 * 2 * 0.02)
 const PACE_CHUNK_MS = 20
@@ -84,6 +85,11 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
   const audioRef = useRef(null)
   const clientRef = useRef(null)
   const connectingRef = useRef(false)
+  // True only while WE are closing the connection (disconnect(), unmount, page hide). A 'stop' that
+  // arrives without this flag means the avatar service ended the stream by itself (session length or
+  // idle limit reached, monthly cap, network loss), and the interview must then carry on with the
+  // normal voice instead of going silent.
+  const closingRef = useRef(false)
   // Guards an in-flight speakActiveQuestion() pacing loop so a second call
   // (e.g. two rapid question changes, or a manual "replay") never interleaves
   // audio chunks from two different utterances into the same connection.
@@ -98,8 +104,15 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
   // nothing to connect to and `available` stays false: every Simli-specific branch in the
   // interview page stays inert and the browser's own voice speaks, exactly as without an avatar.
   const available = !!avatarMeta?.available && avatarMeta?.provider !== 'internal'
+  // The interviewer's name for the caption under the face ("Amara O. is asking..."). Comes from the same
+  // roster the server used to assign this session's interviewer, never from anything the client sends.
+  const displayName = useMemo(
+    () => (available && avatarMeta?.character_id ? getCharacterById(avatarMeta.character_id)?.displayName || null : null),
+    [available, avatarMeta?.character_id],
+  )
 
   const teardownClient = useCallback(() => {
+    closingRef.current = true
     try { clientRef.current?.stop?.() } catch { /* best-effort */ }
     clientRef.current = null
   }, [])
@@ -116,6 +129,7 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
     if (connectingRef.current || clientRef.current) return true // already connecting/connected — idempotent
     if (!videoRef.current || !audioRef.current) return false
     connectingRef.current = true
+    closingRef.current = false
     setStatus('connecting'); setError(null)
     try {
       const res = await fetch(`/api/interview/${sessionId}/avatar/session`, { method: 'POST' })
@@ -133,7 +147,17 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
       client.on('start', () => setStatus((s) => (s === 'error' ? s : 'ready')))
       client.on('speaking', () => setStatus((s) => (s === 'error' ? s : 'speaking')))
       client.on('silent', () => setStatus((s) => (s === 'error' ? s : 'ready')))
-      client.on('stop', () => setStatus((s) => (s === 'error' ? s : 'idle')))
+      client.on('stop', () => {
+        // We closed it ourselves (leaving the page, ending the interview): that is not a problem.
+        if (closingRef.current) { setStatus((s) => (s === 'error' ? s : 'idle')); return }
+        // An older connection finishing after a newer one has already begun: not this one's business.
+        if (clientRef.current !== client) return
+        // The service ended the stream mid-interview: hand over to the normal voice (status 'error' is
+        // what the interview page already treats as "avatar unavailable, speak the question normally").
+        clientRef.current = null
+        setError(new Error('The interviewer avatar session ended.'))
+        setStatus('error')
+      })
       client.on('error', (detail) => {
         setError(new Error(typeof detail === 'string' && detail ? detail : 'Interviewer avatar connection error.'))
         setStatus('error')
@@ -216,9 +240,9 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
   }, [teardownClient])
 
   return useMemo(() => ({
-    supported, available, status, error,
+    supported, available, displayName, status, error,
     speaking: status === 'speaking',
     videoRef, audioRef,
     connect, disconnect, speakActiveQuestion, interrupt,
-  }), [supported, available, status, error, connect, disconnect, speakActiveQuestion, interrupt])
+  }), [supported, available, displayName, status, error, connect, disconnect, speakActiveQuestion, interrupt])
 }

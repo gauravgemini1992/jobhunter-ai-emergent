@@ -20,7 +20,7 @@
 import fs from 'node:fs'
 import { InterviewAvatarProvider, NullAvatarProvider } from '../services/interview/avatar/avatar-provider.js'
 import { SimliAvatarProvider } from '../services/interview/avatar/simli-provider.js'
-import { resolveCharacterAsset } from '../services/interview/avatar/character-assets.js'
+import { resolveCharacterAsset, SIMLI_PRESET_FACES, customFaceEnvVar } from '../services/interview/avatar/character-assets.js'
 import { getAvatarProvider } from '../services/interview/avatar/index.js'
 import { resamplePCM16Mono } from '../services/interview/avatar/pcm-resample.js'
 import { INTERVIEWER_CHARACTERS, resolveInterviewerForNumber, generateInterviewerPersona } from '../services/interview/interviewer-persona.js'
@@ -89,14 +89,19 @@ async function section2() {
   // This sandbox genuinely has no SIMLI_API_KEY configured -- an honest,
   // real assertion, not a contrived one.
   assert(!process.env.SIMLI_API_KEY, 'sanity check: SIMLI_API_KEY is genuinely unset in this test environment')
-  // The free in-house avatar is the default now (docs/internal-avatar.md): with nothing configured the
-  // interview gets the animated portraits, never the paid provider and never a broken avatar.
-  const selected = getAvatarProvider()
-  assert(selected.providerName === 'internal', 'getAvatarProvider() selects the free in-house avatar when nothing is configured', `got "${selected.providerName}"`)
-  assert(getAvatarProvider({ SIMLI_API_KEY: 'k' }).providerName === 'internal', 'a Simli key on its own never switches on the paid avatar')
+  // The default is the plain voice orb (provider "none", NullAvatarProvider): deploying the avatar code
+  // changes nothing a candidate sees until INTERVIEW_AVATAR_PROVIDER is set on purpose. An explicit
+  // empty env object keeps these assertions independent of whatever the machine running them has set.
+  const selected = getAvatarProvider({})
+  assert(selected.providerName === 'null', 'getAvatarProvider() selects the plain voice orb (no avatar) when nothing is configured', `got "${selected.providerName}"`)
+  assert(getAvatarProvider({ SIMLI_API_KEY: 'k' }).providerName === 'null', 'a Simli key on its own never switches on the paid avatar')
+  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: '' }).providerName === 'null', 'an empty INTERVIEW_AVATAR_PROVIDER means no avatar')
+  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simply', SIMLI_API_KEY: 'k' }).providerName === 'null', 'a typo in INTERVIEW_AVATAR_PROVIDER means no avatar, not a paid one')
   assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli' }).providerName === 'null', 'opting in to Simli without a key selects NullAvatarProvider (honest "unavailable")')
   assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: 'k' }).providerName === 'simli', 'opting in to Simli with a key selects it')
-  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'none' }).providerName === 'null', 'INTERVIEW_AVATAR_PROVIDER=none selects NullAvatarProvider')
+  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: ' Simli ', SIMLI_API_KEY: 'k' }).providerName === 'simli', 'the switch ignores case and surrounding spaces')
+  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'internal' }).providerName === 'internal', 'INTERVIEW_AVATAR_PROVIDER=internal opts in to the illustrated in-house avatar')
+  assert(getAvatarProvider({ INTERVIEW_AVATAR_PROVIDER: 'none', SIMLI_API_KEY: 'k' }).providerName === 'null', 'INTERVIEW_AVATAR_PROVIDER=none selects NullAvatarProvider even when a key exists')
 
   const configured = new SimliAvatarProvider({ apiKey: 'fake-key-for-test' })
   assert(configured.isConfigured() === true, 'SimliAvatarProvider with an apiKey reports isConfigured() === true')
@@ -173,32 +178,35 @@ async function section5and6() {
   assert(INTERVIEWER_CHARACTERS.length === 9, 'sanity check: the existing character roster genuinely has 9 entries')
 
   // Pure function: same id in, same result out, every time.
-  const r1 = resolveCharacterAsset(1)
-  const r1b = resolveCharacterAsset(1)
+  const r1 = resolveCharacterAsset(1, 'simli', {})
+  const r1b = resolveCharacterAsset(1, 'simli', {})
   assert(JSON.stringify(r1) === JSON.stringify(r1b), 'resolveCharacterAsset() is pure -- identical input always yields an identical result')
 
-  // Character 1 is the ONLY slot with an env-var mapping at all today
-  // (requirement 8: architecture for all 9, asset only for character 1).
-  // Whether it reports available depends on whether this environment
-  // actually has SIMLI_CHARACTER_01_FACE_ID set -- assert the REASON is
-  // honest either way, never silently "available".
-  const asset1 = resolveCharacterAsset(1)
-  if (process.env.SIMLI_CHARACTER_01_FACE_ID) {
-    assert(asset1.available === true && asset1.faceId === process.env.SIMLI_CHARACTER_01_FACE_ID, 'character 1 reports available when SIMLI_CHARACTER_01_FACE_ID is actually set')
-  } else {
-    assert(asset1.available === false && asset1.reason === 'face_id_not_configured', 'character 1 honestly reports unavailable (face_id_not_configured) when no env var is set', JSON.stringify(asset1))
+  // All nine interviewers have a photoreal face out of the box (Simli's ready-made faces), so the
+  // paid provider can play any rotation slot. A face id is public (it is listed in Simli's gallery).
+  for (let id = 1; id <= 9; id++) {
+    const asset = resolveCharacterAsset(id, 'simli', {})
+    assert(asset.available === true && asset.faceId === SIMLI_PRESET_FACES[id].id, `character ${id} resolves to its ready-made Simli face (${SIMLI_PRESET_FACES[id].name})`, JSON.stringify(asset))
+  }
+  const presetIds = Object.values(SIMLI_PRESET_FACES).map((f) => f.id)
+  assert(new Set(presetIds).size === 9, 'the nine interviewers use nine different faces')
+  assert(presetIds.every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)), 'every preset face id is a well-formed UUID')
+
+  // A custom face (paid plan) replaces the preset for that one character, through the environment alone.
+  const custom = resolveCharacterAsset(1, 'simli', { SIMLI_CHARACTER_01_FACE_ID: '  custom-face-123  ' })
+  assert(custom.available === true && custom.faceId === 'custom-face-123', 'SIMLI_CHARACTER_01_FACE_ID (trimmed) overrides the preset for character 1', JSON.stringify(custom))
+  assert(resolveCharacterAsset(2, 'simli', { SIMLI_CHARACTER_01_FACE_ID: 'custom-face-123' }).faceId === SIMLI_PRESET_FACES[2].id, 'a custom face for character 1 leaves character 2 on its preset')
+  assert(resolveCharacterAsset(1, 'simli', { SIMLI_CHARACTER_01_FACE_ID: '   ' }).faceId === SIMLI_PRESET_FACES[1].id, 'a blank override is ignored and the preset is used')
+  assert(customFaceEnvVar(7) === 'SIMLI_CHARACTER_07_FACE_ID', 'the override variable for character 7 is SIMLI_CHARACTER_07_FACE_ID')
+
+  // With the avatar switched off nothing is available, and the reason says why.
+  for (let id = 1; id <= 9; id++) {
+    const asset = resolveCharacterAsset(id, 'null', {})
+    assert(asset.available === false && asset.reason === 'avatar_disabled', `character ${id} reports "avatar_disabled" while the avatar is off`, JSON.stringify(asset))
   }
 
-  // Characters 2-9: architecture-only, per requirement 8 -- must NEVER
-  // report available, regardless of any env var, since none is even wired
-  // for them yet.
-  for (let id = 2; id <= 9; id++) {
-    const asset = resolveCharacterAsset(id)
-    assert(asset.available === false && asset.reason === 'asset_not_yet_created', `character ${id} honestly reports "asset_not_yet_created" (requirement 8: architecture only, no fabricated asset)`, JSON.stringify(asset))
-  }
-
-  assert(resolveCharacterAsset(0).reason === 'unknown_character', 'an out-of-range character id resolves to "unknown_character", not a crash')
-  assert(resolveCharacterAsset(10).reason === 'unknown_character', 'character id 10 (out of the real 1-9 roster) is "unknown_character" -- rotation, not raw id, produces valid ids')
+  assert(resolveCharacterAsset(0, 'simli', {}).reason === 'unknown_character', 'an out-of-range character id resolves to "unknown_character", not a crash')
+  assert(resolveCharacterAsset(10, 'simli', {}).reason === 'unknown_character', 'character id 10 (out of the real 1-9 roster) is "unknown_character" -- rotation, not raw id, produces valid ids')
 
   // Deterministic rotation, exercised through three full 9-cycles, proven
   // against the REAL resolveInterviewerForNumber() this module deliberately
@@ -211,7 +219,7 @@ async function section5and6() {
       assert(character.id === expectedCycle[i], `interview #${interviewNumber} resolves to character id ${expectedCycle[i]} (cycle ${cycle + 1})`, `got ${character.id}`)
       // And this layer's own asset resolution stays consistent with it --
       // the exact integration point requirement 8 cares about.
-      const asset = resolveCharacterAsset(character.id)
+      const asset = resolveCharacterAsset(character.id, 'simli', {})
       assert(asset.characterId === character.id, `character-assets.js resolves the SAME character id (${character.id}) the rotation assigned to interview #${interviewNumber}`)
     }
   }
