@@ -1,7 +1,7 @@
 // services/interview/text-utils.js: the small text helpers the answer analysis, the question validator and the
 // continuity engine share. Plain node, no alias needed.
 import { createSuite } from './internal-avatar-test-kit.mjs'
-import { contentTokensOf, jaccard, similarity, wordCount, compactKey, sentencesOf, stemOf, stemsOf } from '../../services/interview/text-utils.js'
+import { contentTokensOf, jaccard, similarity, wordCount, compactKey, sentencesOf, stemOf, stemsOf, hashSeed, pickIndex } from '../../services/interview/text-utils.js'
 
 const t = createSuite('text-utils')
 
@@ -61,5 +61,21 @@ t.ok(stemOf('processing') !== stemOf('processor'), 'processing and processor are
 t.section('stems of a text')
 t.eq(stemsOf('Deploying the databases and queries'), ['deploy', 'databas', 'query'], 'content words only, stemmed, in order')
 t.eq(stemsOf(''), [], 'empty')
+
+t.section('a stable number from a seed (so "random" choices repeat exactly)')
+t.eq(hashSeed('session-1:3'), hashSeed('session-1:3'), 'the same seed gives the same number')
+t.ok(hashSeed('session-1:3') !== hashSeed('session-1:4'), 'a different seed gives a different number')
+t.ok(Number.isInteger(hashSeed('x')) && hashSeed('x') >= 0, 'a non-negative whole number')
+t.eq(hashSeed(undefined), hashSeed(''), 'no seed is the empty seed')
+t.eq(hashSeed(null), hashSeed(''), 'null is the empty seed')
+t.eq(hashSeed(42), hashSeed('42'), 'a number seed is its text')
+t.eq(hashSeed('a'), 3826002220, 'the value is fixed, so stored interviews keep their wording')
+t.eq(pickIndex('s', 1), 0, 'one choice is always the first')
+t.eq(pickIndex('s', 0), 0, 'no choices gives 0')
+t.eq(pickIndex('s', -3), 0, 'a negative count gives 0')
+t.eq(pickIndex('s', 7), pickIndex('s', 7), 'repeatable')
+t.ok(Array.from({ length: 60 }, (_, i) => pickIndex(`s:${i}`, 5)).every((n) => n >= 0 && n < 5), 'always inside the range')
+t.ok(new Set(Array.from({ length: 60 }, (_, i) => pickIndex(`s:${i}`, 5))).size === 5, 'and every choice gets used')
+t.ok(pickIndex('s', 6, 'a') !== pickIndex('s', 6, 'b') || pickIndex('s2', 6, 'a') !== pickIndex('s2', 6, 'b') || pickIndex('s3', 6, 'a') !== pickIndex('s3', 6, 'b'), 'a salt gives an independent choice for the same seed')
 
 t.finish()

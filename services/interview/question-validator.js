@@ -491,7 +491,11 @@ export function validateQuestion(opts) {
 
   // ---- repeats ------------------------------------------------------------------------------------------------
   const priors = priorTexts(o.priorQuestions)
-  const against = (isFollowUp && previousQuestion && !redirects && !clarifies) ? [...priors, previousQuestion] : priors
+  // A clarification or redirect restates the question being answered, which is by definition already in the list of
+  // questions asked: only OTHER earlier questions count as repeats for it.
+  const against = (isFollowUp && previousQuestion && !redirects && !clarifies)
+    ? [...priors, previousQuestion]
+    : ((redirects || clarifies) && previousQuestion ? priors.filter((p) => !similarEnough(p, previousQuestion)) : priors)
   const repeated = against.find((p) => similarEnough(text, p))
   if (repeated) block('repeat_of_prior', 'It repeats a question that was already asked.', { detail: repeated })
   const opening = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').trim().split(/\s+/).slice(0, 3).join(' ')

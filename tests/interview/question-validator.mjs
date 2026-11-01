@@ -193,7 +193,15 @@ t.section('follow-ups must grow out of the answer')
   t.ok(clar.ok, 'a clarification is grounded in the previous question, not the answer')
   const redirect = validateQuestion({ ...BASE, kind: 'follow_up', move: 'redirect', previousQuestion: 'How would you keep the ledger consistent while consumers retry?', answerText: 'I really love cricket and weekends.', text: 'Let us bring it back to the ledger: how would you keep it consistent when a consumer retries a batch?' })
   t.ok(redirect.ok, 'a redirect is grounded in the original question')
-  const tiny = validateQuestion({ ...BASE, kind: 'follow_up', previousQuestion: 'How did you redesign the settlement flow?', answerText: 'Not sure.', text: 'Take the settlement flow you owned: which part would you redesign first, and why?' })
+  // The question being clarified or returned to is, by definition, already among the questions asked.
+  const asked = ['How would you keep the ledger consistent while consumers retry?']
+  const again = validateQuestion({ ...BASE, kind: 'follow_up', move: 'redirect', priorQuestions: asked, previousQuestion: asked[0], answerText: 'I really love cricket and weekends.', text: 'Let me bring us back to the question. How would you keep the ledger consistent while consumers retry?' })
+  t.ok(again.ok, 'a redirect may repeat the question it returns to, even when that question is in the list of questions already asked', JSON.stringify(again.issues))
+  const reword = validateQuestion({ ...BASE, kind: 'follow_up', move: 'clarify_request', priorQuestions: asked, previousQuestion: asked[0], answerText: 'Can you say that another way?', text: 'Let me put it more simply. How would you keep the ledger consistent while consumers retry?' })
+  t.ok(reword.ok, 'and so may a clarification', JSON.stringify(reword.issues))
+  const other = validateQuestion({ ...BASE, kind: 'follow_up', move: 'redirect', priorQuestions: ['How would you size the consumer group for the nightly settlement batch?', ...asked], previousQuestion: asked[0], answerText: 'I really love cricket and weekends.', text: 'Let me bring us back. How would you size the consumer group for the nightly settlement batch?' })
+  t.ok(blocks(other).includes('repeat_of_prior'), 'but a redirect that repeats some OTHER earlier question is still a repeat')
+  const tiny =validateQuestion({ ...BASE, kind: 'follow_up', previousQuestion: 'How did you redesign the settlement flow?', answerText: 'Not sure.', text: 'Take the settlement flow you owned: which part would you redesign first, and why?' })
   t.ok(tiny.ok, 'when the answer is only a few words the follow-up may lean on the question')
   t.ok(warns(validateQuestion({ ...FU, text: 'Did the idempotency keys help during consumer rebalancing?' })).includes('closed_question'), 'a yes/no follow-up is only a warning')
 }

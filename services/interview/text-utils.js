@@ -62,3 +62,21 @@ export function stemOf(word) {
 export function stemsOf(text) {
   return contentTokensOf(text).map(stemOf)
 }
+
+/** A stable 32-bit number for a seed (FNV-1a), so a choice that looks random repeats exactly for the same seed. */
+export function hashSeed(seed) {
+  const s = seed === null || seed === undefined ? '' : String(seed)
+  let h = 2166136261
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
+
+/** A stable index 0..count-1 for a seed. A `salt` makes a second, independent choice from the same seed. */
+export function pickIndex(seed, count, salt = '') {
+  const n = Math.floor(Number(count))
+  if (!Number.isFinite(n) || n <= 1) return 0
+  return hashSeed(salt ? `${seed ?? ''}|${salt}` : seed) % n
+}

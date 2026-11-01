@@ -28,7 +28,7 @@
 // tests/interview/continuity-engine.mjs
 import { DEPTH_TIERS } from './competency-matrix.js'
 import { tierRankOf } from './question-validator.js'
-import { contentTokensOf, stemOf, compactKey } from './text-utils.js'
+import { contentTokensOf, stemOf, compactKey, hashSeed } from './text-utils.js'
 
 export const START_REASONS = Object.freeze(['opening_question', 'new_competency'])
 export const CONTINUE_REASONS = Object.freeze([
@@ -338,21 +338,11 @@ export const BRIDGES = Object.freeze({
   ]),
 })
 
-function hashOf(seed) {
-  let h = 2166136261
-  const s = String(seed ?? '')
-  for (let i = 0; i < s.length; i += 1) {
-    h ^= s.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return h >>> 0
-}
-
 /** A deterministic lead-in of this kind for this seed, never the one in `avoidId`. null for an unknown kind. */
 export function pickBridge({ kind, seed, avoidId } = {}) {
   const pool = BRIDGES[kind]
   if (!pool) return null
-  let i = hashOf(seed) % pool.length
+  let i = hashSeed(seed) % pool.length
   if (pool.length > 1 && pool[i].id === avoidId) i = (i + 1) % pool.length
   return { id: pool[i].id, text: pool[i].text }
 }
