@@ -65,6 +65,14 @@ import { getCharacterById } from '@/services/interview/interviewer-persona.js'
 const PACE_CHUNK_BYTES = 640 // 20ms @ 16kHz mono 16-bit PCM (16000 * 2 * 0.02)
 const PACE_CHUNK_MS = 20
 
+// How long a connection may take, from asking our server for a session until the avatar service says it is
+// up. A normal connection needs a few seconds. The interview page holds the first question back while the
+// status is 'connecting' (so the face and the voice begin together), so a connection that never resolves
+// would leave the candidate in silence; when this runs out the status becomes 'error', which is exactly what
+// makes the page speak the question in the normal voice instead.
+export const AVATAR_CONNECT_TIMEOUT_MS = 15_000
+const CONNECT_TIMEOUT_MESSAGE = 'The interviewer avatar took too long to connect.'
+
 function base64ToUint8Array(base64) {
   const bin = atob(base64)
   const bytes = new Uint8Array(bin.length)
@@ -73,9 +81,9 @@ function base64ToUint8Array(base64) {
 }
 
 /**
- * @param {{ sessionId: string|undefined, avatarMeta: { available: boolean, character_id?: number, reason?: string, provider?: string }|null|undefined }} params
+ * @param {{ sessionId: string|undefined, avatarMeta: { available: boolean, character_id?: number, reason?: string, provider?: string }|null|undefined, connectTimeoutMs?: number }} params
  */
-export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
+export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = AVATAR_CONNECT_TIMEOUT_MS } = {}) {
   const [supported, setSupported] = useState(false)
   // idle | connecting | ready | speaking | error
   const [status, setStatus] = useState('idle')
@@ -94,6 +102,11 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
   // (e.g. two rapid question changes, or a manual "replay") never interleaves
   // audio chunks from two different utterances into the same connection.
   const speechTokenRef = useRef(0)
+  // Every connection attempt gets a number. disconnect(), unmounting and the time limit move the counter on,
+  // so an attempt still waiting on the network can tell it has been given up on and must not create a client
+  // or change the status when its answer finally arrives.
+  const attemptRef = useRef(0)
+  const connectTimerRef = useRef(null)
 
   useEffect(() => {
     setSupported(typeof window !== 'undefined' && !!window.RTCPeerConnection)
@@ -111,14 +124,20 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
     [available, avatarMeta?.character_id],
   )
 
+  const clearConnectTimer = useCallback(() => {
+    if (connectTimerRef.current !== null) { clearTimeout(connectTimerRef.current); connectTimerRef.current = null }
+  }, [])
+
   const teardownClient = useCallback(() => {
     closingRef.current = true
+    clearConnectTimer()
     try { clientRef.current?.stop?.() } catch { /* best-effort */ }
     clientRef.current = null
-  }, [])
+  }, [clearConnectTimer])
 
   const disconnect = useCallback(() => {
     speechTokenRef.current += 1 // invalidate any in-flight speech loop
+    attemptRef.current += 1     // and any connection attempt still waiting on the network
     teardownClient()
     connectingRef.current = false
     setStatus('idle')
@@ -130,10 +149,30 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
     if (!videoRef.current || !audioRef.current) return false
     connectingRef.current = true
     closingRef.current = false
+    const attempt = ++attemptRef.current
+    const abandoned = () => attemptRef.current !== attempt
     setStatus('connecting'); setError(null)
-    try {
+
+    // The time limit covers the WHOLE connection: our server's answer, the client starting, and the service
+    // saying it is up (the 'start' event clears it). See AVATAR_CONNECT_TIMEOUT_MS.
+    let giveUp
+    const gaveUp = new Promise((resolve) => { giveUp = resolve })
+    clearConnectTimer()
+    connectTimerRef.current = setTimeout(() => {
+      connectTimerRef.current = null
+      if (abandoned()) return
+      attemptRef.current += 1   // anything this attempt still receives is ignored
+      connectingRef.current = false
+      teardownClient()          // stops a half-open client; its 'stop' event is ours, not a problem
+      setError(new Error(CONNECT_TIMEOUT_MESSAGE))
+      setStatus('error')
+      giveUp(false)
+    }, connectTimeoutMs)
+
+    const work = (async () => {
       const res = await fetch(`/api/interview/${sessionId}/avatar/session`, { method: 'POST' })
       const d = await res.json().catch(() => null)
+      if (abandoned()) return false
       if (!res.ok) throw Object.assign(new Error(d?.error || 'Could not start the interviewer avatar.'), { code: d?.code })
 
       const client = new SimliClient(
@@ -144,7 +183,7 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
         LogLevel.ERROR,
         'p2p',
       )
-      client.on('start', () => setStatus((s) => (s === 'error' ? s : 'ready')))
+      client.on('start', () => { clearConnectTimer(); setStatus((s) => (s === 'error' ? s : 'ready')) })
       client.on('speaking', () => setStatus((s) => (s === 'error' ? s : 'speaking')))
       client.on('silent', () => setStatus((s) => (s === 'error' ? s : 'ready')))
       client.on('stop', () => {
@@ -154,31 +193,44 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
         if (clientRef.current !== client) return
         // The service ended the stream mid-interview: hand over to the normal voice (status 'error' is
         // what the interview page already treats as "avatar unavailable, speak the question normally").
+        clearConnectTimer()
         clientRef.current = null
         setError(new Error('The interviewer avatar session ended.'))
         setStatus('error')
       })
       client.on('error', (detail) => {
+        clearConnectTimer()
         setError(new Error(typeof detail === 'string' && detail ? detail : 'Interviewer avatar connection error.'))
         setStatus('error')
       })
       client.on('startup_error', (message) => {
+        clearConnectTimer()
         setError(new Error(typeof message === 'string' && message ? message : 'Interviewer avatar failed to start.'))
         setStatus('error')
       })
 
       clientRef.current = client
       await client.start()
-      return true
+      // Given up on while it was starting: the teardown already stopped this client.
+      return !abandoned()
+    })()
+    // Its failures are handled through the race below. This only keeps an attempt that already timed out
+    // from reporting a late failure as an unhandled rejection.
+    work.catch(() => {})
+
+    try {
+      return await Promise.race([work, gaveUp])
     } catch (e) {
+      if (abandoned()) return false
+      clearConnectTimer()
       setError(e)
       setStatus('error')
       teardownClient()
       return false
     } finally {
-      connectingRef.current = false
+      if (!abandoned()) connectingRef.current = false
     }
-  }, [supported, available, sessionId, teardownClient])
+  }, [supported, available, sessionId, teardownClient, clearConnectTimer, connectTimeoutMs])
 
   // Fetches the already-decided interviewer speech from OUR server (never
   // accepts text as a parameter — see this file's header) and streams it
@@ -227,7 +279,7 @@ export function useInterviewAvatar({ sessionId, avatarMeta } = {}) {
   }, [])
 
   // Cleanup — never leave a Simli WebRTC connection open.
-  useEffect(() => () => { speechTokenRef.current += 1; teardownClient() }, [teardownClient])
+  useEffect(() => () => { speechTokenRef.current += 1; attemptRef.current += 1; teardownClient() }, [teardownClient])
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onBeforeUnload = () => teardownClient()

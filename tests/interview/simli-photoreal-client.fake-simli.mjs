@@ -8,9 +8,11 @@ export const LogLevel = Object.freeze({ DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 })
 export const registry = {
   instances: [],
   startError: null,
+  // when true, start() never settles (a connection that hangs)
+  startHangs: false,
   // a real client announces 'stop' after it is stopped; some tests need to control when
   stopEmitsStop: true,
-  reset() { this.instances.length = 0; this.startError = null; this.stopEmitsStop = true },
+  reset() { this.instances.length = 0; this.startError = null; this.startHangs = false; this.stopEmitsStop = true },
 }
 
 export class SimliClient {
@@ -25,7 +27,7 @@ export class SimliClient {
   }
   on(event, fn) { if (!this.handlers.has(event)) this.handlers.set(event, []); this.handlers.get(event).push(fn); return this }
   emit(event, ...payload) { for (const fn of this.handlers.get(event) || []) fn(...payload) }
-  async start() { if (registry.startError) throw registry.startError; this.started = true }
+  async start() { if (registry.startHangs) return new Promise(() => {}); if (registry.startError) throw registry.startError; this.started = true }
   stop() { this.stopCalls++; if (registry.stopEmitsStop) queueMicrotask(() => this.emit('stop')) }
   sendAudioData(bytes) { this.sent.push(bytes) }
   ClearBuffer() { this.cleared++ }

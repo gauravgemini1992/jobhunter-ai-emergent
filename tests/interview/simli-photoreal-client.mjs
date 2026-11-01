@@ -328,6 +328,85 @@ try {
     t.eq(registry.instances.length - before, 1, 're-rendering with another id does not silently open a second connection')
     await m.unmount()
   }
+
+  // -------------------------------------------------------------------------------------------------------
+  t.section('7. a connection that never comes up must not strand the candidate')
+  // The interview page holds the first question back while the avatar is "connecting" (so the face and
+  // the voice start together). Without a time limit, one stuck connection meant a silent interview.
+  const TIMED_OUT = 'The interviewer avatar took too long to connect.'
+  {
+    // our own server does not answer in time
+    const m = await fresh(SIMLI, { connectTimeoutMs: 60 })
+    api.session.delayMs = 400
+    const t0 = Date.now()
+    const result = await run(() => ctx.api.connect())
+    t.eq(result, false, 'connect() gives up and reports failure when our server is too slow')
+    t.ok(Date.now() - t0 < 300, 'without waiting for the slow answer', `${Date.now() - t0} ms`)
+    t.eq([statusOf(), ctx.api.error?.message], ['error', TIMED_OUT], 'status "error" with a plain reason, which makes the page speak in the normal voice')
+    await act(async () => { await sleep(450) })
+    t.eq(registry.instances.length, 0, 'the slow answer arriving later does not create a client after we gave up')
+    t.eq(statusOf(), 'error', 'and does not change the status')
+    await m.unmount()
+  }
+  {
+    // the client starts, but the service never reports that it is up
+    const m = await fresh(SIMLI, { connectTimeoutMs: 60 })
+    t.eq(await run(() => ctx.api.connect()), true, 'connect() returns once the client has started')
+    const c = registry.instances[0]
+    t.eq(statusOf(), 'connecting', 'and the status stays "connecting" until the service says it is up')
+    await act(async () => { await sleep(110) })
+    t.eq([statusOf(), ctx.api.error?.message, c.stopCalls], ['error', TIMED_OUT, 1], 'a service that never reports "start" times out: status "error", the half-open client is stopped')
+    await emit(c, 'start')
+    t.eq(statusOf(), 'error', 'a very late "start" does not revive it')
+    await m.unmount()
+  }
+  {
+    // client.start() itself never returns
+    const m = await fresh(SIMLI, { connectTimeoutMs: 60 })
+    registry.startHangs = true
+    const result = await run(() => ctx.api.connect())
+    const c = registry.instances[0]
+    t.eq([result, statusOf(), ctx.api.error?.message, c?.stopCalls], [false, 'error', TIMED_OUT, 1], 'a client whose start() never returns also times out, and is stopped')
+    registry.startHangs = false
+    t.eq(await run(() => ctx.api.connect()), true, 'the stuck attempt does not block a later connect()')
+    await m.unmount()
+  }
+  {
+    // in time: no timeout later
+    const m = await fresh(SIMLI, { connectTimeoutMs: 120 })
+    await run(() => ctx.api.connect()); const c = registry.instances[0]
+    await act(async () => { await sleep(40) }); await emit(c, 'start')
+    await act(async () => { await sleep(200) })
+    t.eq([statusOf(), ctx.api.error, c.stopCalls], ['ready', null, 0], 'a connection that comes up in time is never timed out afterwards (the timer is cleared)')
+    await m.unmount()
+  }
+  {
+    // an error event ends the wait too: only one error, no second one from the timer
+    const m = await fresh(SIMLI, { connectTimeoutMs: 80 })
+    await run(() => ctx.api.connect()); const c = registry.instances[0]
+    await emit(c, 'startup_error', 'face is not available on this plan')
+    await act(async () => { await sleep(150) })
+    t.eq(ctx.api.error?.message, 'face is not available on this plan', 'a real error is not replaced by the timeout message later')
+    await m.unmount()
+  }
+  {
+    // leaving while connecting: no client appears afterwards, no error, nothing left running
+    const m = await fresh(SIMLI, { connectTimeoutMs: 80 })
+    api.session.delayMs = 40
+    let pending; await act(async () => { pending = ctx.api.connect(); await sleep(10); ctx.api.disconnect() })
+    await run(() => pending)
+    await act(async () => { await sleep(140) })
+    t.eq([statusOf(), registry.instances.length, ctx.api.error], ['idle', 0, null], 'disconnect() during connecting abandons the attempt: idle, no client, no error')
+    await m.unmount()
+  }
+  {
+    // unmounting while the timer is running leaves nothing behind
+    const m = await fresh(SIMLI, { connectTimeoutMs: 60 })
+    await run(() => ctx.api.connect()); const c = registry.instances[0]
+    await m.unmount()
+    await sleep(120)
+    t.eq(c.stopCalls, 1, 'unmounting stops the connection once, and the timer does not fire a second teardown afterwards')
+  }
 } finally {
   try { fs.rmSync(outfile, { force: true }) } catch { /* best-effort */ }
 }
