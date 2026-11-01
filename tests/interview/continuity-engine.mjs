@@ -9,7 +9,7 @@ import {
   MAX_CLARIFICATIONS, MAX_REDIRECTS, WEAK_STREAK_LIMIT, TURN_LOG_CAP,
   threadLimitFor, followUpPoolFor, maxTotalTurnsFor, engineModeFrom,
   createThread, normalizeThread, recordAnswerInThread, recordFollowUpInThread, summarizeThread, anchorWasUsed,
-  decideNextStep, planTurn, hookMove, bridgeKindForBreak, pickBridge, composeSpokenQuestion,
+  decideNextStep, planTurn, breakTopic, hookMove, bridgeKindForBreak, pickBridge, composeSpokenQuestion,
   buildTurnLogEntry, appendTurnLog, describeDecision, summarizeFlow, isCompletionReason,
 } from '../../services/interview/continuity-engine.js'
 import { validateBridge } from '../../services/interview/question-validator.js'
@@ -45,7 +45,7 @@ t.section('the vocabulary of reasons')
 {
   t.eq(START_REASONS, ['opening_question', 'new_competency'], 'two start reasons')
   t.eq([...CONTINUE_REASONS], ['follow_up_probe_gap', 'follow_up_drill_down', 'follow_up_challenge', 'follow_up_clarify_conflict', 'follow_up_redirect', 'follow_up_clarify_request'], 'six reasons to continue, one per move')
-  t.eq([...BREAK_REASONS], ['thread_limit', 'competency_satisfied', 'no_hook', 'candidate_struggling', 'declined_to_answer', 'off_topic_repeat', 'follow_up_invalid', 'total_budget', 'question_budget_reached', 'coverage_complete', 'recovered_from_error'], 'eleven named break points')
+  t.eq([...BREAK_REASONS], ['thread_limit', 'competency_satisfied', 'no_hook', 'candidate_struggling', 'declined_to_answer', 'off_topic_repeat', 'analysis_unavailable', 'follow_up_invalid', 'total_budget', 'question_budget_reached', 'coverage_complete', 'recovered_from_error'], 'twelve named break points')
   t.ok(Object.isFrozen(BREAK_REASONS) && Object.isFrozen(CONTINUE_REASONS) && Object.isFrozen(START_REASONS), 'the lists cannot be changed at run time')
   t.ok(isCompletionReason('question_budget_reached') && isCompletionReason('coverage_complete'), 'two reasons end the whole interview')
   t.ok(!isCompletionReason('thread_limit') && !isCompletionReason('declined_to_answer') && !isCompletionReason('nonsense'), 'the others only end a topic')
@@ -216,6 +216,23 @@ t.section('break: the follow-up pool for the whole interview is spent')
   t.eq(decide(fu, T0(), { followUpsUsed: 2, primaryTarget: 3 }).reason, 'total_budget', 'a 3-question interview has 2 follow-ups')
   t.eq(d.pool_left, 0, 'pool_left is reported')
   t.eq(decide(fu, deepThread(2), { followUpsUsed: 4 }).reason, 'thread_limit', 'the topic limit is checked before the pool')
+}
+
+t.section('break: the answer could not be analysed')
+{
+  const failed = { ...A(), analysis_meta: { method: 'failed', latency_ms: 20 } }
+  const d = decide(failed)
+  t.eq([d.action, d.reason, d.thread_break_reason, d.bridge_kind], ['next_question', 'analysis_unavailable', 'analysis_unavailable', 'transition'], 'a failed analysis ends the topic with its own reason and an ordinary lead-in')
+  t.eq(bridgeKindForBreak('analysis_unavailable'), 'transition', 'the lead-in kind for it')
+  const deep = decide({ ...failed, ...FU('drill_down', 'the dedupe table'), hooks: [hook('the dedupe table')] }, T0(), { tier: 'lead' })
+  t.eq(deep.reason, 'analysis_unavailable', 'even a follow-up the failed analysis seems to offer is not trusted')
+  for (const method of ['ai', 'ai_salvaged', 'skipped_blank', 'skipped_budget']) {
+    t.ok(decide({ ...A(), analysis_meta: { method } }).reason !== 'analysis_unavailable', `an analysis that is ${method} is not a failure`)
+  }
+  t.ok(decide(A()).reason !== 'analysis_unavailable', 'an analysis with no meta is not a failure')
+  const last = decide(failed, T0(), { primaryAsked: 5 })
+  t.eq([last.action, last.reason, last.thread_break_reason], ['complete', 'question_budget_reached', 'analysis_unavailable'], 'on the last topic the interview ends, remembering why the topic stopped')
+  t.eq(describeDecision({ action: 'next_question', reason: 'analysis_unavailable' }).includes('analysed'), true, 'and it is described in plain words')
 }
 
 t.section('break: the candidate declines to answer')
@@ -413,6 +430,20 @@ t.section('lead-ins that rebuild continuity')
       t.ok(next.id !== first.id, `${kind}: avoiding "${first.id}" gives a different wording`)
     }
   }
+  for (const kind of BRIDGE_KINDS) {
+    const pool = BRIDGES[kind]
+    const used = []
+    for (let i = 0; i < pool.length; i += 1) {
+      const pick = pickBridge({ kind, seed: `walk:${kind}:${i}`, avoidId: used[used.length - 1], avoidIds: used })
+      t.ok(!used.includes(pick.id), `${kind}: wording ${i + 1} of ${pool.length} has not been used before`)
+      used.push(pick.id)
+    }
+    t.eq(new Set(used).size, pool.length, `${kind}: a whole interview of breaks can use every wording once before any repeats`)
+    const again = pickBridge({ kind, seed: 'again', avoidId: used[used.length - 1], avoidIds: used })
+    t.ok(pool.some((b) => b.id === again.id) && again.id !== used[used.length - 1], `${kind}: when every wording has been used it starts over, but never with the last one`)
+  }
+  t.eq(pickBridge({ kind: 'declined', seed: 'z', avoidIds: 'not a list' }), pickBridge({ kind: 'declined', seed: 'z' }), 'a malformed avoid list is ignored')
+  t.eq(pickBridge({ kind: 'transition', seed: 's:1', avoidIds: [] }), pickBridge({ kind: 'transition', seed: 's:1' }), 'an empty avoid list changes nothing')
   t.eq(pickBridge({ kind: 'nonsense', seed: 'a' }), null, 'an unknown kind gives nothing')
   t.eq(pickBridge({ kind: null }), null, 'no kind gives nothing')
   t.ok(pickBridge({ kind: 'declined' }).text.length > 0, 'no seed still works')
@@ -442,6 +473,10 @@ t.section('the record of each turn')
   const done = buildTurnLogEntry({ n: 5, decision: decide(A(), deepThread(2), { primaryAsked: 5 }) })
   t.ok(done.action === 'complete' && done.thread_break, 'a completion records why the last topic ended too')
   t.eq(buildTurnLogEntry({}).n, 0, 'an empty call gives a usable record')
+  t.ok(!('analysis' in entry) && !('ms' in entry), 'how the answer was understood and how long the turn took are recorded only when given')
+  const timed = buildTurnLogEntry({ n: 6, decision, analysisMethod: 'ai_salvaged', ms: 1234.6 })
+  t.eq([timed.analysis, timed.ms], ['ai_salvaged', 1235], 'how the answer was understood, and the time the turn took in whole milliseconds')
+  t.ok(!('analysis' in buildTurnLogEntry({ n: 1, decision, analysisMethod: '' })) && !('ms' in buildTurnLogEntry({ n: 1, decision, ms: -5 })) && !('ms' in buildTurnLogEntry({ n: 1, decision, ms: 'fast' })), 'an empty method or a nonsense time is left out')
 
   let log = []
   for (let i = 1; i <= TURN_LOG_CAP + 25; i += 1) log = appendTurnLog(log, { n: i })
@@ -462,6 +497,9 @@ t.section('the record of each turn')
   t.eq(flow.topics_closed, 3, 'topics closed (a completion closes the last one)')
   t.eq(flow.breaks, { thread_limit: 1, declined_to_answer: 1, competency_satisfied: 1 }, 'where the topics ended, by reason')
   t.eq(flow.ended_by, 'question_budget_reached', 'and what ended the interview')
+  const withOpening = summarizeFlow([{ n: 0, action: 'start', reason: 'opening_question' }, { n: 1, action: 'follow_up', reason: 'follow_up_drill_down' }, { n: 2, action: 'complete', reason: 'coverage_complete', thread_break: 'competency_satisfied' }])
+  t.eq(withOpening.turns, 2, 'the opening entry is not a turn: nothing had been answered yet')
+  t.eq(summarizeFlow([{ n: 0, action: 'start', reason: 'opening_question' }]), { turns: 0, follow_ups: 0, topics_closed: 0, breaks: {}, ended_by: null }, 'a log with only the opening is an empty flow')
   t.eq(summarizeFlow([]), { turns: 0, follow_ups: 0, topics_closed: 0, breaks: {}, ended_by: null }, 'an empty record')
   t.eq(summarizeFlow(null).turns, 0, 'null is safe')
 
@@ -471,6 +509,34 @@ t.section('the record of each turn')
     t.ok(typeof text === 'string' && text.length > 10 && !text.includes('undefined'), `${r} has a plain-language description`)
   }
   t.ok(describeDecision(null).length > 0, 'null is described too')
+}
+
+t.section('breakTopic: the caller ends the topic itself (a follow-up could not be written, or something failed)')
+{
+  const base = { ...CTX, thread: deepThread(1) }
+  for (const reason of ['follow_up_invalid', 'recovered_from_error']) {
+    const d = breakTopic(base, reason)
+    t.eq([d.action, d.reason, d.thread_break_reason], ['next_question', reason, reason], `${reason}: the topic ends and the interview moves on`)
+    t.eq(d.bridge_kind, 'transition', `${reason}: with an ordinary lead-in`)
+    t.eq([d.move, d.anchor, d.source, d.needs_text, d.counts_toward_pool], [null, null, null, false, false], `${reason}: nothing is asked about this topic any more`)
+    t.eq([d.limit, d.pool_left], [2, 4], `${reason}: the limits are reported as for any decision`)
+  }
+  const full = breakTopic({ ...base, primaryAsked: 5 }, 'follow_up_invalid')
+  t.eq([full.action, full.reason, full.thread_break_reason, full.bridge_kind], ['complete', 'question_budget_reached', 'follow_up_invalid', null], 'when the planned questions are used up the interview ends, remembering where the topic stopped')
+  const covered = breakTopic({ ...base, hasMoreCompetencies: false }, 'recovered_from_error')
+  t.eq([covered.action, covered.reason, covered.thread_break_reason], ['complete', 'coverage_complete', 'recovered_from_error'], 'with nothing left to cover the interview ends')
+  t.eq(breakTopic(base, 'made_up_reason').reason, 'recovered_from_error', 'an unknown reason is treated as a recovered error, never passed through')
+  t.eq(breakTopic(base).reason, 'recovered_from_error', 'a missing reason too')
+  t.eq(breakTopic(null, 'follow_up_invalid').action, 'next_question', 'null input is safe')
+  for (const r of BREAK_REASONS) {
+    const d = breakTopic(base, r)
+    t.ok(BREAK_REASONS.includes(d.reason) && (d.action === 'next_question' ? d.thread_break_reason === r : true), `${r}: gives a valid decision`)
+  }
+  // identical to what decideNextStep reports when it breaks for the same reason
+  const viaDecide = decide(A({ answer_kind: 'declined', evidence_quality: 'absent' }), T0(), {})
+  const viaBreak = breakTopic({ ...CTX, thread: recordAnswerInThread(T0(), A({ answer_kind: 'declined', evidence_quality: 'absent' })) }, 'declined_to_answer')
+  t.eq(viaBreak, viaDecide, 'the same shape and values decideNextStep gives when it breaks for that reason')
+  t.eq(describeDecision(breakTopic(base, 'follow_up_invalid')).length > 10, true, 'and the break is described in plain language')
 }
 
 t.finish()

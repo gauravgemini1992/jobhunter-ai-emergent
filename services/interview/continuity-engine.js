@@ -8,6 +8,8 @@
 //   break reasons      = BREAK_REASONS     (the break points: why the topic ended, or the interview ended)
 //
 // Break points, in the order they are checked:
+//   analysis_unavailable   the answer could not be analysed (the model was down): nothing is known about it, so
+//                          nothing can be built on it -- move on rather than guess
 //   declined_to_answer     the candidate chose not to answer: move on kindly, never press
 //   (clarification)        the candidate asked what we meant: restate it (up to twice), then candidate_struggling
 //   off_topic_repeat       steered back once already and still off topic
@@ -36,7 +38,7 @@ export const CONTINUE_REASONS = Object.freeze([
 ])
 export const BREAK_REASONS = Object.freeze([
   'thread_limit', 'competency_satisfied', 'no_hook', 'candidate_struggling', 'declined_to_answer', 'off_topic_repeat',
-  'follow_up_invalid', 'total_budget', 'question_budget_reached', 'coverage_complete', 'recovered_from_error',
+  'analysis_unavailable', 'follow_up_invalid', 'total_budget', 'question_budget_reached', 'coverage_complete', 'recovered_from_error',
 ])
 const COMPLETION_REASONS = new Set(['question_budget_reached', 'coverage_complete'])
 /** True for the two reasons that end the whole interview (the others only end a topic). */
@@ -223,6 +225,39 @@ export function bridgeKindForBreak(reason) {
   return 'transition'
 }
 
+/** What every decision needs to know, worked out once from the caller's input. */
+function contextOf(o) {
+  const type = typeof o.type === 'string' ? o.type : null
+  const limit = threadLimitFor({ tier: o.tier, type })
+  const target = toInt(o.primaryTarget)
+  const poolLeft = Math.max(0, followUpPoolFor(target) - count(o.followUpsUsed))
+  return {
+    type, limit, target, poolLeft,
+    asked: count(o.primaryAsked),
+    more: o.hasMoreCompetencies !== false,
+    shell: { move: null, anchor: null, source: null, needs_text: false, hook: null, counts_toward_pool: false, bridge_kind: null, thread_break_reason: null, limit, pool_left: poolLeft },
+  }
+}
+
+/** The topic ends for `reason`: the next question, or the end of the interview when none is due. */
+function stopWith(ctx, reason) {
+  const { shell, target, asked, more } = ctx
+  if (target !== null && asked >= target) return { ...shell, action: 'complete', reason: 'question_budget_reached', thread_break_reason: reason }
+  if (!more) return { ...shell, action: 'complete', reason: 'coverage_complete', thread_break_reason: reason }
+  return { ...shell, action: 'next_question', reason, thread_break_reason: reason, bridge_kind: bridgeKindForBreak(reason) }
+}
+
+/**
+ * End the topic now, for a reason only the caller can know: a follow-up was decided but could not be written well
+ * enough (`follow_up_invalid`), or something failed unexpectedly (`recovered_from_error`). Takes the same input as
+ * decideNextStep and gives the same shape back, so the rest of the turn does not care who ended the topic. An
+ * unknown reason counts as a recovered error.
+ */
+export function breakTopic(input, reason) {
+  const o = isObj(input) ? input : {}
+  return stopWith(contextOf(o), BREAK_REASONS.includes(reason) ? reason : 'recovered_from_error')
+}
+
 /**
  * Decide what happens after an answer.
  *
@@ -244,29 +279,22 @@ export function decideNextStep(input) {
   const o = isObj(input) ? input : {}
   const analysis = isObj(o.analysis) ? o.analysis : {}
   const thread = normalizeThread(o.thread)
-  const type = typeof o.type === 'string' ? o.type : null
+  const ctx = contextOf(o)
+  const { type, limit, poolLeft, shell } = ctx
   const rank = tierRankOf(o.tier)
-  const limit = threadLimitFor({ tier: o.tier, type })
-  const target = toInt(o.primaryTarget)
-  const poolLeft = Math.max(0, followUpPoolFor(target) - count(o.followUpsUsed))
-  const asked = count(o.primaryAsked)
-  const more = o.hasMoreCompetencies !== false
   const kind = typeof analysis.answer_kind === 'string' ? analysis.answer_kind : 'substantive'
   const quality = typeof analysis.evidence_quality === 'string' ? analysis.evidence_quality : null
   const hooks = (Array.isArray(analysis.hooks) ? analysis.hooks : []).filter((h) => isObj(h) && text(h.anchor))
   const followUpText = text(analysis.follow_up_question)
   const modelAskedForOne = analysis.should_follow_up === true && !!followUpText
 
-  const shell = { move: null, anchor: null, source: null, needs_text: false, hook: null, counts_toward_pool: false, bridge_kind: null, thread_break_reason: null, limit, pool_left: poolLeft }
-
-  const stop = (reason) => {
-    if (target !== null && asked >= target) return { ...shell, action: 'complete', reason: 'question_budget_reached', thread_break_reason: reason }
-    if (!more) return { ...shell, action: 'complete', reason: 'coverage_complete', thread_break_reason: reason }
-    return { ...shell, action: 'next_question', reason, thread_break_reason: reason, bridge_kind: bridgeKindForBreak(reason) }
-  }
+  const stop = (reason) => stopWith(ctx, reason)
   const ask = (move, extra) => ({ ...shell, action: 'follow_up', reason: `follow_up_${move}`, move, ...extra })
   const repair = (move) => ask(move, { source: 'analysis', needs_text: !followUpText, anchor: null })
 
+  // 0. The answer could not be analysed: the analysis then says "adequate, nothing to follow up", which is a guess, not
+  //    a finding. Say what really happened and move on.
+  if (isObj(analysis.analysis_meta) && analysis.analysis_meta.method === 'failed') return stop('analysis_unavailable')
   // 1. The candidate chose not to answer: never press.
   if (kind === 'declined') return stop('declined_to_answer')
   // 2. The candidate asked what we meant: say it another way, twice at most.
@@ -338,13 +366,25 @@ export const BRIDGES = Object.freeze({
   ]),
 })
 
-/** A deterministic lead-in of this kind for this seed, never the one in `avoidId`. null for an unknown kind. */
-export function pickBridge({ kind, seed, avoidId } = {}) {
+/**
+ * A deterministic lead-in of this kind for this seed. Never the one in `avoidId` (the previous turn's), and, while
+ * the pool has an unused wording left, none of `avoidIds` (every lead-in already used in this interview) either, so
+ * the candidate does not hear the same sentence twice. null for an unknown kind.
+ */
+export function pickBridge({ kind, seed, avoidId, avoidIds } = {}) {
   const pool = BRIDGES[kind]
   if (!pool) return null
-  let i = hashSeed(seed) % pool.length
-  if (pool.length > 1 && pool[i].id === avoidId) i = (i + 1) % pool.length
-  return { id: pool[i].id, text: pool[i].text }
+  const start = hashSeed(seed) % pool.length
+  const firstNotIn = (avoid) => {
+    for (let k = 0; k < pool.length; k += 1) {
+      const candidate = pool[(start + k) % pool.length]
+      if (!avoid.has(candidate.id)) return candidate
+    }
+    return null
+  }
+  const used = new Set([avoidId, ...(Array.isArray(avoidIds) ? avoidIds : [])].filter((x) => typeof x === 'string' && x))
+  const chosen = firstNotIn(used) || firstNotIn(new Set(typeof avoidId === 'string' && avoidId ? [avoidId] : [])) || pool[start]
+  return { id: chosen.id, text: chosen.text }
 }
 
 /** The lead-in and the question as one spoken turn. No question, nothing to say. */
@@ -362,7 +402,10 @@ export function composeSpokenQuestion(parts) {
 // The record of each turn (what was decided and why; never any answer or question text)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** One compact, text-free record of a turn, for storage and logs. */
+/**
+ * One compact, text-free record of a turn, for storage and logs. `analysisMethod` (how the answer was understood:
+ * ai, ai_salvaged, failed ...) and `ms` (how long the turn took) are recorded only when given.
+ */
 export function buildTurnLogEntry(parts) {
   const p = isObj(parts) ? parts : {}
   const d = isObj(p.decision) ? p.decision : {}
@@ -381,6 +424,8 @@ export function buildTurnLogEntry(parts) {
     issues: typeof p.issues === 'string' && p.issues ? p.issues : null,
     at: new Date().toISOString(),
   }
+  if (typeof p.analysisMethod === 'string' && p.analysisMethod) entry.analysis = p.analysisMethod
+  if (typeof p.ms === 'number' && Number.isFinite(p.ms) && p.ms >= 0) entry.ms = Math.round(p.ms)
   if (d.action === 'complete') entry.thread_break = d.thread_break_reason ?? null
   return entry
 }
@@ -392,9 +437,12 @@ export function appendTurnLog(log, entry, cap = TURN_LOG_CAP) {
   return [...base, entry].slice(-cap)
 }
 
-/** How the interview went, from its log: turns, follow-ups, where topics ended and what ended the interview. */
+/**
+ * How the interview went, from its log: turns, follow-ups, where topics ended and what ended the interview. The
+ * opening entry (action 'start') is not a turn: nothing had been answered yet.
+ */
 export function summarizeFlow(log) {
-  const entries = (Array.isArray(log) ? log : []).filter(isObj)
+  const entries = (Array.isArray(log) ? log : []).filter(isObj).filter((e) => e.action !== 'start')
   const breaks = {}
   let followUps = 0
   let closed = 0
@@ -424,6 +472,7 @@ const DESCRIPTIONS = {
   candidate_struggling: 'Moved on gently: the topic was not working for the candidate.',
   declined_to_answer: 'Moved on: the candidate chose not to answer.',
   off_topic_repeat: 'Moved on: the answer stayed off topic after one nudge.',
+  analysis_unavailable: 'Moved on: the answer could not be analysed this time, so nothing could be built on it.',
   follow_up_invalid: 'Moved on: no good follow-up could be written for this answer.',
   total_budget: 'Moved on: the interview\'s follow-up allowance was used up.',
   question_budget_reached: 'The interview is complete: all planned questions were asked.',
