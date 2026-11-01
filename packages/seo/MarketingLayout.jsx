@@ -7,7 +7,7 @@ import { Crown, ArrowRight, Sparkles } from 'lucide-react'
 
 const NAV = [
   { href: '/demo',              label: 'Live Demo' },
-  { href: '/pricing',           label: 'Founding Member' },
+  { href: '/pricing',           label: 'Pricing' },
   { href: '/trust',             label: 'Trust' },
   { href: '/about',             label: 'About' },
   { href: '/updates',           label: 'Updates' },
@@ -34,7 +34,7 @@ export function MarketingHeader() {
             <Link href="/sign-in" className="hidden sm:inline-flex text-[12px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition px-3 py-2">Sign in</Link>
             <Link href="/sign-up" className="inline-flex items-center gap-2 rounded-full border border-primary/35 bg-gradient-to-r from-primary/15 via-primary/8 to-secondary/12 px-4 py-2 text-primary hover:from-primary/25 hover:to-secondary/20 transition">
               <Crown className="h-3.5 w-3.5" />
-              <span className="text-[11px] font-semibold uppercase tracking-[0.22em]">Claim Founding Access</span>
+              <span className="text-[11px] font-semibold uppercase tracking-[0.22em]">Get started</span>
             </Link>
           </SignedOut>
           <SignedIn>
@@ -67,15 +67,15 @@ export function MarketingFooter() {
           </p>
           <div className="mt-5">
             <Link href="/pricing" className="inline-flex items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.28em] text-primary">
-              <Crown className="h-3 w-3" /> Founding Member · Beta
+              <Crown className="h-3 w-3" /> Plans and pricing
             </Link>
           </div>
         </div>
 
         {[
-          { title: 'Product',  links: [['Live Demo','/demo'],['How It Works','/how-it-works'],['Founding Member','/pricing'],['Product Story','/product-story'],['Roadmap','/product-roadmap'],['Design System','/design-system'],['Sign up','/sign-up']] },
+          { title: 'Product',  links: [['Live Demo','/demo'],['How It Works','/how-it-works'],['Pricing','/pricing'],['Product Story','/product-story'],['Roadmap','/product-roadmap'],['Design System','/design-system'],['Sign up','/sign-up']] },
           { title: 'Learn',    links: [['Search','/search'],['Blog','/blog'],['Guides','/guides'],['Knowledge Hub','/knowledge'],['AI Resources','/ai-resources'],['Career Tools','/tools'],['Use Cases','/for'],['Blueprints','/blueprints'],['Comparisons','/vs'],['Newsletter','/newsletter'],['Refer a friend','/refer']] },
-          { title: 'Trust',    links: [['Trust Center','/trust'],['AI Transparency','/trust/ai-transparency'],['Responsible AI','/trust/responsible-ai'],['Security','/trust/security'],['Accessibility','/accessibility'],['Privacy','/privacy'],['Terms','/terms'],['Cookies','/cookies']] },
+          { title: 'Trust',    links: [['Trust Center','/trust'],['AI Transparency','/trust/ai-transparency'],['Responsible AI','/trust/responsible-ai'],['Security','/trust/security'],['Accessibility','/accessibility'],['Privacy','/privacy'],['Terms','/terms'],['Refund & Cancellation','/refund'],['Delivery','/shipping'],['Cookies','/cookies']] },
           { title: 'Company',  links: [['About','/about'],['Mission','/mission'],['Vision','/vision'],['Founder Story','/founder-story'],['Testimonials','/testimonials'],['Case Studies','/case-studies'],['Community','/community'],['Ambassadors','/ambassadors'],['Partners','/partners'],['Press','/press'],['Brand','/brand'],['Media Kit','/media-kit'],['Academy','/academy'],['Careers','/careers'],['Contact','/contact'],['Support','/support'],['FAQ','/faq'],['Status','/status']] },
         ].map((c) => (
           <div key={c.title}>
@@ -90,9 +90,12 @@ export function MarketingFooter() {
       </div>
       <div className="border-t border-white/[0.05] py-6 px-6 flex flex-col md:flex-row items-center justify-between gap-3 text-[10px] uppercase tracking-[0.28em] text-muted-foreground/70">
         <div>© {new Date().getFullYear()} Not Cooked Jobs · Career Operating System</div>
-        <div className="flex items-center gap-4">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
           <Link href="/privacy" className="hover:text-foreground transition">Privacy</Link>
           <Link href="/terms" className="hover:text-foreground transition">Terms</Link>
+          <Link href="/refund" className="hover:text-foreground transition">Refunds</Link>
+          <Link href="/shipping" className="hover:text-foreground transition">Delivery</Link>
+          <Link href="/contact" className="hover:text-foreground transition">Contact</Link>
           <Link href="/cookies" className="hover:text-foreground transition">Cookies</Link>
           <Link href="/status" className="hover:text-foreground transition">Status</Link>
         </div>

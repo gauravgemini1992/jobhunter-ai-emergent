@@ -1,0 +1,602 @@
+#!/usr/bin/env node
+// Public policy pages — content and consistency tests.
+//
+// What this protects: the Terms, Privacy, Cancellation and Refund, Shipping and Delivery, Contact and Pricing pages are the
+// pages a payment provider and a customer read before they pay. They must never promise something the product does not do,
+// quote a price or limit that differs from the plan catalog, link to a page that does not exist, or show an email address
+// that is not ours. The text lives in plain data modules (packages/seo/policies/*.js) so it can be checked here without a
+// browser; tests/e2e/policy-pages.spec.js then checks how the pages look.
+//
+// Run:    node --import ./scripts/lib/register-at-alias.mjs tests/policy/policy-content.test.mjs
+// Strict: NCJ_POLICY_STRICT=1 ...  also FAILS while the operator details (legal name, address, phone, Grievance Officer's
+//         name) are still empty in packages/seo/business.js. Without it the gap is only printed as a WARNING, so the
+//         build stays green while the details are being collected. Run it strict before the pages go live.
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const STRICT = process.env.NCJ_POLICY_STRICT === '1'
+
+let passed = 0
+let failed = 0
+function check(cond, label, detail) {
+  if (cond) { passed++; return true }
+  failed++
+  console.error(`FAIL: ${label}${detail ? `\n      ${detail}` : ''}`)
+  return false
+}
+function section(name) { console.log(`\n== ${name}`) }
+
+async function load(spec) {
+  try { return await import(spec) } catch (err) {
+    check(false, `can import ${spec}`, String(err?.message || err).split('\n')[0])
+    return null
+  }
+}
+function read(rel) { try { return fs.readFileSync(path.join(ROOT, rel), 'utf8') } catch { return null } }
+function exists(rel) { return fs.existsSync(path.join(ROOT, rel)) }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Load everything under test. A missing module is reported as a failure and its checks are skipped.
+// ---------------------------------------------------------------------------------------------------------------------
+section('loading modules')
+const bizMod = await load('@/packages/seo/business')
+const markup = await load('@/packages/seo/policies/markup')
+const catalog = await load('@/services/entitlements/plan.catalog')
+const retentionMod = await load('@/services/maintenance/retention.policy')
+const shared = await load('@/packages/seo/policies/_shared')
+
+const SLUGS = ['terms', 'privacy', 'refund', 'shipping', 'contact', 'pricing-faq']
+const MODS = {}
+for (const slug of SLUGS) {
+  const m = await load(`@/packages/seo/policies/${slug}`)
+  MODS[slug] = m?.default || null
+}
+
+const BUSINESS = bizMod?.BUSINESS
+const P = BUSINESS?.policy
+const ready = !!(BUSINESS && P && markup && catalog && retentionMod)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------------------------------------------------
+function collectRoutes() {
+  const statics = new Set()
+  const dynamics = []
+  const appDir = path.join(ROOT, 'app')
+  const walk = (dir, segs) => {
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (ent.isDirectory()) {
+        if (segs.length === 0 && ent.name === 'api') continue
+        walk(path.join(dir, ent.name), [...segs, ent.name])
+      } else if (/^page\.(jsx|js|tsx|ts)$/.test(ent.name)) {
+        const parts = segs.filter((s) => !(s.startsWith('(') && s.endsWith(')')))
+        if (parts.some((s) => s.startsWith('['))) {
+          const re = parts.map((s) => (s.startsWith('[[...') ? '.*' : s.startsWith('[...') ? '.+' : s.startsWith('[') ? '[^/]+' : s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('/')
+          dynamics.push(new RegExp(`^/${re}/?$`))
+        } else {
+          statics.add('/' + parts.join('/'))
+        }
+      }
+    }
+  }
+  walk(appDir, [])
+  return { statics, dynamics }
+}
+const ROUTES = collectRoutes()
+function routeExists(p) {
+  const clean = p === '/' ? '/' : p.replace(/\/+$/, '')
+  return ROUTES.statics.has(clean) || ROUTES.dynamics.some((re) => re.test(clean))
+}
+
+// Every string a policy module shows, with the markup still in it.
+function textsOf(policy) {
+  const out = []
+  const add = (where, text) => { if (typeof text === 'string') out.push({ where, text }) }
+  add('title', policy.title)
+  add('summary', policy.summary)
+  const walkSections = (sections, tag) => {
+    for (const s of sections || []) {
+      add(`${tag}:${s.id}:heading`, s.heading)
+      for (const b of s.blocks || []) {
+        if (b.type === 'p') add(`${tag}:${s.id}`, b.text)
+        else if (b.type === 'ul' || b.type === 'ol') (b.items || []).forEach((it, i) => add(`${tag}:${s.id}:item${i}`, it))
+        else if (b.type === 'table') {
+          ;(b.head || []).forEach((h, i) => add(`${tag}:${s.id}:head${i}`, h))
+          ;(b.rows || []).forEach((r, ri) => (r || []).forEach((c, ci) => add(`${tag}:${s.id}:r${ri}c${ci}`, c)))
+        }
+      }
+    }
+  }
+  walkSections(policy.sections, 'sections')
+  walkSections(policy.faq, 'faq')
+  for (const c of policy.channels || []) { add(`channel:${c.label}`, c.label); add(`channel:${c.label}`, c.who); add(`channel:${c.label}`, c.reply) }
+  return out
+}
+const plainOf = (policy) => textsOf(policy).map((t) => markup.stripInline(t.text)).join('\n')
+
+function sectionIds(policy) { return (policy.sections || []).map((s) => s.id) }
+function sectionText(policy, id) {
+  const s = [...(policy.sections || []), ...(policy.faq || [])].find((x) => x.id === id)
+  if (!s) return ''
+  return textsOf({ sections: [s] }).map((t) => markup.stripInline(t.text)).join('\n')
+}
+
+const LOADED = SLUGS.filter((s) => MODS[s])
+
+if (!ready) {
+  console.error('\nCannot run the content checks: one or more modules above are missing.')
+}
+
+if (ready) {
+  const plans = catalog.SEED_PLANS
+  const planOf = (code) => plans.find((p) => p.code === code)
+  const fmt = catalog.formatInr
+  const limits = (code) => catalog.planLimits(planOf(code))
+
+  // -------------------------------------------------------------------------------------------------------------------
+  section('business.js — the single source of truth')
+  check(BUSINESS.brand === 'Not Cooked Jobs', 'brand is Not Cooked Jobs')
+  check(BUSINESS.shortName === 'NCJ', 'short name is NCJ')
+  check(BUSINESS.domain === 'notcookedjobs.com', 'domain is notcookedjobs.com')
+  check(BUSINESS.siteUrl === 'https://www.notcookedjobs.com', 'site URL is https://www.notcookedjobs.com')
+  check(typeof BUSINESS.serviceDescription === 'string' && BUSINESS.serviceDescription.length > 120, 'service description is a real paragraph')
+  check(BUSINESS.operator && 'legalName' in BUSINESS.operator && 'addressLines' in BUSINESS.operator && 'phone' in BUSINESS.operator, 'operator has legalName, addressLines and phone slots')
+  check(BUSINESS.operator?.tradingName === 'Not Cooked Jobs', 'operator trading name is Not Cooked Jobs')
+  check(BUSINESS.grievanceOfficer?.designation === 'Grievance Officer', 'grievance officer designation')
+  check(BUSINESS.grievanceOfficer?.email === 'grievance@notcookedjobs.com', 'grievance officer email')
+  for (const key of ['support', 'billing', 'privacy', 'legal', 'grievance', 'security', 'hello', 'sales', 'teams', 'partners', 'press']) {
+    const addr = BUSINESS.emails?.[key]
+    check(typeof addr === 'string' && addr === `${key}@notcookedjobs.com`, `email ${key}@notcookedjobs.com is defined`, `got ${addr}`)
+  }
+  check(P.minAge === 18, 'minimum age is 18')
+  check(P.updated === '1 November 2026', 'policies are dated 1 November 2026')
+  check(P.refundWindowDays === 7, 'refund window is 7 days')
+  check(P.lightUsePercent === 10, 'light-use threshold is 10 percent')
+  check(P.renewalRefundHours === 48, 'renewal refund window is 48 hours')
+  check(P.supportReplyBusinessDays === 2, 'support replies within 2 business days')
+  check(P.grievanceAckHours === 24, 'grievance acknowledged within 24 hours')
+  check(P.grievanceResolveDays === 15, 'grievance resolved within 15 days')
+  check(P.refundProcessBusinessDays === 5, 'refunds started within 5 business days')
+  check(P.bankShowBusinessDays === '5 to 10', 'banks show a refund in 5 to 10 business days')
+  check(P.governingLaw === 'India' && /Bengaluru, Karnataka/.test(P.courts || ''), 'governing law India, courts at Bengaluru, Karnataka')
+  check(Number.isInteger(P.privacyRequestReplyDays) && Number.isInteger(P.activationCheckMinutes) && Number.isInteger(P.liabilityCapMonths), 'privacy-reply days, activation minutes and liability months are numbers')
+  check(typeof P.supportHours === 'string' && /09:00/.test(P.supportHours) && /19:00/.test(P.supportHours) && /IST/.test(P.supportHours), 'support hours are 09:00 to 19:00 IST')
+  check(typeof bizMod.missingOperatorDetails === 'function', 'missingOperatorDetails() is exported')
+  const missing = typeof bizMod.missingOperatorDetails === 'function' ? bizMod.missingOperatorDetails() : []
+  check(Array.isArray(missing), 'missingOperatorDetails() returns a list')
+  if (BUSINESS.operator.legalName === null) check(missing.includes('operator.legalName'), 'a null legal name is reported as missing')
+  if (BUSINESS.operator.addressLines === null) check(missing.includes('operator.addressLines'), 'a null address is reported as missing')
+  if (BUSINESS.operator.phone === null) check(missing.includes('operator.phone'), 'a null phone is reported as missing')
+  if (BUSINESS.grievanceOfficer.name === null) check(missing.includes('grievanceOfficer.name'), 'a null grievance officer name is reported as missing')
+
+  // -------------------------------------------------------------------------------------------------------------------
+  section('plan catalog — the numbers the pages depend on')
+  const APPROVED = { free: 0, trial_pass: 2000, basic_monthly: 20000, premium_monthly: 40000, basic_yearly: 180000, premium_yearly: 250000 }
+  for (const [code, paise] of Object.entries(APPROVED)) check(planOf(code)?.price_paise === paise, `catalog price of ${code} is the approved ${paise / 100} rupees`, `got ${planOf(code)?.price_paise}`)
+  check(catalog.VOICE_PACK?.price_paise === 9900 && catalog.VOICE_PACK?.credits === 1, 'extra voice interview pack is 99 rupees for 1 credit')
+  check(planOf('trial_pass')?.duration_days === 7 && planOf('trial_pass')?.renewable === false, 'Trial Pass lasts 7 days and does not renew')
+  check(planOf('trial_pass')?.duration_days === P.refundWindowDays, 'Trial Pass length and the refund window are both 7 days (the text uses them for different things)')
+  for (const code of ['basic_monthly', 'premium_monthly', 'basic_yearly', 'premium_yearly']) check(planOf(code)?.renewable === true, `${code} renews`)
+  for (const p of plans) {
+    for (const code of ['resume_builder', 'job_tracker', 'analytics_dashboard']) {
+      check(p.entitlements?.[code]?.enabled && p.entitlements?.[code]?.unlimited, `${p.code} includes ${code} without a limit (the pricing page says so for every plan)`)
+    }
+  }
+  const hasNum = (line, n) => new RegExp(`(^|[^\\d])${n}([^\\d]|$)`).test(line)
+  const bm = limits('basic_monthly'); const by = limits('basic_yearly'); const pm = limits('premium_monthly'); const py = limits('premium_yearly')
+  check(by.aiActions === bm.aiActions && by.textInterviews === bm.textInterviews && by.voiceInterviews === bm.voiceInterviews, 'Basic Yearly has the same monthly limits as Basic Monthly')
+  check(py.aiActions < pm.aiActions && py.textInterviews < pm.textInterviews && py.voiceInterviews < pm.voiceInterviews, 'Premium Yearly has lower monthly limits than Premium Monthly')
+  check(planOf('basic_yearly').price_paise < 12 * planOf('basic_monthly').price_paise, 'Basic Yearly costs less than twelve Basic Monthly payments')
+  check(planOf('premium_yearly').price_paise < 12 * planOf('premium_monthly').price_paise, 'Premium Yearly costs less than twelve Premium Monthly payments')
+  const fl = limits('free')
+  check(fl.voiceInterviews === 0 && fl.careerCoach === false && fl.linkedinReview === false, 'Free has no voice interviews, coach or LinkedIn review')
+
+  // -------------------------------------------------------------------------------------------------------------------
+  section('markup helper — the only inline formatting the pages allow')
+  const t1 = markup.parseInline('a **b** [c](/x) d')
+  check(JSON.stringify(t1.map((t) => t.type)) === JSON.stringify(['text', 'bold', 'text', 'link', 'text']), 'parses text, bold and a link', JSON.stringify(t1))
+  check(t1[3]?.label === 'c' && t1[3]?.href === '/x', 'link keeps label and href')
+  const t2 = markup.parseInline('[x](javascript:alert(1))')
+  check(!t2.some((t) => t.type === 'link'), 'a javascript: link is never turned into a link')
+  const t3 = markup.parseInline('[x](//evil.example/a)')
+  check(!t3.some((t) => t.type === 'link'), 'a protocol-relative link is refused')
+  const t4 = markup.parseInline('[x](http://insecure.example)')
+  check(!t4.some((t) => t.type === 'link'), 'a plain http link is refused')
+  const t5 = markup.parseInline('<script>alert(1)</script> **bold')
+  check(t5.every((t) => t.type === 'text') && t5.map((t) => t.text).join('') === '<script>alert(1)</script> **bold', 'html and an unclosed ** stay literal text')
+  check(markup.parseInline('[m](mailto:support@notcookedjobs.com)').some((t) => t.type === 'link'), 'a mailto link is allowed')
+  check(markup.parseInline('[m](https://razorpay.com/privacy/)').some((t) => t.type === 'link'), 'an https link is allowed')
+  check(markup.stripInline('see **this** [page](/privacy#cookies).') === 'see this page.', 'stripInline keeps only the words')
+  check(markup.extractLinks('[a](/terms) and [b](mailto:billing@notcookedjobs.com)').length === 2, 'extractLinks finds both links')
+
+  // -------------------------------------------------------------------------------------------------------------------
+  const FORBIDDEN_WORDS = [
+    [/\bTBD\b/i, 'TBD'], [/\bTODO\b/i, 'TODO'], [/lorem ipsum|\blorem\b/i, 'lorem'], [/\bnull\b/, 'null'], [/\bundefined\b/, 'undefined'],
+    [/\[object/, '[object'], [/JobHunter/i, 'JobHunter'], [/NaN/, 'NaN'], [/\{\{|\}\}|\$\{/, 'template token'],
+    [/Founding Member|Founding Access|free during beta|Beta access/i, 'Founding / free-during-Beta promise'],
+    [/\p{Extended_Pictographic}/u, 'emoji'],
+    [/24\/7|within 8\s?h\b|\bP0\b|twitter\.com|linkedin\.com/i, 'claim the product cannot back up'],
+  ]
+  const FALSE_FEATURES = [
+    [/Settings\s*(→|->|>)\s*Account/i, 'a "Settings → Account" path (there is no such page)'],
+    [/Delete Account/i, 'a "Delete Account" button (there is none)'],
+    [/(export|download) (all )?(of )?your data (from|in) (the )?(Settings|dashboard)/i, 'a self-serve data export (there is none)'],
+  ]
+  const OWN_EMAILS = new Set(Object.values(BUSINESS.emails))
+  const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g
+
+  const retentionDays = new Set()
+  for (const pol of retentionMod.RETENTION_POLICIES) retentionDays.add(pol.maxAgeDays)
+
+  const dayNumbersFor = (slug) => {
+    const base = new Set([P.refundWindowDays, planOf('trial_pass').duration_days, P.grievanceResolveDays, P.privacyRequestReplyDays])
+    if (slug === 'privacy') for (const d of retentionDays) base.add(d)
+    return base
+  }
+
+  for (const slug of LOADED) {
+    const doc = MODS[slug]
+    section(`${slug} — structure and hygiene`)
+    check(typeof doc.slug === 'string' && doc.slug === slug, `${slug}: slug is "${slug}"`, `got ${doc.slug}`)
+    check(typeof doc.title === 'string' && doc.title.length > 3, `${slug}: has a title`)
+    check(typeof doc.summary === 'string' && doc.summary.length > 40, `${slug}: has a summary`)
+    check(doc.updated === P.updated, `${slug}: updated date comes from business.js`, `got ${doc.updated}`)
+    check(Array.isArray(doc.sections) && doc.sections.length >= 1, `${slug}: has sections`)
+    const ids = [...sectionIds(doc), ...(doc.faq || []).map((s) => s.id)]
+    check(new Set(ids).size === ids.length, `${slug}: section ids are unique`, ids.join(','))
+    for (const s of [...(doc.sections || []), ...(doc.faq || [])]) {
+      check(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s.id || ''), `${slug}: section id "${s.id}" is a clean anchor`)
+      check(typeof s.heading === 'string' && s.heading.trim().length > 2, `${slug}/${s.id}: has a heading`)
+      check(Array.isArray(s.blocks) && s.blocks.length > 0, `${slug}/${s.id}: has content`)
+      for (const [bi, b] of (s.blocks || []).entries()) {
+        const where = `${slug}/${s.id} block ${bi}`
+        if (b.type === 'p') check(typeof b.text === 'string' && b.text.trim().length > 0, `${where}: paragraph has text`)
+        else if (b.type === 'ul' || b.type === 'ol') check(Array.isArray(b.items) && b.items.length > 0 && b.items.every((i) => typeof i === 'string' && i.trim()), `${where}: list has items`)
+        else if (b.type === 'table') check(Array.isArray(b.head) && b.head.length >= 2 && Array.isArray(b.rows) && b.rows.length > 0 && b.rows.every((r) => Array.isArray(r) && r.length === b.head.length && r.every((c) => typeof c === 'string' && c.trim())), `${where}: table rows match the header`)
+        else check(false, `${where}: unknown block type "${b.type}"`)
+      }
+    }
+
+    const texts = textsOf(doc)
+    for (const { where, text } of texts) {
+      for (const [re, name] of FORBIDDEN_WORDS) if (re.test(markup.stripInline(text))) check(false, `${slug}: no ${name}`, `${where}: ${text.slice(0, 100)}`)
+      for (const [re, name] of FALSE_FEATURES) if (re.test(text)) check(false, `${slug}: does not promise ${name}`, `${where}: ${text.slice(0, 100)}`)
+      // markup must be fully valid: after the tokenizer takes out bold and links, no bracket or asterisk may be left over
+      const leftovers = markup.parseInline(text).filter((t) => t.type === 'text').map((t) => t.text).join('')
+      if (/\*\*|\]\(|\[|\]|<|>/.test(leftovers)) check(false, `${slug}: markup is well formed`, `${where}: ${text.slice(0, 100)}`)
+    }
+    check(true, `${slug}: no placeholder words, emoji, false features or broken markup`)
+
+    // links
+    for (const { where, text } of texts) {
+      for (const { label, href } of markup.extractLinks(text)) {
+        check(label.trim().length > 0, `${slug}: link text is not empty`, where)
+        if (href.startsWith('/')) {
+          const [pathPart, frag] = href.split('#')
+          const clean = pathPart.split('?')[0] || '/'
+          check(routeExists(clean), `${slug}: link ${href} points to a page that exists`, where)
+          if (frag) {
+            const target = MODS[clean.replace(/^\//, '')]
+            if (clean === '/pricing') check(['plans', 'extra-voice-interview', 'compare', 'faq'].includes(frag), `${slug}: ${href} uses a known pricing anchor`, where)
+            else if (target) check(sectionIds(target).includes(frag), `${slug}: ${href} points to a real section`, where)
+            else check(false, `${slug}: ${href} has an anchor on a page without known sections`, where)
+          }
+        } else if (href.startsWith('mailto:')) {
+          const addr = href.slice(7).split('?')[0]
+          check(OWN_EMAILS.has(addr), `${slug}: mailto ${addr} is one of our addresses`, where)
+        } else if (href.startsWith('https://')) {
+          let ok = false
+          try { ok = !!new URL(href).hostname.includes('.') } catch { ok = false }
+          check(ok, `${slug}: ${href} is a valid https link`, where)
+        } else {
+          check(false, `${slug}: link ${href} must be /path, mailto: or https://`, where)
+        }
+      }
+    }
+
+    // emails in plain text
+    for (const { where, text } of texts) {
+      for (const e of markup.stripInline(text).match(EMAIL_RE) || []) check(OWN_EMAILS.has(e), `${slug}: email ${e} is one of ours`, where)
+    }
+
+    // prices
+    const allowedPrices = new Set([...plans.map((p) => fmt(p.price_paise)), fmt(catalog.VOICE_PACK.price_paise)])
+    for (const { where, text } of texts) {
+      for (const m of markup.stripInline(text).match(/₹\s?[\d,]+(?:\.\d+)?/g) || []) {
+        check(allowedPrices.has(m.replace(/\s/g, '')), `${slug}: price ${m} is a catalog price`, where)
+      }
+    }
+
+    // numbers followed by a unit must be one of the policy numbers
+    const plain = markup.stripInline(texts.map((t) => t.text).join('\n'))
+    const days = dayNumbersFor(slug)
+    for (const m of plain.matchAll(/(\d+)\s*-?\s*hours?\b/gi)) check([P.renewalRefundHours, P.grievanceAckHours].includes(Number(m[1])), `${slug}: "${m[0]}" is a policy number`)
+    for (const m of plain.matchAll(/(\d+)(?:\s+to\s+(\d+))?\s+business\s+days?\b/gi)) {
+      const val = m[2] ? `${m[1]} to ${m[2]}` : Number(m[1])
+      check([P.supportReplyBusinessDays, P.refundProcessBusinessDays, P.bankShowBusinessDays].includes(val), `${slug}: "${m[0]}" is a policy number`)
+    }
+    for (const m of plain.matchAll(/(\d+)\s*-?\s*days?\b/gi)) check(days.has(Number(m[1])), `${slug}: "${m[0]}" is a policy number`)
+    for (const m of plain.matchAll(/(\d+)\s*minutes?\b/gi)) check(Number(m[1]) === P.activationCheckMinutes, `${slug}: "${m[0]}" is a policy number`)
+    for (const m of plain.matchAll(/(\d+)\s*%/g)) check(Number(m[1]) === P.lightUsePercent, `${slug}: "${m[0]}" is a policy number`)
+    for (const m of plain.matchAll(/(\d+)\s*months?\b/gi)) check(Number(m[1]) === P.liabilityCapMonths, `${slug}: "${m[0]}" is a policy number`)
+    for (const m of plain.matchAll(/(\d+)\s*years?\b/gi)) check(Number(m[1]) === P.minAge, `${slug}: "${m[0]}" is a policy number`)
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  const requireSections = (slug, wanted) => {
+    const doc = MODS[slug]
+    if (!doc) return
+    const have = new Set([...sectionIds(doc), ...((doc.faq || []).map((s) => s.id))])
+    for (const id of wanted) check(have.has(id), `${slug}: has the "${id}" section`)
+  }
+  const has = (slug, re, label) => { if (MODS[slug]) check(re.test(plainOf(MODS[slug])), `${slug}: ${label}`, String(re)) }
+  const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const grievanceBlock = (slug) => {
+    const doc = MODS[slug]
+    if (!doc) return
+    const t = sectionText(doc, 'grievance-officer')
+    check(t.length > 0, `${slug}: has the Grievance Officer section`)
+    check(/Grievance Officer/.test(t), `${slug}: Grievance Officer section names the role`)
+    check(t.includes(BUSINESS.grievanceOfficer.email), `${slug}: Grievance Officer section shows ${BUSINESS.grievanceOfficer.email}`)
+    check(new RegExp(`${P.grievanceAckHours} hours`).test(t), `${slug}: Grievance Officer section promises acknowledgement in ${P.grievanceAckHours} hours`)
+    check(new RegExp(`${P.grievanceResolveDays} days`).test(t), `${slug}: Grievance Officer section promises resolution in ${P.grievanceResolveDays} days`)
+    if (BUSINESS.grievanceOfficer.name) check(t.includes(BUSINESS.grievanceOfficer.name), `${slug}: Grievance Officer section shows the officer's name`)
+  }
+
+  section('terms — what it must say')
+  requireSections('terms', ['agreement', 'eligibility', 'accounts', 'service', 'ai', 'acceptable-use', 'your-content', 'plans-and-payments', 'cancellation', 'intellectual-property', 'third-party-services', 'disclaimers', 'liability', 'indemnity', 'suspension-termination', 'changes', 'governing-law', 'grievance-officer', 'contact'])
+  has('terms', new RegExp(`at least ${P.minAge} years`), `says users must be at least ${P.minAge}`)
+  has('terms', /Clerk/, 'names Clerk as the sign-in provider')
+  has('terms', /not the employer|not an employer/i, 'says we are not the employer')
+  has('terms', /recruiter/i, 'says we are not a recruiter')
+  has('terms', /company'?s own (career )?(portal|site|website)|company career portal|company'?s own career/i, 'says applying on a company portal happens on that company\'s site')
+  has('terms', /public company career pages and job boards/i, 'says where listings come from')
+  has('terms', /simulation/i, 'calls the interview a simulation')
+  has('terms', /AI interviewer/i, 'says the interviewer is AI')
+  has('terms', /can be wrong/i, 'says AI output can be wrong')
+  has('terms', /Razorpay/, 'names Razorpay as the payment processor')
+  has('terms', /renew automatically/i, 'says paid plans renew automatically')
+  has('terms', new RegExp(`${esc(fmt(planOf('trial_pass').price_paise))}`), 'quotes the Trial Pass price')
+  has('terms', /one-time/i, 'says the Trial Pass is one-time')
+  has('terms', /does not renew/i, 'says the Trial Pass does not renew')
+  has('terms', /first day of each (calendar )?month/i, 'says allowances reset on the first day of each month')
+  has('terms', /do not roll over/i, 'says allowances do not roll over')
+  has('terms', new RegExp(`${esc(fmt(catalog.VOICE_PACK.price_paise))}`), 'quotes the extra voice interview price')
+  has('terms', /no cash value/i, 'says the voice credit has no cash value')
+  has('terms', /transferred|not transferable/i, 'says the voice credit is not transferable')
+  has('terms', /Settings\s*→\s*Billing\s*→\s*"?Cancel renewal"?/, 'tells users where to cancel: Settings → Billing → Cancel renewal')
+  has('terms', new RegExp(`${P.liabilityCapMonths} months`), 'caps liability at fees paid in the last 3 months')
+  has('terms', /governed by the laws of India/i, 'is governed by Indian law')
+  has('terms', /Bengaluru, Karnataka/, 'names the Bengaluru courts')
+  has('terms', /consumer/i, 'keeps consumer rights')
+  grievanceBlock('terms')
+  if (MODS.terms) {
+    const links = textsOf(MODS.terms).flatMap((t) => markup.extractLinks(t.text).map((l) => l.href))
+    check(links.some((h) => h.startsWith('/refund')), 'terms: links to the refund policy')
+    check(links.some((h) => h.startsWith('/privacy')), 'terms: links to the privacy policy')
+    check(links.some((h) => h.startsWith('/pricing')), 'terms: links to the pricing page')
+    check(links.some((h) => h.startsWith('/shipping')), 'terms: links to the delivery policy')
+  }
+
+  section('refund — what it must say')
+  requireSections('refund', ['cancel', 'duplicate-or-wrong-charge', 'first-payment', 'renewal', 'trial-pass', 'voice-pack', 'technical-faults', 'failed-renewals', 'how-to-ask', 'chargebacks', 'contact'])
+  has('refund', /Settings\s*→\s*Billing\s*→\s*"?Cancel renewal"?/, 'tells users where to cancel')
+  has('refund', /end of (the|your) (paid )?(billing )?period/i, 'says cancelling takes effect at the end of the paid period')
+  has('refund', /full refund/i, 'offers a full refund in the clear cases')
+  has('refund', /twice|duplicate/i, 'covers duplicate charges')
+  has('refund', /did not activate/i, 'covers a payment where the plan did not activate')
+  has('refund', new RegExp(`${P.refundWindowDays} days`), 'states the 7-day window')
+  has('refund', new RegExp(`${P.lightUsePercent}%`), 'states the 10% usage limit')
+  has('refund', /text, voice or video interview/i, 'says starting an interview ends first-payment eligibility')
+  has('refund', new RegExp(`${P.renewalRefundHours} hours`), 'states the 48-hour renewal window')
+  has('refund', new RegExp(esc(fmt(planOf('trial_pass').price_paise))), 'quotes the Trial Pass price')
+  has('refund', /not refundable|non-refundable/i, 'says the Trial Pass is not refundable')
+  has('refund', new RegExp(esc(fmt(catalog.VOICE_PACK.price_paise))), 'quotes the voice pack price')
+  has('refund', /unused/i, 'says an unused voice pack can be refunded')
+  has('refund', /restore/i, 'says a failed interview restores the credit')
+  has('refund', /technical fault/i, 'names technical faults')
+  has('refund', /returns to the Free plan|back to the Free plan/i, 'says a failed renewal drops the account to Free')
+  has('refund', /data stays|keep your data|stays in your account/i, 'says data stays after a failed renewal')
+  has('refund', /Razorpay/, 'mentions Razorpay for retries and notices')
+  has('refund', /RBI/, 'mentions that recurring-payment notices follow RBI rules')
+  has('refund', new RegExp(`${P.supportReplyBusinessDays} business days`), 'replies within 2 business days')
+  has('refund', new RegExp(`${P.refundProcessBusinessDays} business days`), 'starts refunds within 5 business days')
+  has('refund', new RegExp(`${P.bankShowBusinessDays} business days`), 'says banks show it in 5 to 10 business days')
+  has('refund', /original payment method/i, 'refunds go to the original payment method')
+  has('refund', new RegExp(esc(BUSINESS.emails.billing)), 'asks users to email billing')
+  has('refund', /payment ID/i, 'asks for the payment ID')
+  has('refund', /chargeback|dispute/i, 'covers chargebacks')
+
+  section('shipping — what it must say')
+  requireSections('shipping', ['digital-service', 'delivery-time', 'not-active', 'availability', 'contact'])
+  has('shipping', /nothing is shipped/i, 'says nothing is shipped')
+  has('shipping', /electronically/i, 'says access is delivered electronically')
+  has('shipping', /no (shipping|delivery)( or (shipping|delivery))? charges/i, 'says there are no delivery charges')
+  has('shipping', new RegExp(`${P.activationCheckMinutes} minutes`), 'gives the 30-minute activation check')
+  has('shipping', new RegExp(esc(BUSINESS.emails.billing)), 'asks users to email billing')
+  has('shipping', /refund/i, 'offers a refund if it cannot be fixed')
+
+  section('privacy — what it must say')
+  requireSections('privacy', ['about', 'data-we-collect', 'how-we-use', 'service-providers', 'audio-video', 'retention', 'cookies', 'security', 'transfers', 'your-rights', 'children', 'changes', 'grievance-officer', 'contact'])
+  has('privacy', /Digital Personal Data Protection Act, 2023/, 'refers to the DPDP Act 2023')
+  has('privacy', /Information Technology Act, 2000/, 'refers to the IT Act 2000')
+  has('privacy', /do not (keep|store) the original/i, 'says the original resume file is not kept')
+  has('privacy', /AES-256-GCM/, 'names the real encryption')
+  has('privacy', /HTTPS/, 'mentions HTTPS')
+  has('privacy', /do not sell/i, 'says we do not sell data')
+  has('privacy', /consent/i, 'explains consent as the basis')
+  has('privacy', /\/cookies|Cookie Policy/i, 'points to the cookie policy')
+  has('privacy', /Sentry/, 'discloses error monitoring')
+  has('privacy', /do(es)? not depend on your (cookie )?choice|whether or not you (accept|allow)/i, 'is honest that some monitoring does not depend on the cookie choice')
+  has('privacy', /hash/i, 'says only a one-way hash of the IP address is kept')
+  has('privacy', new RegExp(esc(BUSINESS.emails.privacy)), 'gives the privacy email')
+  has('privacy', new RegExp(`${P.privacyRequestReplyDays} days`), 'answers rights requests within 30 days')
+  has('privacy', /no (self-service|self-serve)|do not (yet )?have a (self-service|self-serve)|not (yet )?a (self-service|self-serve)/i, 'is honest that there is no self-serve export or delete button')
+  has('privacy', new RegExp(`${P.minAge}`), 'states the minimum age')
+  has('privacy', /outside India/i, 'says some processing happens outside India')
+  has('privacy', /recording/i, 'covers recordings')
+  has('privacy', /transcript/i, 'covers transcripts')
+  has('privacy', /delete a recording|deleting a recording|delete any recording|delete the recording/i, 'says a recording can be deleted on request')
+  has('privacy', /Simli/, 'names Simli')
+  has('privacy', /OpenAI/, 'names OpenAI')
+  grievanceBlock('privacy')
+  if (MODS.privacy) {
+    const providerSection = MODS.privacy.sections.find((s) => s.id === 'service-providers')
+    const table = (providerSection?.blocks || []).find((b) => b.type === 'table')
+    check(!!table, 'privacy: the service-providers section has a table')
+    const names = (table?.rows || []).map((r) => markup.stripInline(r[0]).trim())
+    const EXPECTED = ['Clerk', 'MongoDB Atlas', 'Render', 'OpenAI', 'Google Gemini', 'Simli', 'Razorpay', 'Resend', 'Sentry', 'Google Analytics 4', 'Microsoft Clarity']
+    check(JSON.stringify([...names].sort()) === JSON.stringify([...EXPECTED].sort()), 'privacy: lists exactly the integrated service providers', `got ${names.join(', ')}`)
+    const NOT_INTEGRATED = /Cloudflare|\bR2\b|Amazon|\bAWS\b|\bS3\b|Backblaze|Stripe|PayPal|PhonePe|Paytm|Cashfree|Twilio|SendGrid|Mailchimp|Mixpanel|Segment|Amplitude|Hotjar|Plausible|PostHog|Facebook|Meta Pixel|LinkedIn Insight|Anthropic|ElevenLabs|Deepgram|HeyGen|D-ID/i
+    const m = plainOf(MODS.privacy).match(NOT_INTEGRATED)
+    check(!m, 'privacy: names no provider we do not use', m ? `found "${m[0]}"` : '')
+    const src = read('packages/seo/policies/privacy.js') || ''
+    check(/retention\.policy/.test(src) && /RETENTION_POLICIES/.test(src), 'privacy: retention periods are read from services/maintenance/retention.policy.js, not retyped')
+    const personal = ['visits', 'ai_usage', 'client_errors', 'perf_samples', 'audit_logs', 'ats_report_cache']
+    for (const c of personal) {
+      const pol = retentionMod.RETENTION_POLICIES.find((x) => x.collection === c)
+      check(!!pol, `privacy: retention policy for ${c} exists in code`)
+      if (pol) check(new RegExp(`${pol.maxAgeDays} days`).test(sectionText(MODS.privacy, 'retention')), `privacy: retention section states ${pol.maxAgeDays} days (${c})`)
+    }
+    check(/until you (ask us to )?delete|until you ask/i.test(sectionText(MODS.privacy, 'retention')), 'privacy: account data is kept until deletion is requested')
+    check(/not (yet )?set an automatic|no automatic deletion/i.test(sectionText(MODS.privacy, 'audio-video') + sectionText(MODS.privacy, 'retention')), 'privacy: is honest that recordings have no automatic deletion date yet')
+  }
+
+  section('contact — what it must say')
+  requireSections('contact', ['support-hours', 'before-you-write', 'grievance-officer', 'policies'])
+  grievanceBlock('contact')
+  if (MODS.contact) {
+    check(Array.isArray(MODS.contact.channels) && MODS.contact.channels.length >= 8, 'contact: has the channel cards')
+    const chanEmails = new Set((MODS.contact.channels || []).map((c) => c.email))
+    for (const key of ['support', 'billing', 'privacy', 'grievance', 'security', 'teams', 'partners', 'press', 'hello']) {
+      check(chanEmails.has(BUSINESS.emails[key]), `contact: has a card for ${BUSINESS.emails[key]}`)
+    }
+    for (const c of MODS.contact.channels || []) {
+      check(OWN_EMAILS.has(c.email), `contact: card email ${c.email} is ours`)
+      check(typeof c.label === 'string' && typeof c.who === 'string' && typeof c.reply === 'string' && c.reply.length > 5, `contact: card "${c.label}" has a label, a description and a reply time`)
+    }
+    check(plainOf(MODS.contact).includes(P.supportHours), 'contact: shows the support hours')
+    check(new RegExp(`${P.supportReplyBusinessDays} business days`).test(plainOf(MODS.contact)), 'contact: says replies come within 2 business days')
+    check(/no (phone|telephone)/i.test(plainOf(MODS.contact)), 'contact: is clear that there is no phone support')
+    const hasOperator = !!MODS.contact.sections.find((s) => s.id === 'operator-details')
+    const opKnown = !!BUSINESS.operator.legalName
+    check(hasOperator === opKnown, 'contact: the operator block appears exactly when the legal name is known', `block=${hasOperator} legalName=${opKnown}`)
+    const faq = markup.faqFromSections(MODS.contact.faq)
+    check(faq.length >= 5 && faq.every((f) => f.q.endsWith('?') && f.a.length > 20), 'contact: the FAQ has at least 5 questions with real answers')
+    check(markup.stripInline(JSON.stringify(faq)).includes(BUSINESS.emails.security), 'contact: the FAQ says how to report a security problem')
+  }
+
+  section('pricing FAQ — what it must say')
+  requireSections('pricing-faq', ['what-is-an-ai-action', 'at-the-limit', 'text-vs-voice', 'yearly-vs-monthly', 'renewals', 'refunds', 'taxes', 'payment-methods', 'free-plan'])
+  if (MODS['pricing-faq']) {
+    const doc = MODS['pricing-faq']
+    const whole = plainOf({ sections: doc.sections, title: '', summary: '' })
+    check(whole.includes('Prices are in Indian rupees and include applicable taxes, if any'), 'pricing FAQ: has the exact tax line')
+    for (const w of ['UPI', 'cards', 'netbanking', 'wallets', 'Razorpay']) check(whole.includes(w), `pricing FAQ: payment methods mention ${w}`)
+    check(/language model/i.test(sectionText(doc, 'what-is-an-ai-action')), 'pricing FAQ: explains an AI action as a language-model request')
+    for (const w of ['resume', 'cover letter', 'LinkedIn', 'coach']) check(new RegExp(w, 'i').test(sectionText(doc, 'what-is-an-ai-action')), `pricing FAQ: AI action list mentions ${w}`)
+    check(/text interviews? and voice interviews? are (counted|separate)|separate (monthly )?allowance/i.test(sectionText(doc, 'what-is-an-ai-action') + sectionText(doc, 'text-vs-voice')), 'pricing FAQ: says text and voice interviews have separate allowances')
+    check(/first day of (the )?next month|resets? on the first day/i.test(sectionText(doc, 'at-the-limit')), 'pricing FAQ: says allowances reset on the first day of the month')
+    check(/never charge|not charge|no extra charge/i.test(sectionText(doc, 'at-the-limit')), 'pricing FAQ: says going over a limit costs nothing extra')
+    check(sectionText(doc, 'at-the-limit').includes(fmt(catalog.VOICE_PACK.price_paise)), 'pricing FAQ: mentions the extra voice interview price at the limit')
+    // per-plan interview allowances must match the catalog exactly
+    const tv = sectionText(doc, 'text-vs-voice')
+    for (const p of plans) {
+      const l = catalog.planLimits(p)
+      const line = tv.split('\n').find((x) => x.startsWith(p.name))
+      check(!!line, `pricing FAQ: text-vs-voice has a line for ${p.name}`)
+      if (line) {
+        check(hasNum(line, l.textInterviews), `pricing FAQ: ${p.name} line shows ${l.textInterviews} text interviews`, line)
+        check(l.voiceInterviews === 0 ? /no voice/i.test(line) : hasNum(line, l.voiceInterviews), `pricing FAQ: ${p.name} line shows the voice allowance`, line)
+      }
+    }
+    const yv = sectionText(doc, 'yearly-vs-monthly')
+    for (const n of [py.aiActions, py.textInterviews, py.voiceInterviews, pm.aiActions, pm.textInterviews, pm.voiceInterviews, by.aiActions, by.textInterviews, by.voiceInterviews]) check(yv.includes(String(n)), `pricing FAQ: yearly-vs-monthly quotes ${n}`)
+    check(/lower/i.test(yv) && /Premium Yearly/.test(yv), 'pricing FAQ: says Premium Yearly has lower limits, plainly')
+    check(/less than (twelve|12) /i.test(yv), 'pricing FAQ: says the yearly plans cost less than twelve monthly payments')
+    const r = sectionText(doc, 'renewals')
+    check(/renew automatically/i.test(r) && /Cancel renewal/.test(r) && /does not renew/i.test(r), 'pricing FAQ: explains renewals, cancelling and the Trial Pass')
+    check(textsOf(doc).some((t) => /\]\(\/refund/.test(t.text)), 'pricing FAQ: links to the refund policy')
+    check(textsOf(doc).some((t) => /\]\(\/terms/.test(t.text)), 'pricing FAQ: links to the terms')
+    const fp = sectionText(doc, 'free-plan')
+    check(fp.includes(String(fl.aiActions)) && fp.includes(String(fl.textInterviews)) && fp.includes(String(fl.jobSearches)) && fp.includes(String(fl.pdfExports)), 'pricing FAQ: Free plan limits match the catalog')
+    // The Free plan's pool is larger than what its three capped tools can use. Anything that headlines the pool would make Free
+    // look bigger than the paid Trial Pass, so the pages lead with the number of actions the plan really allows.
+    const freePlan = plans.find((p) => p.code === 'free')
+    const freeUsable = shared?.usableAiActions?.(freePlan)
+    check(Number.isFinite(freeUsable) && freeUsable > 0 && freeUsable < fl.aiActions, 'Free plan: usableAiActions() is below the pool (three capped tools cannot use the whole pool)')
+    check(hasNum(fp, freeUsable) && /pool/i.test(fp), 'pricing FAQ: the Free plan section states the usable number of AI actions and mentions the pool')
+    for (const p of plans.filter((x) => x.price_paise > 0)) check(shared?.usableAiActions?.(p) === catalog.planLimits(p).aiActions, `${p.name}: usable AI actions equal its pool (every tool draws on the pool without its own cap)`)
+    const faq = markup.faqFromSections(doc.sections)
+    check(faq.length === doc.sections.length && faq.every((f) => f.q.endsWith('?') && f.a.length > 15), 'pricing FAQ: every entry is a question with an answer (usable as FAQ markup)')
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  section('operator details')
+  if (missing.length) {
+    const msg = `operator details are still missing: ${missing.join(', ')}`
+    if (STRICT) check(false, `NCJ_POLICY_STRICT=1: ${msg}`)
+    else {
+      check(true, `non-strict: ${msg}`)
+      console.warn(`\nWARNING: ${msg}.\n         The pages say nothing about these until they are filled in packages/seo/business.js.\n         Razorpay and Indian e-commerce rules expect them. Re-run with NCJ_POLICY_STRICT=1 before going live.\n`)
+    }
+  } else {
+    check(true, 'all operator details are filled in')
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  section('pages, renderer and site chrome')
+  const PAGE_FILES = { terms: 'app/terms/page.jsx', privacy: 'app/privacy/page.jsx', refund: 'app/refund/page.jsx', shipping: 'app/shipping/page.jsx', contact: 'app/contact/page.jsx', pricing: 'app/pricing/page.jsx' }
+  for (const [name, file] of Object.entries(PAGE_FILES)) {
+    const src = read(file)
+    check(src !== null, `${file} exists`)
+    if (src === null) continue
+    check(routeExists('/' + name), `/${name} is a route`)
+    check(!/₹\s?\d/.test(src), `${file} has no hard-coded rupee amount`)
+    check(!/Founding|Free during Beta|free during beta/.test(src), `${file} has no Founding / free-during-Beta copy`)
+    check(!/JobHunter/.test(src), `${file} does not use the old JobHunter name`)
+    if (name === 'pricing') {
+      check(/plan\.catalog/.test(src) && /pricing-faq/.test(src) && /PlanCta/.test(src), 'app/pricing/page.jsx reads the catalog and FAQ and uses PlanCta')
+      check(/NEXT_PUBLIC_RAZORPAY_KEY_ID/.test(src), 'app/pricing/page.jsx checks NEXT_PUBLIC_RAZORPAY_KEY_ID')
+      check(/usableAiActions/.test(src), 'app/pricing/page.jsx shows the AI actions a plan can really use (usableAiActions), not the raw pool')
+    } else {
+      check(new RegExp(`policies/${name}`).test(src), `${file} renders packages/seo/policies/${name}.js`)
+    }
+  }
+  const pageSrc = read('packages/seo/PolicyPage.jsx')
+  check(pageSrc !== null, 'packages/seo/PolicyPage.jsx exists')
+  if (pageSrc) {
+    check(!/dangerouslySetInnerHTML/.test(pageSrc), 'PolicyPage.jsx never uses dangerouslySetInnerHTML')
+    check(!/₹\s?\d/.test(pageSrc), 'PolicyPage.jsx has no hard-coded rupee amount')
+    check(/On this page/.test(pageSrc) && /Last updated|updated=/.test(pageSrc), 'PolicyPage.jsx has a table of contents and a last-updated line')
+    check(/policies\/markup/.test(pageSrc), 'PolicyPage.jsx uses the shared markup parser')
+  }
+  for (const f of ['packages/seo/business.js', ...SLUGS.map((s) => `packages/seo/policies/${s}.js`), 'packages/seo/policies/_shared.js']) {
+    const src = read(f)
+    check(src !== null, `${f} exists`)
+    if (src) check(!/₹\s?\d/.test(src), `${f} has no hard-coded rupee amount (prices come from the catalog)`)
+  }
+  check(!exists('app/pricing/BetaPricing.jsx'), 'app/pricing/BetaPricing.jsx is deleted')
+  check(!exists('app/pricing/PricingClient.jsx'), 'app/pricing/PricingClient.jsx is deleted')
+  for (const f of ['app/pricing/PlanCta.jsx', 'app/pricing/PricingJsonLd.jsx']) check(exists(f), `${f} exists`)
+  const cta = read('app/pricing/PlanCta.jsx')
+  if (cta) {
+    check(/^['"]use client['"]/.test(cta.trimStart()), 'PlanCta.jsx is a client component')
+    check(/razorpay-checkout-button/.test(cta) && /\/sign-up/.test(cta) && /Payments opening soon/.test(cta), 'PlanCta.jsx: sign-up link, checkout button and the "Payments opening soon" fallback')
+  }
+  const layout = read('packages/seo/MarketingLayout.jsx')
+  if (layout) {
+    check(!/Founding/.test(layout), 'MarketingLayout.jsx has no Founding copy')
+    check(/href: '\/pricing', +label: 'Pricing'/.test(layout), 'header nav says Pricing')
+    check(/'\/refund'/.test(layout) && /'\/shipping'/.test(layout) && /'\/contact'/.test(layout) && /'\/terms'/.test(layout) && /'\/privacy'/.test(layout), 'footer links to terms, privacy, refund, delivery and contact')
+  } else check(false, 'MarketingLayout.jsx can be read')
+  const tax = read('services/seo/taxonomy.js')
+  check(!!tax && /'\/shipping'/.test(tax), 'sitemap list includes /shipping')
+  check(!!tax && /'\/refund'/.test(tax), 'sitemap list still includes /refund')
+}
+
+console.log(`\npolicy-content: ${passed} passed, ${failed} failed${STRICT ? ' (strict)' : ''}`)
+process.exit(failed ? 1 : 0)

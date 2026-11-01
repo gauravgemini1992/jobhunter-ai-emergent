@@ -1,0 +1,85 @@
+// Who we are, and the numbers every public policy page quotes. This is the ONE place to change them.
+//
+// Nothing is typed twice: the Terms, Privacy, Cancellation and Refund, Shipping and Delivery, Contact and Pricing pages
+// all read this file (and services/entitlements/plan.catalog.js for prices and limits), and
+// tests/policy/policy-content.test.mjs checks that they agree with it.
+//
+// Details we do not have yet are `null`. A null is never printed: the pages simply leave that line out, and
+// missingOperatorDetails() lists what is still empty so the gap stays visible (the test prints a WARNING, and fails under
+// NCJ_POLICY_STRICT=1). Fill them in before the pages go live. Razorpay's website review and India's
+// e-commerce and IT rules expect a legal name, an address, a contact number and the Grievance Officer's name.
+
+export const BUSINESS = {
+  brand: 'Not Cooked Jobs',
+  shortName: 'NCJ',
+  domain: 'notcookedjobs.com',
+  siteUrl: 'https://www.notcookedjobs.com',
+
+  // One paragraph, used by the Terms. Describes only what the product does today.
+  serviceDescription:
+    'Not Cooked Jobs is an online career toolkit for job seekers. It checks and improves resumes, matches them against job '
+    + 'descriptions, helps you search jobs collected from public company career pages and job boards, keeps track of your '
+    + 'applications and offers, and runs practice interviews with an AI interviewer. A free plan is available, and paid plans '
+    + 'add higher monthly limits.',
+
+  // The person or company behind the service. Fill these in as soon as they are known; until then the pages say nothing
+  // about them. addressLines is a list of lines, for example ['12 Example Road', 'Bengaluru, Karnataka 560001'].
+  operator: {
+    legalName: null,
+    tradingName: 'Not Cooked Jobs',
+    addressLines: null,
+    phone: null,
+  },
+
+  // Required by the IT Rules, 2021 (Rule 3(2)) for the Terms and the Contact page. The name is still to be supplied.
+  grievanceOfficer: {
+    name: null,
+    designation: 'Grievance Officer',
+    email: 'grievance@notcookedjobs.com',
+  },
+
+  emails: {
+    support: 'support@notcookedjobs.com',
+    billing: 'billing@notcookedjobs.com',
+    privacy: 'privacy@notcookedjobs.com',
+    legal: 'legal@notcookedjobs.com',
+    grievance: 'grievance@notcookedjobs.com',
+    security: 'security@notcookedjobs.com',
+    hello: 'hello@notcookedjobs.com',
+    sales: 'sales@notcookedjobs.com',
+    teams: 'teams@notcookedjobs.com',
+    partners: 'partners@notcookedjobs.com',
+    press: 'press@notcookedjobs.com',
+  },
+
+  // Numbers the policies promise. Every "within N days / hours" in the public text is one of these.
+  policy: {
+    updated: '1 November 2026',
+    minAge: 18, // under 18 is a child under the Digital Personal Data Protection Act, 2023, so we do not offer the service to them
+    refundWindowDays: 7, // first payment on a paid plan, and an unused extra voice interview
+    lightUsePercent: 10, // at most this share of the plan's AI actions used, and no interview started, to qualify for the first-payment refund
+    renewalRefundHours: 48, // tell us this soon after a renewal charge
+    supportReplyBusinessDays: 2,
+    grievanceAckHours: 24,
+    grievanceResolveDays: 15,
+    refundProcessBusinessDays: 5, // we start an approved refund within this many business days
+    bankShowBusinessDays: '5 to 10', // banks usually show it this many business days later
+    activationCheckMinutes: 30, // a plan or credit that is still not active this long after payment is a problem to report
+    privacyRequestReplyDays: 30, // access, correction and deletion requests
+    liabilityCapMonths: 3,
+    supportHours: 'Monday to Friday, 09:00 to 19:00 IST',
+    governingLaw: 'India',
+    courts: 'Bengaluru, Karnataka',
+  },
+}
+
+// The operator and Grievance Officer details that are still empty, as dotted names.
+export function missingOperatorDetails() {
+  const out = []
+  const op = BUSINESS.operator
+  if (!op.legalName) out.push('operator.legalName')
+  if (!op.addressLines || op.addressLines.length === 0) out.push('operator.addressLines')
+  if (!op.phone) out.push('operator.phone')
+  if (!BUSINESS.grievanceOfficer.name) out.push('grievanceOfficer.name')
+  return out
+}

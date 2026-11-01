@@ -414,7 +414,7 @@ export function enumerateSeoUrls(baseUrl = '') {
   const push = (loc, priority = 0.7, changefreq = 'weekly') => urls.push({ loc: `${baseUrl}${loc}`, priority, changefreq })
 
   // Static public pages
-  for (const p of ['/', '/pricing', '/beta', '/product-roadmap', '/changelog', '/contact', '/help', '/privacy', '/terms', '/refund',
+  for (const p of ['/', '/pricing', '/beta', '/product-roadmap', '/changelog', '/contact', '/help', '/privacy', '/terms', '/refund', '/shipping',
     '/about', '/why', '/mission', '/vision', '/how-it-works', '/product-story',
     '/brand', '/press', '/media-kit', '/case-studies', '/newsletter',
     '/community', '/partners', '/ambassadors',
