@@ -66,8 +66,18 @@ import { nova } from '@/packages/config/nova.js'
 // How an answer is captured and submitted (the pause timer, the Submit button's state, what to do with the
 // server's reply). Plain functions, tested in tests/interview/answer-flow.mjs.
 import {
-  composeDraft, createSilenceSubmitter, answerControls, interpretTurn, shouldResyncAfterError,
+  SILENCE_SUBMIT_MS, MIN_AUTO_SUBMIT_CHARS,
+  composeDraft, createSilenceSubmitter, interpretTurn, shouldResyncAfterError,
 } from '@/lib/interview/answer-flow'
+// Video mode is a CONVERSATION, not a form: the interviewer asks, the microphone opens by itself, live captions show
+// what is heard, and the page decides when the answer is finished. No Record button, no Submit button. The rules
+// (adaptive end-of-turn pause, the one status line, which controls exist, when the mic opens and comes back) are
+// plain functions, tested in tests/interview/conversation-turns.mjs.
+import {
+  TURN_MIN_CHARS, MAX_AUTO_SEND_FAILURES,
+  endOfTurnDelayMs, hasAnswerContent, captionTail, retryDelayPenaltyMs, conversationStatus, conversationControls,
+  isTerminalVoiceError, nextMicAction, joinSpeech,
+} from '@/lib/interview/conversation-turns'
 
 const TYPES = [
   { key: 'behavioral', label: 'Behavioral', icon: Users,        desc: 'STAR-format past-experience stories',   color: 'text-purple-400' },
@@ -87,7 +97,7 @@ const TYPES = [
 const MODES = [
   { key: 'text',  label: 'Text',  icon: Type,  desc: 'Type your answers. No mic or camera needed.' },
   { key: 'voice', label: 'Voice', icon: Mic,   desc: 'Nova asks each question aloud — you answer by speaking.' },
-  { key: 'video', label: 'Video', icon: Video, desc: 'Voice interview plus a live camera self-view (recorded for review).' },
+  { key: 'video', label: 'Video', icon: Video, desc: 'A live conversation: your interviewer asks, you just talk, and they follow up. Hands-free, camera on.' },
 ]
 
 // Common English filler words we detect in the transcript.
@@ -464,7 +474,19 @@ export default function InterviewPage() {
   // live in `voice.partial` and are rendered separately.
   // Phase 8 (Bug A + E fix): Always pass onError so failures are visible;
   // never skip the getUserMedia gate (the mic-button click IS a user gesture).
-  const startMic = useCallback(() => {
+  //
+  // `opts` is optional (a button's click event passed by mistake is ignored):
+  //   carry       words already said for this answer. A video conversation brings the microphone back by itself when
+  //               the browser stops the recogniser, and each new recogniser starts with an empty buffer, so what was
+  //               said before is carried over instead of being replaced by the next sentence.
+  //   stayInMode  a terminal microphone error must not throw the candidate out of video mode into text mode; the
+  //               video page shows its own typing fallback (with a Submit button) instead.
+  //   quiet       no toast for routine recogniser hiccups: the conversation has its own status line and restarts the
+  //               microphone itself, so "tap the mic to continue" would be wrong there.
+  const startMic = useCallback((opts) => {
+    const carry = typeof opts?.carry === 'string' ? opts.carry.trim() : ''
+    const stayInMode = opts?.stayInMode === true
+    const quiet = opts?.quiet === true
     try { voice.cancelSpeak() } catch {}
     // Sept 2026 fix: voice.cancelSpeak() only ever stopped browser TTS.
     // When the avatar pipeline is the one actually speaking, clicking the
@@ -472,6 +494,9 @@ export default function InterviewPage() {
     // candidate's own recording — a real interruption/double-audio gap.
     // Harmless no-op when the avatar isn't connected or isn't speaking.
     try { avatar.interrupt() } catch {}
+    // (A conversation restarts the recogniser after the browser stopped it by itself, which never went through
+    // stopMic(); count the time that listening session lasted so the speaking-pace figure stays honest.)
+    if (carry && durationRef.current.start) durationRef.current.elapsed += Date.now() - durationRef.current.start
     durationRef.current.start = Date.now()
     // Sept 2026 Section 1 fix: if useMicHealth already holds a confirmed,
     // live grant (from beginQuestioning(), or a prior retry), skip
@@ -485,20 +510,23 @@ export default function InterviewPage() {
     // regression either way.
     const micConfirmed = micHealth.permission === PermissionState.GRANTED && micHealth.active
     const listenToken = ++listenTokenRef.current
+    if (carry) setTranscript(carry)
     voice.startListen({
       continuous: true,
       skipPermissionCheck: micConfirmed,
       onPartial: (_p) => { /* voice.partial handles the UI */ },
-      onFinal:   (f) => { if (listenToken === listenTokenRef.current) setTranscript(f || '') },
+      onFinal:   (f) => { if (listenToken === listenTokenRef.current) setTranscript(carry ? joinSpeech(carry, f || '') : (f || '')) },
       onError:   (err) => {
+        const terminal = err?.code === 'unsupported' || err?.code === 'audio-capture' || err?.code === 'NotFoundError'
         // The hook already sets voice.error — but toast the human message
-        // so the user knows why nothing happened.
-        const msg = err?.userMessage || err?.message || 'Could not start the microphone.'
-        toast.error(msg)
-        // Fall back to text mode automatically for terminal errors.
-        if (err?.code === 'unsupported' || err?.code === 'audio-capture' || err?.code === 'NotFoundError') {
-          setTextMode(true)
+        // so the user knows why nothing happened. (A conversation restarts the mic by itself for routine hiccups,
+        // so it only toasts for errors that will not go away.)
+        if (!quiet || terminal || isTerminalVoiceError(err?.code)) {
+          const msg = err?.userMessage || err?.message || 'Could not start the microphone.'
+          toast.error(msg)
         }
+        // Fall back to text mode automatically for terminal errors.
+        if (terminal && !stayInMode) setTextMode(true)
       },
     })
   }, [voice, micHealth.permission, micHealth.active, avatar.interrupt])
@@ -555,16 +583,30 @@ export default function InterviewPage() {
   // Called from the Submit button, the Enter key in the text box, Ctrl/Cmd+Enter, and the pause timer. The pause
   // timer passes the text it has been watching; every other caller passes nothing (or a click event, which is
   // ignored) and the draft is read from the page.
-  const submitAnswer = async (override) => {
+  //
+  // `opts.conversational` is set by a video conversation, which has no Submit button to click again and no toast to
+  // press Retry on: it gets a result back instead of a toast and decides for itself whether to try again
+  //   { ok: true }                 sent, and the page moved on
+  //   { ok: false, busy: true }    another send is already running (nothing to retry)
+  //   { ok: false, stale: true }   the server had moved on; the page re-read the session (nothing to retry)
+  //   { ok: false, empty: true }   nothing to send
+  //   { ok: false, error }         the send failed; the words are still here
+  // and, when the server says the question is no longer current, the old words are dropped instead of being kept
+  // for another "Submit" (they answered the previous question, and nobody is there to press it).
+  const submitAnswer = async (override, opts) => {
+    const conversational = opts?.conversational === true
     // Reentrancy guard — the auto-submit-on-silence timer and the Enter key
     // in TextModeInput could previously race and fire a double submit
     // against the same question. The server is now the sole authority on
     // question sequencing, so a double submit here would desync the client
     // from session.current_question.
-    if (evaluating || completing) return
+    if (evaluating || completing) return { ok: false, busy: true }
     // The words still being recognised count too: submitting only the finalised part dropped the last sentence.
     const ans = (typeof override === 'string' ? override : composeDraft(transcript, voice.partial)).trim()
-    if (!ans) { toast.error('Please answer before submitting.'); return }
+    if (!ans) {
+      if (!conversational) toast.error('Please answer before submitting.')
+      return { ok: false, empty: true }
+    }
     if (voice.isListening) stopMic()
     // Anything the stopped recogniser delivers from here on belongs to THIS answer, not the next question's box.
     listenTokenRef.current += 1
@@ -614,21 +656,34 @@ export default function InterviewPage() {
         try { outcome = await resyncSession() } catch { /* fall through to completing with what we have */ }
         if (outcome === 'none') await complete()
       }
+      return { ok: true }
     } catch (e) {
       if (e?.stale) {
         // The server has moved on from the question we sent (a double submit, a second tab, a lost reply). Re-read
-        // where it is and keep what the candidate said, so they only have to press Submit once more.
+        // where it is. A typed or spoken-and-reviewed answer is kept, so the candidate only has to press Submit
+        // once more; a conversation has no Submit to press, so it drops the old words and carries on from the
+        // question the server is really on.
         try {
           const outcome = await resyncSession()
-          toast.message(outcome === 'next' ? 'I reloaded your interview to the current question. Your answer is still here, press Submit again.' : 'That interview has no more questions.')
+          if (conversational) {
+            setTranscript('')
+            toast.message(outcome === 'next' ? 'I picked the interview back up at the current question.' : 'That interview has no more questions.')
+          } else {
+            toast.message(outcome === 'next' ? 'I reloaded your interview to the current question. Your answer is still here, press Submit again.' : 'That interview has no more questions.')
+          }
           if (outcome === 'none') await complete()
-        } catch (e2) { toast.error(e2.message, { action: { label: 'Retry', onClick: () => submitAnswer() } }) }
-      } else {
-        // Answer preservation — the transcript is deliberately left untouched
-        // on failure (only cleared on success above) so nothing typed/spoken
-        // is lost, and a real retry (not just a re-render) is one click away.
-        toast.error(e.message, { action: { label: 'Retry', onClick: () => submitAnswer() } })
+          return { ok: false, stale: true }
+        } catch (e2) {
+          if (!conversational) toast.error(e2.message, { action: { label: 'Retry', onClick: () => submitAnswer() } })
+          return { ok: false, error: e2.message }
+        }
       }
+      // Answer preservation — the transcript is deliberately left untouched
+      // on failure (only cleared on success above) so nothing typed/spoken
+      // is lost, and a real retry (not just a re-render) is one click away.
+      // (A conversation shows its own "trying again" status instead of a toast.)
+      if (!conversational) toast.error(e.message, { action: { label: 'Retry', onClick: () => submitAnswer() } })
+      return { ok: false, error: e.message }
     } finally { setEvaluating(false) }
   }
 
@@ -799,6 +854,7 @@ export default function InterviewPage() {
               micHealth={micHealth}
               textMode={textMode} setTextMode={switchTextMode}
               videoMode={videoMode} video={video} avatar={avatar} internalAvatar={internalAvatar}
+              recordingActive={recording.active}
               paused={paused} onPause={pauseInterview} onResume={resumeInterview}
               showTranscript={showTranscript} setShowTranscript={setShowTranscript}
               editingTranscript={editingTranscript} setEditingTranscript={setEditingTranscript}
@@ -925,7 +981,7 @@ function SetupPhase({
             <div className="mt-3 flex items-center gap-3 flex-wrap">
               <VideoDiagnosticsNote video={video} />
               <span className="text-[11px] text-muted-foreground max-w-md">
-                You&apos;ll be asked to allow camera + microphone access on the next screen. Your video will be recorded so you can review your interview performance afterward.
+                You&apos;ll be asked to allow camera + microphone access on the next screen. Your video will be recorded so you can review your interview performance afterward. Once it starts you simply talk: there is nothing to record or submit, and your interviewer replies when you pause.
               </span>
             </div>
           )}
@@ -1098,7 +1154,9 @@ function WelcomePhase({
               Ready when you are.
             </h2>
             <p className="mt-2 text-sm text-muted-foreground max-w-2xl leading-relaxed">
-              I&apos;ll speak each question aloud. You answer with your voice — your transcript builds live on screen. If a response is thin, I&apos;ll ask a follow-up before we move on.
+              {videoMode
+                ? 'We will talk it through like a real interview: I ask, you answer out loud, and I reply when you pause. Your words appear live as captions, and if an answer is thin I will follow up before we move on. There is nothing to press while we talk.'
+                : "I'll speak each question aloud. You answer with your voice — your transcript builds live on screen. If a response is thin, I'll ask a follow-up before we move on."}
             </p>
 
             <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3">
@@ -1160,7 +1218,7 @@ function WelcomePhase({
 function LivePhase({
   session, askedCount, isFollowUp, activeQuestionText,
   transcript, setTranscript, voice, micHealth, textMode, setTextMode,
-  videoMode, video, avatar, internalAvatar, paused, onPause, onResume,
+  videoMode, video, avatar, internalAvatar, recordingActive, paused, onPause, onResume,
   showTranscript, setShowTranscript, editingTranscript, setEditingTranscript,
   startMic, stopMic, replayQuestion,
   submitAnswer, evaluating, endEarly, completing,
@@ -1187,7 +1245,6 @@ function LivePhase({
   // count) is the fallback for any legacy session that lacks it, then a
   // hardcoded 5 last.
   const total = session.question_count_target || session.coverage?.total || 5
-  const canListen = voice.canListen && !textMode
 
   // ROUND 7 — explicit "requesting permission" UI state. The getUserMedia
   // gate inside startMic()/useNovaVoice.startListen() can take a moment to
@@ -1254,8 +1311,83 @@ function LivePhase({
   // what the answer controls should look like for it. One place decides, so the text box, the mic and the Submit
   // button can never disagree about whether the candidate is able to move on.
   const draft = composeDraft(transcript, voice.partial)
-  const controls = answerControls({ textMode, listening: voice.isListening, evaluating, completing, paused, draft })
+
+  // ---- Video mode is a conversation ---------------------------------------------------------------------------
+  // In video mode the candidate does not operate a recorder. The interviewer asks; the microphone opens by itself a
+  // beat after they finish; live captions show what is heard; when the candidate has been quiet long enough for the
+  // answer to sound finished (endOfTurnDelayMs: longer after "and then...", longer still after "let me think", never
+  // for "um"), the page sends it, shows "Thinking…", and the interviewer speaks the next question. If the browser
+  // stops the recogniser the page brings it back (what was already said is carried over); if it cannot, or cannot
+  // listen at all, the candidate is told plainly and gets a typing box WITH a Submit button. Voice and text mode are
+  // not touched by any of this: `conversational` is false for them and every branch below falls through unchanged.
+  const [typeInstead, setTypeInstead] = useState(false) // video only: the candidate chose to type (local, because the page drops video mode when text mode is set)
+  const [micStalled, setMicStalled] = useState(false)    // the recogniser kept stopping and could not be brought back
+  const [sendFailures, setSendFailures] = useState(0)
+  const [retryPending, setRetryPending] = useState(false) // an answer is being sent, or is waiting to be sent again
+  const qKey = session.current_question?.id || activeQuestionText || ''
+  const conv = useRef(null) // per-question bookkeeping; replaced (not mutated) when the question changes
+  if (!conv.current || conv.current.key !== qKey) {
+    conv.current = { key: qKey, started: false, spoke: false, restarts: 0, deliberateStop: false, answered: false }
+  }
+  const terminalVoiceError = isTerminalVoiceError(voice.error?.code)
+  const voiceUnavailable = !!videoMode && !textMode && (!voice.canListen || micBlocked || terminalVoiceError)
+  const sending = evaluating || retryPending
+  const gaveUpSending = sendFailures >= MAX_AUTO_SEND_FAILURES
+  const avatarConnecting = !!videoMode && !!avatar.available && (avatar.status === 'idle' || avatar.status === 'connecting')
+  // What the answer controls should look like for it. One place decides, so the text box, the mic and the Submit
+  // button can never disagree about whether the candidate is able to move on.
+  const controls = conversationControls({
+    videoMode, textMode, typeInstead, voiceUnavailable, listening: voice.isListening, evaluating: sending, completing, paused, draft, sendFailures, micStalled,
+  })
+  const conversational = controls.conversational
+  const typingNow = controls.typing // text mode, or video where the candidate types (their choice, or voice is unavailable)
+  const canListen = voice.canListen && !typingNow
+  const status = conversationStatus({
+    askerName, interviewerSpeaking, listening: voice.isListening, hasDraft: hasAnswerContent(draft), evaluating: sending, completing, paused,
+    requestingMic, typing: typingNow, voiceUnavailable, micStalled, listeningSeconds: elapsedSec, sendFailures,
+  })
   const busyMessage = completing ? 'Wrapping up your interview report…' : 'Reading your answer and preparing the next question…'
+
+  // The newest words the candidate has said or typed for this question. A recogniser that stops on its own drops the
+  // words it had not finalised yet; this keeps them so the restarted recogniser carries them over.
+  const bestDraftRef = useRef('')
+  useEffect(() => {
+    const best = bestDraftRef.current
+    if (voice.isListening || typingNow || !best || !best.startsWith(draft)) bestDraftRef.current = draft
+  }, [draft, voice.isListening, typingNow])
+
+  // Sending an answer from a conversation. Stop the microphone, give the recogniser a beat to hand over its last
+  // words, send. Success: the page has already moved on. Failure: the words are still here; try again by itself after a
+  // calm wait (2.5 s, then 5 s), and after the third failure stop and offer one button, because nobody is there to
+  // press a Retry in a toast. A stale question or a send that is already running is not a failure.
+  const attemptRef = useRef(false)
+  const sendFailuresRef = useRef(0)
+  const retryTimerRef = useRef(null)
+  const sendConversationalAnswer = async (text) => {
+    const answer = String(text || '').trim()
+    if (!answer || attemptRef.current) return
+    const mine = conv.current // the question this answer belongs to (conv.current is replaced when the next one arrives)
+    attemptRef.current = true
+    clearTimeout(retryTimerRef.current); retryTimerRef.current = null
+    setRetryPending(true)
+    mine.deliberateStop = true
+    latest.current.stopMic()
+    await new Promise((r) => setTimeout(r, 150))
+    // Words the recogniser handed over during that beat belong to the answer too (never anything but an extension of it).
+    const newest = String(latest.current.draft || '').trim()
+    const toSend = newest.startsWith(answer) ? newest : answer
+    let res
+    try { res = await latest.current.submitAnswer(toSend, { conversational: true }) } catch (e) { res = { ok: false, error: e?.message } }
+    attemptRef.current = false
+    if (res?.ok) { sendFailuresRef.current = 0; setSendFailures(0); mine.answered = true; setRetryPending(false); return }
+    if (!res || res.busy || res.stale || res.empty) { setRetryPending(false); return }
+    const failures = sendFailuresRef.current + 1
+    sendFailuresRef.current = failures
+    setSendFailures(failures)
+    const wait = retryDelayPenaltyMs(failures)
+    if (!Number.isFinite(wait)) { setRetryPending(false); return } // gave up: the Retry button takes over
+    retryTimerRef.current = setTimeout(() => { retryTimerRef.current = null; sendConversationalAnswer(toSend) }, wait)
+  }
 
   // Pause-based auto-submit. This used to be a timer inside an effect that listed `submitAnswer` as a dependency;
   // that function is new on every render and the live mic meter re-renders this page about ten times a second, so
@@ -1263,17 +1395,32 @@ function LivePhase({
   // fall back on. The timer now lives in createSilenceSubmitter() (outside React's render cycle); renders can no
   // longer cancel it, and `latest` always points at the newest submit/stop functions for when it does fire.
   const [autoSubmitIn, setAutoSubmitIn] = useState(null)
-  const latest = useRef({ submitAnswer, stopMic })
-  useEffect(() => { latest.current = { submitAnswer, stopMic } })
+  const onTurnEnd = (text) => {
+    if (modeRef.current.conversational) { sendConversationalAnswer(text); return }
+    latest.current.stopMic()
+    // A beat for the recogniser to hand over its last words; the text the timer was watching is what is sent.
+    setTimeout(() => latest.current.submitAnswer(text), 150)
+  }
+  const modeRef = useRef({ conversational: false })
+  // Stops whichever voice is talking (the browser's speech, or a connected avatar). Used by the stuck-speech watchdog.
+  const cancelSpeech = () => {
+    try { voice.cancelSpeak() } catch {}
+    try { avatar.interrupt() } catch {}
+  }
+  const latest = useRef({ submitAnswer, stopMic, startMic, onTurnEnd, draft, cancelSpeech })
+  useEffect(() => {
+    latest.current = { submitAnswer, stopMic, startMic, onTurnEnd, draft, cancelSpeech }
+    modeRef.current.conversational = conversational
+  })
   const silenceRef = useRef(null)
   if (!silenceRef.current) {
     silenceRef.current = createSilenceSubmitter({
       onCountdown: setAutoSubmitIn,
-      onFire: (text) => {
-        latest.current.stopMic()
-        // A beat for the recogniser to hand over its last words; the text the timer was watching is what is sent.
-        setTimeout(() => latest.current.submitAnswer(text), 150)
-      },
+      // Voice mode waits a fixed four seconds. A video conversation asks endOfTurnDelayMs instead: it waits longer
+      // after "and then..." or "let me think", answers a long finished answer sooner, and never arms for "um".
+      delayMs: (text) => (modeRef.current.conversational ? endOfTurnDelayMs(text) : SILENCE_SUBMIT_MS),
+      minChars: () => (modeRef.current.conversational ? TURN_MIN_CHARS : MIN_AUTO_SUBMIT_CHARS),
+      onFire: (text) => latest.current.onTurnEnd(text),
     })
   }
   // A new question, or a submit that failed and left the answer in place: allow auto-submit again. Declared BEFORE
@@ -1281,19 +1428,54 @@ function LivePhase({
   useEffect(() => { silenceRef.current.reset() }, [activeQuestionText, evaluating])
   useEffect(() => {
     const s = silenceRef.current
-    if (textMode || !voice.isListening || paused || evaluating || completing) { s.cancel(); return }
+    if (typingNow) { s.cancel(); return }
+    if (conversational) {
+      // There is no Submit button here, so the pause timer must not depend on the recogniser still running: an answer
+      // that is waiting must still be sent if the microphone drops out. It is held back while the interviewer talks,
+      // while an answer is being sent (or is waiting to be sent again), and while paused. reset(), not cancel(),
+      // so that the same words re-arm the timer afterwards (cancel() would remember them and never fire for them).
+      if (paused || sending || completing || interviewerSpeaking || sendFailures > 0) { s.reset(); return }
+      s.touch(draft)
+      return
+    }
+    if (!voice.isListening || paused || evaluating || completing) { s.cancel(); return }
     s.touch(draft)
-  }, [draft, voice.isListening, textMode, paused, evaluating, completing])
+  }, [draft, voice.isListening, typingNow, conversational, paused, evaluating, sending, completing, interviewerSpeaking, sendFailures])
   useEffect(() => () => silenceRef.current?.cancel(), [])
 
   // Ctrl/Cmd+Enter submits in every mode (plain Enter already submits from the text box).
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && controls.canSubmit) { e.preventDefault(); latest.current.submitAnswer() }
+      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && controls.canSubmit) {
+        e.preventDefault()
+        if (modeRef.current.conversational) latest.current.onTurnEnd(latest.current.draft)
+        else latest.current.submitAnswer()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [controls.canSubmit])
+
+  // The few controls a conversation keeps: ask for the question again, type instead (and back), and two calm retries
+  // that only appear when something has actually gone wrong.
+  const stopMicOnPurpose = () => { if (voice.isListening) { conv.current.deliberateStop = true; stopMic() } }
+  const goTyping = () => {
+    stopMicOnPurpose()
+    try { voice.cancelSpeak() } catch {}
+    setTypeInstead(true)
+  }
+  const backToVoice = () => { if (voiceUnavailable) return; conv.current.started = true; conv.current.deliberateStop = true; setTypeInstead(false) }
+  const toggleVideoTyping = () => (typingNow ? backToVoice() : goTyping())
+  const handleRepeat = () => { if (conversational) stopMicOnPurpose(); replayQuestion() }
+  const retryMic = () => { conv.current.restarts = 0; conv.current.deliberateStop = true; setMicStalled(false) }
+  const retrySend = () => {
+    clearTimeout(retryTimerRef.current); retryTimerRef.current = null
+    sendFailuresRef.current = 0; setSendFailures(0)
+    sendConversationalAnswer(latest.current.draft)
+  }
+  // Asking for the question again needs a voice to ask it with, and nothing else being said or sent right now.
+  const repeatDisabled = (avatarActive ? (avatar.status !== 'ready' && avatar.status !== 'speaking') : (!voice.canSpeak || voice.isMuted || voice.isSpeaking))
+    || (conversational && (sending || completing || paused))
 
   // Auto-start mic when Nova finishes speaking the question (voice mode only).
   // Phase 8 (Bug B fix): We used to require wasSpeakingRef=true (i.e. TTS
@@ -1305,7 +1487,8 @@ function LivePhase({
   const autoStartedRef = useRef(null)
   const wasSpeakingRef = useRef(false)
   useEffect(() => {
-    if (textMode) return
+    if (typingNow) return
+    if (conversational) return // a video conversation has its own, sturdier version of this (below)
     if (paused) return
     if (!canListen) return
     if (evaluating || completing) return
@@ -1327,13 +1510,73 @@ function LivePhase({
       handleStartMicClick()
     }, delay)
     return () => clearTimeout(t)
-  }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, textMode, paused, activeQuestionText, startMic, evaluating, completing, interviewerSpeaking])
+  }, [voice.isSpeaking, voice.isMuted, voice.isListening, voice.canSpeak, canListen, typingNow, conversational, paused, activeQuestionText, startMic, evaluating, completing, interviewerSpeaking])
 
   // Record that the interviewer (Nova's browser TTS, or the real avatar)
   // started speaking for this question.
   useEffect(() => {
-    if (interviewerSpeaking) wasSpeakingRef.current = true
+    if (interviewerSpeaking) { wasSpeakingRef.current = true; conv.current.spoke = true }
   }, [interviewerSpeaking])
+
+  // ---- Video conversation: the microphone opens by itself, and comes back by itself --------------------------
+  // nextMicAction() (tested in plain node) decides; this effect only carries it out. It opens the microphone half a
+  // second after the interviewer finishes (or after 3.5 s if we never heard them speak), brings it back 0.6 s after
+  // the browser stops the recogniser (up to six times per question; planned stops like Pause or "Repeat the question"
+  // do not count), and never opens it while the interviewer is talking, an answer is going out, the interview is
+  // paused, voice is unavailable, or a Simli avatar is still connecting.
+  useEffect(() => {
+    if (!conversational) return
+    const c = conv.current
+    if (c.answered) return
+    const action = nextMicAction({
+      conversational, paused, evaluating: sending || gaveUpSending, completing, interviewerSpeaking, avatarConnecting,
+      listening: voice.isListening, requestingMic, canListen: voice.canListen, micBlocked, errorCode: voice.error?.code,
+      startedForQuestion: c.started, interviewerSpokeThisQuestion: c.spoke, restarts: c.restarts,
+    })
+    if (action.act === 'none') {
+      if (action.reason === 'restart_limit') setMicStalled(true)
+      return
+    }
+    const timer = setTimeout(() => {
+      const cur = conv.current
+      if (action.act === 'restart' && !cur.deliberateStop) cur.restarts += 1
+      cur.deliberateStop = false
+      cur.started = true
+      setRequestingMic(true)
+      latest.current.startMic({ carry: action.act === 'restart' ? bestDraftRef.current : '', stayInMode: true, quiet: true })
+    }, action.delayMs)
+    return () => clearTimeout(timer)
+  }, [conversational, paused, sending, gaveUpSending, completing, interviewerSpeaking, avatarConnecting, voice.isListening, voice.canListen, voice.error, requestingMic, micBlocked, micStalled, qKey])
+
+  // The interviewer started talking while the microphone was open (they were asked to repeat the question, or a slow
+  // avatar spoke late): close it, so the recogniser never transcribes the interviewer. It comes back afterwards.
+  useEffect(() => {
+    if (conversational && interviewerSpeaking && voice.isListening) { conv.current.deliberateStop = true; latest.current.stopMic() }
+  }, [conversational, interviewerSpeaking, voice.isListening])
+  useEffect(() => { if (paused) conv.current.deliberateStop = true }, [paused])
+  // No Submit and no mic button means a stuck voice cannot be worked around by the candidate, so: if the browser never
+  // says the interviewer has finished speaking (a known speech-synthesis quirk), stop waiting after a generous time
+  // for a question of this length, so the microphone can still open.
+  useEffect(() => {
+    if (!conversational || !interviewerSpeaking) return
+    const ms = Math.min(90000, Math.max(15000, 8000 + String(activeQuestionText || '').length * 90))
+    const t = setTimeout(() => latest.current.cancelSpeech(), ms)
+    return () => clearTimeout(t)
+  }, [conversational, interviewerSpeaking, activeQuestionText])
+  // A microphone that never reports back must not leave the page waiting forever: after six seconds try again.
+  useEffect(() => {
+    if (!conversational || !requestingMic) return
+    const t = setTimeout(() => setRequestingMic(false), 6000)
+    return () => clearTimeout(t)
+  }, [conversational, requestingMic])
+  // A new question starts clean: no stalled microphone, no failed sends, no leftover words.
+  useEffect(() => {
+    setMicStalled(false); setSendFailures(0); setRetryPending(false)
+    sendFailuresRef.current = 0; attemptRef.current = false
+    clearTimeout(retryTimerRef.current); retryTimerRef.current = null
+    bestDraftRef.current = ''
+  }, [qKey])
+  useEffect(() => () => clearTimeout(retryTimerRef.current), [])
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
@@ -1345,20 +1588,26 @@ function LivePhase({
           probe, or a genuine mid-interview unplug, shows this SAME
           persistent, actionable banner instead of a toast that fades with
           nothing left to show for it. */}
-      {(voice.error || micBlocked) && !textMode && (
+      {/* (In a video conversation a routine recogniser hiccup is handled quietly -- the microphone comes back by itself
+          -- so the banner only appears when the microphone really cannot be used or could not be brought back.) */}
+      {(voice.error || micBlocked) && !textMode && (!conversational || micStalled) && (
         <div className="rounded-2xl border border-red-500/40 bg-red-500/10 text-red-200 px-4 py-3 flex items-start gap-3">
           <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold">Voice issue detected</div>
             <div className="text-xs mt-0.5 text-red-100/90">
-              {voice.error?.userMessage || voice.error?.message || micHealthMessage || 'Unknown microphone error.'}
+              {conversational && micStalled
+                ? 'I could not keep your microphone open. Retry the microphone, or type your answer instead.'
+                : (voice.error?.userMessage || voice.error?.message || micHealthMessage || 'Unknown microphone error.')}
             </div>
             {micReconnected && (
               <div className="text-[11px] mt-1 text-emerald-300">A microphone is available again — click Retry to resume.</div>
             )}
             <div className="mt-2 flex gap-3 flex-wrap text-[11px]">
-              <button onClick={handleRetryMic} className="underline hover:text-white">Retry mic</button>
-              <button onClick={() => setTextMode(true)} className="underline hover:text-white">Switch to typing</button>
+              <button onClick={conversational ? retryMic : handleRetryMic} className="underline hover:text-white">Retry mic</button>
+              {!typingNow && (
+                <button onClick={videoMode ? goTyping : () => setTextMode(true)} className="underline hover:text-white">Switch to typing</button>
+              )}
               <Link href="/mic-test" className="underline hover:text-white">Run diagnostics</Link>
             </div>
           </div>
@@ -1372,6 +1621,7 @@ function LivePhase({
           <div className="h-full gradient-purple transition-all" style={{ width: `${session.coverage?.percent_covered != null ? session.coverage.percent_covered : ((askedCount + (isFollowUp ? 0.5 : 0)) / total) * 100}%` }} />
         </div>
         {videoMode && <span className="tabular-nums normal-case tracking-normal text-foreground/70">{timerLabel}</span>}
+        {videoMode && recordingActive && <RecIndicator />}
         {videoMode && <NetworkStatusChip online={video.online} />}
         <button
           type="button"
@@ -1431,7 +1681,7 @@ function LivePhase({
               controller={internalAvatar.controller}
               speaking={voice.isSpeaking}
               listening={voice.isListening}
-              thinking={evaluating || completing}
+              thinking={sending || completing}
               speechText={activeQuestionText}
               size="lg"
               fallback={<NovaAvatar speaking={voice.isSpeaking} size="lg" />}
@@ -1439,10 +1689,15 @@ function LivePhase({
           ) : (
             <NovaAvatar speaking={interviewerSpeaking} size="lg" />
           )}
-          <div className="mt-3 text-[10px] uppercase tracking-[0.32em] text-primary/80">
-            {interviewerSpeaking ? `${askerName} is asking…` : voice.isListening ? 'Listening…' : (evaluating || completing) ? 'Thinking…' : `${askerName} asks`}
-            {isFollowUp && !interviewerSpeaking ? ' · follow-up' : ''}
-          </div>
+          {videoMode ? (
+            // One calm line for the whole conversation: who is talking, whose turn it is, what happens next.
+            <ConversationStatusLine status={status} followUp={isFollowUp} />
+          ) : (
+            <div className="mt-3 text-[10px] uppercase tracking-[0.32em] text-primary/80">
+              {interviewerSpeaking ? `${askerName} is asking…` : voice.isListening ? 'Listening…' : (evaluating || completing) ? 'Thinking…' : `${askerName} asks`}
+              {isFollowUp && !interviewerSpeaking ? ' · follow-up' : ''}
+            </div>
+          )}
         </div>
 
         {/* Question text — subtle, single block */}
@@ -1454,15 +1709,21 @@ function LivePhase({
             checked FIRST, so a mic that is still on can never hide it (that left the candidate with nowhere to type). */}
         <div
           className="relative z-10 mt-6 w-full max-w-2xl min-h-[3.5em] text-sm md:text-base leading-relaxed text-foreground/85"
-          aria-live={textMode ? 'off' : 'polite'}
+          aria-live={typingNow ? 'off' : 'polite'}
           aria-label="Live transcript"
         >
-          {textMode ? (
-            (evaluating || completing) ? (
+          {typingNow ? (
+            (sending || completing) ? (
               <span className="text-muted-foreground/70 italic">{busyMessage}</span>
             ) : (
               <TextModeInput value={transcript} onChange={setTranscript} onSubmit={() => submitAnswer()} />
             )
+          ) : conversational ? (
+            // Live captions: the words heard so far (the end of them, if the answer is long). Quiet and italic while
+            // they are being sent, so the candidate can see what the interviewer is thinking about.
+            <span data-testid="live-caption" className={cn((sending || completing) && 'italic text-muted-foreground')}>
+              {draft ? captionTail(draft) : voice.isListening ? <span className="text-muted-foreground/60 italic">Your words appear here as you speak.</span> : null}
+            </span>
           ) : voice.isListening ? (
             <span>
               {transcript && <span>{transcript} </span>}
@@ -1483,7 +1744,7 @@ function LivePhase({
         </div>
 
         {/* Waveform bars while listening */}
-        {voice.isListening && !textMode && (
+        {voice.isListening && !typingNow && (
           <div className="relative z-10 mt-4 flex items-end gap-1 h-8" aria-hidden="true">
             {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
               <span
@@ -1507,7 +1768,7 @@ function LivePhase({
             this page's existing rule (see VoiceDiagnosticsPanel's own
             comment) that nothing here shows a persistent status banner
             unless there's a REAL problem. */}
-        {micHealth?.active && !textMode && (
+        {micHealth?.active && !typingNow && (
           <div className="relative z-10 mt-3 flex items-center gap-1.5 text-[10px] text-muted-foreground/70" aria-hidden="true">
             <span
               className="w-1.5 h-1.5 rounded-full bg-emerald-400 transition-opacity"
@@ -1517,13 +1778,39 @@ function LivePhase({
           </div>
         )}
 
-        {/* THE way to move on. Always visible, in every mode (text, voice and video), directly under the question and
-            the candidate's own words, so it can never be pushed below the fold the way the old bottom bar was. In
-            voice mode it stops the mic and sends what was said; the pause timer does the same by itself. */}
+        {conversational ? (
+          // A video interview is a conversation: no Record button, no Submit button, no countdown. The only things
+          // here are a way to hear the question again and, when something has really gone wrong, one calm retry.
+          <div className="relative z-10 mt-5 flex flex-col items-center gap-3" data-testid="conversation-controls">
+            {controls.showRetryMic && (
+              <Button type="button" variant="outline" onClick={retryMic} data-testid="retry-mic" className="h-10 px-5 rounded-2xl gap-2 border-white/15">
+                <Mic className="w-4 h-4" /> Try the microphone again
+              </Button>
+            )}
+            {controls.showRetrySend && (
+              <Button type="button" onClick={retrySend} data-testid="retry-send" className="h-10 px-5 rounded-2xl gap-2 bg-purple-500 hover:bg-purple-600">
+                <RotateCcw className="w-4 h-4" /> Try sending again
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={handleRepeat}
+              disabled={repeatDisabled}
+              data-testid="repeat-question"
+              className="inline-flex items-center gap-1.5 text-[12px] text-muted-foreground hover:text-foreground transition disabled:opacity-40"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> {controls.repeatLabel}
+            </button>
+          </div>
+        ) : (
+        /* THE way to move on. Always visible, in text and voice mode (and in video when the candidate types), directly
+            under the question and the candidate's own words, so it can never be pushed below the fold the way the old
+            bottom bar was. In voice mode it stops the mic and sends what was said; the pause timer does the same by
+            itself. */
         <div className="relative z-10 mt-5 flex flex-col items-center gap-2">
           <div className="flex items-center justify-center gap-3 flex-wrap">
             {/* The microphone, next to Submit so it is never out of reach (the bar at the bottom can be off screen). */}
-            {canListen && !textMode && (
+            {canListen && !typingNow && (
               voice.isListening ? (
                 <Button type="button" variant="outline" onClick={stopMic} className="h-12 px-5 rounded-2xl gap-2 border-white/15">
                   <StopCircle className="w-4 h-4 text-red-300" /> Stop mic
@@ -1550,20 +1837,24 @@ function LivePhase({
               {controls.submitLabel}
             </Button>
           </div>
-          {autoSubmitIn != null && !textMode && (
+          {autoSubmitIn != null && controls.showAnswerCountdown && (
             <div role="status" data-testid="auto-submit-countdown" className="text-[11px] text-purple-200/90">
               Submitting in {autoSubmitIn}s. Keep talking to add more.
             </div>
           )}
           <div className="text-[11px] text-muted-foreground/80 max-w-md">{controls.hint}</div>
         </div>
+        )}
       </div>
 
       {/* Bottom control bar: mic, replay, switch to typing, end. Submitting is the button under the question. */}
       <div className="sticky bottom-2 z-10">
         <div className="glass rounded-2xl p-3 sm:p-4 flex items-center gap-3 sm:gap-4">
-          {/* Mic button — HERO */}
-          {canListen && !textMode ? (
+          {/* Mic button — HERO. (Not in a video conversation: there the page listens by itself, so this is a plain
+              indicator of whose turn it is, not a button.) */}
+          {conversational ? (
+            <ConversationOrb status={status} />
+          ) : canListen && !typingNow ? (
             voice.isListening ? (
               <button
                 type="button"
@@ -1587,10 +1878,11 @@ function LivePhase({
           ) : (
             <button
               type="button"
-              onClick={() => setTextMode(false)}
-              className="w-16 h-16 rounded-full grid place-items-center bg-white/[0.04] border border-white/10 text-muted-foreground hover:text-foreground"
-              title="Switch to voice"
-              aria-label={textMode ? 'Switch to voice' : 'Voice unavailable — click to retry'}
+              onClick={videoMode ? backToVoice : () => setTextMode(false)}
+              disabled={videoMode && voiceUnavailable}
+              className="w-16 h-16 rounded-full grid place-items-center bg-white/[0.04] border border-white/10 text-muted-foreground hover:text-foreground disabled:opacity-50"
+              title={videoMode ? (voiceUnavailable ? 'Voice is not available here' : 'Back to voice') : 'Switch to voice'}
+              aria-label={videoMode ? (voiceUnavailable ? 'Voice unavailable' : 'Back to voice') : (textMode ? 'Switch to voice' : 'Voice unavailable — click to retry')}
             >
               <MicOff className="w-6 h-6" />
             </button>
@@ -1599,17 +1891,20 @@ function LivePhase({
           {/* Status text */}
           <div className="flex-1 min-w-0">
             <div className="text-[12px] font-medium text-foreground/95 truncate">
-              {completing ? 'Wrapping up your report…' :
+              {videoMode ? status.label : (
+               completing ? 'Wrapping up your report…' :
                evaluating ? `${nova.name} is reading your answer…` :
                requestingMic ? 'Requesting microphone access…' :
                voice.isListening ? 'Recording. Press Submit when you are done, or pause and I will send it.' :
                interviewerSpeaking ? `${askerName} is speaking…` :
                canListen ? 'Tap the mic to answer.' :
                textMode ? 'Type your answer above, then press Submit.' :
-               'Voice not available.'}
+               'Voice not available.')}
             </div>
             <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mt-0.5">
-              {isFollowUp ? 'Follow-up · press Submit when you are done' : `Question ${askedCount + 1} of ${total} · press Submit when you are done`}
+              {conversational
+                ? (isFollowUp ? 'Follow-up' : `Question ${askedCount + 1} of ${total}`)
+                : (isFollowUp ? 'Follow-up · press Submit when you are done' : `Question ${askedCount + 1} of ${total} · press Submit when you are done`)}
             </div>
           </div>
 
@@ -1619,15 +1914,23 @@ function LivePhase({
             {videoMode && (
               <PauseResumeButton paused={paused} onPause={onPause} onResume={onResume} disabled={completing} />
             )}
+            {/* In a video conversation "Repeat the question" is the text button under the captions instead. */}
+            {!conversational && (
+              <IconGhostBtn
+                onClick={replayQuestion}
+                disabled={repeatDisabled}
+                label={controls.repeatLabel}
+                title={controls.repeatLabel}
+              >
+                <RotateCcw className="w-4 h-4" />
+              </IconGhostBtn>
+            )}
             <IconGhostBtn
-              onClick={replayQuestion}
-              disabled={avatarActive ? (avatar.status !== 'ready' && avatar.status !== 'speaking') : (!voice.canSpeak || voice.isMuted || voice.isSpeaking)}
-              label="Replay question"
-              title="Replay question"
+              onClick={videoMode ? toggleVideoTyping : () => setTextMode((v) => !v)}
+              disabled={controls.typeToggleDisabled}
+              label={controls.typeToggleLabel}
+              title={controls.typeToggleLabel}
             >
-              <RotateCcw className="w-4 h-4" />
-            </IconGhostBtn>
-            <IconGhostBtn onClick={() => setTextMode((v) => !v)} label={textMode ? 'Voice mode' : 'Type instead'} title={textMode ? 'Voice mode' : 'Type instead'}>
               <Keyboard className="w-4 h-4" />
             </IconGhostBtn>
             <IconGhostBtn onClick={endEarly} disabled={completing} label="End interview" title="End interview" tone="danger">
@@ -1654,6 +1957,71 @@ function IconGhostBtn({ children, onClick, disabled = false, label, title, tone 
         tone === 'danger' ? 'hover:border-red-400/40 hover:text-red-300 text-muted-foreground' : 'text-muted-foreground hover:text-foreground'
       )}
     >{children}</button>
+  )
+}
+
+// The small animated mark in front of a status line: whose turn it is, without a word.
+function StatusMark({ indicator }) {
+  if (indicator === 'thinking') {
+    return (
+      <span className="inline-flex items-center gap-1" aria-hidden="true">
+        {[0, 150, 300].map((d) => <span key={d} className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" style={{ animationDelay: `${d}ms` }} />)}
+      </span>
+    )
+  }
+  const tone = indicator === 'speaking' ? 'bg-primary'
+    : indicator === 'listening' ? 'bg-emerald-400'
+    : indicator === 'paused' ? 'bg-amber-400'
+    : 'bg-muted-foreground/50'
+  const pulse = indicator === 'speaking' || indicator === 'listening'
+  return <span className={cn('w-2 h-2 rounded-full', tone, pulse && 'animate-pulse')} aria-hidden="true" />
+}
+
+// The one calm line of a video conversation (see conversationStatus): "Amara O. is asking…", "Your turn — I’m listening",
+// "Hearing you…", "Thinking…". It replaces every button instruction a recorder would have.
+function ConversationStatusLine({ status, followUp = false }) {
+  return (
+    <div className="mt-3 flex flex-col items-center gap-1" role="status" aria-live="polite" data-testid="conversation-status" data-phase={status.phase}>
+      <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.28em] text-primary/90">
+        <StatusMark indicator={status.indicator} />
+        <span data-testid="conversation-status-label">{status.label}</span>
+        {followUp && status.phase === 'interviewer_speaking' ? <span className="text-muted-foreground">· follow-up</span> : null}
+      </div>
+      <div className="text-[11px] text-muted-foreground/80 max-w-md">{status.hint}</div>
+    </div>
+  )
+}
+
+// The round mark in the bottom bar of a video conversation. Where the other modes have a big microphone button, a
+// conversation has this: it shows whose turn it is and does nothing when clicked, because there is nothing to press.
+function ConversationOrb({ status }) {
+  const Icon = status.indicator === 'speaking' ? Volume2 : status.indicator === 'thinking' ? Loader2 : status.indicator === 'paused' ? MicOff : Mic
+  const live = status.indicator === 'speaking' || status.indicator === 'listening'
+  return (
+    <div
+      role="img"
+      aria-label={status.label}
+      data-testid="conversation-orb"
+      data-phase={status.phase}
+      className={cn(
+        'w-16 h-16 rounded-full grid place-items-center text-white transition-shadow select-none',
+        status.indicator === 'listening' ? 'bg-gradient-to-br from-emerald-500/80 to-primary shadow-[0_0_44px_rgba(52,211,153,0.35)]'
+          : status.indicator === 'speaking' ? 'bg-gradient-to-br from-purple-500 to-primary shadow-[0_0_44px_rgba(168,139,250,0.45)]'
+          : 'bg-white/[0.06] border border-white/10 text-muted-foreground',
+        live && 'animate-pulse',
+      )}
+    >
+      <Icon className={cn('w-7 h-7', status.indicator === 'thinking' && 'animate-spin')} />
+    </div>
+  )
+}
+
+// A small "this interview is being recorded" mark for the header of a video interview. Not a button.
+function RecIndicator() {
+  return (
+    <span data-testid="recording-indicator" title="This interview is being recorded so you can review it afterwards" className="inline-flex items-center gap-1 normal-case tracking-normal text-red-300/90">
+      <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" aria-hidden="true" /> REC
+    </span>
   )
 }
 
