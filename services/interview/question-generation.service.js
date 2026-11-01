@@ -137,17 +137,40 @@ function buildDriftCorrectionAddendum(reasons) {
 
 // -------- Response schema + defensive normalization --------
 
-const GeneratedQuestionSchema = z.object({
-  question: z.string().min(1),
-  why_asked: z.string().optional(),
-  what_theyre_evaluating: z.string().optional(),
-  answer_framework: z.string().optional(),
-  hints: z.array(z.string()).optional(),
-  green_flags: z.array(z.string()).optional(),
-  red_flags: z.array(z.string()).optional(),
-  sample_strong_answer_outline: z.string().optional(),
-  expected_duration_sec: z.number().optional(),
-})
+// Deliberately LENIENT: the only thing this schema insists on is "a JSON object". Everything else -- an outline
+// returned as an array instead of a string, hints as one string, a duration as "60-120" -- is repaired by
+// normalizeGeneratedQuestion() below. A strict schema here used to throw on harmless shape slips (seen live:
+// sample_strong_answer_outline returned as an array) and silently replace a good, specific question with a
+// generic template. normalizeGeneratedQuestion() is the real gatekeeper: it requires usable question text.
+export const GeneratedQuestionSchema = z.object({}).passthrough()
+
+// ---- Tolerant coercion helpers (pure) ----
+function asText(v) {
+  if (typeof v === 'string') return v.trim()
+  // A bare number is not text (the original contract: non-string list entries are dropped, never stringified).
+  if (Array.isArray(v)) {
+    const parts = v.map(asText).filter(Boolean)
+    return parts.length > 1 ? parts.map((p) => `- ${p.replace(/^[-•*]\s*/, '')}`).join('\n') : (parts[0] || '')
+  }
+  if (v && typeof v === 'object') return asText(v.text ?? v.question ?? v.content ?? '')
+  return ''
+}
+function asList(v) {
+  if (Array.isArray(v)) return v.map(asText).filter(Boolean)
+  if (typeof v === 'string') return v.split(/\n+|;\s+/).map((s) => s.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, '').trim()).filter(Boolean)
+  return []
+}
+function asSeconds(v, fallback) {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' ? Number((v.match(/\d+(?:\.\d+)?/) || [])[0]) : NaN)
+  return Number.isFinite(n) ? Math.max(30, Math.min(600, Math.round(n))) : fallback
+}
+// Some models wrap the object: [{...}], {"questions":[{...}]}, {"question":{"text":"..."}}.
+function unwrapGenerated(raw) {
+  let r = raw
+  if (Array.isArray(r)) r = r.find((x) => x && typeof x === 'object') || {}
+  if (r && typeof r === 'object' && !asText(r.question) && Array.isArray(r.questions)) r = r.questions.find((x) => x && typeof x === 'object') || {}
+  return r && typeof r === 'object' ? r : {}
+}
 
 // The complete, safe question shape every path through this module returns
 // -- real generation, template fallback, or an outright guard/error. Having
@@ -181,22 +204,21 @@ function baseQuestionShape({ competency, type, depthTier } = {}) {
 // throws -- matching answer-analysis.service.js's normalizeAnalysisResponse()
 // discipline exactly.
 export function normalizeGeneratedQuestion(raw, { competency, type, depthTier } = {}) {
-  const r = raw && typeof raw === 'object' ? raw : {}
-  const strArray = (v) => Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim()) : []
+  const r = unwrapGenerated(raw)
   const base = baseQuestionShape({ competency, type, depthTier })
-  const question = typeof r.question === 'string' ? r.question.trim() : ''
-  const duration = Number.isFinite(Number(r.expected_duration_sec)) ? Math.max(30, Math.min(600, Math.round(Number(r.expected_duration_sec)))) : base.expected_duration_sec
+  const question = asText(r.question) || asText(r.text) || asText(r.core_question)
+  const framework = typeof r.answer_framework === 'string' ? r.answer_framework.trim() : ''
   return {
     ...base,
     question,
-    why_asked: typeof r.why_asked === 'string' ? r.why_asked.trim() : base.why_asked,
-    what_theyre_evaluating: typeof r.what_theyre_evaluating === 'string' && r.what_theyre_evaluating.trim() ? r.what_theyre_evaluating.trim() : base.what_theyre_evaluating,
-    answer_framework: ANSWER_FRAMEWORKS.includes(r.answer_framework) ? r.answer_framework : base.answer_framework,
-    hints: strArray(r.hints),
-    green_flags: strArray(r.green_flags),
-    red_flags: strArray(r.red_flags),
-    sample_strong_answer_outline: typeof r.sample_strong_answer_outline === 'string' ? r.sample_strong_answer_outline.trim() : base.sample_strong_answer_outline,
-    expected_duration_sec: duration,
+    why_asked: asText(r.why_asked) || base.why_asked,
+    what_theyre_evaluating: asText(r.what_theyre_evaluating) || base.what_theyre_evaluating,
+    answer_framework: ANSWER_FRAMEWORKS.includes(framework) ? framework : base.answer_framework,
+    hints: asList(r.hints),
+    green_flags: asList(r.green_flags),
+    red_flags: asList(r.red_flags),
+    sample_strong_answer_outline: asText(r.sample_strong_answer_outline) || base.sample_strong_answer_outline,
+    expected_duration_sec: asSeconds(r.expected_duration_sec, base.expected_duration_sec),
   }
 }
 
@@ -272,6 +294,7 @@ export async function generateCompetencyQuestion({ competency, type, roleProfile
   let lastLint = null
   for (let attempt = 0; attempt < 2; attempt++) {
     let raw
+    let salvaged = false
     try {
       const promptUser = attempt === 0 ? user : user + buildDriftCorrectionAddendum(lastLint?.reasons)
       raw = await call({
@@ -282,13 +305,21 @@ export async function generateCompetencyQuestion({ competency, type, roleProfile
         schema: GeneratedQuestionSchema,
       })
     } catch (e) {
-      // A hard call failure (rate limit, provider outage, schema
-      // validation throw) isn't a drift problem a corrective retry could
-      // fix -- go straight to the template rather than burning a second
-      // attempt. Logged so a real outage stays observable, matching
-      // answer-analysis.service.js's own soft-failure logging pattern.
-      console.warn('[interview/question-generation] generation call failed, using template fallback:', e?.message || e)
-      break
+      // The provider throws on a schema mismatch but attaches the parsed JSON it received (`rawOutput`). The
+      // model usually DID write a good question and only slipped on the shape of a side field, so repair it
+      // instead of throwing the question away for a generic template.
+      const rescue = e && e.rawOutput !== undefined ? normalizeGeneratedQuestion(e.rawOutput, { competency, type, depthTier }) : null
+      if (rescue && rescue.question) {
+        raw = e.rawOutput
+        salvaged = true
+        console.warn('[interview/question-generation] reply had an unexpected shape; salvaged the question instead of falling back:', e?.message || e)
+      } else {
+        // A hard call failure (rate limit, provider outage, non-JSON reply) isn't a drift problem a corrective
+        // retry could fix -- go straight to the template rather than burning a second attempt. Logged so a real
+        // outage stays observable, matching answer-analysis.service.js's own soft-failure logging pattern.
+        console.warn('[interview/question-generation] generation call failed, using template fallback:', e?.message || e)
+        break
+      }
     }
 
     const normalized = normalizeGeneratedQuestion(raw, { competency, type, depthTier })
@@ -299,7 +330,8 @@ export async function generateCompetencyQuestion({ competency, type, roleProfile
     }
     const lint = lintQuestionTextForCategoryDrift(normalized.question, type, { allowHybridWith })
     if (!lint.suspicious) {
-      return { ...normalized, generation_meta: { method: attempt === 0 ? 'ai' : 'ai_retry_after_drift', lint_flagged_first_pass: attempt > 0 } }
+      const method = attempt === 0 ? (salvaged ? 'ai_salvaged' : 'ai') : (salvaged ? 'ai_retry_salvaged' : 'ai_retry_after_drift')
+      return { ...normalized, generation_meta: { method, lint_flagged_first_pass: attempt > 0, salvaged } }
     }
     lastLint = lint
     console.warn(`[interview/question-generation] generated question flagged for category-boundary drift (attempt ${attempt + 1}):`, lint.reasons)
