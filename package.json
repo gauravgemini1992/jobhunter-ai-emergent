@@ -117,6 +117,7 @@
         "test:interview-full-simulation": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-interview-full-simulation.mjs",
         "test:answer-flow": "node --no-warnings tests/interview/answer-flow.mjs",
         "test:conversation-turns": "node --no-warnings tests/interview/conversation-turns.mjs",
+        "test:text-utils": "node --no-warnings tests/interview/text-utils.mjs",
         "test:e2e:interview-answer-submit": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/interview-answer-submit.spec.js",
         "test:e2e:interview-video-conversation": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/interview-video-conversation.spec.js",
         "test:avatar-provider": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-avatar-provider.mjs",

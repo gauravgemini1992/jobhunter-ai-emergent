@@ -41,6 +41,7 @@ import { aiService } from '@/services/ai/ai.service'
 import { AI_OPERATIONS } from '@/services/ai/task-routing'
 import { describeRoleProfile } from './role-profile.js'
 import { summarizeMemory } from './conversation-memory.js'
+import { contentTokensOf } from './text-utils.js'
 import {
   recordClaim, recordAchievement, recordMetric, recordProject, recordCompany,
   recordResponsibility, recordLeadershipExample, recordStrength, recordWeakness,
@@ -227,10 +228,8 @@ export function normalizeAnalysisResponse(raw) {
   }
 }
 
-const STOP = new Set(['the', 'and', 'for', 'that', 'this', 'with', 'was', 'were', 'have', 'has', 'had', 'from', 'but', 'not', 'you', 'your', 'our', 'are', 'they', 'them', 'then', 'than', 'into', 'about', 'what', 'when', 'which', 'would', 'could', 'should', 'there', 'their', 'also', 'just', 'like', 'very', 'been', 'being', 'some', 'more', 'most', 'over', 'such'])
-export function contentTokensOf(text) {
-  return String(text || '').toLowerCase().split(/[^a-z0-9+#.]+/).map((w) => w.replace(/^\.+|\.+$/g, '')).filter((w) => w.length >= 3 && !STOP.has(w))
-}
+// contentTokensOf lives in text-utils.js (shared with the question validator and the continuity engine).
+export { contentTokensOf }
 
 /**
  * Check the model's anchors against what the candidate actually said. A hook (or the follow-up's own anchor) is
