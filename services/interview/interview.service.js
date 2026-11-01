@@ -202,7 +202,6 @@ export class InterviewIntelligenceService {
     // persisted as the session's current_question. (The v2 engine assigns it
     // itself, because its topic and log entries refer to it.)
     const currentQuestion = { ...question, id: question.id || uuidv4() }
-    if (useV2) log.info('[interview/flow] start', { engine: 'v2', depth_tier: calibration?.tier, depth_basis: calibration?.basis, method: currentQuestion.generation_meta?.method, competency: currentQuestion.competency_id })
 
     // Persist session
     const session = await repos.interview.create({
@@ -260,6 +259,8 @@ export class InterviewIntelligenceService {
         thread: started.thread, turn_log: started.turnLog, follow_ups_used: started.followUpsUsed,
       } : {}),
     })
+    // The first line of the interview's flow log (see docs/interview-engine.md): which engine, at what depth, and how the opening question was made.
+    if (useV2) log.info('[interview/flow] start', { interview: session.id, engine: 'v2', depth_tier: calibration?.tier, depth_basis: calibration?.basis, method: currentQuestion.generation_meta?.method, competency: currentQuestion.competency_id })
     try {
       const { notificationsService } = await import('@/services/notifications/notifications.service')
       await notificationsService.push({
@@ -411,7 +412,9 @@ Return JSON:
 
     // One line per turn: where the conversation went and WHY (the break point, or the kind of follow-up). No answer or
     // question text, only the decision.
-    if (turn.entry) log.info('[interview/flow] turn', { session: sessionId, ...turn.entry, interview_complete: !!turn.is_complete, follow_ups_used: turn.follow_ups_used })
+    // (The id goes under `interview`, not `session`: the logger blanks any field called "session" as a possible login
+    // token, which would make the lines of one interview impossible to tie together.)
+    if (turn.entry) log.info('[interview/flow] turn', { interview: sessionId, ...turn.entry, interview_complete: !!turn.is_complete, follow_ups_used: turn.follow_ups_used })
 
     // Deliberately flat (mirrors this method's original {...evalRes,
     // recommended_next_index} shape) rather than re-sending the whole

@@ -103,10 +103,11 @@ The engine is built to degrade, not to stop:
 
 ## Reading the log
 
-Every turn writes one JSON line starting `[interview/flow]` (personal data is redacted by the logger, and there is no answer or question text in it). In Render's logs, search for `interview/flow`.
+Every turn writes one JSON line starting `[interview/flow]` (personal data is redacted by the logger, and there is no answer or question text in it). In Render's logs, search for `interview/flow`, or for one interview's id to follow it from its `start` line to its last turn.
 
 | Field | Meaning |
 |---|---|
+| `interview` | The interview's id, the same on every line of one interview. (It is not called `session`: the logger blanks any field with that name as a possible login token.) |
 | `n` | Turn number (0 is the opening question) |
 | `action` | `start`, `follow_up`, `next_question` or `complete` |
 | `reason` | The named reason from the tables above |
@@ -126,7 +127,11 @@ To answer "why did it move on?" find the line for that turn and read `reason`; `
 npm run test:interview-engine
 ```
 
-runs the whole family in plain node, with the model calls replaced by scripted ones (no network, no keys): the continuity engine (`continuity-engine`, every reason and limit), the follow-up writer, the question generator, the answer analysis, the question checker, the fallbacks, the dossier and field packs, the orchestrator and service, and `interview-continuity-simulation`, which plays whole interviews end to end (strong, weak, declining, off-topic, clarifying and failing-model candidates) and asserts the reasons, the limits, the lead-in variety, the recovery path and that no input is ever modified.
+runs the whole family in plain node, with the model calls replaced by scripted ones (no network, no keys): the continuity engine (`continuity-engine`, every reason and limit), the follow-up writer, the question generator, the answer analysis, the question checker, the fallbacks, the dossier and field packs, the orchestrator, and two end-to-end suites.
+
+`interview-continuity-simulation` plays whole interviews through the engine (strong, weak, declining, off-topic, clarifying and failing-model candidates) and asserts the reasons, the limits, the lead-in variety, the recovery path and that no input is ever modified.
+
+`interview-service-v2` runs the real `startSession`, `evaluateAnswer`, `completeSession` and `getSession` of `interview.service.js` against a fake database (every read and write goes through JSON, as it would through MongoDB) and asserts what is saved after each turn, what the browser is shown, what is logged, the kill switch at the start and flipped in the middle of an interview, a model that is down, and a session that started before the engine existed.
 
 ## What this cannot promise
 
