@@ -56,6 +56,26 @@ const DEFAULT_MAX_SESSION_LENGTH_SEC = 3600
 const DEFAULT_MAX_IDLE_TIME_SEC = 480
 
 /** A usable camera zoom for Trinity-2 faces: a number above 0 and at most 4 (Simli's documented range), else null. */
+// Longest reason from Simli that goes into an error message (and so into one line of the server log).
+const MAX_REASON_CHARS = 300
+
+/**
+ * The reason inside an error answer from Simli, as words: its `detail` when that is text or a list of problems
+ * that each carry a `msg` (the shape a validation error has), else its `error` or `message`. Never the whole body,
+ * and never an object printed as "[object Object]": anything that is not text or such a list reads as no reason.
+ */
+function reasonText(parsed) {
+  if (!parsed || typeof parsed !== 'object') return ''
+  for (const field of [parsed.detail, parsed.error, parsed.message]) {
+    if (typeof field === 'string' && field.trim()) return field.trim()
+    if (Array.isArray(field)) {
+      const parts = field.map(item => (typeof item === 'string' ? item : typeof item?.msg === 'string' ? item.msg : '').trim()).filter(Boolean)
+      if (parts.length) return parts.join('; ')
+    }
+  }
+  return ''
+}
+
 export function parseCameraZoom(value) {
   if (value === undefined || value === null || String(value).trim() === '') return null
   const n = Number(String(value).trim())
@@ -162,7 +182,7 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
       },
     })
     if (!tokenRes?.session_token || tokenRes.session_token === 'FAIL TOKEN') {
-      throw Object.assign(new Error(tokenRes?.detail || 'Simli did not return a usable session token.'), { code: 'avatar-session-failed' })
+      throw Object.assign(new Error(this._reasonLine(tokenRes) || 'Simli did not return a usable session token.'), { code: 'avatar-session-failed' })
     }
     if (Array.isArray(tokenRes.warnings) && tokenRes.warnings.length) console.warn('[simli] session token warnings:', tokenRes.warnings.join('; '))
 
@@ -216,6 +236,13 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
     return this._injectedTTSProvider || getProvider('openai')
   }
 
+  /** One short line of Simli's reason for refusing, with this provider's key hidden should Simli ever echo it. */
+  _reasonLine(parsed) {
+    let text = reasonText(parsed)
+    if (text && this._apiKey) text = text.split(this._apiKey).join('[hidden]')
+    return text.replace(/\s+/g, ' ').trim().slice(0, MAX_REASON_CHARS)
+  }
+
   async _call(path, { method, body } = {}) {
     const res = await this._fetch(`${this._baseUrl}${path}`, {
       method,
@@ -228,7 +255,8 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
     let parsed = null
     try { parsed = await res.json() } catch { /* non-JSON or empty body */ }
     if (!res.ok) {
-      throw Object.assign(new Error(parsed?.detail || `Simli ${method} ${path} failed with status ${res.status}.`), { code: 'avatar-request-failed', status: res.status })
+      const reason = this._reasonLine(parsed)
+      throw Object.assign(new Error(`Simli ${method} ${path} failed with status ${res.status}${reason ? `: ${reason}` : '.'}`), { code: 'avatar-request-failed', status: res.status })
     }
     return parsed
   }

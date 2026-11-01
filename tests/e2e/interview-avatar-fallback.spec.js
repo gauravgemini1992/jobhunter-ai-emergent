@@ -83,9 +83,16 @@
 // testing token (https://clerk.com/docs/testing/playwright) in an
 // environment whose egress can complete Clerk's handshake to actually
 // execute them.
+//
+// UPDATE (1 Nov 2026): it also runs against the stubbed-auth harness, the same way the two sibling specs
+// (interview-answer-submit, interview-video-conversation) do: `npm run test:e2e:interview-avatar-fallback`
+// (E2E_AUTH_BYPASS=1 and a copy of the app in which sign-in is a local stub; see scripts/e2e/stubbed-auth-harness.sh).
+// Before this, the whole file skipped itself in every environment that has no Clerk token, so the fallback that
+// a candidate meets whenever the avatar cannot start (the plain voice reading the question) had never actually run.
+// Scenario B now also checks that the page tells our server why the avatar failed (POST .../avatar/report).
 import { test, expect } from '@playwright/test'
 
-const HAS_TEST_AUTH = !!process.env.CLERK_TESTING_TOKEN
+const HAS_TEST_AUTH = !!process.env.CLERK_TESTING_TOKEN || process.env.E2E_AUTH_BYPASS === '1'
 
 test.use({
   launchOptions: {
@@ -136,17 +143,24 @@ async function installFakeVoiceAPIs(page) {
     // actually spoken, so this suite can assert on it directly instead of
     // just assuming a speak() call succeeded silently.
     window.__speechSynthesisSpeakTexts = []
-    window.speechSynthesis = {
+    // `window.speechSynthesis` is a getter-only property: a plain assignment is silently ignored, and the page then
+    // talks to the browser's real (voiceless, headless) synthesiser, so nothing is ever recorded here. It has to be
+    // replaced with defineProperty (the sibling specs do the same). This is why this suite once saw `speak()` as
+    // never called even though the page was speaking.
+    const fakeSynth = {
       speaking: false, pending: false, paused: false,
-      getVoices: () => [],
+      getVoices: () => [{ voiceURI: 'fake', name: 'Fake Voice', lang: 'en-US', default: true }],
       speak(utt) {
-        window.__speechSynthesisSpeakTexts.push(utt?.text || '')
-        setTimeout(() => { if (utt.onstart) utt.onstart(); if (utt.onend) utt.onend() }, 5)
+        window.__speechSynthesisSpeakTexts.push(String(utt?.text || ''))
+        fakeSynth.speaking = true
+        setTimeout(() => { if (utt.onstart) utt.onstart() }, 5)
+        setTimeout(() => { fakeSynth.speaking = false; if (utt.onend) utt.onend() }, 30)
       },
-      cancel() {}, pause() {}, resume() {},
+      cancel() { fakeSynth.speaking = false }, pause() {}, resume() {},
       addEventListener() {}, removeEventListener() {},
     }
-    window.SpeechSynthesisUtterance = function (text) { this.text = text }
+    Object.defineProperty(window, 'speechSynthesis', { value: fakeSynth, configurable: true, writable: true })
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: function (text) { this.text = text }, configurable: true, writable: true })
   })
 }
 
@@ -176,6 +190,15 @@ function mockSession(avatar) {
 }
 
 async function mockCommonRoutes(page, avatar) {
+  // The first-visit welcome tour and cookie banner sit on top of the page and would swallow clicks (the sibling
+  // specs, interview-video-conversation and interview-answer-submit, mark them as already seen the same way).
+  await page.addInitScript(() => {
+    try {
+      localStorage.setItem('nova.tour.dashboard-v3', 'done')
+      localStorage.setItem('ncj_boot_completed_v1', '1')
+      localStorage.setItem('ncj_cookie_consent_v1', JSON.stringify({ essential: true, analytics: false, marketing: false, at: new Date().toISOString() }))
+    } catch { /* storage unavailable: nothing to prepare */ }
+  })
   await page.route('**/api/interview/start', (route) => route.fulfill({ json: mockSession(avatar) }))
   // Phase 9 video-presence beacon (handleEnableVideo) — fire-and-forget in
   // the real app (wrapped in .catch(() => {})), mocked cleanly here so this
@@ -205,7 +228,7 @@ async function reachLiveVideoInterview(page) {
 }
 
 test('A. avatar unavailable from session start: video mode falls back to NovaAvatar + browser TTS, never mints an avatar session — REAL BROWSER VERIFIED (HTTP-mocked avatar/voice APIs, real fake camera+mic)', async ({ page }) => {
-  test.skip(!HAS_TEST_AUTH, 'Requires a Clerk testing token (CLERK_TESTING_TOKEN) to reach the protected /interview route — not configured in this environment, and this sandbox cannot complete Clerk\'s keyless-mode sign-in handshake (confirmed hanging past a 100s timeout). See file header.')
+  test.skip(!HAS_TEST_AUTH, 'Needs sign-in to reach the protected /interview route: set CLERK_TESTING_TOKEN, or run it through the stubbed-auth harness (npm run test:e2e:interview-avatar-fallback). See file header.')
   await installFakeVoiceAPIs(page)
 
   let avatarSessionCalls = 0
@@ -217,6 +240,11 @@ test('A. avatar unavailable from session start: video mode falls back to NovaAva
   await page.route('**/api/interview/*/avatar/speech', (route) => {
     avatarSpeechCalls++
     return route.fulfill({ status: 599, json: { error: 'should never be called in this scenario' } })
+  })
+  let avatarReportCalls = 0
+  await page.route('**/api/interview/*/avatar/report', (route) => {
+    avatarReportCalls++
+    return route.fulfill({ json: { ok: true } })
   })
 
   // TODAY's real, honest, expected default for every character — see
@@ -238,6 +266,7 @@ test('A. avatar unavailable from session start: video mode falls back to NovaAva
 
   expect(avatarSessionCalls, 'POST .../avatar/session must never be called when session.avatar.available is false').toBe(0)
   expect(avatarSpeechCalls, 'POST .../avatar/speech must never be called when the avatar was never active').toBe(0)
+  expect(avatarReportCalls, 'an avatar that was never meant to start has nothing to report').toBe(0)
 
   // The interviewer must still actually speak the question via the
   // pre-existing browser-TTS pipeline — video mode without an avatar must
@@ -247,7 +276,7 @@ test('A. avatar unavailable from session start: video mode falls back to NovaAva
 })
 
 test('B. avatar reported available but the real-time session mint fails: graceful degradation, no double audio, question still spoken (regression guard) — REAL BROWSER VERIFIED (HTTP-mocked avatar/voice APIs, real fake camera+mic)', async ({ page }) => {
-  test.skip(!HAS_TEST_AUTH, 'Requires a Clerk testing token (CLERK_TESTING_TOKEN) to reach the protected /interview route — not configured in this environment, and this sandbox cannot complete Clerk\'s keyless-mode sign-in handshake (confirmed hanging past a 100s timeout). See file header.')
+  test.skip(!HAS_TEST_AUTH, 'Needs sign-in to reach the protected /interview route: set CLERK_TESTING_TOKEN, or run it through the stubbed-auth harness (npm run test:e2e:interview-avatar-fallback). See file header.')
   await installFakeVoiceAPIs(page)
 
   let avatarSessionCalls = 0
@@ -262,6 +291,13 @@ test('B. avatar reported available but the real-time session mint fails: gracefu
   await page.route('**/api/interview/*/avatar/speech', (route) => {
     avatarSpeechCalls++
     return route.fulfill({ status: 599, json: { error: 'should never be called — the avatar never reached ready/speaking' } })
+  })
+  // The page tells our server why the avatar failed (the server log is where this gets read; see
+  // hooks/useInterviewAvatar.js `report`). Capture exactly what it sends.
+  const avatarReports = []
+  await page.route('**/api/interview/*/avatar/report', (route) => {
+    try { avatarReports.push(JSON.parse(route.request().postData() || 'null')) } catch { avatarReports.push('unreadable') }
+    return route.fulfill({ json: { ok: true } })
   })
 
   await mockCommonRoutes(page, { character_id: 1, available: true, provider: 'simli' })
@@ -295,4 +331,10 @@ test('B. avatar reported available but the real-time session mint fails: gracefu
   const speakTexts = await page.evaluate(() => window.__speechSynthesisSpeakTexts || [])
   const matchingCalls = speakTexts.filter((t) => t.includes('influence a decision'))
   expect(matchingCalls.length, `expected the question to be spoken exactly once via the browser-TTS fallback; speak() was called with: ${JSON.stringify(speakTexts)}`).toBe(1)
+
+  // The refused session is reported to our server once, with its stage, status and code, and nothing about the
+  // interview itself: not the question, not an answer.
+  expect(avatarReports.length, `expected exactly one failure report; got ${JSON.stringify(avatarReports)}`).toBe(1)
+  expect(avatarReports[0], 'the report names the stage, the HTTP status and the error code').toMatchObject({ stage: 'connect', status: 503, code: 'avatar-unavailable' })
+  expect(JSON.stringify(avatarReports), 'a report never carries the question').not.toContain('influence a decision')
 })

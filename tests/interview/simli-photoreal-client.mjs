@@ -40,9 +40,12 @@ const api = {
   calls: [],
   session: { status: 200, body: { sessionToken: 'tok-1', iceServers: [{ urls: ['stun:stun.example.org:3478'] }] }, delayMs: 0 },
   speech: [], // queue of { status, body } answers; the last one repeats
+  report: { throws: false }, // the page's best-effort "tell the server what went wrong" call
 }
 const sessionCalls = () => api.calls.filter(c => /\/avatar\/session$/.test(c.url))
 const speechCalls = () => api.calls.filter(c => /\/avatar\/speech$/.test(c.url))
+const reportCalls = () => api.calls.filter(c => /\/avatar\/report$/.test(c.url))
+const reportBodies = () => reportCalls().map(c => JSON.parse(c.opts.body))
 G.fetch = async (url, opts = {}) => {
   const u = String(url)
   api.calls.push({ url: u, opts })
@@ -55,6 +58,10 @@ G.fetch = async (url, opts = {}) => {
     const r = api.speech.length > 1 ? api.speech.shift() : api.speech[0]
     return { ok: r.status < 400, status: r.status, json: async () => r.body }
   }
+  if (/\/avatar\/report$/.test(u)) {
+    if (api.report.throws) throw new Error('network down')
+    return { ok: true, status: 200, json: async () => ({ ok: true }) }
+  }
   throw new Error(`unexpected request to ${u}`)
 }
 const audioOf = (bytes, fill) => Buffer.alloc(bytes, fill).toString('base64')
@@ -62,6 +69,7 @@ const resetApi = () => {
   api.calls.length = 0
   api.session = { status: 200, body: { sessionToken: 'tok-1', iceServers: [{ urls: ['stun:stun.example.org:3478'] }] }, delayMs: 0 }
   api.speech = [{ status: 200, body: { audioBase64: audioOf(1280, 7) } }]
+  api.report = { throws: false }
 }
 
 // ---- bundle the real hook with the fake package --------------------------------------------------------
@@ -406,6 +414,99 @@ try {
     await m.unmount()
     await sleep(120)
     t.eq(c.stopCalls, 1, 'unmounting stops the connection once, and the timer does not fire a second teardown afterwards')
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  t.section('8. a failure on the candidate\'s screen reaches our server log')
+  // Only the browser sees most avatar failures (a connection that never opened, a stream that ended). The hook
+  // tells our server, best effort, so the cause is in the log within seconds instead of needing a browser console.
+  {
+    // our server refused the session (what happened on 1 Nov 2026)
+    const m = await fresh()
+    api.session = { status: 503, body: { error: 'The live interviewer avatar is paused: its usage could not be checked.', code: 'avatar-unavailable' }, delayMs: 0 }
+    await run(() => ctx.api.connect()); await settle()
+    t.eq(reportCalls().length, 1, 'a refused session is reported once')
+    t.eq([reportCalls()[0]?.url, reportCalls()[0]?.opts?.method], ['/api/interview/s1/avatar/report', 'POST'], 'to our own server, as a POST')
+    t.eq(reportBodies()[0], { stage: 'connect', message: 'The live interviewer avatar is paused: its usage could not be checked.', code: 'avatar-unavailable', status: 503 }, 'with the stage, the error text, its code and the HTTP status, and nothing else')
+    await m.unmount()
+  }
+  {
+    // the connection never comes up
+    const m = await fresh(SIMLI, { connectTimeoutMs: 60 })
+    await run(() => ctx.api.connect()); await act(async () => { await sleep(120) })
+    t.eq(reportBodies().map(b => [b.stage, b.message]), [['connect', TIMED_OUT]], 'a connection that times out is reported as a connect problem')
+    await m.unmount()
+  }
+  {
+    // the avatar service reports errors and ends the stream
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start')
+    t.eq(reportCalls().length, 0, 'a healthy connection reports nothing')
+    await emit(c, 'error', 'WebRTC data channel closed'); await settle()
+    await emit(c, 'startup_error', 'face is not available on this plan'); await settle()
+    t.eq(reportBodies().map(b => [b.stage, b.message]), [['runtime', 'WebRTC data channel closed'], ['connect', 'face is not available on this plan']], 'an error event is a runtime problem, a startup_error a connect problem')
+    await m.unmount()
+  }
+  {
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start'); await emit(c, 'stop'); await settle()
+    t.eq(reportBodies().map(b => [b.stage, b.message]), [['runtime', 'The interviewer avatar session ended.']], 'a stream that ends by itself is reported as a runtime problem')
+    await m.unmount()
+  }
+  {
+    // the client fails to start
+    const m = await fresh()
+    registry.startError = new Error('ICE negotiation failed')
+    await run(() => ctx.api.connect()); await settle()
+    t.eq(reportBodies().map(b => [b.stage, b.message]), [['connect', 'ICE negotiation failed']], 'a client that fails to start is reported with the reason')
+    await m.unmount()
+  }
+  {
+    // speech cannot be prepared
+    const m = await fresh()
+    api.speech = [{ status: 503, body: { error: 'The AI interviewer avatar is not configured yet.', code: 'avatar-unavailable' } }]
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start')
+    await run(() => ctx.api.speakActiveQuestion()); await settle()
+    t.eq(reportBodies(), [{ stage: 'speech', message: 'The AI interviewer avatar is not configured yet.', code: 'avatar-unavailable', status: 503 }], 'speech that cannot be prepared is reported as a speech problem')
+    await m.unmount()
+  }
+  {
+    // our own endings and normal speech are not problems
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start')
+    await run(() => ctx.api.speakActiveQuestion())
+    await act(async () => { ctx.api.disconnect() }); await settle()
+    await m.unmount(); await sleep(10)
+    t.eq(reportCalls().length, 0, 'connecting, speaking, disconnecting and leaving the page report nothing')
+  }
+  {
+    // the same problem is reported once; an interview reports a handful of different ones at most
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start')
+    for (let i = 0; i < 4; i++) { await emit(c, 'error', 'same problem'); await settle() }
+    t.eq(reportCalls().length, 1, 'the same problem repeated is reported once')
+    for (let i = 0; i < 12; i++) { await emit(c, 'error', `different problem ${i}`); await settle() }
+    t.eq(reportCalls().length, 6, 'and at most six different problems are reported for one interview')
+    await m.unmount()
+  }
+  {
+    // reporting must never make things worse
+    const m = await fresh()
+    api.report.throws = true
+    api.session = { status: 503, body: { error: 'paused', code: 'avatar-unavailable' }, delayMs: 0 }
+    t.eq(await run(() => ctx.api.connect()), false, 'a failing report call does not change the outcome: connect() still reports failure')
+    await settle()
+    t.eq([statusOf(), ctx.api.error?.message], ['error', 'paused'], 'the status is "error" with the real reason, so the page still carries on in the normal voice')
+    t.eq(reportCalls().length, 1, 'and it was attempted once (and its failure swallowed)')
+    await m.unmount()
+  }
+  {
+    // no session id, nobody to report to
+    resetApi(); registry.reset()
+    const m = mount({ avatarMeta: SIMLI, sessionId: '' }); await m.render()
+    await run(() => ctx.api.connect()); await settle()
+    t.eq([reportCalls().length, api.calls.length], [0, 0], 'without a session id the hook asks for nothing and reports nothing')
+    await m.unmount()
   }
 } finally {
   try { fs.rmSync(outfile, { force: true }) } catch { /* best-effort */ }

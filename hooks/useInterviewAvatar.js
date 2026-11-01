@@ -72,6 +72,8 @@ const PACE_CHUNK_MS = 20
 // makes the page speak the question in the normal voice instead.
 export const AVATAR_CONNECT_TIMEOUT_MS = 15_000
 const CONNECT_TIMEOUT_MESSAGE = 'The interviewer avatar took too long to connect.'
+// How many different problems one interview may report to our server (see `report` in the hook).
+export const MAX_PROBLEM_REPORTS = 6
 
 function base64ToUint8Array(base64) {
   const bin = atob(base64)
@@ -128,6 +130,28 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
     if (connectTimerRef.current !== null) { clearTimeout(connectTimerRef.current); connectTimerRef.current = null }
   }, [])
 
+  // Tells OUR server when the avatar fails on this side of the wire: a connection that never opened, a stream
+  // that ended, speech that could not be fetched. Only the browser sees most of those, so without this the
+  // server's log shows nothing for them and a failure on a candidate's screen could only be found by asking
+  // them to open the browser console. Best effort and never throws; bounded: the same problem is reported
+  // once, and an interview reports at most MAX_PROBLEM_REPORTS different ones. Nothing about the candidate
+  // goes with it, only the stage, the error's own text and code.
+  const reportedRef = useRef(new Set())
+  const report = useCallback((stage, err) => {
+    if (!sessionId) return
+    const message = String(err?.message || err || '').slice(0, 300)
+    const key = `${sessionId}|${stage}|${message}`
+    if (reportedRef.current.has(key) || reportedRef.current.size >= MAX_PROBLEM_REPORTS) return
+    reportedRef.current.add(key)
+    try {
+      const sent = fetch(`/api/interview/${sessionId}/avatar/report`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+        body: JSON.stringify({ stage, message, code: err?.code, status: err?.status }),
+      })
+      sent?.catch?.(() => {})
+    } catch { /* best-effort */ }
+  }, [sessionId])
+
   const teardownClient = useCallback(() => {
     closingRef.current = true
     clearConnectTimer()
@@ -164,8 +188,10 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
       attemptRef.current += 1   // anything this attempt still receives is ignored
       connectingRef.current = false
       teardownClient()          // stops a half-open client; its 'stop' event is ours, not a problem
-      setError(new Error(CONNECT_TIMEOUT_MESSAGE))
+      const timeoutError = new Error(CONNECT_TIMEOUT_MESSAGE)
+      setError(timeoutError)
       setStatus('error')
+      report('connect', timeoutError)
       giveUp(false)
     }, connectTimeoutMs)
 
@@ -173,7 +199,7 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
       const res = await fetch(`/api/interview/${sessionId}/avatar/session`, { method: 'POST' })
       const d = await res.json().catch(() => null)
       if (abandoned()) return false
-      if (!res.ok) throw Object.assign(new Error(d?.error || 'Could not start the interviewer avatar.'), { code: d?.code })
+      if (!res.ok) throw Object.assign(new Error(d?.error || 'Could not start the interviewer avatar.'), { code: d?.code, status: res.status })
 
       const client = new SimliClient(
         d.sessionToken,
@@ -195,18 +221,24 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
         // what the interview page already treats as "avatar unavailable, speak the question normally").
         clearConnectTimer()
         clientRef.current = null
-        setError(new Error('The interviewer avatar session ended.'))
+        const endedError = new Error('The interviewer avatar session ended.')
+        setError(endedError)
         setStatus('error')
+        report('runtime', endedError)
       })
       client.on('error', (detail) => {
         clearConnectTimer()
-        setError(new Error(typeof detail === 'string' && detail ? detail : 'Interviewer avatar connection error.'))
+        const streamError = new Error(typeof detail === 'string' && detail ? detail : 'Interviewer avatar connection error.')
+        setError(streamError)
         setStatus('error')
+        report('runtime', streamError)
       })
       client.on('startup_error', (message) => {
         clearConnectTimer()
-        setError(new Error(typeof message === 'string' && message ? message : 'Interviewer avatar failed to start.'))
+        const startError = new Error(typeof message === 'string' && message ? message : 'Interviewer avatar failed to start.')
+        setError(startError)
         setStatus('error')
+        report('connect', startError)
       })
 
       clientRef.current = client
@@ -225,12 +257,13 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
       clearConnectTimer()
       setError(e)
       setStatus('error')
+      report('connect', e)
       teardownClient()
       return false
     } finally {
       if (!abandoned()) connectingRef.current = false
     }
-  }, [supported, available, sessionId, teardownClient, clearConnectTimer, connectTimeoutMs])
+  }, [supported, available, sessionId, teardownClient, clearConnectTimer, connectTimeoutMs, report])
 
   // Fetches the already-decided interviewer speech from OUR server (never
   // accepts text as a parameter — see this file's header) and streams it
@@ -244,7 +277,7 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
     try {
       const res = await fetch(`/api/interview/${sessionId}/avatar/speech`, { method: 'POST' })
       const d = await res.json().catch(() => null)
-      if (!res.ok) throw Object.assign(new Error(d?.error || 'Could not prepare interviewer speech.'), { code: d?.code })
+      if (!res.ok) throw Object.assign(new Error(d?.error || 'Could not prepare interviewer speech.'), { code: d?.code, status: res.status })
       if (speechTokenRef.current !== myToken || !clientRef.current) return false // superseded or disconnected meanwhile
 
       const bytes = base64ToUint8Array(d.audioBase64)
@@ -256,10 +289,10 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
       }
       return true
     } catch (e) {
-      if (speechTokenRef.current === myToken) setError(e)
+      if (speechTokenRef.current === myToken) { setError(e); report('speech', e) }
       return false
     }
-  }, [sessionId])
+  }, [sessionId, report])
 
   // Sept 2026 fix: a candidate manually starting their answer (clicking the
   // mic) must stop the INTERVIEWER's voice regardless of which pipeline is

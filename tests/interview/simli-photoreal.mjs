@@ -73,7 +73,7 @@ const [budgetMod, providerMod, indexMod, styleMod, assetsMod, personaMod, openai
   import('@/services/interview/interviewer-persona.js'),
   import('@/services/ai/providers/openai.provider.js'),
 ])
-const { SimliBudget, simliBudget, monthlyMinutesCap, monthStartSeconds, usedMinutesFromHistory, DEFAULT_MONTHLY_MINUTES_CAP, MIN_START_MINUTES, CACHE_MS } = budgetMod
+const { SimliBudget, simliBudget, monthlyMinutesCap, monthStartSeconds, usedMinutesFromHistory, describeHistoryShape, DEFAULT_MONTHLY_MINUTES_CAP, MIN_START_MINUTES, CACHE_MS } = budgetMod
 const { SimliAvatarProvider, parseCameraZoom } = providerMod
 const { getAvatarProvider, toPublicAvatarView, avatarProviderMode } = indexMod
 const { AVATAR_VOICES, FALLBACK_VOICE, voiceForCharacter, momentForSession, speechInstructions, avatarSpeechDelivery, expressionForMoment } = styleMod
@@ -127,8 +127,42 @@ try {
   t.eq(usedMinutesFromHistory({ sessions: [null, 'x', 7, {}, { sessionTotalTime: 'abc' }, { sessionTotalTime: NaN }] }, monthStart), 0, 'junk rows count as zero, not as a crash')
   t.near(usedMinutesFromHistory({ sessions: [{ sessionTotalTime: 600, startTime: monthStart - 3600 }, { sessionTotalTime: 300, startTime: monthStart + 5 }] }, monthStart), 5, 1e-9, 'a session that started before this month is not counted against it')
   t.eq(usedMinutesFromHistory({ sessions: [{ endTime: monthStart + 10, startTime: monthStart + 200 }] }, monthStart), 0, 'an end before the start counts as zero')
-  for (const [label, body] of [['null', null], ['undefined', undefined], ['a string', 'ok'], ['a number', 5], ['an empty object', {}], ['sessions that is not a list', { sessions: 'none' }], ['an error object', { detail: 'nope' }]]) {
+  // An account that has never streamed a session is the first thing a real key meets, and Simli's schema does not
+  // say how "nothing yet" is written: an empty list, a missing list and a null list all mean "nothing used".
+  // (Production, 1 Nov 2026: the first version of this rule read that answer as "not a history", failed closed,
+  // and the avatar never appeared for the first real candidate.)
+  for (const [label, body] of [
+    ['an empty list', []], ['sessions: []', { sessions: [] }], ['sessions: null', { sessions: null }], ['no sessions field at all', {}], ['a bare null', null],
+    ['sessions: null next to other fields', { sessions: null, total: 0 }], ['an empty list next to a null error', { sessions: [], error: null }], ['an empty list next to an empty detail', { sessions: [], detail: '' }],
+  ]) {
+    t.eq(usedMinutesFromHistory(body, monthStart), 0, `${label} means nothing used yet`)
+  }
+  // Anything else that is not a history stays "cannot tell", which fails closed.
+  for (const [label, body] of [
+    ['undefined', undefined], ['a string', 'ok'], ['a number', 5], ['a boolean', true], ['sessions that is not a list', { sessions: 'none' }], ['sessions that is an object', { sessions: {} }],
+    ['an error object', { detail: 'nope' }], ['an error with a code', { error: 'bad key', code: 'E1' }], ['an error next to a null list', { sessions: null, error: 'bad key' }],
+    ['an error next to a real list', { sessions: [{ sessionTotalTime: 60 }], detail: 'partial' }], ['an object of some other shape', { total: 3 }],
+    ['rows under another name', { history: [{ sessionTotalTime: 60 }] }],
+  ]) {
     t.eq(usedMinutesFromHistory(body, monthStart), null, `${label} is not a history answer (null, so the guard fails closed)`)
+  }
+
+  // What the log says when it cannot tell: the names and kinds of the fields Simli sent, never a value.
+  t.eq(describeHistoryShape(null), 'null', 'shape: null')
+  t.eq(describeHistoryShape(undefined), 'nothing', 'shape: nothing at all')
+  t.eq(describeHistoryShape([1, 2, 3]), 'a list of 3', 'shape: a list')
+  t.eq(describeHistoryShape({}), 'an empty object', 'shape: an empty object')
+  t.eq(describeHistoryShape('hello'), 'a string', 'shape: a string (not its text)')
+  t.eq(describeHistoryShape(42), 'a number', 'shape: a number (not its value)')
+  t.eq(describeHistoryShape({ sessions: null }), 'an object with sessions (null)', 'shape: one field')
+  t.eq(describeHistoryShape({ a: 1, b: 'secret-value-123', c: [1, 2], d: { x: 1 }, e: null, f: true }), 'an object with a (number), b (string), c (list of 2), d (object), e (null), f (boolean)', 'shape: every field with its kind')
+  t.ok(!describeHistoryShape({ b: 'secret-value-123', k: 'sk-live-abcdef' }).includes('secret-value-123') && !describeHistoryShape({ k: 'sk-live-abcdef' }).includes('sk-live'), 'shape: never a value')
+  {
+    const many = Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`field${i}`, i]))
+    const d = describeHistoryShape(many)
+    t.ok(d.includes('field9 (number)') && !d.includes('field10') && d.endsWith('and 4 more'), 'shape: at most ten fields are named, the rest are counted', d)
+    const odd = describeHistoryShape({ ['x'.repeat(100)]: 1, 'bad\nname\u0000': 2 })
+    t.ok(!/[\n\u0000]/.test(odd) && odd.length < 160, 'shape: long or odd field names are cut and cleaned, so a log line stays one short line', odd)
   }
 
   // =========================================================================================================
@@ -187,7 +221,7 @@ try {
     // failing closed: every way the answer can be missing means "no avatar", never "unlimited"
     const cases = [
       ['HTTP 401', f => { f.state.status = 401 }], ['HTTP 500', f => { f.state.status = 500 }], ['a network error', f => { f.state.throwError = new Error('socket hang up') }],
-      ['an answer that is not a history', f => { f.state.rawBody = { detail: 'who are you' } }], ['a null answer', f => { f.state.rawBody = null }], ['an unreadable body', f => { f.state.badJson = true }],
+      ['an answer that is not a history', f => { f.state.rawBody = { detail: 'who are you' } }], ['an answer of some other shape', f => { f.state.rawBody = { total: 3 } }], ['an unreadable body', f => { f.state.badJson = true }],
     ]
     for (const [label, tweak] of cases) {
       nowMs = T0
@@ -201,6 +235,39 @@ try {
       nowMs = T0 + CACHE_MS.unknown + 1_000
       const again = await ask(b)
       t.eq(again.ok, true, `${label}: after 30 seconds it tries again and recovers by itself`)
+    }
+  }
+  {
+    // A brand-new account has no history yet. However Simli writes "nothing yet", that is "nothing used", not
+    // "cannot tell": the first real candidate must get the avatar, with the whole allowance free.
+    for (const [label, body] of [['an empty list', { sessions: [] }], ['sessions: null', { sessions: null }], ['an empty object', {}], ['a bare null', null], ['a bare empty list', []]]) {
+      nowMs = T0
+      const f = historyFetch({ minutes: 0 }); f.state.rawBody = body; const { b, log } = mk(f)
+      const r = await ask(b)
+      t.eq([r.ok, r.reason, r.usedMinutes, r.remainingMinutes], [true, undefined, 0, 45], `${label}: a new account may start a session, with all 45 minutes free`)
+      t.ok(!log.lines.some(l => l.startsWith('warn:')), `${label}: and nothing is logged as a problem`, log.lines.join(' | '))
+    }
+    // The summary line says what Simli actually sent whenever it was not the documented { sessions: [...] }, so the
+    // real answer can be read from the logs; for the documented shape it stays exactly as before.
+    {
+      nowMs = T0
+      const f = historyFetch(); f.state.rawBody = { sessions: null }; const { b, log } = mk(f)
+      await ask(b)
+      t.ok(log.lines.some(l => l.includes('[avatar-budget] 0 of 45 Simli minutes used this month (2026-10)') && l.includes('Simli sent an object with sessions (null)')), 'an undocumented-but-empty answer is read as empty and its shape is logged', log.lines.join(' | '))
+      const f2 = historyFetch({ minutes: 3 }); const { b: b2, log: log2 } = mk(f2)
+      await ask(b2)
+      t.ok(log2.lines.some(l => l === 'info: [avatar-budget] 3 of 45 Simli minutes used this month (2026-10)'), 'the documented shape keeps the plain summary line', log2.lines.join(' | '))
+    }
+    // When it really cannot tell, the warning names the fields Simli sent (so the cause is visible in the logs) but
+    // carries no value and never the key.
+    {
+      nowMs = T0
+      const f = historyFetch(); f.state.rawBody = { total: 3, token: 'sk-secret-should-never-be-logged', rows: [1] }; const { b, log } = mk(f)
+      const r = await ask(b)
+      t.eq(r.reason, 'budget_unknown', 'an answer of an unknown shape still fails closed')
+      const warn = log.lines.find(l => l.startsWith('warn: [avatar-budget]')) || ''
+      t.ok(warn.includes('unexpected shape') && warn.includes('total (number)') && warn.includes('token (string)') && warn.includes('rows (list of 1)'), 'the warning names the fields and their kinds', warn)
+      t.ok(!warn.includes('sk-secret-should-never-be-logged') && !warn.includes(KEY), 'but never a value and never the key', warn)
     }
   }
   {
@@ -327,6 +394,45 @@ try {
       t.ok(warns.some(w => w.includes('camera zoom ignored') && w.includes('face is old')), 'warnings in Simli\'s token answer are logged for the operator', warns.join(' | '))
       t.ok(!warns.some(w => w.includes(KEY)), 'without the key')
     } finally { console.warn = realWarn }
+  }
+  {
+    // When Simli itself refuses a request (a plan limit, a face this plan cannot use, a bad key) the reason has to
+    // reach our log as readable words, with Simli's HTTP status: that line is the only place anyone will look.
+    const refuse = (status, body, onlyPath = '/compose/token') => async (url) => {
+      if (String(url).endsWith(onlyPath)) return { ok: false, status, json: async () => { if (body === 'not-json') throw new SyntaxError('Unexpected token <'); return body } }
+      if (String(url).endsWith('/compose/token')) return json({ session_token: 'tok-xyz' })
+      if (String(url).endsWith('/compose/ice')) return json([])
+      throw new Error(`unexpected ${url}`)
+    }
+    const attempt = async (status, body, onlyPath) => {
+      const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: refuse(status, body, onlyPath) })
+      try { await p.createRealtimeSession({ faceId: FACE }); return null } catch (e) { return e }
+    }
+    let e = await attempt(402, { detail: 'Your plan does not include this face.' })
+    t.eq([e?.code, e?.status], ['avatar-request-failed', 402], 'a refusal from Simli keeps its code and its HTTP status')
+    t.ok(/402/.test(e?.message || '') && /does not include this face/.test(e?.message || ''), 'and the message carries both the status and Simli\'s own words', e?.message)
+    t.ok(/\/compose\/token/.test(e?.message || ''), 'and says which call was refused', e?.message)
+    e = await attempt(422, { detail: [{ loc: ['body', 'faceId'], msg: 'field required', type: 'missing' }, { loc: ['body', 'maxSessionLength'], msg: 'must be positive', type: 'value_error' }] })
+    t.ok(/field required/.test(e?.message || '') && /must be positive/.test(e?.message || ''), 'a list of validation problems is written out, not shown as [object Object]', e?.message)
+    t.ok(!/object Object/.test(e?.message || ''), 'never "[object Object]"')
+    e = await attempt(401, { error: 'Invalid API key' })
+    t.ok(/401/.test(e?.message || '') && /Invalid API key/.test(e?.message || ''), 'an answer that uses "error" instead of "detail" is read too', e?.message)
+    e = await attempt(500, 'not-json')
+    t.ok(/500/.test(e?.message || '') && !/undefined|null/.test(e?.message || ''), 'a refusal with no readable body still says the status, with no junk', e?.message)
+    e = await attempt(403, { detail: { nested: 'x' } })
+    t.ok(/403/.test(e?.message || '') && !/object Object/.test(e?.message || ''), 'an odd detail is dropped rather than printed as an object', e?.message)
+    e = await attempt(400, { detail: 'x'.repeat(2000) })
+    t.ok((e?.message || '').length < 600, 'a very long reason is cut, so a log line stays one line', String((e?.message || '').length))
+    e = await attempt(502, { detail: 'no key: ' + KEY })
+    t.ok(!(e?.message || '').includes(KEY), 'the API key is never in the message, even if Simli were to echo it back')
+    // a refusal at the ICE step is explained the same way
+    e = await attempt(503, { detail: 'ice servers unavailable' }, '/compose/ice')
+    t.ok(/503/.test(e?.message || '') && /ice servers unavailable/.test(e?.message || '') && /\/compose\/ice/.test(e?.message || ''), 'a refusal at the ICE step is explained the same way', e?.message)
+    // a 200 that is not a usable token carries its reason too
+    const noToken = async (url) => String(url).endsWith('/compose/token') ? json({ session_token: 'FAIL TOKEN', detail: [{ msg: 'face not found' }] }) : json([])
+    try { await new SimliAvatarProvider({ apiKey: KEY, fetchImpl: noToken }).createRealtimeSession({ faceId: FACE }); e = null } catch (err) { e = err }
+    t.eq(e?.code, 'avatar-session-failed', 'an unusable token keeps its own code')
+    t.ok(/face not found/.test(e?.message || '') && !/object Object/.test(e?.message || ''), 'and its reason is written out too', e?.message)
   }
   t.eq(parseCameraZoom(undefined), null, 'zoom: unset means Simli\'s own framing')
   for (const [input, expected] of [[null, null], ['', null], ['   ', null], ['1.5', 1.5], [1.5, 1.5], [' 2 ', 2], ['4', 4], ['0.8', 0.8], ['4.01', null], ['0', null], ['-1', null], ['abc', null], ['NaN', null], ['Infinity', null], [true, null]]) {

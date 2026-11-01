@@ -45,6 +45,7 @@ import { repos } from '@/repositories'
 import { CoachChatRequestSchema, CareerProfileUpdateSchema } from '@/packages/types/schemas'
 import { rateLimit, LIMITS } from '@/lib/rate-limit'
 import { log } from '@/lib/logger'
+import { avatarProblemFields } from '@/services/interview/avatar/avatar-problem.js'
 
 function checkLimit(userId, bucket) {
   const cfg = LIMITS[bucket] || LIMITS.ai_light
@@ -1487,8 +1488,15 @@ async function handler(request, { params }) {
       // that is deliberate, not an oversight. Rate-limited like
       // evaluate/complete/start: both hit a metered third-party API (Simli
       // for session, OpenAI TTS for speech).
-      if (sub === 'avatar/session' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.createAvatarSession({ userId, sessionId: id }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'avatar-unavailable' ? 503 : 400 })) } }
-      if (sub === 'avatar/speech' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.prepareAvatarSpeech({ userId, sessionId: id }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'avatar-unavailable' ? 503 : 400 })) } }
+      // A session or speech that cannot be prepared is written to the log with its reason (the bare HTTP status said
+      // nothing on 1 Nov 2026, when the spending guard switched the avatar off). Nothing secret is logged: the cleaner
+      // in avatar-problem.js treats every field as untrusted text.
+      if (sub === 'avatar/session' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.createAvatarSession({ userId, sessionId: id }))) } catch (e) { const status = e.code === 'avatar-unavailable' ? 503 : 400; log.warn('[avatar] session not started', avatarProblemFields({ interviewId: id, stage: 'session', code: e.code, reason: e.reason, status, message: e.message })); return cors(NextResponse.json({ error: e.message, code: e.code }, { status })) } }
+      if (sub === 'avatar/speech' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.prepareAvatarSpeech({ userId, sessionId: id }))) } catch (e) { const status = e.code === 'avatar-unavailable' ? 503 : 400; log.warn('[avatar] speech not prepared', avatarProblemFields({ interviewId: id, stage: 'speech', code: e.code, reason: e.reason, status, message: e.message })); return cors(NextResponse.json({ error: e.message, code: e.code }, { status })) } }
+      // What only the BROWSER can see of the avatar (a connection that never opened, a stream that ended) is reported
+      // here, so a failure on a candidate's screen shows in the server log within seconds. Cheap: it touches no stored
+      // data and no paid service, and the cleaner treats every field as untrusted text.
+      if (sub === 'avatar/report' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); let b = null; try { b = await request.json() } catch { b = null } log.warn('[avatar] reported by the page', avatarProblemFields({ interviewId: id, stage: b?.stage, code: b?.code, status: b?.status, message: b?.message })); return cors(NextResponse.json({ ok: true })) }
     }
 
     // ---- Phase E — Interview Recording Upload + Server-Verifiable
