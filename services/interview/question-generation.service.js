@@ -64,6 +64,9 @@ import { AI_OPERATIONS } from '@/services/ai/task-routing'
 import { describeRoleProfile } from './role-profile.js'
 import { summarizeMemory } from './conversation-memory.js'
 import { INTERVIEW_QUESTION_TYPES, DEPTH_TIERS, lintQuestionTextForCategoryDrift } from './competency-matrix.js'
+import { validateQuestion, validateBridge, buildRegenerationAddendum, summarizeIssues } from './question-validator.js'
+import { buildGroundedPrimary } from './question-fallbacks.js'
+import { BRIDGE_KINDS, pickBridge, composeSpokenQuestion } from './continuity-engine.js'
 
 export const ANSWER_FRAMEWORKS = ['STAR', 'CARL', 'technical_walkthrough', 'first_principles']
 
@@ -93,10 +96,29 @@ function depthTierToDifficulty(tier) {
 // the caller's competency-selection step, lintQuestionTextForCategoryDrift()
 // after generation here) -- the prompt is the first line of defense, the
 // lint is the safety net, matching this module's own header.
-export function buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith = [] } = {}) {
+// Engine v2 adds four optional inputs, all of which are plain text the caller has already prepared:
+//   dossierBlock / fieldNotesBlock / depthNote  who the candidate is, what real work looks like in the field at this
+//                                               depth, and how deep to pitch the question
+//   bridgeRequest {summary}                     also write a one-sentence lead-in, because this question starts a new
+//                                               topic right after the candidate's last answer
+// With none of them the prompt is byte-for-byte what it was before.
+export function buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith = [], dossierBlock, fieldNotesBlock, depthNote, bridgeRequest } = {}) {
   const memorySummary = summarizeMemory(memory)
   const semantics = TYPE_SEMANTICS[type] || 'stay strictly within the declared interview type'
   const hybridNote = allowHybridWith.length ? ` This round is explicitly configured as a ${[type, ...allowHybridWith].join('+')} hybrid round, so overlap with ${allowHybridWith.join(', ')} framing is allowed.` : ''
+  const hasBackground = !!(dossierBlock || fieldNotesBlock || depthNote)
+  const v2Context = [
+    depthNote ? `\n\nQUESTION DEPTH FOR THIS CANDIDATE: ${depthNote}` : '',
+    dossierBlock ? `\n\n${dossierBlock}` : '',
+    fieldNotesBlock ? `\n\n${fieldNotesBlock}` : '',
+    bridgeRequest ? `\n\nTHE CANDIDATE HAS JUST FINISHED ANSWERING ABOUT SOMETHING ELSE (summary: ${bridgeRequest.summary}). This question starts a new topic, so you also write a short lead-in (see "bridge" below).` : '',
+  ].join('')
+  const v2Task = hasBackground
+    ? '\n\nHOW TO WRITE IT: say it the way a skilled human interviewer would say it aloud: one or two short, natural sentences that ask for ONE thing. When the candidate\'s background above gives something real that fits this competency (a role, a project, an achievement or a tool), build the question on that, in your own words -- never read the résumé back or list it. Otherwise ask a specific question about real work in this field at this candidate\'s level. Use present-day terminology for the field. Do not name an employer, tool or number that is not in the background above or the job description. No stock questions ("tell me about yourself"), no textbook definitions, no yes/no questions, no praise.'
+    : ''
+  const bridgeField = bridgeRequest
+    ? ',\n  "bridge": "ONE short sentence (at most 20 words) that closes the previous answer and leads into this question. Refer to something the candidate actually said. Stay neutral: no praise, no judgement, no question."'
+    : ''
   const system = `You are an expert, fair interviewer conducting a real ${type} interview round. Your ONLY job right now is to write ONE excellent, specific interview question that probes the named competency -- nothing else. STRICT RULE: a ${type} question means ${semantics}.${hybridNote} Never cross into a different interview type's territory. Never fabricate or presuppose any fact about this specific candidate's background, employers, or projects that was not given to you -- ask an open question that lets them supply their own real experience. Never write a generic, low-effort question -- make it specific enough that a vague, rehearsed answer would be obviously inadequate. Output STRICT JSON only.`
   const user = `INTERVIEWER STYLE: ${persona?.communicationStyle || 'professional and fair'} (round: ${persona?.interviewRound || 'general'}, technical depth: ${persona?.technicalDepth || 'moderate'})
 ${roleProfile ? `\nCANDIDATE / ROLE CONTEXT:\n${describeRoleProfile(roleProfile)}` : ''}
@@ -104,13 +126,13 @@ ${roleProfile ? `\nCANDIDATE / ROLE CONTEXT:\n${describeRoleProfile(roleProfile)
 COMPETENCY TO PROBE: ${competency?.label || 'General fit'}
 Competency description: ${competency?.description || 'n/a'}
 What good evidence looks like: ${competency?.goodEvidence || 'n/a'}
-${competency?.depth_guidance ? `\nDEPTH CALIBRATION (shape the actual scope of reasoning/ownership/scale expected -- not just vocabulary):\n${competency.depth_guidance}` : ''}
+${competency?.depth_guidance ? `\nDEPTH CALIBRATION (shape the actual scope of reasoning/ownership/scale expected -- not just vocabulary):\n${competency.depth_guidance}` : ''}${v2Context}
 ${jobDescription ? `\nJOB DESCRIPTION (ground the question in this when it genuinely helps; never invent a requirement not implied by it):\n${jobDescription.slice(0, 1500)}` : ''}
 ${companyBrief && !companyBrief._error ? `\nCOMPANY CONTEXT (${companyBrief._disclaimer || 'best-effort, verify before relying on it'}):\nInterview style: ${companyBrief.interview_style || 'unknown'}\nCulture pillars: ${(companyBrief.culture_pillars || []).join(', ') || 'unknown'}\nWhat they likely value: ${(companyBrief.strengths_for_candidate || []).join(', ') || 'unknown'}` : ''}
 ${memorySummary ? `\nWHAT WE ALREADY KNOW FROM EARLIER IN THIS INTERVIEW (do not re-ask anything already covered here):\n${memorySummary}` : ''}
 ${Array.isArray(priorQuestionTexts) && priorQuestionTexts.length ? `\nQUESTIONS ALREADY ASKED THIS INTERVIEW (never repeat or closely rephrase any of these):\n${priorQuestionTexts.slice(-8).map((q) => `- ${q}`).join('\n')}` : ''}
 
-TASK: Write ONE ${type} interview question that probes "${competency?.label || 'this competency'}" for this specific candidate.
+TASK: Write ONE ${type} interview question that probes "${competency?.label || 'this competency'}" for this specific candidate.${v2Task}
 
 Return JSON:
 {
@@ -122,7 +144,7 @@ Return JSON:
   "green_flags": ["things a strong answer would include"],
   "red_flags": ["things to avoid"],
   "sample_strong_answer_outline": "3-5 bullet outline (not a script)",
-  "expected_duration_sec": 60-300
+  "expected_duration_sec": 60-300${bridgeField}
 }`
   return { system, user }
 }
@@ -257,6 +279,140 @@ async function defaultGenerateJSON(args) {
   return provider.generateJSON({ ...args, model })
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Engine v2: the same writer, told who the candidate is, with every question it writes checked
+// ---------------------------------------------------------------------------------------------------------------
+//
+//   1. the writer gets the candidate's background, the field notes and the depth to pitch at
+//   2. its question goes through the question checker (question-validator.js); only a BLOCK issue matters, warnings
+//      are recorded and the question is still asked
+//   3. a rejected question gets ONE rewrite, told exactly what was wrong and shown what was rejected
+//   4. a second rejection, or a model that is down, falls back to a question built from the candidate's own résumé
+//      (question-fallbacks.js), and only if even that fails to the old competency template
+//   5. when the topic changes, a one-sentence lead-in is put in front of the question: written by the model when it
+//      passes the lead-in check, otherwise a neutral line from a fixed pool
+//
+// The result has the usual shape plus `core_question` (the question alone), `bridge`, `bridge_id` and `bridge_kind`;
+// `question` is what is SPOKEN: the lead-in followed by the question.
+
+const BRIDGE_SUMMARY_MAX = 300
+
+function rewriteAddendum(rejected) {
+  const shown = rejected?.text ? `\n\nREJECTED QUESTION: "${String(rejected.text).slice(0, 400)}"` : ''
+  return `${shown}\n${buildRegenerationAddendum(rejected?.issues)}`
+}
+
+async function generateQuestionV2(input) {
+  const {
+    competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts,
+    allowHybridWith = [], depthTier, userId, generateJSON,
+    dossier, dossierBlock, fieldNotesBlock, depthNote, family, role, bridgeKind, avoidBridgeId, avoidBridgeIds, lastAnswer, lastAnswerSummary, previousQuestion, seed,
+  } = input
+  const prior = Array.isArray(priorQuestionTexts) ? priorQuestionTexts : []
+  const hybrid = Array.isArray(allowHybridWith) ? allowHybridWith : []
+  const allowTerms = typeof role === 'string' && role.trim() ? [role.trim()] : []
+  const kind = BRIDGE_KINDS.includes(bridgeKind) ? bridgeKind : null
+  const summary = typeof lastAnswerSummary === 'string' ? lastAnswerSummary.replace(/\s+/g, ' ').trim().slice(0, BRIDGE_SUMMARY_MAX) : ''
+  const asksForLeadIn = kind === 'transition' && !!summary
+  const call = generateJSON || defaultGenerateJSON
+
+  const { system, user } = buildCompetencyQuestionPrompt({
+    competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts: prior, allowHybridWith: hybrid,
+    dossierBlock, fieldNotesBlock, depthNote, bridgeRequest: asksForLeadIn ? { summary } : null,
+  })
+
+  const check = (text) => {
+    const verdict = validateQuestion({ kind: 'primary', text, type, tier: depthTier, family, dossier, memory, priorQuestions: prior, groundingText: jobDescription, allowTerms })
+    let issues = verdict.issues
+    if (hybrid.length) {
+      // a hybrid round may borrow the other type's phrasing: judge the drift with that allowance instead
+      issues = issues.filter((i) => i.code !== 'category_drift')
+      const lint = lintQuestionTextForCategoryDrift(verdict.text, type, { allowHybridWith: hybrid })
+      if (lint.suspicious) issues = [...issues, { code: 'category_drift', severity: 'block', message: `It reads like a ${lint.reasons[0].foreignType} question (${lint.reasons[0].why}) in a ${type} interview.` }]
+    }
+    return { ok: !issues.some((i) => i.severity === 'block'), text: verdict.text, issues }
+  }
+
+  const leadIn = (rawLeadIn) => {
+    if (!kind) return { text: '', id: null, source: null }
+    if (asksForLeadIn && typeof rawLeadIn === 'string' && rawLeadIn.trim()) {
+      const v = validateBridge({ text: rawLeadIn, answerText: typeof lastAnswer === 'string' ? lastAnswer : '', previousQuestion, dossier, memory, groundingText: jobDescription, allowTerms })
+      if (v.ok && v.text) return { text: v.text, id: 'ai', source: 'ai' }
+    }
+    const pick = pickBridge({ kind, seed: `${seed ?? ''}|bridge`, avoidId: avoidBridgeId, avoidIds: avoidBridgeIds })
+    return pick ? { text: pick.text, id: pick.id, source: 'pool' } : { text: '', id: null, source: null }
+  }
+
+  const finish = (base, core, rawLeadIn, meta) => {
+    const lead = leadIn(rawLeadIn)
+    return {
+      ...base,
+      question: composeSpokenQuestion({ bridge: lead.text, core }),
+      core_question: core,
+      bridge: lead.text,
+      bridge_id: lead.text ? lead.id : null,
+      bridge_kind: lead.text ? kind : null,
+      generation_meta: { engine: 'v2', ...meta, bridge: { source: lead.source, id: lead.text ? lead.id : null, kind: lead.text ? kind : null } },
+    }
+  }
+
+  let rejected = null
+  let firstIssues = ''
+  let attempts = 0
+  let callFailed = false
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    attempts = attempt + 1
+    let raw
+    let salvaged = false
+    try {
+      raw = await call({
+        messages: [{ role: 'system', content: system }, { role: 'user', content: attempt === 0 ? user : user + rewriteAddendum(rejected) }],
+        temperature: attempt === 0 ? 0.6 : 0.4,
+        userId,
+        operation: AI_OPERATIONS.INTERVIEW_COMPETENCY_QUESTION,
+        schema: GeneratedQuestionSchema,
+      })
+    } catch (e) {
+      const rescue = e && e.rawOutput !== undefined ? normalizeGeneratedQuestion(e.rawOutput, { competency, type, depthTier }) : null
+      if (rescue && rescue.question) {
+        raw = e.rawOutput
+        salvaged = true
+        console.warn('[interview/question-generation] reply had an unexpected shape; salvaged the question instead of falling back:', e?.message || e)
+      } else {
+        console.warn('[interview/question-generation] generation call failed, using a question built from the résumé:', e?.message || e)
+        callFailed = true
+        break
+      }
+    }
+
+    const normalized = normalizeGeneratedQuestion(raw, { competency, type, depthTier })
+    const verdict = check(normalized.question)
+    if (verdict.ok) {
+      const method = attempt === 0 ? (salvaged ? 'ai_salvaged' : 'ai') : (salvaged ? 'ai_retry_salvaged' : 'ai_retry_after_check')
+      const warnings = verdict.issues.map((i) => i.code)
+      return finish(normalized, verdict.text, unwrapGenerated(raw).bridge, { method, salvaged, attempts, first_issues: firstIssues, warnings })
+    }
+    rejected = { text: verdict.text || normalized.question, issues: verdict.issues }
+    if (attempt === 0) firstIssues = summarizeIssues(verdict.issues)
+    console.warn(`[interview/question-generation] question rejected by the checker (attempt ${attempt + 1}): ${summarizeIssues(verdict.issues)}`)
+  }
+
+  // Two rejections, or no model: a question built from the candidate's own résumé, checked the same way.
+  const grounded = buildGroundedPrimary({
+    competency, type, tier: depthTier, dossier, role, family, memory, priorQuestions: prior, groundingText: jobDescription, allowTerms, seed,
+  })
+  const fallbackBase = buildTemplateFallbackQuestion({ competency, type, depthTier })
+  const failureMeta = { attempts, first_issues: callFailed && !firstIssues ? 'model_unavailable' : firstIssues, salvaged: false, warnings: [] }
+  if (grounded.ok) {
+    return finish(
+      { ...fallbackBase, why_asked: 'A question built from the candidate\'s own background, used because the written question did not pass the quality check.' },
+      grounded.text, null,
+      { method: 'grounded_fallback', basis: grounded.basis, anchor: grounded.anchor, ...failureMeta },
+    )
+  }
+  return finish(fallbackBase, fallbackBase.question, null, { method: 'template_fallback_after_check', ...failureMeta })
+}
+
 /**
  * Generate ONE question targeting a specific, already-resolved competency.
  * Never throws and never returns an unusable question: a drift-flagged
@@ -279,13 +435,32 @@ async function defaultGenerateJSON(args) {
  * @param {string} [input.depthTier] - one of competency-matrix.js's DEPTH_TIERS tier ids
  * @param {string} [input.userId]
  * @param {Function} [input.generateJSON] - injectable for tests; defaults to the real AI provider
+ *
+ * Engine v2 (only when `input.engine === 'v2'`; anything else is exactly the behaviour above):
+ * @param {'v2'} [input.engine]
+ * @param {object} [input.dossier] - candidate-dossier.js's buildCandidateDossier() output, for the checker and the résumé fallback
+ * @param {string} [input.dossierBlock] - describeDossier() text for the prompt
+ * @param {string} [input.fieldNotesBlock] - describeFieldNotes() text for the prompt
+ * @param {string} [input.depthNote] - calibrateDepth().note for the prompt
+ * @param {string} [input.family] - role-family label (terminology check)
+ * @param {string} [input.role] - the job being applied for (it may be named in the question)
+ * @param {string} [input.bridgeKind] - transition | declined | struggling | refocus: put a one-sentence lead-in in front of the question
+ * @param {string} [input.avoidBridgeId] - the lead-in used on the previous turn, not to be used again
+ * @param {string[]} [input.avoidBridgeIds] - every lead-in already used in this interview (avoided while an unused wording is left)
+ * @param {string} [input.lastAnswer] - the answer just given (grounds the lead-in check)
+ * @param {string} [input.lastAnswerSummary] - one or two sentences on it (lets the writer write the lead-in)
+ * @param {string} [input.previousQuestion] - the question just answered
+ * @param {string|number} [input.seed] - makes the choice of fallback wording and lead-in repeatable
  */
-export async function generateCompetencyQuestion({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith = [], depthTier, userId, generateJSON } = {}) {
+export async function generateCompetencyQuestion({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith = [], depthTier, userId, generateJSON, ...v2 } = {}) {
   if (!competency || typeof competency.label !== 'string' || !competency.label.trim()) {
     return { ...buildTemplateFallbackQuestion({ competency, type, depthTier }), generation_meta: { method: 'template_fallback_missing_competency' } }
   }
   if (!INTERVIEW_QUESTION_TYPES.includes(type)) {
     return { ...baseQuestionShape({ competency, type, depthTier }), generation_meta: { method: 'error_invalid_type' } }
+  }
+  if (v2.engine === 'v2') {
+    return generateQuestionV2({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith, depthTier, userId, generateJSON, ...v2 })
   }
 
   const { system, user } = buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith })
