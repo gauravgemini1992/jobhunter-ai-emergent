@@ -28,7 +28,22 @@
 // endpoint) purely so this script is unit-testable against a local mock server without any
 // network access, and so an operator has a documented escape hatch without a code change.
 //
-// SAFETY: this script performs exactly one HTTP request and prints its result. It never reads,
+// ALSO PROCESSES REMINDERS (Nov 2026): the separate "notcookedjobs-production-reminders" Render cron
+// job failed every hour because it was created without its own CRON_SECRET, and it e-mailed a
+// failure notice each time. Rather than keep two scheduled services that must share one secret,
+// this job -- which already has the working secret -- now makes a second call, to
+// POST /api/cron/process-reminders (see scripts/cron/process-reminders-production.mjs, whose run()
+// it reuses unchanged). Order and failure rules:
+//   - reminders first: the call is quick, and a slow or hung ingestion must never delay it;
+//   - the two calls are independent: one failing never skips the other;
+//   - the job exits 1 if EITHER failed, so Render still reports a failure, and the last log line
+//     (`SUMMARY ingest=ok|failed reminders=ok|failed|skipped`) says which part;
+//   - kill switch: set CRON_ALSO_PROCESS_REMINDERS=off on this cron job to go back to ingestion only;
+//   - the reminders URL is derived from the ingestion URL's origin, so INGEST_CRON_TARGET_URL
+//     (tests, escape hatch) can never leave the second call pointing at production.
+// The old reminders cron stays suspended and can be deleted; nothing else depended on it.
+//
+// SAFETY: each call performs exactly one HTTP request and prints its result. It never reads,
 // writes, or touches any database, file, or credential other than the CRON_SECRET env var it
 // forwards verbatim in the Authorization header -- which it never logs. It never runs unless
 // CRON_SECRET is set (fails closed, no request sent, matching this codebase's other fail-closed
@@ -97,10 +112,55 @@ export function run({
   })
 }
 
+/**
+ * Where the reminders call goes: an explicit PROCESS_REMINDERS_CRON_TARGET_URL wins; otherwise the same
+ * origin as the ingestion URL with the reminders path. A malformed ingestion URL is passed through as is,
+ * so the reminders call fails URL validation (and sends nothing) instead of falling back to production.
+ */
+export function remindersTargetFor(ingestUrl, env = process.env) {
+  if (env.PROCESS_REMINDERS_CRON_TARGET_URL) return env.PROCESS_REMINDERS_CRON_TARGET_URL
+  try {
+    return `${new URL(ingestUrl).origin}/api/cron/process-reminders`
+  } catch {
+    return ingestUrl
+  }
+}
+
+/**
+ * The whole hourly job: reminders, then ingestion. Resolves to the process exit code (0 only when every
+ * call that was made succeeded).
+ */
+export async function runHourly({
+  ingestTargetUrl = process.env.INGEST_CRON_TARGET_URL || DEFAULT_TARGET_URL,
+  remindersTargetUrl = undefined,
+  cronSecret = process.env.CRON_SECRET,
+  alsoReminders = process.env.CRON_ALSO_PROCESS_REMINDERS !== 'off',
+  log = console.log,
+} = {}) {
+  let reminders = 'skipped'
+  if (alsoReminders) {
+    log('== process-reminders ==')
+    try {
+      const { run: runReminders } = await import('./process-reminders-production.mjs')
+      const code = await runReminders({ targetUrl: remindersTargetUrl || remindersTargetFor(ingestTargetUrl), cronSecret })
+      reminders = code === 0 ? 'ok' : 'failed'
+    } catch (e) {
+      // Never let the extra step take ingestion down with it.
+      console.error('process-reminders could not run:', e?.message || e)
+      reminders = 'failed'
+    }
+  }
+  log('== ingest-company-jobs ==')
+  const ingestCode = await run({ targetUrl: ingestTargetUrl, cronSecret })
+  const ingest = ingestCode === 0 ? 'ok' : 'failed'
+  log(`SUMMARY ingest=${ingest} reminders=${reminders}`)
+  return ingest === 'ok' && reminders !== 'failed' ? 0 : 1
+}
+
 // Only auto-run when executed directly (`node ingest-company-jobs-production.mjs`), not when
 // imported by the test file.
 const isDirectRun = process.argv[1] && import.meta.url === `file://${process.argv[1]}`
 if (isDirectRun) {
-  const code = await run()
+  const code = await runHourly()
   process.exit(code)
 }

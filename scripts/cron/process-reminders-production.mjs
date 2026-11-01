@@ -18,6 +18,11 @@
 // notification, idempotency, and email-delivery logic lives entirely in
 // services/notifications/reminder-processor.service.js and is completely untouched by this file.
 //
+// NOTE (Nov 2026): this script is no longer run as its own Render cron job. That job
+// ("notcookedjobs-production-reminders") never had a CRON_SECRET of its own and failed every hour, so
+// run() is now called by scripts/cron/ingest-company-jobs-production.mjs as the first step of the one
+// hourly job that has a working secret. Running this file directly still works exactly as before.
+//
 // Target URL is overridable via PROCESS_REMINDERS_CRON_TARGET_URL (defaults to the real
 // production endpoint) purely so this script is unit-testable against a local mock server without
 // any network access, and so an operator has a documented escape hatch without a code change.

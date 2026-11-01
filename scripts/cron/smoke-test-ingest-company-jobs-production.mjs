@@ -10,7 +10,7 @@
 import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { run } from './ingest-company-jobs-production.mjs'
+import { run, runHourly, remindersTargetFor } from './ingest-company-jobs-production.mjs'
 
 // A *synchronous* child-process call (execFileSync/spawnSync) would block this parent
 // process's own event loop for the child's entire lifetime -- which would deadlock Case F
@@ -37,6 +37,7 @@ function ok(cond, label) {
 // controlled per-test via `mockServerState`.
 let received = []
 let mockServerState = { status: 200, body: '{"ok":true}' }
+let pathStatus = {} // optional per-path status override for the combined-run cases below
 const server = http.createServer((req, res) => {
   let body = ''
   req.on('data', (d) => { body += d })
@@ -48,7 +49,7 @@ const server = http.createServer((req, res) => {
       contentType: req.headers['content-type'],
       body,
     })
-    res.writeHead(mockServerState.status, { 'Content-Type': 'application/json' })
+    res.writeHead(pathStatus[req.url] ?? mockServerState.status, { 'Content-Type': 'application/json' })
     res.end(mockServerState.body)
   })
 })
@@ -112,6 +113,71 @@ try {
   const resultF2 = await runChildScript(scriptPath, { ...process.env, INGEST_CRON_TARGET_URL: targetUrl, CRON_SECRET: 'cli-secret' })
   ok(resultF2.code === 1, 'real subprocess run exits non-zero on a failing response (so Render marks the cron run failed)')
 
+
+  // ======================================================================================
+  // Combined hourly run. The reminders job used to be a second Render cron job with its own
+  // CRON_SECRET, which was never set, so it failed every hour. Now this one job (which has a
+  // working secret) also processes reminders: reminders FIRST (quick, independent), then
+  // ingestion (slow). Neither run can stop the other; the job exits 1 if either failed.
+  // ======================================================================================
+  const origin = `http://127.0.0.1:${port}`
+  const INGEST = '/api/cron/ingest-company-jobs'
+  const REMIND = '/api/cron/process-reminders'
+  const both = { ingestTargetUrl: `${origin}${INGEST}`, remindersTargetUrl: `${origin}${REMIND}`, cronSecret: 'real-secret-value', alsoReminders: true, log: () => {} }
+
+  // --- Case G: both succeed ---
+  received = []; pathStatus = {}; mockServerState = { status: 200, body: '{"ok":true}' }
+  const codeG = await runHourly(both)
+  ok(codeG === 0, 'combined run, both endpoints 200: exits 0')
+  ok(received.length === 2, 'combined run: exactly two requests (one per endpoint)')
+  ok(received[0]?.path === REMIND, 'combined run: reminders go FIRST (quick; a slow or hung ingestion cannot delay them)')
+  ok(received[1]?.path === INGEST, 'combined run: ingestion goes second')
+  ok(received.every((r) => r.method === 'POST' && r.authorization === 'Bearer real-secret-value'), 'combined run: both requests are POSTs carrying the same bearer secret')
+
+  // --- Case H: reminders fail -> ingestion STILL runs, job exits 1 so Render reports it ---
+  received = []; pathStatus = { [REMIND]: 500 }
+  const codeH = await runHourly(both)
+  ok(codeH === 1, 'reminders 500: the job exits 1 (failure stays visible)')
+  ok(received.map((r) => r.path).join(',') === `${REMIND},${INGEST}`, 'reminders 500: ingestion still ran afterwards')
+
+  // --- Case I: ingestion fails -> reminders had already run; exits 1 ---
+  received = []; pathStatus = { [INGEST]: 401 }
+  const codeI = await runHourly(both)
+  ok(codeI === 1, 'ingestion 401: the job exits 1')
+  ok(received.length === 2 && received[0].path === REMIND, 'ingestion 401: reminders had already run')
+
+  // --- Case J: kill switch (CRON_ALSO_PROCESS_REMINDERS=off) -> only ingestion, exactly as before ---
+  received = []; pathStatus = {}
+  const codeJ = await runHourly({ ...both, alsoReminders: false })
+  ok(codeJ === 0 && received.length === 1 && received[0].path === INGEST, 'kill switch off: exactly one request, the ingestion endpoint, exit 0')
+
+  // --- Case K: missing secret -> neither endpoint is called (fails closed) ---
+  received = []
+  const codeK = await runHourly({ ...both, cronSecret: undefined })
+  ok(codeK === 1 && received.length === 0, 'missing CRON_SECRET: no request to either endpoint, exit 1')
+
+  // --- Case L: the reminders URL follows the ingestion URL's origin, so an override can never leave
+  // the second call pointing at production ---
+  ok(remindersTargetFor('http://127.0.0.1:4010/api/cron/ingest-company-jobs', {}) === 'http://127.0.0.1:4010/api/cron/process-reminders', 'reminders target is derived from the same origin as the ingestion target')
+  ok(remindersTargetFor('https://notcookedjobs-production.onrender.com/api/cron/ingest-company-jobs', {}) === 'https://notcookedjobs-production.onrender.com/api/cron/process-reminders', 'in production the derived URL equals the reminders default')
+  ok(remindersTargetFor('http://127.0.0.1:4010/x', { PROCESS_REMINDERS_CRON_TARGET_URL: 'http://127.0.0.1:9/custom' }) === 'http://127.0.0.1:9/custom', 'an explicit PROCESS_REMINDERS_CRON_TARGET_URL wins')
+  ok(remindersTargetFor('not a url', {}) === 'not a url', 'a malformed ingestion URL is passed through, so the reminders call fails validation instead of falling back to production')
+
+  // --- Case M: the real subprocess, as Render runs it: only INGEST_CRON_TARGET_URL is set, yet both
+  // calls land on the mock server (never on production), reminders first ---
+  received = []; pathStatus = {}; mockServerState = { status: 200, body: '{"ok":true}' }
+  const resultM1 = await runChildScript(scriptPath, { ...process.env, INGEST_CRON_TARGET_URL: targetUrl, CRON_SECRET: 'cli-secret' })
+  ok(resultM1.code === 0, 'subprocess combined run exits 0')
+  ok(received.map((r) => r.path).join(',') === `${REMIND},${INGEST}`, 'subprocess combined run: reminders then ingestion, both on the local mock (no production call)')
+  ok(/SUMMARY ingest=ok reminders=ok/.test(resultM1.stdout), 'subprocess prints a one-line SUMMARY the Render logs can be searched for')
+
+  received = []; pathStatus = { [REMIND]: 500 }
+  const resultM2 = await runChildScript(scriptPath, { ...process.env, INGEST_CRON_TARGET_URL: targetUrl, CRON_SECRET: 'cli-secret' })
+  ok(resultM2.code === 1 && /SUMMARY ingest=ok reminders=failed/.test(resultM2.stdout), 'subprocess: reminders failure -> exit 1 and the SUMMARY names the failing part')
+
+  received = []; pathStatus = {}
+  const resultM3 = await runChildScript(scriptPath, { ...process.env, INGEST_CRON_TARGET_URL: targetUrl, CRON_SECRET: 'cli-secret', CRON_ALSO_PROCESS_REMINDERS: 'off' })
+  ok(resultM3.code === 0 && received.length === 1 && received[0].path === INGEST, 'subprocess with CRON_ALSO_PROCESS_REMINDERS=off: only ingestion, as before')
 } finally {
   server.close()
 }
