@@ -150,12 +150,38 @@ function section5() {
   assert(toPublicSessionView(undefined) === undefined, 'undefined input returns undefined, never throws')
 }
 
+function section6() {
+  console.log('\n-- Section 6: toPublicSessionView() hides the question engine v2 state --')
+  const session = makeLiveSession({
+    engine_version: 2,
+    engine_seed: 'SECRET-SEED-MARKER',
+    dossier: { has_data: true, current_employer: 'SECRET-DOSSIER-EMPLOYER-MARKER', roles: [{ title: 'Engineer', company: 'SECRET-DOSSIER-COMPANY-MARKER' }] },
+    depth_calibration: { tier: 'senior', note: 'SECRET-CALIBRATION-NOTE-MARKER' },
+    thread: { id: 'q2', competency_id: 'ownership', depth: 1, anchors: ['SECRET-ANCHOR-MARKER'] },
+    turn_log: [{ n: 1, action: 'follow_up', reason: 'follow_up_drill_down', issues: 'SECRET-LOG-MARKER' }],
+    flow_summary: { turns: 1, follow_ups: 1, topics_closed: 0, breaks: {}, ended_by: null, note: 'SECRET-FLOW-MARKER' },
+    follow_ups_used: 2,
+    current_question: { id: 'q2', question: 'Thanks. Tell me about a time...', core_question: 'Tell me about a time...', bridge: 'Thanks.', thread_id: 'q2', competency_id: 'ownership', competency_label: 'Ownership', interview_type: 'behavioral', is_follow_up: false },
+  })
+  const view = toPublicSessionView(session)
+  const json = JSON.stringify(view)
+  for (const marker of ['SECRET-SEED-MARKER', 'SECRET-DOSSIER-EMPLOYER-MARKER', 'SECRET-DOSSIER-COMPANY-MARKER', 'SECRET-CALIBRATION-NOTE-MARKER', 'SECRET-ANCHOR-MARKER', 'SECRET-LOG-MARKER', 'SECRET-FLOW-MARKER']) {
+    assert(!json.includes(marker), `${marker} never appears in the public view`)
+  }
+  assert(view.dossier === undefined && view.depth_calibration === undefined && view.thread === undefined && view.turn_log === undefined && view.flow_summary === undefined && view.engine_seed === undefined, 'the v2 engine fields are removed, not blanked')
+  assert(view.engine_version === 2, 'the engine version passes through (harmless, and lets the client know which behaviour to expect)')
+  assert(view.current_question?.question === 'Thanks. Tell me about a time...' && view.current_question?.bridge === 'Thanks.', 'the spoken question (lead-in included) reaches the client')
+  assert(view.follow_ups_used === 2, 'the follow-up count is a plain number and passes through')
+  assert(view.memory === undefined && JSON.stringify(view).includes('SECRET-STRENGTH-MARKER') === false, 'the existing protections still hold on a v2 session')
+}
+
 function run() {
   section1()
   section2()
   section3()
   section4()
   section5()
+  section6()
   if (failures > 0) {
     console.error(`\n${failures} assertion(s) failed.`)
     process.exit(1)

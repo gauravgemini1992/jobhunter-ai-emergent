@@ -62,6 +62,13 @@ On Emergent deployment, `.env` is injected automatically.
 | `SIMLI_BASE_URL` | Leave empty for Simli's default. |
 | `INTERVIEW_TTS_MODEL`, `INTERVIEW_TTS_VOICE` | Speech model (default `gpt-4o-mini-tts`) and fallback voice. Each interviewer has their own voice; tone instructions go to `gpt-4o*` models only. |
 
+## Kill switches (all optional; leave unset for the normal behaviour)
+| Var | Effect |
+|---|---|
+| `INTERVIEW_QUESTION_ENGINE` | `classic` = new interview sessions use the older question engine instead of the continuity engine (v2). Anything else, or unset, is v2. Interviews already in progress keep the engine they started with. See `docs/interview-engine.md`. |
+| `JOB_SEARCH_INDEX` | `off` / `0` / `false` / `no` = job search goes back to the old bounded read, no deploy needed. |
+| `CRON_ALSO_PROCESS_REMINDERS` | `off`, set on the cron job = the hourly job runs ingestion only and skips the reminders call. See `docs/cron-jobs.md`. |
+
 ## Deployment / CORS
 | Var | Purpose |
 |---|---|

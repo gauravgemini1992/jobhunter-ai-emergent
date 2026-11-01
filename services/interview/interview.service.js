@@ -21,6 +21,15 @@
 // so no in-flight legacy session breaks on deploy. See
 // interview-orchestrator.js's own header for the full pipeline this
 // composes.
+//
+// Question engine v2 (Oct 2026): new sessions run on the continuity engine
+// (turn-engine.js) -- questions written for the candidate's own background and
+// level, follow-ups built on what they actually said, and every topic change
+// with a named break reason (continuity-engine.js, docs/interview-engine.md).
+// A session records `engine_version: 2` when it starts that way and keeps
+// using it for its whole life; sessions without the field (and every session
+// while INTERVIEW_QUESTION_ENGINE=classic) run on the classic engine exactly
+// as before.
 import { v4 as uuidv4 } from 'uuid'
 import { aiService, AIService } from '@/services/ai/ai.service'
 import { repos } from '@/repositories'
@@ -35,6 +44,9 @@ import { createConversationMemory } from '@/services/interview/conversation-memo
 import { toPublicCoverageView } from '@/services/interview/competency-coverage'
 import { describeState } from '@/services/interview/interview-state-machine'
 import { startInterviewTurns, processAnswerTurn } from '@/services/interview/interview-orchestrator'
+import { buildCandidateDossier, calibrateDepth } from '@/services/interview/candidate-dossier'
+import { engineModeFrom, summarizeFlow } from '@/services/interview/continuity-engine'
+import { log } from '@/lib/logger'
 import { getAvatarProvider, toPublicAvatarView } from '@/services/interview/avatar/index.js'
 import { avatarSpeechDelivery } from '@/services/interview/avatar/speech-style.js'
 import { resolveCharacterAsset } from '@/services/interview/avatar/character-assets.js'
@@ -73,7 +85,9 @@ const DIFFICULTY_TO_PERSONA_LEVEL = { easy: 'beginner', medium: 'intermediate', 
 // K) for the AI/DB-orchestrating surface.
 export function toPublicSessionView(session) {
   if (!session) return session
-  const { memory, competency_plan, resume_text, ...rest } = session
+  // v2 engine state is server-only too: the résumé dossier, the topic being followed up, the per-turn decision log and
+  // the depth calibration are implementation details (and the dossier is résumé content), never needed by the client.
+  const { memory, competency_plan, resume_text, dossier, thread, turn_log, depth_calibration, flow_summary, engine_seed, ...rest } = session
   const characterId = session.persona?.character?.id
   return {
     ...rest,
@@ -166,15 +180,29 @@ export class InterviewIntelligenceService {
     })
 
     const memory = createConversationMemory()
-    const { turnState, coverage, question } = await startInterviewTurns({
+    // Question engine v2: the candidate's own background and level shape every question. The dossier (read from the
+    // career profile and résumé) and the depth calibration are built once here and kept with the session.
+    const useV2 = engineModeFrom(process.env) === 'v2'
+    let dossier = null
+    let calibration = null
+    const engineSeed = uuidv4().slice(0, 8)
+    if (useV2) {
+      dossier = buildCandidateDossier({ careerProfile: graph.career_profile, resumeText, targetRole: role, roleFamilyLabel: roleProfile.role_family?.label })
+      calibration = calibrateDepth({ roleTier: competencyPlan.depth_tier, dossier, type })
+    }
+    const started = await startInterviewTurns({
       competencyPlan, roleProfile, persona, jobDescription, resumeText, companyBrief: resolvedCompanyBrief, userId,
+      ...(useV2 ? { engine: 'v2', dossier, calibration, seed: engineSeed, newId: uuidv4 } : {}),
     })
+    const { turnState, coverage, question } = started
     // The generator never assigns an id of its own (see
     // question-generation.service.js's baseQuestionShape()) — this is the
     // one stable identifier the client round-trips back via evaluateAnswer's
     // questionId, so it is assigned here, once, at the moment a question is
-    // persisted as the session's current_question.
-    const currentQuestion = { ...question, id: uuidv4() }
+    // persisted as the session's current_question. (The v2 engine assigns it
+    // itself, because its topic and log entries refer to it.)
+    const currentQuestion = { ...question, id: question.id || uuidv4() }
+    if (useV2) log.info('[interview/flow] start', { engine: 'v2', depth_tier: calibration?.tier, depth_basis: calibration?.basis, method: currentQuestion.generation_meta?.method, competency: currentQuestion.competency_id })
 
     // Persist session
     const session = await repos.interview.create({
@@ -224,7 +252,13 @@ export class InterviewIntelligenceService {
       resume_text: resumeText,
       current_question: currentQuestion,
       primary_questions_asked_count: 1,
-      asked_question_texts: currentQuestion.question ? [currentQuestion.question] : [],
+      // The core question, without the spoken lead-in: repeats are judged on what is asked.
+      asked_question_texts: currentQuestion.core_question || currentQuestion.question ? [currentQuestion.core_question || currentQuestion.question] : [],
+      // Engine v2 state (absent on a classic session, which is how later turns know which engine to use).
+      ...(useV2 ? {
+        engine_version: 2, engine_seed: engineSeed, dossier, depth_calibration: calibration,
+        thread: started.thread, turn_log: started.turnLog, follow_ups_used: started.followUpsUsed,
+      } : {}),
     })
     try {
       const { notificationsService } = await import('@/services/notifications/notifications.service')
@@ -274,7 +308,7 @@ export class InterviewIntelligenceService {
     const user = `INTERVIEW TYPE: ${session.type}
 TARGET ROLE: ${session.target_role}
 ${session.target_company ? `TARGET COMPANY: ${session.target_company}` : ''}
-QUESTION: ${q.question}
+QUESTION: ${q.core_question || q.question}
 WHAT WAS BEING EVALUATED: ${q.what_theyre_evaluating}
 GREEN FLAGS EXPECTED: ${(q.green_flags || []).join('; ')}
 RED FLAGS TO AVOID: ${(q.red_flags || []).join('; ')}
@@ -317,6 +351,12 @@ Return JSON:
       return { ...evalRes, recommended_next_index }
     }
 
+    // Which engine runs this turn: v2 only for a session that started on it, and only while the kill switch
+    // (INTERVIEW_QUESTION_ENGINE=classic) is off. A v2 question carries a spoken lead-in the classic engine does not
+    // expect, so when the switch has been flipped mid-interview the classic engine is given the core question.
+    const useV2 = session.engine_version === 2 && engineModeFrom(process.env) === 'v2'
+    const turnQuestion = useV2 ? session.current_question : { ...session.current_question, question: session.current_question.core_question || session.current_question.question }
+
     // Two genuinely separate engines, run concurrently rather than serially
     // to keep live-interview latency down -- neither depends on the other's
     // output (Section 16).
@@ -324,7 +364,7 @@ Return JSON:
       p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3, userId, operation: 'interview_evaluation' }),
       processAnswerTurn({
         answer,
-        currentQuestion: session.current_question,
+        currentQuestion: turnQuestion,
         roleProfile: session.role_profile,
         persona: session.persona,
         jobDescription: session.job_description,
@@ -338,24 +378,40 @@ Return JSON:
         maxPrimaryQuestions: session.question_count_target,
         askedPrimaryCount: session.primary_questions_asked_count,
         userId,
+        ...(useV2 ? {
+          engine: 'v2', dossier: session.dossier, calibration: session.depth_calibration, thread: session.thread, turnLog: session.turn_log,
+          followUpsUsed: session.follow_ups_used, seed: session.engine_seed, newId: uuidv4,
+        } : {}),
       }),
     ])
 
     const answers = [...(session.answers || []).filter(a => a.questionId !== questionId), { questionId, answer, evaluation: evalRes, answeredAt: new Date().toISOString() }]
     // Same id-assignment rationale as startSession() above -- the
     // orchestrator's question shape never carries its own id.
-    const nextQuestion = turn.next_question ? { ...turn.next_question, id: uuidv4() } : null
+    const nextQuestion = turn.next_question ? { ...turn.next_question, id: turn.next_question.id || uuidv4() } : null
     const isNewPrimary = !!nextQuestion && turn.source === 'next_competency'
+    const askedText = nextQuestion ? (nextQuestion.core_question || nextQuestion.question) : ''
 
-    await repos.interview.update(sessionId, userId, {
+    const patch = {
       answers,
       memory: turn.memory,
       coverage: turn.coverage,
       turn_state: turn.turnState,
       current_question: nextQuestion,
-      asked_question_texts: nextQuestion?.question ? [...(session.asked_question_texts || []), nextQuestion.question] : (session.asked_question_texts || []),
+      asked_question_texts: askedText ? [...(session.asked_question_texts || []), askedText] : (session.asked_question_texts || []),
       primary_questions_asked_count: isNewPrimary ? (session.primary_questions_asked_count || 0) + 1 : session.primary_questions_asked_count,
-    })
+    }
+    // Engine v2 state: the topic being followed up, the record of where and why each turn went on or broke, and how
+    // many follow-ups the interview has used. Only keys the engine returned are written (a classic turn returns none).
+    if (turn.thread) patch.thread = turn.thread
+    if (Array.isArray(turn.turn_log)) patch.turn_log = turn.turn_log
+    if (Number.isFinite(turn.follow_ups_used)) patch.follow_ups_used = turn.follow_ups_used
+    if (turn.is_complete && Array.isArray(turn.turn_log)) patch.flow_summary = summarizeFlow(turn.turn_log)
+    await repos.interview.update(sessionId, userId, patch)
+
+    // One line per turn: where the conversation went and WHY (the break point, or the kind of follow-up). No answer or
+    // question text, only the decision.
+    if (turn.entry) log.info('[interview/flow] turn', { session: sessionId, ...turn.entry, interview_complete: !!turn.is_complete, follow_ups_used: turn.follow_ups_used })
 
     // Deliberately flat (mirrors this method's original {...evalRes,
     // recommended_next_index} shape) rather than re-sending the whole
@@ -423,7 +479,8 @@ Return JSON:
   "confidence_booster": "1-sentence encouraging closer"
 }`
     const report = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.4, userId, operation: 'interview_readiness' })
-    await repos.interview.update(sessionId, userId, { status: 'complete', readiness_score: report.readiness_score, report })
+    const flow = !session.flow_summary && Array.isArray(session.turn_log) ? summarizeFlow(session.turn_log) : null
+    await repos.interview.update(sessionId, userId, { status: 'complete', readiness_score: report.readiness_score, report, ...(flow ? { flow_summary: flow } : {}) })
     try { await repos.activity.create({ userId, type: 'interview_completed', title: `Mock interview complete: ${session.type}`, detail: `Readiness ${report.readiness_score}%`, ref: sessionId }) } catch {}
     return { session_id: sessionId, ...report }
   }
