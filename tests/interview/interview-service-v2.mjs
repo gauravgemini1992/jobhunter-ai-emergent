@@ -9,6 +9,8 @@
 //   - the kill switch (INTERVIEW_QUESTION_ENGINE=classic), at the start and flipped in the middle of an interview
 //   - a model that is down: the session still starts and the interview still moves on
 //   - what a finished interview stores (flow_summary), and that completing the report keeps it
+//   - a VIDEO interview's greeting and goodbye: composed by the server, kept next to (never inside) the question, the
+//     candidate's first name kept off the browser and out of every model prompt, and what the avatar is asked to say
 // The database is a JSON round trip on every read and write, so anything that could not survive MongoDB (functions,
 // circular references, undefined) fails here rather than in production.
 // Needs the "@" alias loader:
@@ -19,6 +21,9 @@ import { repos } from '../../repositories/index.js'
 import { aiService } from '../../services/ai/ai.service.js'
 import { careerIntelligenceService } from '../../services/intelligence/career-intelligence.service.js'
 import { notificationsService } from '../../services/notifications/notifications.service.js'
+import { getAvatarProvider } from '../../services/interview/avatar/index.js'
+import { splitSpeech } from '../../services/interview/avatar/speech-parts.js'
+import { FILLER_LINES } from '../../services/interview/opening.js'
 
 const t = createSuite('interview-service-v2')
 const USER = 'user-1'
@@ -382,6 +387,379 @@ t.section('a session that started before the engine existed')
   t.eq(['engine_version', 'thread', 'turn_log', 'follow_ups_used', 'dossier'].filter((k) => k in after), [], 'and keeps running on the classic engine, writing no v2 state')
   t.eq(lines.length, 0, 'logging no flow lines')
 }
+
+// =================================================================================================================
+t.section('a video interview opens with a personal greeting, and the greeting is not part of the question')
+delete process.env.INTERVIEW_QUESTION_ENGINE
+process.env.INTERVIEW_AVATAR_PROVIDER = 'internal'
+// what the avatar is asked to say (the real providers call a paid voice service; this one records instead)
+const spoken = []
+getAvatarProvider().prepareSpeechAudio = async (args) => { spoken.push(args); return { audioBase64: 'AAAA', format: 'pcm16', sampleRate: 16000 } }
+const MODEL_TEXT = () => model.calls.map((c) => JSON.stringify(c.messages)).join('\n')
+const v = await withFlowLog(async () => {
+  model.reset()
+  const view = await start({ mode: 'video' })
+  const doc = await saved(view.id)
+  return { view, doc, prompts: MODEL_TEXT() }
+})
+const { view: videoView, doc: videoDoc, prompts: videoPrompts } = v.value
+const greeting = videoDoc.current_question.opening
+const interviewer = videoDoc.persona.character.displayName.split(' ')[0]
+t.ok(greeting && /^opening_\d{4}$/.test(greeting.id) && typeof greeting.text === 'string', 'the first question carries a greeting', JSON.stringify(greeting))
+t.ok(greeting.text.includes('Priya') && !greeting.text.includes('Nair'), 'it greets the candidate by first name, from their own profile, and never by surname', greeting.text)
+t.ok(greeting.text.includes(interviewer) && greeting.text.includes(ROLE), 'it says who the interviewer is and which role the conversation is for', greeting.text)
+t.ok(/\?/.test(greeting.text) === false, 'and asks nothing: the question comes after it', greeting.text)
+t.eq(videoDoc.candidate_first_name, 'Priya', 'the session keeps the first name for the goodbye')
+t.eq(videoDoc.current_question.question, QUESTIONS[0], 'the question text is exactly what the writer produced: the greeting is not inside it')
+t.eq(videoDoc.current_question.core_question, QUESTIONS[0], 'neither is the core question that gets scored')
+t.eq(videoDoc.asked_question_texts, [QUESTIONS[0]], 'repeat detection sees the question alone')
+t.ok(!/Priya|Nair|opening_/.test(videoPrompts), 'the candidate\'s name is in no prompt a model reads while the interview opens', (videoPrompts.match(/.{40}(Priya|Nair).{40}/) || [''])[0])
+t.ok('opening' in videoView.current_question, 'the browser is shown the greeting (it is spoken to them)')
+t.ok(!('candidate_first_name' in videoView), 'but is never sent the stored first name')
+t.eq(INTERNAL.concat('candidate_first_name').filter((k) => k in videoView), [], 'and none of the engine\'s internal state')
+t.ok(v.lines.map((l) => JSON.parse(l)).some((l) => l.msg === '[interview/flow] start' ? l.opening === greeting.id : false) || v.lines.some((l) => l.includes(greeting.id)), 'the start line of the flow log says which greeting was used', v.lines[0])
+t.ok(!v.lines.join('\n').match(/Priya|Nair/), 'and that log never carries the name')
+
+{
+  const textView = (await withFlowLog(() => start({ mode: 'text' }))).value
+  const audioView = (await withFlowLog(() => start({ mode: 'audio' }))).value
+  const noMode = (await withFlowLog(() => start({ mode: undefined }))).value
+  for (const [label, view] of [['text', textView], ['audio', audioView], ['no mode', noMode]]) {
+    const doc = await saved(view.id)
+    t.ok(!('opening' in doc.current_question) && !('candidate_first_name' in doc), `a ${label} interview has no greeting and stores no name`)
+  }
+}
+{
+  // a profile with no usable name, and no role anywhere: still a complete, correct greeting
+  const real = careerIntelligenceService.getCareerGraph
+  careerIntelligenceService.getCareerGraph = async () => ({ latest_resume: { resume_text: RESUME_TEXT, analysis: {} }, career_profile: { ...PROFILE, full_name: 'Admin', name: null } })
+  try {
+    const doc = await saved((await withFlowLog(() => start({ mode: 'video', targetRole: undefined }))).value.id)
+    t.eq(doc.candidate_first_name, null, 'a placeholder name is not used')
+    t.ok(doc.current_question.opening.text.length > 40 && !/Admin|undefined|null|the the|target role/i.test(doc.current_question.opening.text), 'the greeting is still complete, with no name and no made-up role', doc.current_question.opening.text)
+    careerIntelligenceService.getCareerGraph = async () => ({ latest_resume: { job_title: ROLE, resume_text: RESUME_TEXT, analysis: { full_name: 'Dr. Meera Iyer' } }, career_profile: { ...PROFILE, full_name: null } })
+    const fromAnalysis = await saved((await withFlowLog(() => start({ mode: 'video' }))).value.id)
+    t.eq(fromAnalysis.candidate_first_name, 'Meera', 'the name is also read from the résumé analysis when the profile has none, without the title')
+  } finally { careerIntelligenceService.getCareerGraph = real }
+}
+
+// =================================================================================================================
+t.section('what the avatar is asked to say: the greeting with the first question, the question alone after that')
+{
+  const say = async (extra = {}) => { spoken.length = 0; await service.prepareAvatarSpeech({ userId: USER, sessionId: videoDoc.id, ...extra }); return spoken[0] }
+  const first = await say()
+  t.eq(first.text, `${greeting.text} ${QUESTIONS[0]}`, 'the first question is spoken after the greeting, in one go')
+  t.ok(/welcoming/i.test(first.instructions), 'in the welcoming tone of an opening')
+  t.eq(first.userId, USER, 'for this user')
+  t.eq((await say({ repeat: true })).text, QUESTIONS[0], 'asking to hear it again says the question alone')
+  t.eq((await say({ repeat: false })).text, `${greeting.text} ${QUESTIONS[0]}`, 'and anything but a clear request to repeat keeps the greeting')
+  t.eq((await say({ kind: 'dance' })).text, `${greeting.text} ${QUESTIONS[0]}`, 'an unknown kind is just the question')
+  spoken.length = 0
+  const early = await service.prepareAvatarSpeech({ userId: USER, sessionId: videoDoc.id, kind: 'closing' }).catch((e) => e)
+  t.eq(early.code, 'avatar-no-closing', 'the goodbye cannot be requested while the interview is going on', String(early.message))
+  t.eq(spoken.length, 0, 'and nothing is spoken for the attempt')
+
+  // the interview goes on: the next question is spoken alone
+  model.analyses.push(wantsFollowUp('challenge', ANCHOR_1, FU_1))
+  const afterOne = (await withFlowLog(() => answer(videoDoc.id, videoDoc.current_question.id, ANSWER))).value
+  const next = await saved(videoDoc.id)
+  t.ok(!('opening' in next.current_question), 'the follow-up carries no greeting')
+  spoken.length = 0
+  await service.prepareAvatarSpeech({ userId: USER, sessionId: videoDoc.id })
+  t.eq(spoken[0].text, next.current_question.question, 'so a later question is spoken alone')
+  t.ok(!/welcoming/i.test(spoken[0].instructions), 'in the tone for that moment of the interview, not the opening one')
+  t.eq(afterOne.is_complete, false, 'and the interview goes on')
+  spoken.length = 0
+  const midway = await service.prepareAvatarSpeech({ userId: USER, sessionId: videoDoc.id, kind: 'closing' }).catch((e) => e)
+  t.eq([midway.code, spoken.length], ['avatar-no-closing', 0], 'an answer has been given but a question is still open: still no goodbye')
+
+  // the end: answer until the engine says it is over
+  let state = next
+  let guard = 0
+  while (state.current_question && guard++ < 12) {
+    model.analyses.push(analysisReply({ evidence_quality: 'strong' }))
+    await withFlowLog(() => answer(videoDoc.id, state.current_question.id, ANSWER_3))
+    state = await saved(videoDoc.id)
+  }
+  t.eq(state.current_question, null, 'the interview runs out of questions')
+  spoken.length = 0
+  await service.prepareAvatarSpeech({ userId: USER, sessionId: videoDoc.id, kind: 'closing' })
+  const bye = spoken[0]
+  t.ok(bye && bye.text.includes('Priya') && !bye.text.includes('Nair') && /feedback/i.test(bye.text), 'now the interviewer says goodbye, to the candidate by first name, and says the feedback is coming', bye?.text)
+  t.ok(!/score|percent|%|ready|readiness|well done|great job|excellent|impressive|passed|failed/i.test(bye.text), 'without judging the interview or stating a result', bye.text)
+  t.ok(/wrapping up a good conversation/.test(bye.instructions) && /never sound like you are announcing a result/i.test(bye.instructions), 'in the voice of a goodbye, warm and not announcing anything')
+  t.eq(bye.voice, spoken[0].voice, 'in the interviewer\'s own voice')
+  t.ok(!/welcoming/i.test(bye.instructions), 'and not in the tone of an opening')
+  spoken.length = 0
+  const none = await service.prepareAvatarSpeech({ userId: USER, sessionId: videoDoc.id }).catch((e) => e)
+  t.eq([none.code, spoken.length], ['avatar-no-question', 0], 'there is no current question to speak any more, so nothing is said')
+}
+{
+  // a goodbye needs a conversation to say goodbye to
+  const fresh = (await withFlowLog(() => start({ mode: 'video' }))).value
+  const err = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, kind: 'closing' }).catch((e) => e)
+  t.eq(err.code, 'avatar-no-closing', 'no goodbye before any answer')
+  // and a session with nothing left to ask but nothing answered either (a broken state) is not a finished interview
+  rows.set(fresh.id, JSON.stringify({ ...(await saved(fresh.id)), current_question: null, answers: [] }))
+  const hollow = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, kind: 'closing' }).catch((e) => e)
+  t.eq(hollow.code, 'avatar-no-closing', 'even when no question is open, there is no goodbye without a single answer')
+  // only a video interview has a live interviewer: a text or voice interview is never spoken for (that would only spend
+  // text-to-speech on a candidate who is not looking at anybody), whatever the page or anyone else asks for
+  for (const [label, extra] of [['text', { mode: 'text' }], ['voice', { mode: 'audio' }], ['no-mode', { mode: undefined }]]) {
+    const other = (await withFlowLog(() => start(extra))).value
+    spoken.length = 0
+    const codes = []
+    for (const kind of ['question', 'ack', 'bridge', 'closing']) {
+      codes.push((await service.prepareAvatarSpeech({ userId: USER, sessionId: other.id, kind }).catch((e) => e)).code)
+    }
+    t.eq(codes, ['avatar-not-video', 'avatar-not-video', 'avatar-not-video', 'avatar-not-video'], `a ${label} interview is refused every kind of speech, with its own code`)
+    const partErr = await service.prepareAvatarSpeech({ userId: USER, sessionId: other.id, part: 0 }).catch((e) => e)
+    t.eq([partErr.code, spoken.length], ['avatar-not-video', 0], `also when a part is asked for, and no speech is made for the ${label} interview`)
+  }
+}
+{
+  // the speech belongs to its owner only
+  const err = await service.prepareAvatarSpeech({ userId: 'someone-else', sessionId: videoDoc.id }).catch((e) => e)
+  t.eq(String(err.message), 'Session not found', 'another user cannot have this interview spoken')
+}
+
+// =================================================================================================================
+t.section('speech is made only for a video interview that is still running (and can show its interviewer)')
+{
+  const fresh = (await withFlowLog(() => start({ mode: 'video' }))).value
+  const open = await saved(fresh.id)
+  const setState = async (patch) => { rows.set(fresh.id, JSON.stringify({ ...(await saved(fresh.id)), ...patch })) }
+  const ask = async (extra = {}) => {
+    spoken.length = 0
+    const out = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, ...extra }).catch((e) => e)
+    return { code: out?.code, made: spoken.length }
+  }
+  const ONE_ANSWER = [{ questionId: open.current_question.id, answer: ANSWER, evaluation: { verdict: 'strong', overall_score: 80 } }]
+
+  // running: everything is spoken
+  t.eq(await ask(), { code: undefined, made: 1 }, 'a running video interview has its question spoken')
+  t.eq(await ask({ kind: 'ack' }), { code: undefined, made: 1 }, 'and the quick acknowledgement')
+  t.eq(await ask({ kind: 'bridge' }), { code: undefined, made: 1 }, 'and the "give me just a moment"')
+
+  // over (the report is stored): a straggling request from a page that was slow to close is refused, and costs nothing
+  for (const status of ['complete', 'completed']) {
+    await setState({ status })
+    for (const kind of ['question', 'ack', 'bridge']) {
+      t.eq(await ask({ kind }), { code: 'avatar-not-running', made: 0 }, `a ${status} interview is refused its ${kind}, and no speech is made`)
+    }
+    t.eq((await ask({ part: 0 })).code, 'avatar-not-running', `also by part, once the interview is ${status}`)
+  }
+  // ...except the goodbye, which is asked for a moment before the report is stored, so it may arrive just after
+  await setState({ status: 'complete', current_question: null, answers: ONE_ANSWER })
+  t.eq(await ask({ kind: 'closing' }), { code: undefined, made: 1 }, 'the goodbye may still arrive just after the interview was marked complete')
+  await setState({ status: 'completed' })
+  t.eq(await ask({ kind: 'closing' }), { code: undefined, made: 1 }, 'whichever way "complete" is spelled')
+  // one that was given up on has no goodbye either
+  await setState({ status: 'abandoned' })
+  for (const kind of ['question', 'ack', 'bridge', 'closing']) {
+    t.eq(await ask({ kind }), { code: 'avatar-not-running', made: 0 }, `an abandoned interview is refused its ${kind}`)
+  }
+  // and the goodbye of an interview that is still running but not finished is still the engine's call, not this guard's
+  await setState({ status: 'in_progress', current_question: open.current_question, answers: [] })
+  t.eq(await ask({ kind: 'closing' }), { code: 'avatar-no-closing', made: 0 }, 'a goodbye before the end keeps its own refusal')
+
+  // a picture service that is switched off (or out of minutes) means nobody can see an interviewer: nothing is spoken
+  const was = process.env.INTERVIEW_AVATAR_PROVIDER
+  process.env.INTERVIEW_AVATAR_PROVIDER = 'none'
+  try {
+    for (const kind of ['question', 'ack', 'bridge']) {
+      t.eq(await ask({ kind }), { code: 'avatar-unavailable', made: 0 }, `with the live interviewer switched off, ${kind} speech is refused`)
+    }
+  } finally { process.env.INTERVIEW_AVATAR_PROVIDER = was }
+  t.eq(await ask(), { code: undefined, made: 1 }, '(and it works again when it is switched back on)')
+}
+
+// =================================================================================================================
+t.section('the quick acknowledgement, the bridge line, speech in short parts, and speech made ahead of time')
+{
+  const fresh = (await withFlowLog(() => start({ mode: 'video' }))).value
+  const doc0 = await saved(fresh.id)
+  const asked = async (extra = {}) => { spoken.length = 0; const out = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, ...extra }); return { out, said: spoken[0], count: spoken.length } }
+  const candidateFirst = doc0.candidate_first_name
+
+  // ---- the acknowledgement and the bridge line: fixed lines from the server, never about the answer ----
+  const ack1 = await asked({ kind: 'ack' })
+  t.ok(FILLER_LINES.ack.includes(ack1.said.text), 'the acknowledgement is one of the server\'s own fixed lines', ack1.said.text)
+  t.ok(/acknowledgement/i.test(ack1.said.instructions) && !/welcoming/i.test(ack1.said.instructions), 'delivered as a light, quiet acknowledgement, not as an opening', ack1.said.instructions)
+  t.eq(ack1.said.voice, (await asked()).said.voice, 'in the interviewer\'s own voice, the same one that asks the questions')
+  t.ok(!ack1.said.text.includes(candidateFirst) && !/\?/.test(ack1.said.text), 'it does not use the candidate\'s name and asks nothing', ack1.said.text)
+  const bridge1 = await asked({ kind: 'bridge' })
+  t.ok(FILLER_LINES.bridge.includes(bridge1.said.text) && /collect their thoughts/i.test(bridge1.said.instructions), 'the bridge line is one of the fixed lines, in a calm tone', bridge1.said.text)
+  t.eq(ack1.out.part, undefined, 'asking without a part gives the whole line, exactly as before')
+  const ackP = await asked({ kind: 'ack', part: 0 })
+  t.eq([ackP.out.part, ackP.out.parts, ackP.out.kind], [0, 1, 'ack'], 'a short line is a single part')
+  const sameAgain = await asked({ kind: 'ack' })
+  t.eq(sameAgain.said.text, ack1.said.text, 'the same turn gets the same line (so a repeated request or a line made ahead is the same words)')
+  // an acknowledgement is not tied to a question and never needs one
+  t.eq((await asked({ kind: 'ack', qid: 'does-not-matter' })).said.text, ack1.said.text, 'it does not depend on which question is open')
+
+  // ---- the question in parts ----
+  const parts = splitSpeech(`${doc0.current_question.opening.text} ${doc0.current_question.question}`)
+  t.ok(parts.length >= 2, 'the greeting and the first question are long enough to be said in more than one part', String(parts.length))
+  const heard = []
+  for (let i = 0; i < parts.length; i += 1) {
+    const r = await asked({ part: i, qid: doc0.current_question.id })
+    heard.push(r.said.text)
+    t.eq([r.out.part, r.out.parts, r.out.kind, r.count], [i, parts.length, 'question', 1], `part ${i + 1} of ${parts.length}: one speech request, labelled with its place`)
+  }
+  t.eq(heard, parts, 'each part is exactly the words of that part')
+  t.eq(heard.join(' '), `${doc0.current_question.opening.text} ${doc0.current_question.question}`, 'and together they are exactly the greeting and the question, nothing added or lost')
+  t.ok(heard[0].length <= 150, 'the first part is short, so the interviewer starts speaking sooner', String(heard[0].length))
+  for (const bad of [parts.length, 99, -1, 1.5, '0', NaN]) {
+    const err = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, part: bad }).catch((e) => e)
+    t.eq(err.code, 'avatar-no-part', `part ${String(bad)} does not exist and is refused with its own code`)
+  }
+  // asking to hear the question again says the question alone (the greeting is not repeated), in parts if it is long
+  const repeatPlan = splitSpeech(doc0.current_question.question)
+  const repeatHeard = []
+  for (let i = 0; i < repeatPlan.length; i += 1) {
+    const r = await asked({ repeat: true, part: i, qid: doc0.current_question.id })
+    repeatHeard.push(r.said.text)
+    t.eq([r.out.part, r.out.parts], [i, repeatPlan.length], `repeat, part ${i + 1} of ${repeatPlan.length}`)
+  }
+  t.eq(repeatHeard.join(' '), doc0.current_question.question, 'asking to hear the question again says the question alone, without the greeting')
+
+  // ---- a request that is out of date ----
+  const stale = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, part: 0, qid: 'an-older-question' }).catch((e) => e)
+  t.eq(stale.code, 'avatar-stale', 'a request for a question that is no longer the open one is refused')
+  spoken.length = 0
+  await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, part: 0, qid: 'an-older-question' }).catch(() => {})
+  t.eq(spoken.length, 0, 'and no speech is made for it')
+
+  // ---- speech made ahead of time ----
+  const realMode = process.env.INTERVIEW_AVATAR_PROVIDER
+  const realKey = process.env.SIMLI_API_KEY
+  process.env.INTERVIEW_AVATAR_PROVIDER = 'simli'
+  process.env.SIMLI_API_KEY = 'test-key-for-warming'
+  try {
+    const simli = getAvatarProvider()
+    t.eq(simli.providerName, 'simli', '(the photoreal provider is in use for this part)')
+    const warmed = []
+    const requested = []
+    simli.warmSpeechAudio = (args) => { warmed.push(args) }
+    simli.prepareSpeechAudio = async (args) => { requested.push(args); return { audioBase64: 'AAAA', format: 'pcm_s16le', sampleRate: 16000, channels: 1, durationMs: 1 } }
+    const keyOf = (a) => `${a.voice}|${a.instructions}|${a.text}`
+    const stored = await saved(fresh.id)
+
+    service.warmAvatarSpeech(stored, USER)
+    const questionParts = splitSpeech(`${stored.current_question.opening.text} ${stored.current_question.question}`)
+    t.eq(warmed.length, questionParts.length + 2, 'a new video interview has every part of the greeting and first question made ahead, plus the acknowledgement and the "give me just a moment"', String(warmed.length))
+    // The page will later ask for exactly these; a line made ahead is only useful if it is the same words in the same voice.
+    for (let i = 0; i < questionParts.length; i += 1) await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, part: i, qid: stored.current_question.id })
+    await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, kind: 'ack', part: 0 })
+    await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, kind: 'bridge', part: 0 })
+    t.eq(new Set(warmed.map(keyOf)).size, warmed.length, 'none of them is made twice')
+    t.eq(warmed.map(keyOf).sort(), requested.map(keyOf).sort(), 'and each is exactly what the page asks for later: same words, same voice, same delivery')
+    t.ok(warmed.every((a) => a.userId === USER), 'attributed to the candidate for usage logging')
+
+    // which lines are made ahead can be limited: starting an interview makes only the question (the acknowledgement and the
+    // "give me just a moment" are for after the first answer, so nobody pays for them if the candidate never answers)
+    for (const [label, kinds, expected] of [
+      ['only the question', ['question'], questionParts],
+      ['only the acknowledgement', ['ack'], [service._spokenPlan(stored, { kind: 'ack' }).text]],
+      ['only the "give me just a moment"', ['bridge'], [service._spokenPlan(stored, { kind: 'bridge' }).text]],
+      ['nothing at all', [], []],
+      ['a line that does not exist', ['dance'], []],
+    ]) {
+      warmed.length = 0
+      service.warmAvatarSpeech(stored, USER, { kinds })
+      t.eq(warmed.map((a) => a.text), expected, `asked for ${label}, that is all that is made`)
+    }
+    warmed.length = 0
+    service.warmAvatarSpeech(stored, USER, {})
+    t.eq(warmed.length, questionParts.length + 2, 'with no limit given, everything is made ahead, as before')
+    {
+      // ...and starting a video interview asks for the question alone
+      const realWarmAtStart = service.warmAvatarSpeech
+      const startCalls = []
+      service.warmAvatarSpeech = function (...args) { startCalls.push(args); return realWarmAtStart.apply(this, args) }
+      warmed.length = 0
+      let begun
+      try { begun = (await withFlowLog(() => start({ mode: 'video' }))).value } finally { service.warmAvatarSpeech = realWarmAtStart }
+      const begunDoc = await saved(begun.id)
+      const begunParts = splitSpeech(`${begunDoc.current_question.opening.text} ${begunDoc.current_question.question}`)
+      t.eq(startCalls.length, 1, 'starting a video interview starts the speech once')
+      t.eq(startCalls[0][2], { kinds: ['question'] }, 'for the question alone')
+      t.eq(warmed.map((a) => a.text), begunParts, 'so only the greeting and the first question are made ahead, in the parts the page asks for')
+    }
+
+    // the cases where nothing is made ahead
+    for (const [label, session] of [
+      ['a text interview', { ...stored, mode: 'text' }],
+      ['a voice interview', { ...stored, mode: 'audio' }],
+      ['a session with no interviewer', { ...stored, persona: {} }],
+      ['no session', null],
+    ]) {
+      warmed.length = 0
+      service.warmAvatarSpeech(session, USER)
+      t.eq(warmed.length, 0, `${label}: nothing is made ahead (nobody would hear it)`)
+    }
+    process.env.INTERVIEW_AVATAR_PROVIDER = 'none'
+    warmed.length = 0
+    service.warmAvatarSpeech(stored, USER)
+    t.eq(warmed.length, 0, 'with the photoreal interviewer switched off, nothing is made ahead')
+    process.env.INTERVIEW_AVATAR_PROVIDER = 'simli'
+
+    // the picture service knows its monthly allowance is used up: the page is not offered the interviewer, so nobody would hear
+    // the speech either, and none is made for it (neither on request nor ahead of time)
+    {
+      simli.blockedReason = () => 'monthly_cap'
+      try {
+        requested.length = 0
+        warmed.length = 0
+        const blockedAsk = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id }).catch((e) => e)
+        service.warmAvatarSpeech(stored, USER)
+        t.eq([blockedAsk.code, blockedAsk.reason, requested.length, warmed.length], ['avatar-unavailable', 'monthly_cap', 0, 0], 'with the monthly allowance used up, no speech is asked for or made ahead, and the reason is passed on')
+      } finally { delete simli.blockedReason }
+      const again = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, part: 0, qid: stored.current_question.id }).catch((e) => e)
+      t.ok(!again.code, '(and speech works again as soon as the allowance does)', String(again.code))
+      requested.length = 0
+    }
+
+    // a finished interview has a goodbye to make ahead, and nothing else
+    warmed.length = 0
+    const finished = { ...stored, current_question: null, answers: [{ questionId: 'q', answer: 'a', evaluation: { verdict: 'strong', overall_score: 80 } }] }
+    service.warmAvatarSpeech(finished, USER)
+    const goodbye = warmed.map((a) => a.text).join(' ')
+    t.ok(warmed.length >= 1 && warmed.length <= 3, 'a finished interview has just its goodbye made ahead', String(warmed.length))
+    t.ok(goodbye.includes(candidateFirst) && /feedback/i.test(goodbye), 'and it is the goodbye', goodbye)
+    t.eq(warmed.map((a) => a.text), splitSpeech(service._spokenPlan(finished, { kind: 'closing' }).text), 'made in exactly the parts the page will ask for (the same cut as a part request gets)')
+
+    // the next question after an answer is made ahead from the stored state, with the tone for that moment
+    warmed.length = 0
+    const realWarm = service.warmAvatarSpeech
+    const warmCalls = []
+    service.warmAvatarSpeech = function (session, userId) { warmCalls.push({ session, userId }); return realWarm.call(this, session, userId) }
+    simli.warmSpeechAudio = (args) => { warmed.push(args) }
+    model.analyses.push(analysisReply({ evidence_quality: 'strong' }))
+    const reply = (await withFlowLog(() => answer(fresh.id, stored.current_question.id, ANSWER))).value
+    service.warmAvatarSpeech = realWarm
+    const afterAnswer = await saved(fresh.id)
+    t.eq(warmCalls.length, 1, 'answering a question starts the next one\'s speech once')
+    t.eq([warmCalls[0].userId, warmCalls[0].session.current_question?.id], [USER, afterAnswer.current_question.id], 'for the question that is now open')
+    t.ok(warmed.some((a) => a.text.includes(afterAnswer.current_question.question.slice(0, 40))), 'the next question\'s words are among them', warmed.map((a) => a.text.slice(0, 40)).join(' | '))
+    requested.length = 0
+    const nextParts = splitSpeech(afterAnswer.current_question.question)
+    for (let i = 0; i < nextParts.length; i += 1) await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, part: i, qid: afterAnswer.current_question.id })
+    t.ok(nextParts.every((p) => warmed.some((a) => a.text === p && requested.some((r) => keyOf(r) === keyOf(a)))), 'and are the same words in the same voice and tone the page then asks for')
+    t.ok(reply.next_question || reply.is_complete, '(the answer itself was handled normally)')
+
+    // making speech ahead is an extra: if it breaks, the turn does not
+    simli.warmSpeechAudio = () => { throw new Error('simulated failure') }
+    let threw = false
+    try { service.warmAvatarSpeech(stored, USER) } catch { threw = true }
+    t.eq(threw, false, 'a failure while making speech ahead never reaches the interview')
+  } finally {
+    if (realMode === undefined) delete process.env.INTERVIEW_AVATAR_PROVIDER; else process.env.INTERVIEW_AVATAR_PROVIDER = realMode
+    if (realKey === undefined) delete process.env.SIMLI_API_KEY; else process.env.SIMLI_API_KEY = realKey
+  }
+}
+delete process.env.INTERVIEW_AVATAR_PROVIDER
 
 t.finish()
 process.exit(process.exitCode || 0)

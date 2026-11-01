@@ -13,6 +13,9 @@
 //   after_strong  genuinely appreciative, a little brighter
 //   after_weak    gentle, patient, reassuring (never disappointed)
 //   steady        attentive and curious
+//   closing       the goodbye: warm and unhurried, never announcing a result
+//   ack           the quick "mm-hm, thank you" said the moment an answer ends
+//   bridge        "give me just a moment", when the next question is taking longer than a breath
 //
 // The moment comes from the previous answer's verdict, which is already stored on the session, so no
 // extra AI call is made. It mirrors interviewer-persona.js's rule that a weak answer is met with
@@ -46,6 +49,9 @@ const MOMENT_TONE = Object.freeze({
   after_strong: 'Tone: genuinely appreciative and a little brighter than usual, as if pleased by what you just heard, then curious about what comes next.',
   after_weak: 'Tone: gentle, patient and reassuring. Slow down slightly and invite the candidate to think. Never sound disappointed or critical.',
   steady: 'Tone: attentive, warm and curious.',
+  closing: 'Tone: warm, appreciative and unhurried, like someone wrapping up a good conversation. Never sound like you are announcing a result.',
+  ack: 'Tone: a light, quiet, natural acknowledgement, like a nod while someone finishes a thought. Relaxed and warm, spoken softly and briefly. Never enthusiastic, and never sounding as if you are judging what was said.',
+  bridge: 'Tone: relaxed and unhurried, like someone taking a moment to collect their thoughts before the next question. Calm and friendly.',
 })
 
 /** The persona-file expression each moment corresponds to (single source of truth for the names). */
@@ -53,11 +59,13 @@ export function expressionForMoment(moment) {
   if (moment === 'after_strong') return suggestExpression({ kind: 'answer_strong' })
   if (moment === 'after_weak') return suggestExpression({ kind: 'answer_weak' })
   if (moment === 'opening') return 'ENGAGED'
+  if (moment === 'closing') return suggestExpression({ kind: 'conversation_ending' })
   return suggestExpression({ kind: 'interviewer_speaking' })
 }
 
 /**
- * Which moment of the interview this is, from the stored session.
+ * Which moment of the interview this is, from the stored session. (The goodbye, 'closing', is never read off a
+ * session: the caller asks for it by name when the interview has ended.)
  * @param {{ answers?: Array<{ evaluation?: { verdict?: string, overall_score?: number } }> } | null | undefined} session
  * @returns {'opening' | 'after_strong' | 'after_weak' | 'steady'}
  */

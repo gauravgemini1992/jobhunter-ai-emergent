@@ -1,20 +1,35 @@
 'use client'
 // Part C — REAL-TIME AI INTERVIEWER AVATAR, frontend half.
 //
-// Owns the browser-side Simli WebRTC connection lifecycle ONLY. Everything
-// about WHAT the interviewer says or WHEN comes from the server — see
-// services/interview/interview.service.js's createAvatarSession()/
-// prepareAvatarSpeech(): both source their inputs exclusively from the
-// persisted session record (persona.character.id, current_question.question),
-// never a parameter this file could influence. This hook:
-//   1. mints a short-lived, browser-safe Simli session token via OUR OWN
-//      server route (never talks to Simli's API directly, never sees
-//      SIMLI_API_KEY — requirement 13),
+// Owns the browser-side Simli WebRTC connection AND the interviewer's voice queue. Everything about WHAT the interviewer
+// says or WHEN comes from the server — see services/interview/interview.service.js's createAvatarSession()/
+// prepareAvatarSpeech(): both source their inputs exclusively from the persisted session record (persona.character.id,
+// current_question.question) and from the server's own fixed wording pools (services/interview/opening.js), never from a
+// parameter this file could influence. This hook:
+//   1. mints a short-lived, browser-safe Simli session token via OUR OWN server route (never talks to Simli's API
+//      directly, never sees SIMLI_API_KEY — requirement 13),
 //   2. drives the simli-client SDK's WebRTC connection with that token,
-//   3. fetches already-synthesized interviewer speech audio from our own
-//      server (already resolved TTS + resampled to Simli's required 16kHz —
-//      see services/interview/avatar/simli-provider.js) and streams it into
-//      the SDK.
+//   3. fetches already-synthesized interviewer speech from our own server (already resolved TTS + resampled to Simli's
+//      required 16kHz — see services/interview/avatar/simli-provider.js) and hands it to the SDK at speaking pace
+//      (lib/interview/speech-pacer.js).
+//
+// What it says, and how it sounds like a conversation rather than a recording:
+//   - A line is fetched in PARTS (services/interview/avatar/speech-parts.js cuts it at sentence ends): the first part is
+//     asked for alone, and when it comes back it says how many there are, so the rest are asked for together at once.
+//     The first words start as soon as the first part is ready instead of when the whole question is. That first part is
+//     asked for the moment the line is queued, so while "mm-hm, thank you" is still being spoken the question's first
+//     words are already on their way.
+//   - Lines are QUEUED: the quick acknowledgement ("mm-hm, thank you") the moment an answer is sent, the "give me a moment"
+//     bridge when the next question is slow, then the question. They follow each other on one clock, with a short natural
+//     gap after an acknowledgement. The acknowledgement can be fetched ahead of time (prefetchAck), so it is ready.
+//   - Anything that interrupts (the candidate starts talking, asks to hear the question again, the interview moves on)
+//     starts a new "epoch": the queue is emptied, what is still being fetched is cancelled, and the picture service is
+//     told to drop the sound it has not played yet. An old line can never talk over a new one.
+//   - If the question could not be spoken (or only part of it), `speechProblem` says so, and the page shows the question
+//     as text so the candidate is never left without it.
+//   - A few numbers about what the browser actually did (did the picture play at the wide size, did the sound start, did
+//     the mouth move) go to the server once or twice per interview (stage 'health'), so a problem on a candidate's screen
+//     can be read from the server's log.
 //
 // package.json pins simli-client to EXACTLY 3.0.1, not the newer 3.0.2 —
 // deliberately, not an oversight. 3.0.2's published package is broken on
@@ -44,14 +59,13 @@
 //     of our own. Passed explicitly below anyway for clarity/future-proofing.
 //   - Events (SimliClientEvents): start, stop, error(detail), ack,
 //     connection_info(info), video_info(info), destination(info), speaking,
-//     silent, unknown(message), startup_error(message).
-//   - sendAudioData(Uint8Array) takes raw PCM16 bytes. There is no
-//     documented chunk-size/pacing contract for THIS direction (the SDK's
-//     own internal AudioWorklet buffering is for the opposite direction —
-//     listenToMediastreamTrack()'s mic capture). Absent that contract, this
-//     file paces sends at roughly real-time (20ms / 640-byte frames) as the
-//     safest interpretation of a "realtime" API — flagged here as an
-//     interpretation, not a verified Simli requirement.
+//     silent, unknown(message), startup_error(message). 'start' comes with the first drawn frame.
+//   - sendAudioData(Uint8Array) takes raw PCM16 bytes (16 kHz, mono) over the service's websocket and THROWS when that
+//     socket is not open. There is no documented chunk-size/pacing contract for THIS direction (the SDK's own internal
+//     AudioWorklet buffering is for the opposite direction — listenToMediastreamTrack()'s mic capture). The sound is
+//     therefore handed over in 20 ms / 640-byte pieces at speaking pace, a tenth of a second ahead of the clock
+//     (speech-pacer.js) — flagged here as an interpretation, not a verified Simli requirement. ClearBuffer() drops
+//     whatever the service has been given and not yet played.
 //   - generateSimliSessionToken()/generateIceServers() (also exported by the
 //     package) take an apiKey directly and are NEVER used here — that would
 //     put SIMLI_API_KEY in the browser, violating requirement 13. The only
@@ -61,9 +75,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SimliClient, LogLevel } from 'simli-client'
 import { getCharacterById } from '@/services/interview/interviewer-persona.js'
-
-const PACE_CHUNK_BYTES = 640 // 20ms @ 16kHz mono 16-bit PCM (16000 * 2 * 0.02)
-const PACE_CHUNK_MS = 20
+import { createPacer } from '@/lib/interview/speech-pacer.js'
 
 // How long a connection may take, from asking our server for a session until the avatar service says it is
 // up. A normal connection needs a few seconds. The interview page holds the first question back while the
@@ -74,6 +86,28 @@ export const AVATAR_CONNECT_TIMEOUT_MS = 15_000
 const CONNECT_TIMEOUT_MESSAGE = 'The interviewer avatar took too long to connect.'
 // How many different problems one interview may report to our server (see `report` in the hook).
 export const MAX_PROBLEM_REPORTS = 6
+// How long one piece of speech may take to come back from our server (making it is normally 1-4 seconds).
+export const AVATAR_SPEECH_TIMEOUT_MS = 20_000
+const SPEECH_TIMEOUT_MESSAGE = 'Preparing the interviewer speech took too long.'
+// The short silence a person leaves between "mm-hm, thank you" and what comes next.
+export const ACK_GAP_MS = 300
+// A line is never cut into more parts than this (the server cuts it into five at most).
+export const MAX_SPEECH_PARTS = 8
+// The page's health report: at most this many per interview.
+export const MAX_HEALTH_REPORTS = 2
+// A quick acknowledgement fetched ahead of time is used within this long, or asked for again.
+export const ACK_PREFETCH_FRESH_MS = 90_000
+// The picture service says when it starts and stops talking. If it said "speaking" and never says "silent" (a lost message), the
+// interviewer would stay "speaking" for ever and the candidate's microphone would never open. So: once everything we handed over
+// has been spoken, and this long has passed, it is not speaking any more, whatever the service said last.
+export const SPEAKING_GRACE_MS = 3000
+
+const JSON_HEADERS = { 'Content-Type': 'application/json' }
+// Which line a request is for, as closed switches (never words).
+const requestFor = (item) => (item.kind === 'question' ? { qid: item.qid, repeat: item.repeat ? true : undefined } : { kind: item.kind })
+const QID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+const cleanQid = (value) => (typeof value === 'string' && QID_PATTERN.test(value) ? value : undefined)
+const clockNow = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now())
 
 function base64ToUint8Array(base64) {
   const bin = atob(base64)
@@ -82,33 +116,75 @@ function base64ToUint8Array(base64) {
   return bytes
 }
 
+function newStats() {
+  return {
+    connectStartedAt: 0, firstFrameAt: 0, firstSpeechAt: 0,
+    chunksSent: 0, partsPlayed: 0, acksPlayed: 0, speakingEvents: 0, silentEvents: 0,
+    speakingSeen: false, audioBlocked: false,
+  }
+}
+
+function trackCount(element, method) {
+  try { return element?.srcObject?.[method]?.().length } catch { return undefined }
+}
+
 /**
- * @param {{ sessionId: string|undefined, avatarMeta: { available: boolean, character_id?: number, reason?: string, provider?: string }|null|undefined, connectTimeoutMs?: number }} params
+ * @param {{ sessionId: string|undefined, avatarMeta: { available: boolean, character_id?: number, reason?: string, provider?: string }|null|undefined, connectTimeoutMs?: number, speechTimeoutMs?: number, speakingGraceMs?: number }} params
  */
-export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = AVATAR_CONNECT_TIMEOUT_MS } = {}) {
+export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = AVATAR_CONNECT_TIMEOUT_MS, speechTimeoutMs = AVATAR_SPEECH_TIMEOUT_MS, speakingGraceMs = SPEAKING_GRACE_MS } = {}) {
   const [supported, setSupported] = useState(false)
   // idle | connecting | ready | speaking | error
   const [status, setStatus] = useState('idle')
   const [error, setError] = useState(null)
+  // A line is waiting, being fetched, or still being spoken (it covers the gaps where the face is not "speaking" yet).
+  const [busy, setBusy] = useState(false)
+  // The browser refused to start the sound until the candidate taps (see resumeAudio).
+  const [audioBlocked, setAudioBlocked] = useState(false)
+  // The question could not be spoken (or only the first part of it): { qid, kind, partial }. Null otherwise.
+  const [speechProblem, setSpeechProblem] = useState(null)
 
   const videoRef = useRef(null)
   const audioRef = useRef(null)
   const clientRef = useRef(null)
   const connectingRef = useRef(false)
+  // True from the picture service's 'start' until the connection ends: sound may be sent only then.
+  const readyRef = useRef(false)
   // True only while WE are closing the connection (disconnect(), unmount, page hide). A 'stop' that
   // arrives without this flag means the avatar service ended the stream by itself (session length or
   // idle limit reached, monthly cap, network loss), and the interview must then carry on with the
   // normal voice instead of going silent.
   const closingRef = useRef(false)
-  // Guards an in-flight speakActiveQuestion() pacing loop so a second call
-  // (e.g. two rapid question changes, or a manual "replay") never interleaves
-  // audio chunks from two different utterances into the same connection.
-  const speechTokenRef = useRef(0)
   // Every connection attempt gets a number. disconnect(), unmounting and the time limit move the counter on,
   // so an attempt still waiting on the network can tell it has been given up on and must not create a client
   // or change the status when its answer finally arrives.
   const attemptRef = useRef(0)
   const connectTimerRef = useRef(null)
+
+  // ---- the voice queue ----
+  // An "epoch" is one stretch of uninterrupted speaking. Anything that interrupts starts a new one: the queue is emptied,
+  // pieces still being fetched are cancelled, and whatever was running notices (its epoch is no longer the current one)
+  // and stops without sending another byte.
+  const epochRef = useRef(0)
+  const queueRef = useRef([])        // items waiting, the one at the front is the one being played
+  const runnerEpochRef = useRef(null)
+  const currentRef = useRef(null)    // the item being played
+  const pacerWakersRef = useRef(new Set())   // woken by an interruption (pacer waits)
+  const idleWakersRef = useRef(new Set())    // woken by an interruption or by a new line (the runner's wait for more)
+  const inflightRef = useRef(new Set())      // speech requests that belong to the current epoch
+  const ackPrefetchRef = useRef(null)
+  const lastQueuedKindRef = useRef(null)   // what was last put in the queue in this stretch of speech
+  const statsRef = useRef(newStats())
+  const healthSentRef = useRef(0)
+  const reportSessionRef = useRef(null)    // which interview the two report counters above and below belong to
+  // The picture service's last word on whether it is talking, and the guard that stops a lost "silent" from lasting (see SPEAKING_GRACE_MS).
+  const speakingRef = useRef(false)
+  const speakingGuardRef = useRef(null)
+  // The current question: has it been said to the end, and was the sound blocked while it was? { qid, repeat, complete, silent }.
+  // A question that was cut short (paused, muted, interrupted, failed) or said into a blocked speaker was not heard; the page asks
+  // for it again when the candidate is back (replayIfUnheard).
+  const questionRef = useRef({ qid: null, repeat: false, complete: false, silent: false })
+  // Lets a failure that happens while connecting end that attempt at once (see failStream).
+  const giveUpRef = useRef(null)
 
   useEffect(() => {
     setSupported(typeof window !== 'undefined' && !!window.RTCPeerConnection)
@@ -145,27 +221,168 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
     reportedRef.current.add(key)
     try {
       const sent = fetch(`/api/interview/${sessionId}/avatar/report`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+        method: 'POST', headers: JSON_HEADERS, keepalive: true,
         body: JSON.stringify({ stage, message, code: err?.code, status: err?.status }),
       })
       sent?.catch?.(() => {})
     } catch { /* best-effort */ }
   }, [sessionId])
 
+  // What the browser actually did, in numbers and yes/no answers (the server keeps only the known fields, see
+  // services/interview/avatar/avatar-problem.js). Sent at the end of the first stretch of speech, and once more after a
+  // few more lines; never more than MAX_HEALTH_REPORTS per interview, and never anything the candidate said.
+  const sendHealth = useCallback((moment) => {
+    if (!sessionId || healthSentRef.current >= MAX_HEALTH_REPORTS) return
+    healthSentRef.current += 1
+    try {
+      const s = statsRef.current
+      const v = videoRef.current
+      const a = audioRef.current
+      const health = {
+        moment,
+        chunks_sent: s.chunksSent, parts_played: s.partsPlayed, acks_played: s.acksPlayed,
+        speaking_events: s.speakingEvents, silent_events: s.silentEvents,
+        speaking_seen: s.speakingSeen, audio_blocked: s.audioBlocked,
+        tab_visible: typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true,
+      }
+      if (s.firstFrameAt && s.connectStartedAt) health.connect_ms = s.firstFrameAt - s.connectStartedAt
+      if (s.firstSpeechAt && s.firstFrameAt) health.first_speech_ms = s.firstSpeechAt - s.firstFrameAt
+      if (v) {
+        health.video_w = v.videoWidth; health.video_h = v.videoHeight
+        health.video_ready_state = v.readyState
+        health.video_playing = !v.paused && !v.ended && v.readyState > 2
+        if (v.videoWidth > 0) health.wide_picture = v.videoWidth > v.videoHeight
+        const tracks = trackCount(v, 'getVideoTracks'); if (tracks !== undefined) health.video_tracks = tracks
+      }
+      if (a) {
+        health.audio_paused = !!a.paused; health.audio_muted = !!a.muted
+        health.audio_ready_state = a.readyState
+        const tracks = trackCount(a, 'getAudioTracks'); if (tracks !== undefined) health.audio_tracks = tracks
+      }
+      const sent = fetch(`/api/interview/${sessionId}/avatar/report`, {
+        method: 'POST', headers: JSON_HEADERS, keepalive: true,
+        body: JSON.stringify({ stage: 'health', health }),
+      })
+      sent?.catch?.(() => {})
+    } catch { /* best-effort */ }
+  }, [sessionId])
+
+  const maybeSendHealth = useCallback(() => {
+    const s = statsRef.current
+    if (s.chunksSent === 0) return
+    if (healthSentRef.current === 0) sendHealth('first_speech')
+    else if (healthSentRef.current < MAX_HEALTH_REPORTS && s.partsPlayed >= 6) sendHealth('later')
+  }, [sendHealth])
+
+  // ---- starting the picture and the sound -------------------------------------------------------------------
+  // The picture element is muted (the sound comes through the audio element) so it may always start; the audio element
+  // may be refused by the browser until the candidate has tapped something. That is noted (and shown by the page as a
+  // "tap to hear" button) instead of leaving a candidate watching a face talk in silence.
+  const startMedia = useCallback(() => {
+    try { const p = videoRef.current?.play?.(); p?.catch?.(() => {}) } catch { /* best-effort */ }
+    try {
+      const p = audioRef.current?.play?.()
+      // (one handler pair: a rejection that has a handler on only one of two chained promises is still an unhandled one)
+      p?.then?.(
+        () => { statsRef.current.audioBlocked = false; setAudioBlocked(false) },
+        (e) => { if (e?.name === 'NotAllowedError') { statsRef.current.audioBlocked = true; setAudioBlocked(true) } },
+      )
+    } catch { /* best-effort */ }
+  }, [])
+
+  /** Called from a tap or click: starts the sound the browser refused to start on its own. Resolves true when it plays. */
+  const resumeAudio = useCallback(async () => {
+    try { await videoRef.current?.play?.() } catch { /* the picture is muted: not the point */ }
+    const audio = audioRef.current
+    if (!audio || typeof audio.play !== 'function') return false
+    try {
+      await audio.play()
+      statsRef.current.audioBlocked = false
+      setAudioBlocked(false)
+      return true
+    } catch {
+      return false
+    }
+  }, [])
+
+  // ---- stopping the voice -----------------------------------------------------------------------------------
+  // Starts a new epoch: the queue is emptied (everyone waiting is told "not spoken"), requests still on their way are
+  // cancelled, waits are cut short, and, unless the connection itself is ending, the picture service is told to drop what
+  // it has not played yet.
+  const clearSpeakingGuard = useCallback(() => {
+    if (speakingGuardRef.current !== null) { clearTimeout(speakingGuardRef.current); speakingGuardRef.current = null }
+  }, [])
+
+  // Arms the guard that ends a "speaking" the picture service never ended. It only counts once nothing is going out any more:
+  // while a line is still being handed over, the interviewer really is speaking (the runner arms it again when it finishes).
+  const armSpeakingGuard = useCallback(() => {
+    clearSpeakingGuard()
+    speakingGuardRef.current = setTimeout(() => {
+      speakingGuardRef.current = null
+      if (runnerEpochRef.current !== null || queueRef.current.length > 0) return
+      speakingRef.current = false
+      setStatus((s) => (s === 'speaking' ? 'ready' : s))
+    }, speakingGraceMs)
+  }, [clearSpeakingGuard, speakingGraceMs])
+
+  const stopSpeech = useCallback(({ clear = true } = {}) => {
+    maybeSendHealth()   // (a first stretch of speech cut short still tells us whether the picture and the sound worked)
+    epochRef.current += 1
+    const dropped = queueRef.current.splice(0)
+    for (const item of dropped) item.resolve(false)
+    currentRef.current = null
+    lastQueuedKindRef.current = null
+    for (const wake of [...pacerWakersRef.current]) wake()
+    for (const wake of [...idleWakersRef.current]) wake()
+    for (const request of [...inflightRef.current]) request.abort()
+    inflightRef.current.clear()
+    if (clear) {
+      try { clientRef.current?.ClearBuffer?.() } catch { /* best-effort */ }
+      // What was left to say has been dropped, so the interviewer is not speaking any more, whatever the service has not yet
+      // said about it. (If it still reports "speaking" a moment later, the guard ends that too.)
+      clearSpeakingGuard()
+      speakingRef.current = false
+      setStatus((s) => (s === 'speaking' ? 'ready' : s))
+    }
+    setBusy(false)
+  }, [maybeSendHealth, clearSpeakingGuard])
+
   const teardownClient = useCallback(() => {
     closingRef.current = true
+    readyRef.current = false
     clearConnectTimer()
+    clearSpeakingGuard()
+    speakingRef.current = false
     try { clientRef.current?.stop?.() } catch { /* best-effort */ }
     clientRef.current = null
-  }, [clearConnectTimer])
+  }, [clearConnectTimer, clearSpeakingGuard])
 
   const disconnect = useCallback(() => {
-    speechTokenRef.current += 1 // invalidate any in-flight speech loop
-    attemptRef.current += 1     // and any connection attempt still waiting on the network
+    stopSpeech({ clear: false })  // invalidate any speech still going
+    attemptRef.current += 1       // and any connection attempt still waiting on the network
     teardownClient()
     connectingRef.current = false
     setStatus('idle')
-  }, [teardownClient])
+  }, [stopSpeech, teardownClient])
+
+  // The stream failed (the service ended it, an error came, it could not start): carry on with the normal voice.
+  const failStream = useCallback((err, stage) => {
+    clearConnectTimer()
+    if (connectingRef.current) {
+      // It failed before it was up: that attempt is over (whatever it still receives is ignored, and the call that is waiting on
+      // it is let go).
+      attemptRef.current += 1
+      connectingRef.current = false
+      try { giveUpRef.current?.(false) } catch { /* nobody is waiting */ }
+    }
+    stopSpeech({ clear: false })
+    // Stop the client too. One that is left running can go on retrying by itself (the picture service's own client tries a failed
+    // start again up to ten times), and every try is a metered session that nobody can see.
+    teardownClient()
+    setError(err)
+    setStatus('error')
+    report(stage, err)
+  }, [clearConnectTimer, stopSpeech, teardownClient, report])
 
   const connect = useCallback(async () => {
     if (!supported || !available || !sessionId) return false
@@ -173,6 +390,15 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
     if (!videoRef.current || !audioRef.current) return false
     connectingRef.current = true
     closingRef.current = false
+    readyRef.current = false
+    statsRef.current = newStats()
+    statsRef.current.connectStartedAt = clockNow()
+    // The limits on what one interview may report belong to one interview: a page that goes on to another one starts afresh.
+    if (reportSessionRef.current !== sessionId) {
+      reportSessionRef.current = sessionId
+      reportedRef.current = new Set()
+      healthSentRef.current = 0
+    }
     const attempt = ++attemptRef.current
     const abandoned = () => attemptRef.current !== attempt
     setStatus('connecting'); setError(null)
@@ -181,6 +407,7 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
     // saying it is up (the 'start' event clears it). See AVATAR_CONNECT_TIMEOUT_MS.
     let giveUp
     const gaveUp = new Promise((resolve) => { giveUp = resolve })
+    giveUpRef.current = giveUp
     clearConnectTimer()
     connectTimerRef.current = setTimeout(() => {
       connectTimerRef.current = null
@@ -209,9 +436,26 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
         LogLevel.ERROR,
         'p2p',
       )
-      client.on('start', () => { clearConnectTimer(); setStatus((s) => (s === 'error' ? s : 'ready')) })
-      client.on('speaking', () => setStatus((s) => (s === 'error' ? s : 'speaking')))
-      client.on('silent', () => setStatus((s) => (s === 'error' ? s : 'ready')))
+      client.on('start', () => {
+        clearConnectTimer()
+        statsRef.current.firstFrameAt = clockNow()
+        readyRef.current = true
+        setStatus((s) => (s === 'error' ? s : 'ready'))
+        startMedia()
+      })
+      client.on('speaking', () => {
+        statsRef.current.speakingEvents += 1; statsRef.current.speakingSeen = true
+        speakingRef.current = true
+        // (while a line is still going out the runner arms the guard when it ends; a "speaking" with nothing going out needs it now)
+        if (runnerEpochRef.current === null && queueRef.current.length === 0) armSpeakingGuard()
+        setStatus((s) => (s === 'error' ? s : 'speaking'))
+      })
+      client.on('silent', () => {
+        statsRef.current.silentEvents += 1
+        speakingRef.current = false
+        clearSpeakingGuard()
+        setStatus((s) => (s === 'error' ? s : 'ready'))
+      })
       client.on('stop', () => {
         // We closed it ourselves (leaving the page, ending the interview): that is not a problem.
         if (closingRef.current) { setStatus((s) => (s === 'error' ? s : 'idle')); return }
@@ -219,26 +463,14 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
         if (clientRef.current !== client) return
         // The service ended the stream mid-interview: hand over to the normal voice (status 'error' is
         // what the interview page already treats as "avatar unavailable, speak the question normally").
-        clearConnectTimer()
         clientRef.current = null
-        const endedError = new Error('The interviewer avatar session ended.')
-        setError(endedError)
-        setStatus('error')
-        report('runtime', endedError)
+        failStream(new Error('The interviewer avatar session ended.'), 'runtime')
       })
       client.on('error', (detail) => {
-        clearConnectTimer()
-        const streamError = new Error(typeof detail === 'string' && detail ? detail : 'Interviewer avatar connection error.')
-        setError(streamError)
-        setStatus('error')
-        report('runtime', streamError)
+        failStream(new Error(typeof detail === 'string' && detail ? detail : 'Interviewer avatar connection error.'), 'runtime')
       })
       client.on('startup_error', (message) => {
-        clearConnectTimer()
-        const startError = new Error(typeof message === 'string' && message ? message : 'Interviewer avatar failed to start.')
-        setError(startError)
-        setStatus('error')
-        report('connect', startError)
+        failStream(new Error(typeof message === 'string' && message ? message : 'Interviewer avatar failed to start.'), 'connect')
       })
 
       clientRef.current = client
@@ -263,36 +495,274 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
     } finally {
       if (!abandoned()) connectingRef.current = false
     }
-  }, [supported, available, sessionId, teardownClient, clearConnectTimer, connectTimeoutMs, report])
+  }, [supported, available, sessionId, teardownClient, clearConnectTimer, connectTimeoutMs, report, failStream, startMedia, armSpeakingGuard, clearSpeakingGuard])
 
-  // Fetches the already-decided interviewer speech from OUR server (never
-  // accepts text as a parameter — see this file's header) and streams it
-  // into the connected Simli client. A quiet, honest no-op if the client
-  // isn't connected; never throws into the caller (same soft-fail spirit as
-  // every other media hook in this codebase — a voice/avatar problem must
-  // never block the interview itself).
-  const speakActiveQuestion = useCallback(async () => {
-    if (!clientRef.current || !sessionId) return false
-    const myToken = ++speechTokenRef.current
-    try {
-      const res = await fetch(`/api/interview/${sessionId}/avatar/speech`, { method: 'POST' })
-      const d = await res.json().catch(() => null)
-      if (!res.ok) throw Object.assign(new Error(d?.error || 'Could not prepare interviewer speech.'), { code: d?.code, status: res.status })
-      if (speechTokenRef.current !== myToken || !clientRef.current) return false // superseded or disconnected meanwhile
-
-      const bytes = base64ToUint8Array(d.audioBase64)
-      clientRef.current.ClearBuffer?.()
-      for (let offset = 0; offset < bytes.length; offset += PACE_CHUNK_BYTES) {
-        if (speechTokenRef.current !== myToken || !clientRef.current) return false
-        clientRef.current.sendAudioData(bytes.subarray(offset, offset + PACE_CHUNK_BYTES))
-        await new Promise((resolve) => setTimeout(resolve, PACE_CHUNK_MS))
+  // ---- getting the speech from our server ---------------------------------------------------------------------
+  // Asks for ONE piece of speech. `request` holds closed switches only, never words: { kind?: 'closing'|'ack'|'bridge',
+  // repeat?, qid?, part }. `bound` pieces belong to the current epoch and are cancelled with it; an acknowledgement
+  // fetched ahead of time is not (it is for the next answer, whoever interrupts what in between).
+  const fetchPart = useCallback((request, bound) => {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    let timedOut = false
+    const timer = setTimeout(() => { timedOut = true; controller?.abort() }, speechTimeoutMs)
+    const handle = { abort: () => controller?.abort(), promise: null }
+    if (bound) inflightRef.current.add(handle)
+    handle.promise = (async () => {
+      try {
+        const res = await fetch(`/api/interview/${sessionId}/avatar/speech`, {
+          method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(request), signal: controller?.signal,
+        })
+        const d = await res.json().catch(() => null)
+        if (!res.ok) throw Object.assign(new Error(d?.error || 'Could not prepare interviewer speech.'), { code: d?.code, status: res.status })
+        if (!d || typeof d.audioBase64 !== 'string' || !d.audioBase64) throw Object.assign(new Error('The interviewer speech came back empty.'), { code: 'speech-empty' })
+        return { bytes: base64ToUint8Array(d.audioBase64), parts: Number.isInteger(d.parts) ? d.parts : 1 }
+      } catch (e) {
+        if (timedOut) throw Object.assign(new Error(SPEECH_TIMEOUT_MESSAGE), { code: 'speech-timeout' })
+        throw e
+      } finally {
+        clearTimeout(timer)
+        inflightRef.current.delete(handle)
       }
-      return true
-    } catch (e) {
-      if (speechTokenRef.current === myToken) { setError(e); report('speech', e) }
-      return false
+    })()
+    // Whoever needs the answer awaits it; this only keeps a piece nobody is waiting for any more (cancelled, superseded)
+    // from showing up as an unhandled rejection.
+    handle.promise.catch(() => {})
+    return handle
+  }, [sessionId, speechTimeoutMs])
+
+  // The quick acknowledgement for the NEXT answer, asked for ahead of time so it is ready the instant the answer is sent.
+  const prefetchAck = useCallback(() => {
+    if (!sessionId) return false
+    const existing = ackPrefetchRef.current
+    if (existing && Date.now() - existing.at < ACK_PREFETCH_FRESH_MS) return true
+    const handle = fetchPart({ kind: 'ack', part: 0 }, false)
+    const entry = { handle, at: Date.now() }
+    ackPrefetchRef.current = entry
+    handle.promise.catch(() => { if (ackPrefetchRef.current === entry) ackPrefetchRef.current = null })
+    return true
+  }, [sessionId, fetchPart])
+
+  const takeAckPrefetch = useCallback(() => {
+    const entry = ackPrefetchRef.current
+    ackPrefetchRef.current = null
+    return entry && Date.now() - entry.at < ACK_PREFETCH_FRESH_MS ? entry.handle : null
+  }, [])
+
+  // The first part of a line is asked for the moment the line is queued, not when it reaches the front. While "mm-hm, thank
+  // you" or "give me a moment" is still being spoken, the question's first words are already on their way, so they follow
+  // without waiting for speech to be made after the earlier line has finished. (An acknowledgement fetched ahead of time is
+  // used as it is.)
+  const startHead = useCallback((item) => {
+    if (item.kind === 'ack') {
+      const prefetched = takeAckPrefetch()
+      if (prefetched) return { handle: prefetched, prefetched: true }
     }
-  }, [sessionId, report])
+    return { handle: fetchPart({ ...requestFor(item), part: 0 }, true), prefetched: false }
+  }, [fetchPart, takeAckPrefetch])
+
+  // A line that could not be spoken. A stale request (the interview moved on while it was on its way) is not a problem;
+  // a missing extra (acknowledgement, bridge) is reported but costs the interview nothing; a question that was not spoken
+  // (or only in part) is what the page must make up for by showing it as text.
+  const noteSpeechProblem = useCallback((item, e) => {
+    if (e?.code === 'avatar-stale') return
+    report('speech', e)
+    if (item.kind === 'ack' || item.kind === 'bridge') return
+    setError(e)
+    setSpeechProblem({ qid: item.qid ?? null, kind: item.kind, partial: (item.played || 0) > 0 })
+  }, [report])
+
+  // ---- the runner: plays the queue, one line after the other, on one clock ----------------------------------------
+  const pump = useCallback(() => {
+    const epoch = epochRef.current
+    if (runnerEpochRef.current === epoch) return    // a runner for this stretch is already going; it will find the new line
+    runnerEpochRef.current = epoch
+    const stale = () => epochRef.current !== epoch
+    const sleepWith = (wakers) => (ms) => new Promise((resolve) => {
+      const wake = () => { clearTimeout(timer); wakers.delete(wake); resolve() }
+      const timer = setTimeout(wake, ms)
+      wakers.add(wake)
+    })
+    const pacer = createPacer({
+      send: (chunk) => {
+        const client = clientRef.current
+        if (!client || !readyRef.current) throw Object.assign(new Error('The interviewer is not connected.'), { code: 'not-connected' })
+        client.sendAudioData(chunk)
+        const s = statsRef.current
+        s.chunksSent += 1
+        if (!s.firstSpeechAt) s.firstSpeechAt = clockNow()
+      },
+      sleep: sleepWith(pacerWakersRef.current),
+      isStale: stale,
+    })
+    const idleSleep = sleepWith(idleWakersRef.current)
+
+    const playItem = async (item, previousKind) => {
+      const request = requestFor(item)
+      // The first part alone (asked for when the line was queued): when it comes back it says how many parts the line has.
+      let first = null
+      try { first = await item.head.handle.promise } catch (e) { if (!item.head.prefetched) throw e }   // a failed head start is just asked for again
+      if (!first) first = await fetchPart({ ...request, part: 0 }, true).promise
+      if (stale()) return false
+      const total = Math.max(1, Math.min(MAX_SPEECH_PARTS, first.parts || 1))
+      const rest = []
+      for (let k = 1; k < total; k += 1) rest.push(fetchPart({ ...request, part: k }, true))
+      try {
+        for (let k = 0; k < total; k += 1) {
+          const got = k === 0 ? first : await rest[k - 1].promise
+          if (stale()) return false
+          // After "mm-hm, thank you" a person leaves a beat before going on (it only counts while that is still being spoken).
+          if (k === 0 && (previousKind === 'ack' || previousKind === 'bridge') && item.kind !== 'ack' && item.kind !== 'bridge') pacer.pause(ACK_GAP_MS)
+          if (!(await pacer.play(got.bytes))) return false
+          item.played = k + 1
+          // Said into a speaker the browser has not let play yet: the face moved, the candidate heard nothing.
+          if (item.tracker && statsRef.current.audioBlocked) item.tracker.silent = true
+          if (item.kind === 'ack') statsRef.current.acksPlayed += 1
+          else if (item.kind === 'question' || item.kind === 'closing') statsRef.current.partsPlayed += 1
+        }
+        if (item.tracker) item.tracker.complete = true
+        return true
+      } finally {
+        // Ended early (a part failed, the speech was cut off): the parts still on their way are not needed any more.
+        for (const handle of rest) handle.abort()
+      }
+    }
+
+    void (async () => {
+      let previousKind = null
+      try {
+        for (;;) {
+          if (stale()) return
+          const item = queueRef.current[0]
+          if (!item) {
+            // Nothing waiting. Stay until what was handed over has been spoken: a line queued meanwhile joins it with no gap.
+            const pending = pacer.pendingMs
+            if (pending <= 0) break
+            await idleSleep(Math.min(pending, 60))
+            continue
+          }
+          currentRef.current = item
+          let ok = false
+          try {
+            ok = await playItem(item, previousKind)
+          } catch (e) {
+            if (stale()) return
+            if (!item.cancelled) noteSpeechProblem(item, e)   // (a line dropped on purpose is not a problem)
+          }
+          if (stale()) return
+          queueRef.current.shift()
+          currentRef.current = null
+          previousKind = item.kind
+          item.resolve(ok)
+        }
+        pacer.reset()
+        setBusy(false)
+        maybeSendHealth()
+      } finally {
+        if (runnerEpochRef.current === epoch) runnerEpochRef.current = null
+      }
+      // Everything has been spoken. If the service still thinks it is speaking after a moment, it is wrong (see SPEAKING_GRACE_MS).
+      if (!stale() && speakingRef.current) armSpeakingGuard()
+    })()
+  }, [fetchPart, noteSpeechProblem, maybeSendHealth, armSpeakingGuard])
+
+  /** Puts a line in the queue. Resolves true once all of it has been handed over, false if it was dropped or failed. */
+  const enqueue = useCallback((fields) => {
+    let item
+    const promise = new Promise((resolve) => { item = { ...fields, played: 0, headReady: false, cancelled: false, resolve } })
+    item.promise = promise
+    // A question is followed from here to its last word (see questionRef): it is "heard" only if all of it was said, aloud.
+    if (fields.kind === 'question') {
+      item.tracker = { qid: fields.qid ?? null, repeat: fields.repeat === true, complete: false, silent: !!statsRef.current.audioBlocked }
+      questionRef.current = item.tracker
+    }
+    // (asked for now, see startHead; `headReady` says whether its words have arrived)
+    item.head = startHead(item)
+    item.head.handle.promise.then(() => { item.headReady = true }, () => {})
+    queueRef.current.push(item)
+    lastQueuedKindRef.current = fields.kind
+    clearSpeakingGuard()   // (the runner arms it again when it has said everything)
+    setBusy(true)
+    for (const wake of [...idleWakersRef.current]) wake()
+    pump()
+    return promise
+  }, [pump, startHead, clearSpeakingGuard])
+
+  const canSpeak = useCallback(() => !!sessionId && !!clientRef.current && readyRef.current, [sessionId])
+
+  // The current question (the first one comes with the interviewer's greeting). `repeat: true` says it again without the
+  // greeting and cuts off whatever is being said. `qid` is the id the server gave the question: it lets the server refuse a
+  // line that has been overtaken. Anything else in the argument (a click event passed by mistake, say) is ignored.
+  const speakActiveQuestion = useCallback((options) => {
+    if (!canSpeak()) return Promise.resolve(false)
+    const repeat = options?.repeat === true
+    const qid = cleanQid(options?.qid)
+    setSpeechProblem(null)
+    if (repeat) {
+      stopSpeech()   // the candidate asked to hear it again: whatever was being said gives way
+    } else {
+      // The real question has arrived: a "give me a moment" that has not started yet is no longer needed. The one at the
+      // front is finished if its words are already here (it is being said, or is about to be); if they have not even
+      // arrived, waiting for them would only delay the question, so it is dropped too...
+      for (let i = queueRef.current.length - 1; i >= 0; i -= 1) {
+        const waiting = queueRef.current[i]
+        if (waiting.kind !== 'bridge') continue
+        if (i === 0) {
+          if (waiting.played > 0 || waiting.headReady) continue
+          waiting.cancelled = true
+          waiting.head.handle.abort()
+          continue   // (the runner is waiting on it: it notices the cancellation, moves on, and takes it off the queue)
+        }
+        queueRef.current.splice(i, 1)
+        waiting.head.handle.abort()
+        waiting.resolve(false)
+      }
+      // ...a question already on its way for this id is not asked for twice...
+      const same = qid ? queueRef.current.find((item) => item.kind === 'question' && item.qid === qid) : null
+      if (same) return same.promise
+      // ...and a question for another id (or one that cannot be told apart) is out of date.
+      if (queueRef.current.some((item) => item.kind === 'question')) stopSpeech()
+    }
+    return enqueue({ kind: 'question', qid, repeat })
+  }, [canSpeak, stopSpeech, enqueue])
+
+  // Says the current question again when the candidate has not heard it to the end: it was cut off (the call was paused, the
+  // interviewer muted, something interrupted it), it could not be spoken, or it was spoken while the browser kept the sound
+  // off. It is said the way it was meant to be said the first time (so the first question comes with the greeting again; a
+  // question the candidate had asked to hear again comes as just the question). A question that was never started is left to
+  // the normal path, one that was heard in full needs nothing, and one that is still being said aloud is not said twice.
+  const replayIfUnheard = useCallback((qid) => {
+    const id = cleanQid(qid)
+    const q = questionRef.current
+    if (!id || q.qid !== id) return Promise.resolve(false)
+    if (q.complete && !q.silent) return Promise.resolve(false)
+    const onItsWay = queueRef.current.some((item) => item.kind === 'question' && item.qid === id)
+    if (onItsWay && !q.silent) return Promise.resolve(false)
+    if (!q.repeat) stopSpeech()   // (what is left of the first attempt gives way; a repeat does this by itself)
+    return speakActiveQuestion({ repeat: q.repeat, qid: id })
+  }, [speakActiveQuestion, stopSpeech])
+
+  // The goodbye, spoken when the interview has ended while the report is being put together.
+  const speakClosing = useCallback(() => {
+    if (!canSpeak()) return Promise.resolve(false)
+    const existing = queueRef.current.find((item) => item.kind === 'closing')
+    if (existing) return existing.promise
+    return enqueue({ kind: 'closing' })
+  }, [canSpeak, enqueue])
+
+  // "Mm-hm, thank you": the instant an answer is sent. Say nothing about the answer; it only shows the interviewer heard it.
+  const speakAck = useCallback(() => {
+    if (!canSpeak()) return Promise.resolve(false)
+    return enqueue({ kind: 'ack' })
+  }, [canSpeak, enqueue])
+
+  // "Give me just a moment": when the next question is slow to come. It belongs after the quick reply: never while a
+  // question or the goodbye is on its way or has just been said, and never twice in a row.
+  const speakBridge = useCallback(() => {
+    if (!canSpeak()) return Promise.resolve(false)
+    if (['bridge', 'question', 'closing'].includes(lastQueuedKindRef.current)) return Promise.resolve(false)
+    if (queueRef.current.some((item) => item.kind === 'question' || item.kind === 'closing' || item.kind === 'bridge')) return Promise.resolve(false)
+    return enqueue({ kind: 'bridge' })
+  }, [canSpeak, enqueue])
 
   // Sept 2026 fix: a candidate manually starting their answer (clicking the
   // mic) must stop the INTERVIEWER's voice regardless of which pipeline is
@@ -300,19 +770,26 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
   // browser TTS. Without this, starting to talk while the avatar was still
   // mid-utterance left the avatar's audio playing under the candidate's own
   // recording (a real double-audio/no-interruption gap, found by code
-  // review, not by a report). Reuses the exact same speechTokenRef
-  // supersession mechanism speakActiveQuestion() already uses between
-  // questions, plus the same ClearBuffer() call already used there before
-  // starting a new utterance. Deliberately does NOT call disconnect() — an
+  // review, not by a report). Deliberately does NOT call disconnect() — an
   // interruption should not cost the rest of the interview a whole new,
   // separately-billed Simli session.
+  //
+  // It does something only if there is something to interrupt: a microphone that opens by itself (the browser restarting its
+  // recogniser, say) must leave the picture and the speech queue alone when the interviewer is not saying anything.
   const interrupt = useCallback(() => {
-    speechTokenRef.current += 1
-    try { clientRef.current?.ClearBuffer?.() } catch { /* best-effort */ }
-  }, [])
+    const idle = !speakingRef.current && queueRef.current.length === 0 && runnerEpochRef.current === null && inflightRef.current.size === 0
+    if (idle) return
+    stopSpeech()
+  }, [stopSpeech])
 
   // Cleanup — never leave a Simli WebRTC connection open.
-  useEffect(() => () => { speechTokenRef.current += 1; attemptRef.current += 1; teardownClient() }, [teardownClient])
+  useEffect(() => () => {
+    stopSpeech({ clear: false })
+    ackPrefetchRef.current?.handle?.abort?.()
+    ackPrefetchRef.current = null
+    attemptRef.current += 1
+    teardownClient()
+  }, [teardownClient, stopSpeech])
   useEffect(() => {
     if (typeof window === 'undefined') return
     const onBeforeUnload = () => teardownClient()
@@ -327,7 +804,9 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
   return useMemo(() => ({
     supported, available, displayName, status, error,
     speaking: status === 'speaking',
+    busy, audioBlocked, speechProblem,
     videoRef, audioRef,
-    connect, disconnect, speakActiveQuestion, interrupt,
-  }), [supported, available, displayName, status, error, connect, disconnect, speakActiveQuestion, interrupt])
+    connect, disconnect, interrupt, resumeAudio,
+    speakActiveQuestion, replayIfUnheard, speakClosing, speakAck, speakBridge, prefetchAck,
+  }), [supported, available, displayName, status, error, busy, audioBlocked, speechProblem, connect, disconnect, interrupt, resumeAudio, speakActiveQuestion, replayIfUnheard, speakClosing, speakAck, speakBridge, prefetchAck])
 }

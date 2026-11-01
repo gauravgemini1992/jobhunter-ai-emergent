@@ -386,6 +386,7 @@ export function suggestExpression(event) {
     case 'answer_contradiction_detected': return 'CLARIFYING'
     case 'candidate_asked_clarification': return 'ACKNOWLEDGING'
     case 'candidate_off_topic': return 'ENGAGED'
+    case 'conversation_ending': return 'ACKNOWLEDGING'
     case 'serious_topic': return 'SERIOUS'
     case 'candidate_claim_dubious': return 'SKEPTICAL'
     default: return 'NEUTRAL_LISTENING'

@@ -29,7 +29,7 @@
 //      but the real-time session-mint call itself fails (mocked 503,
 //      matching interview.service.js's real createAvatarSession() ->
 //      'avatar-unavailable' contract exactly). Verifies graceful mid-flight
-//      degradation: the avatar tile disappears, no avatar speech-prep call
+//      degradation: the live picture disappears, no avatar speech-prep call
 //      is ever made, and — this is the regression guard — the interviewer's
 //      question is still actually spoken via the browser-TTS fallback,
 //      exactly once, rather than left silent or spoken twice.
@@ -107,7 +107,8 @@ test.use({
 })
 
 const QUESTION_TEXT = 'Describe a time you had to influence a decision without having formal authority.'
-const AVATAR_VIDEO_SELECTOR = 'video[aria-label="Live AI interviewer"]'
+// the live interviewer's picture (packages/ui/interview/InterviewerAvatarStage.jsx; it carries no wording about what it is)
+const AVATAR_VIDEO_SELECTOR = '[data-testid="interviewer-video"]'
 
 async function installFakeVoiceAPIs(page) {
   await page.addInitScript(() => {
@@ -253,7 +254,7 @@ test('A. avatar unavailable from session start: video mode falls back to NovaAva
 
   await reachLiveVideoInterview(page)
 
-  // The Simli avatar tile must never mount — avatarActive is false, so the
+  // The live interviewer's picture must never mount — avatarActive is false, so the
   // interview presents through the exact same NovaAvatar hero used by every
   // video-mode interview before Part C existed.
   await expect(page.locator(AVATAR_VIDEO_SELECTOR)).toHaveCount(0)
@@ -306,12 +307,12 @@ test('B. avatar reported available but the real-time session mint fails: gracefu
 
   // Mounting InterviewerAvatarStage IS the connect() trigger (see that
   // component's own header comment) — avatarActive starts true here (status
-  // starts 'idle', which is not 'error'), so the tile mounts immediately and
+  // starts 'idle', which is not 'error'), so the picture mounts immediately and
   // a real mint attempt is made against the mocked route.
   //
   // Once the mint call fails, avatar.status -> 'error' is permanent for the
   // rest of the interview (no reconnect logic exists) and avatarActive
-  // recomputes to false on the very next render — the tile must disappear.
+  // recomputes to false on the very next render — the picture must disappear.
   // This assertion structurally can only pass once the mocked fetch has
   // actually resolved, so it also proves the request happened.
   await expect(page.locator(AVATAR_VIDEO_SELECTOR)).toHaveCount(0, { timeout: 10000 })

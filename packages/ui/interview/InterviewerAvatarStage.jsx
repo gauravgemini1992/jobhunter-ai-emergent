@@ -1,82 +1,86 @@
 'use client'
-// Part C — REAL-TIME AI INTERVIEWER AVATAR, presentational half.
+// The interviewer's live picture and sound, filling the whole call screen.
 //
-// Renders the interviewer's live Simli video/audio feed. Owns ONLY layout —
-// all connection/lifecycle state lives in hooks/useInterviewAvatar.js
-// (passed in as `avatar`); all interview intelligence stays entirely
-// server-side (this component never sees a question, an answer, or a
-// score — requirement 2's boundary). Styled to echo packages/ui/nova/
-// NovaVideoPresence.jsx's CameraPreviewTile (rounded, dark glass border) so
-// the interviewer's tile and the candidate's own camera tile read as one
-// consistent design language, not two different products bolted together.
+// Renders the live feed from the picture service and owns ONLY layout. All connection and lifecycle state lives in
+// hooks/useInterviewAvatar.js (passed in as `avatar`); all interview intelligence stays on the server (this component
+// never sees a question, an answer or a score). Nothing here says what the interviewer is: the picture is simply the
+// interviewer, as on any video call. (The honest "AI-led interview" line is on the screen BEFORE the interview starts.)
 //
-// Mounting this component IS the "connect the avatar" trigger — see the
-// mount effect below — because the <video>/<audio> DOM nodes SimliClient
-// needs must exist before useInterviewAvatar's connect() can hand them to
-// the SDK, and this is the one place in the tree where that is guaranteed
-// true by the time an effect runs. The caller (app/(dashboard)/interview/
-// page.jsx) only ever renders this when videoMode is on AND the session's
-// assigned character actually has a usable avatar asset
-// (session.avatar.available) — never a fake/placeholder substitute
-// (requirement 12).
+// Mounting this component IS the "connect" trigger -- see the mount effect below -- because the <video>/<audio> nodes the
+// picture service needs must exist before connect() can hand them over, and this is the one place in the tree where
+// that is guaranteed true by the time an effect runs. The caller (packages/ui/interview/AvatarCall.jsx, which the
+// interview page shows only for a video interview whose interviewer has a usable picture) never renders it as a stand-in
+// for anything else.
+//
+// Why the <video> is muted: the connection hands the same stream to the <video> and to the <audio> (the service
+// sends one stream with both tracks). An unmuted <video> would play the interviewer's voice a second time, a fraction of
+// a second behind the first, as an echo. The <audio> element is the one that speaks.
 import { useEffect } from 'react'
 import { Loader2, AlertTriangle } from 'lucide-react'
 import { cn } from '@/packages/utils/cn'
 
-export function InterviewerAvatarStage({ avatar, size = 'lg', className = '' }) {
+// Where the picture sits inside the screen when the screen is not the picture's shape (a phone held upright shows the
+// middle of a wide picture): a little above the middle, because the face is in the upper half of a waist-up frame.
+export const INTERVIEWER_FOCUS = '50% 24%'
+
+export function InterviewerAvatarStage({ avatar, name = '', className = '' }) {
   useEffect(() => {
     avatar.connect()
-    // Deliberately once-on-mount — connect() is itself idempotent (a no-op
-    // while already connecting/connected), and this component's lifetime
-    // IS the live interview's avatar session; re-running on every
-    // prop/state change would tear down and re-request a real, metered
-    // Simli session for no reason.
+    // Deliberately once-on-mount -- connect() is itself idempotent (a no-op while already connecting/connected), and this
+    // component's lifetime IS the live interview's picture session; re-running on every prop/state change would tear
+    // down and re-request a real, metered session for no reason.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Best-effort explicit play() alongside the autoPlay attribute — mirrors
-  // CameraPreviewTile's own el.play?.().catch(() => {}) pattern. Browsers
-  // are stricter about autoplaying audio-with-sound than silent video; this
-  // is a known, accepted limitation (shared with the existing browser-TTS
-  // voice pipeline, which has the exact same autoplay dependency) rather
-  // than a bespoke "tap to unmute" affordance, which is out of scope here.
+  // Best-effort explicit play() alongside the autoPlay attribute. Browsers are stricter about autoplaying sound than
+  // silent video; when the sound is refused the hook says so (avatar.audioBlocked) and the call screen offers a button.
   useEffect(() => {
     avatar.videoRef.current?.play?.().catch(() => {})
     avatar.audioRef.current?.play?.().catch(() => {})
   }, [avatar.status, avatar.videoRef, avatar.audioRef])
 
-  // A real person on a video call, not a badge: the large size is a roomy rounded tile so the face is
-  // big enough to read expressions and lip movement (the earlier 160-192px circle shrank a waist-up
-  // frame down to a thumbnail). The feed is square (Simli's default 768x768), so the tile stays square.
-  const dims = size === 'lg' ? 'w-60 h-60 sm:w-72 sm:h-72' : size === 'md' ? 'w-32 h-32' : 'w-16 h-16'
-  const shape = size === 'lg' ? 'rounded-3xl' : 'rounded-2xl'
+  const joining = avatar.status === 'idle' || avatar.status === 'connecting'
 
   return (
-    <div className={cn('relative overflow-hidden border border-white/[0.08] bg-black/60 shadow-xl shadow-black/30', shape, dims, className)}>
+    <div
+      className={cn('absolute inset-0 overflow-hidden bg-black', className)}
+      data-testid="interviewer-stage"
+      data-status={avatar.status}
+      data-speaking={avatar.speaking ? 'true' : 'false'}
+    >
       <video
         ref={avatar.videoRef}
         autoPlay
         playsInline
-        className="w-full h-full object-cover object-top"
-        aria-label="Live AI interviewer"
+        muted
+        data-testid="interviewer-video"
+        aria-label="Interviewer video"
+        className="absolute inset-0 h-full w-full object-cover"
+        style={{ objectPosition: INTERVIEWER_FOCUS }}
       />
       <audio ref={avatar.audioRef} autoPlay />
 
-      {avatar.status === 'connecting' && (
-        <div className="absolute inset-0 grid place-items-center bg-black/50 text-white/80" aria-live="polite">
-          <Loader2 className="w-6 h-6 animate-spin" />
+      {joining && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="interviewer-joining"
+          className="absolute inset-0 grid place-items-center bg-gradient-to-b from-zinc-900 via-zinc-950 to-black text-white/85"
+        >
+          <div className="flex flex-col items-center gap-3 px-6 text-center">
+            <Loader2 className="h-7 w-7 animate-spin" aria-hidden="true" />
+            <span className="text-sm">{name ? `Joining with ${name}…` : 'Joining…'}</span>
+          </div>
         </div>
       )}
       {avatar.status === 'error' && (
         <div
-          className="absolute inset-0 grid place-items-center bg-black/60 text-amber-300"
-          title={avatar.error?.message || 'Interviewer avatar unavailable'}
+          role="alert"
+          className="absolute inset-0 grid place-items-center bg-black/70 text-amber-300"
+          title="The interviewer is unavailable"
         >
-          <AlertTriangle className="w-6 h-6" />
+          <AlertTriangle className="h-7 w-7" aria-hidden="true" />
         </div>
-      )}
-      {avatar.speaking && (
-        <span className={cn('absolute inset-0 border-2 border-purple-400/70 animate-pulse', shape)} aria-hidden="true" />
       )}
     </div>
   )

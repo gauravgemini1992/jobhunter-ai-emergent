@@ -12,7 +12,7 @@ const t = createSuite('avatar-problem')
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const read = rel => fs.readFileSync(path.join(repoRoot, rel), 'utf8')
 
-const { avatarProblemFields, cleanProblemText, cleanProblemCode, cleanProblemId } = await import('@/services/interview/avatar/avatar-problem.js')
+const { avatarProblemFields, avatarHealthFields, cleanProblemText, cleanProblemCode, cleanProblemId } = await import('@/services/interview/avatar/avatar-problem.js')
 
 // =========================================================================================================
 t.section('1. the fields of one problem')
@@ -87,7 +87,91 @@ t.ok(/method === 'POST'/.test(reportRoute) && /checkLimit\(userId, 'ai_light'\)/
 t.ok(/avatarProblemFields\(/.test(reportRoute) && /log\.warn\('\[avatar\] reported by the page'/.test(reportRoute), 'it logs through the same cleaner')
 t.ok(!/request\.headers|cookie|authorization/i.test(reportRoute), 'and never reads headers or cookies')
 t.ok(!/interviewIntelligenceService|repos\./.test(reportRoute), 'it touches no stored data and calls no paid service')
-t.ok(/import \{ avatarProblemFields \} from '@\/services\/interview\/avatar\/avatar-problem(\.js)?'/.test(route), 'the route imports the cleaner')
+t.ok(/import \{ avatarProblemFields, avatarHealthFields \} from '@\/services\/interview\/avatar\/avatar-problem(\.js)?'/.test(route), 'the route imports the cleaners')
 t.ok(!/SIMLI_API_KEY|x-simli-api-key/.test(read('services/interview/avatar/avatar-problem.js').replace(/\/\/.*$/gm, '')), 'the cleaner never touches the key')
+t.ok(/b\?\.stage === 'health'/.test(reportRoute) && /log\.info\('\[avatar\] health', avatarHealthFields\(\{ interviewId: id, health: b\?\.health \}\)\)/.test(reportRoute), 'a health report goes through its own cleaner and is written as information, not as a warning')
+t.ok(/else \{ log\.warn\('\[avatar\] reported by the page', avatarProblemFields\(/.test(reportRoute), 'every other report still goes through the problem cleaner, as before')
+
+// =========================================================================================================
+t.section('4. the page\'s health report: only known numbers and yes/no answers survive')
+const KNOWN_NUMBERS = ['connect_ms', 'first_speech_ms', 'video_w', 'video_h', 'video_ready_state', 'audio_ready_state', 'video_tracks', 'audio_tracks', 'chunks_sent', 'parts_played', 'acks_played', 'speaking_events', 'silent_events']
+const KNOWN_FLAGS = ['video_playing', 'audio_paused', 'audio_muted', 'audio_blocked', 'speaking_seen', 'wide_picture', 'tab_visible']
+{
+  const full = Object.fromEntries([...KNOWN_NUMBERS.map((k, i) => [k, i + 1]), ...KNOWN_FLAGS.map((k, i) => [k, i % 2 === 0])])
+  const out = avatarHealthFields({ interviewId: '9273b113-53da-430f-a655-6747fbb1cc09', health: { ...full, moment: 'first_speech' } })
+  t.eq(out, { interview: '9273b113-53da-430f-a655-6747fbb1cc09', ...full, moment: 'first_speech' }, 'a complete, honest report is kept as it is, with its interview and moment')
+  t.ok(!('session' in out), 'the interview id is never in a field called "session" (the logger would blank it)')
+}
+t.eq(avatarHealthFields({ interviewId: 'i1', health: { video_w: 1366, video_h: 768, wide_picture: true } }), { interview: 'i1', video_w: 1366, video_h: 768, wide_picture: true, moment: 'later' }, 'a partial report keeps what it has, and the moment defaults to "later"')
+t.eq(avatarHealthFields({ interviewId: 'i1', health: { moment: 'first_speech' } }).moment, 'first_speech', 'the moment "first_speech" is kept')
+for (const bad of ['hack', '', undefined, null, 5, {}, 'FIRST_SPEECH', 'first_speech ']) t.eq(avatarHealthFields({ interviewId: 'i1', health: { moment: bad } }).moment, 'later', `moment ${JSON.stringify(bad)} becomes "later"`)
+
+// numbers: clamped, rounded, never negative, never anything but a finite number
+t.eq(avatarHealthFields({ health: { connect_ms: 1234.6 } }).connect_ms, 1235, 'a decimal is rounded')
+t.eq(avatarHealthFields({ health: { connect_ms: -50, first_speech_ms: -0.4 } }), { interview: undefined, connect_ms: 0, first_speech_ms: 0, moment: 'later' }, 'a negative number becomes 0')
+t.eq(avatarHealthFields({ health: { chunks_sent: 1e15 } }).chunks_sent, 10_000_000, 'a huge number is capped, so one report can never fake a runaway counter')
+for (const bad of ['12', '', null, undefined, NaN, Infinity, -Infinity, {}, [], true, 'abc']) {
+  t.ok(!('connect_ms' in avatarHealthFields({ health: { connect_ms: bad } })), `a number field holding ${JSON.stringify(bad) ?? String(bad)} is dropped`)
+}
+// flags: real booleans only
+for (const bad of ['true', 'yes', 1, 0, null, undefined, {}, []]) {
+  t.ok(!('audio_muted' in avatarHealthFields({ health: { audio_muted: bad } })), `a yes/no field holding ${JSON.stringify(bad) ?? String(bad)} is dropped, not guessed at`)
+}
+t.eq(avatarHealthFields({ health: { audio_muted: false } }).audio_muted, false, 'a plain "no" is kept (it is information)')
+
+// unknown fields: nothing else gets through, whatever it holds
+{
+  const hostile = avatarHealthFields({ interviewId: 'i1', health: {
+    answer: 'My salary expectation is 140k and my manager at Acme is called Dana',
+    question: 'Tell me about a time',
+    transcript: 'secret words',
+    token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.abc',
+    note: { nested: 'x' },
+    __proto__: { polluted: true },
+    video_w: 1366,
+  } })
+  t.eq(Object.keys(hostile).sort(), ['interview', 'moment', 'video_w'], 'a field the page was never meant to send is dropped, whatever its value')
+  t.ok(!JSON.stringify(hostile).match(/salary|Dana|secret words|eyJ|Tell me/), 'so none of the candidate\'s or the interviewer\'s words, and no token, can reach the log through this route')
+  t.eq({}.polluted, undefined, 'and prototype tricks do nothing')
+}
+// the shape of the whole input
+for (const bad of [undefined, null, 'text', 5, [], [1, 2], () => {}]) {
+  const out = avatarHealthFields({ interviewId: 'i1', health: bad })
+  t.eq(out, { interview: 'i1', moment: 'later' }, `health ${JSON.stringify(bad) ?? typeof bad} is an empty, safe record`)
+}
+t.eq(avatarHealthFields(), { interview: undefined, moment: 'later' }, 'no input at all is an empty, safe record')
+t.eq(avatarHealthFields(null), { interview: undefined, moment: 'later' }, 'null input is safe')
+t.eq(avatarHealthFields('text'), { interview: undefined, moment: 'later' }, 'a string input is safe')
+for (const bad of ['a'.repeat(65), 'has space', 'line\nbreak', '<script>', '', undefined, null, 5, {}]) t.eq(avatarHealthFields({ interviewId: bad, health: {} }).interview, undefined, `interview id ${JSON.stringify(bad)} is dropped`)
+{
+  const flood = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`field_${i}`, 'x'.repeat(200)]))
+  const line = JSON.stringify(avatarHealthFields({ interviewId: 'i1', health: { ...flood, connect_ms: 5 } }))
+  t.ok(line.length < 400, 'a report stuffed with thousands of fields still makes a short log line', String(line.length))
+}
+
+// =========================================================================================================
+t.section('5. every avatar route the page calls is reachable through the router')
+{
+  // The health report was written, tested and called by the page, but the router's pattern did not list its path, so on a
+  // real server the request would have been answered "not found" and nothing would ever have reached the log. These checks
+  // read the two real files, so a route that is called but not routed (or routed but not handled) fails here.
+  const routeSource = read('app/api/[[...path]]/route.js')
+  const hookSource = read('hooks/useInterviewAvatar.js')
+  const patternLine = routeSource.split('\n').find(line => line.includes('const im = route.match('))
+  t.ok(!!patternLine, 'the interview router pattern is found in route.js')
+  const literal = patternLine?.match(/route\.match\((\/.+\/)\)\s*$/)?.[1]
+  t.ok(!!literal, 'and it is a regular expression literal')
+  const router = literal ? new RegExp(literal.slice(1, -1)) : /$^/
+  const called = [...new Set([...hookSource.matchAll(/\/api\/interview\/\$\{sessionId\}\/(avatar\/[a-z]+)/g)].map(m => m[1]))].sort()
+  t.eq(called, ['avatar/report', 'avatar/session', 'avatar/speech'], 'the page calls exactly the session, speech and report routes')
+  for (const sub of called) {
+    t.ok(router.test(`/interview/9273b113-53da-430f-a655-6747fbb1cc09/${sub}`), `the router matches /interview/:id/${sub}`)
+    t.ok(routeSource.includes(`sub === '${sub}' && method === 'POST'`), `and a handler answers POST ${sub}`)
+  }
+  t.eq(router.exec('/interview/abc/avatar/report')?.slice(1), ['abc', 'avatar/report'], 'the report route is split into the interview id and the sub-route')
+  t.ok(!router.test('/interview/abc/avatar/unknown'), 'a sub-route that does not exist is not matched')
+  t.ok(!router.test('/interview/abc/avatar/report/extra'), 'nor one with something added to it')
+  t.ok(router.test('/interview/abc/evaluate') && router.test('/interview/abc/complete') && router.test('/interview/abc'), 'the older interview routes are still routed')
+}
 
 t.finish()

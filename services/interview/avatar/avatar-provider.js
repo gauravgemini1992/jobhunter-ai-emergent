@@ -39,6 +39,7 @@
  * @property {number} sampleRate - Hz
  * @property {string} format - always 'pcm_s16le' today; kept explicit rather than assumed
  * @property {number} channels - always 1 today
+ * @property {number} [durationMs] - how long the speech lasts, so the page can pace and time out without guessing
  */
 
 /**
@@ -98,6 +99,14 @@ export class InterviewAvatarProvider {
   async prepareSpeechAudio() {
     throw Object.assign(new Error(`${this.providerName} avatar provider is not configured.`), { code: 'avatar-provider-unavailable' })
   }
+
+  /**
+   * Starts making a line of speech in the background so it is ready when it is asked for. A provider that has nothing
+   * to prepare ahead (or no speech at all) does nothing. Never throws and never waits.
+   * @param {{ text: string, userId?: string }} [params]
+   * @returns {void}
+   */
+  warmSpeechAudio() {}
 
   /**
    * Best-effort teardown/logging hook. Must never throw — callers invoke

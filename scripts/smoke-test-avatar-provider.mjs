@@ -270,9 +270,13 @@ async function section8and9() {
   const createAvatarSessionSig = serviceSrc.match(/async createAvatarSession\(\{([^}]*)\}\)/)?.[1] || ''
   const prepareAvatarSpeechSig = serviceSrc.match(/async prepareAvatarSpeech\(\{([^}]*)\}\)/)?.[1] || ''
   assert(/^\s*userId,\s*sessionId\s*$/.test(createAvatarSessionSig), 'createAvatarSession() accepts ONLY {userId, sessionId} -- no client-supplied characterId', createAvatarSessionSig)
-  assert(/^\s*userId,\s*sessionId\s*$/.test(prepareAvatarSpeechSig), 'prepareAvatarSpeech() accepts ONLY {userId, sessionId} -- no client-supplied text', prepareAvatarSpeechSig)
+  // prepareAvatarSpeech() takes the two ids plus a few CLOSED switches that the route cleans first (say it again, which line,
+  // which part of it, which question the page means) -- never any words to say
+  const speechParams = prepareAvatarSpeechSig.split(',').map((p) => p.split('=')[0].trim()).filter(Boolean)
+  assert(speechParams.includes('userId') && speechParams.includes('sessionId') && speechParams.every((p) => ['userId', 'sessionId', 'repeat', 'kind', 'part', 'qid'].includes(p)), 'prepareAvatarSpeech() accepts ONLY the two ids and the closed switches (repeat, kind, part, qid) -- no client-supplied text', prepareAvatarSpeechSig)
+  assert(!speechParams.includes('text'), 'and has no `text` parameter at all', prepareAvatarSpeechSig)
   assert(serviceSrc.includes('session.persona?.character?.id'), 'createAvatarSession() sources the character id from the persisted session, not a parameter')
-  assert(serviceSrc.includes('session.current_question?.question'), 'prepareAvatarSpeech() sources the text from the persisted session\'s current_question, not a parameter')
+  assert(/const session = await repos\.interview\.findById\(sessionId, userId\)[\s\S]{0,300}this\._spokenPlan\(session, \{ kind, repeat \}\)/.test(serviceSrc) && serviceSrc.includes('const current = session.current_question'), 'prepareAvatarSpeech() sources the words from the persisted session (its current_question, or the server\'s own fixed lines), not a parameter')
 
   // (9) The inverse boundary: the DECISION path (the orchestrator) never
   // imports or references the avatar layer at all -- proving the avatar is

@@ -12,7 +12,9 @@ export const registry = {
   startHangs: false,
   // a real client announces 'stop' after it is stopped; some tests need to control when
   stopEmitsStop: true,
-  reset() { this.instances.length = 0; this.startError = null; this.startHangs = false; this.stopEmitsStop = true },
+  // when set, sendAudioData() throws it (the real one throws when its websocket is not open)
+  sendError: null,
+  reset() { this.instances.length = 0; this.startError = null; this.startHangs = false; this.stopEmitsStop = true; this.sendError = null },
 }
 
 export class SimliClient {
@@ -20,6 +22,7 @@ export class SimliClient {
     this.args = args
     this.handlers = new Map()
     this.sent = []
+    this.sentAt = []   // when each piece went out (ms, performance.now)
     this.cleared = 0
     this.stopCalls = 0
     this.started = false
@@ -29,6 +32,6 @@ export class SimliClient {
   emit(event, ...payload) { for (const fn of this.handlers.get(event) || []) fn(...payload) }
   async start() { if (registry.startHangs) return new Promise(() => {}); if (registry.startError) throw registry.startError; this.started = true }
   stop() { this.stopCalls++; if (registry.stopEmitsStop) queueMicrotask(() => this.emit('stop')) }
-  sendAudioData(bytes) { this.sent.push(bytes) }
+  sendAudioData(bytes) { if (registry.sendError) throw registry.sendError; this.sent.push(bytes); this.sentAt.push(performance.now()) }
   ClearBuffer() { this.cleared++ }
 }

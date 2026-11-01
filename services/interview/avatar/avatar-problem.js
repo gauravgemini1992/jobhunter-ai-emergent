@@ -35,6 +35,52 @@ export function cleanProblemCode(value) {
   return /^[A-Za-z0-9_.:-]{1,40}$/.test(text) ? text : undefined
 }
 
+// ---- The page's health report -----------------------------------------------------------------------------------
+//
+// The server can see that a picture was set up and that speech was requested, but not whether the candidate's browser
+// actually played the picture and the voice: that is only known there. Once per interview (a few seconds after the
+// interviewer first speaks) the page sends a handful of numbers and yes/no answers, and this keeps ONLY the known ones,
+// so the log can say "the video played at 1366x768, the sound was not muted, the mouth moved" instead of guessing.
+// Nothing here can carry text from the candidate: every field is a clamped number or a yes/no.
+const HEALTH_NUMBERS = new Set([
+  'connect_ms',        // from asking for the picture until the first picture frame was drawn
+  'first_speech_ms',   // from the first frame until the first piece of speech was sent
+  'video_w', 'video_h',
+  'video_ready_state', 'audio_ready_state',   // the browser's own 0..4 readiness
+  'video_tracks', 'audio_tracks',
+  'chunks_sent', 'parts_played', 'acks_played',
+  'speaking_events', 'silent_events',
+])
+const HEALTH_FLAGS = new Set([
+  'video_playing',     // the picture element is playing, not paused
+  'audio_paused',      // the sound element is paused (the browser may have blocked it until a tap)
+  'audio_muted',
+  'audio_blocked',     // the page tried to start the sound and the browser refused
+  'speaking_seen',     // the picture service said the mouth was moving at least once
+  'wide_picture',      // the picture is wider than tall (the 16:9 request was accepted)
+  'tab_visible',
+])
+const HEALTH_MOMENTS = new Set(['first_speech', 'later'])
+
+/**
+ * The known fields of one health report, cleaned. Anything unknown, of the wrong type or out of range is dropped.
+ * @param {{ interviewId?: unknown, health?: unknown }} [p]
+ */
+export function avatarHealthFields(p = {}) {
+  const { interviewId, health } = p || {}
+  const out = { interview: cleanProblemId(interviewId) }
+  const h = health && typeof health === 'object' && !Array.isArray(health) ? health : {}
+  for (const key of HEALTH_NUMBERS) {
+    const v = h[key]
+    if (typeof v === 'number' && Number.isFinite(v)) out[key] = Math.max(0, Math.min(Math.round(v), 10_000_000))
+  }
+  for (const key of HEALTH_FLAGS) {
+    if (typeof h[key] === 'boolean') out[key] = h[key]
+  }
+  out.moment = typeof h.moment === 'string' && HEALTH_MOMENTS.has(h.moment) ? h.moment : 'later'
+  return out
+}
+
 /**
  * The fields of one avatar problem as they go into a log line. Safe to call with anything.
  * @param {{ interviewId?: unknown, stage?: unknown, code?: unknown, reason?: unknown, status?: unknown, message?: unknown }} [p]

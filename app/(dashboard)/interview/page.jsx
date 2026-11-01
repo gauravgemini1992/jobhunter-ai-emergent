@@ -31,7 +31,7 @@ import {
   Sparkles, Loader2, Mic, MicOff, StopCircle, RotateCcw,
   MessageSquare, Brain, Users, Lightbulb, ArrowRight, Target,
   History, Volume2, VolumeX, PenSquare, Keyboard, CheckCircle2, AlertTriangle,
-  Timer, Type, Zap, Video,
+  Timer, Type, Zap, Video, Info,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
@@ -54,7 +54,8 @@ import {
   VideoConsentGate, CameraPreviewTile, VideoControlsBar, NetworkStatusChip,
   VideoCountdown, PauseResumeButton, VideoDiagnosticsNote,
 } from '@/packages/ui/nova/NovaVideoPresence'
-import { InterviewerAvatarStage } from '@/packages/ui/interview/InterviewerAvatarStage'
+// The video interview as a full-screen call (the interviewer fills the screen; see the file's header).
+import { AvatarCall } from '@/packages/ui/interview/AvatarCall'
 // The in-house illustrated face (opt-in via INTERVIEW_AVATAR_PROVIDER=internal) is loaded only when a
 // session actually uses it, so candidates on the normal or photoreal path never download it.
 const InternalInterviewerFace = dynamic(
@@ -75,9 +76,11 @@ import {
 // plain functions, tested in tests/interview/conversation-turns.mjs.
 import {
   TURN_MIN_CHARS, MAX_AUTO_SEND_FAILURES,
-  endOfTurnDelayMs, hasAnswerContent, captionTail, retryDelayPenaltyMs, conversationStatus, conversationControls,
-  isTerminalVoiceError, nextMicAction, joinSpeech,
+  endOfTurnDelayMs, hasAnswerContent, captionTail, retryDelayPenaltyMs, conversationStatus, callStatus, questionTextVisible,
+  conversationControls, isTerminalVoiceError, nextMicAction, joinSpeech,
 } from '@/lib/interview/conversation-turns'
+// The interviewer's goodbye while the report is built, and how long the page waits for it (lib/interview/goodbye.js).
+import { waitForGoodbye } from '@/lib/interview/goodbye'
 
 const TYPES = [
   { key: 'behavioral', label: 'Behavioral', icon: Users,        desc: 'STAR-format past-experience stories',   color: 'text-purple-400' },
@@ -99,6 +102,17 @@ const MODES = [
   { key: 'voice', label: 'Voice', icon: Mic,   desc: 'Nova asks each question aloud — you answer by speaking.' },
   { key: 'video', label: 'Video', icon: Video, desc: 'A live conversation: your interviewer asks, you just talk, and they follow up. Hands-free, camera on.' },
 ]
+
+// When the next question is slow to arrive (reading an answer takes the server a few seconds), a person says "give me a
+// moment". The interviewer does the same, this long after the answer was sent; the quick "mm-hm, thank you" before it is
+// spoken the instant the answer goes out. Both are fixed lines from the server (services/interview/opening.js).
+const BRIDGE_AFTER_MS = 3500
+// Whether the candidate wants the question written on the screen too (captions), remembered in this browser.
+const CAPTIONS_KEY = 'ncj_interview_captions_v1'
+// The last-resort limit on one unbroken stretch of the live interviewer speaking (a greeting, "mm-hm", a question). The video hook
+// ends a lost "silent" by itself (see SPEAKING_GRACE_MS there), so this only matters if something unexpected keeps the candidate's
+// microphone shut. It is far longer than any real stretch: the greeting and the first question together take about half a minute.
+const AVATAR_SPEECH_WATCHDOG_MS = 120000
 
 // Common English filler words we detect in the transcript.
 const FILLERS = ['um', 'uh', 'like', 'you know', 'actually', 'basically', 'literally', 'sort of', 'kind of', 'i mean', 'right', 'so yeah']
@@ -218,10 +232,24 @@ export default function InterviewPage() {
   // provider 'internal' (the default). It does not touch the Simli path above, which stays inert for it.
   const internalAvatar = useInternalAvatar({ avatarMeta: session?.avatar, enabled: videoMode })
   const avatarErrorToastedRef = useRef(false)
+  // The question the interviewer has already acknowledged an answer to ("mm-hm, thank you" is said once per question, not
+  // again when a send is retried).
+  const ackedQidRef = useRef(null)
+  // Which run of the interview this page is in. Hanging up (restart) moves it on, so an answer that was on its way when the
+  // candidate left cannot bring the old interview back onto the screen when its reply finally arrives.
+  const runIdRef = useRef(0)
+  // True while an answer is being sent. A ref (not state) so that two sends started in the same instant -- Ctrl+Enter in the
+  // typing box reaches both the box and the page -- cannot both get through before the first has had time to set `evaluating`.
+  const submittingRef = useRef(false)
+  // What complete() needs to know when it runs after an await: the values from before the await would be stale by then.
+  const liveRef = useRef({ muted: false, paused: false, avatarStatus: 'idle' })
+  useEffect(() => {
+    liveRef.current = { muted: voice.isMuted, paused, avatarStatus: avatar.status }
+  })
   useEffect(() => {
     if (avatar.status === 'error' && !avatarErrorToastedRef.current) {
       avatarErrorToastedRef.current = true
-      toast.error('The live interviewer avatar could not connect. Continuing with the standard voice interview.')
+      toast.error('The live video interviewer could not connect. Continuing with the standard voice interview.')
     }
     if (avatar.status !== 'error') avatarErrorToastedRef.current = false
   }, [avatar.status])
@@ -246,6 +274,10 @@ export default function InterviewPage() {
   // ---- Welcome Phase -------------------------------------------------------
   useEffect(() => {
     if (phase !== 'welcome' || !session || textMode) return
+    // In a video interview with a real interviewer on screen the interviewer greets the candidate themselves, by name,
+    // when the interview begins (see services/interview/opening.js). A different voice introducing itself as a
+    // "coach" first would be two people saying hello, so the brief stays on screen as text and is not read aloud.
+    if (videoMode && avatar.available) return
     // Nova reads the welcome + interview brief once.
     const durationEst = (session.question_count_target || 5) * 3
     const brief = `Hello, I'm ${nova.name}, your interview coach. ` +
@@ -257,7 +289,7 @@ export default function InterviewPage() {
       `When you are ready, tap "I'm ready" and we will begin.`
     if (voice.canSpeak && !voice.isMuted) voice.speak(brief).catch(() => {})
     return () => { try { voice.cancelSpeak() } catch {} }
-  }, [phase, session, textMode, voice.canSpeak, voice.isMuted])
+  }, [phase, session, textMode, voice.canSpeak, voice.isMuted, videoMode, avatar.available])
 
   const beginQuestioning = async () => {
     // CRITICAL for iOS Safari: mic permission MUST be requested inside a user
@@ -462,12 +494,34 @@ export default function InterviewPage() {
   // actually speaking.
   const avatarSpokenForQidRef = useRef(null)
   useEffect(() => {
-    if (phase !== 'live' || !activeQid || !videoMode || !avatar.available || voice.isMuted) return
+    // (A question that arrives while the call is paused waits for the candidate to come back; this effect runs again then.)
+    if (phase !== 'live' || !activeQid || !videoMode || !avatar.available || voice.isMuted || paused) return
     if (avatar.status !== 'ready' && avatar.status !== 'speaking') return
     if (avatarSpokenForQidRef.current === activeQid) return
     avatarSpokenForQidRef.current = activeQid
-    avatar.speakActiveQuestion()
-  }, [phase, activeQid, videoMode, avatar.available, avatar.status, avatar.speakActiveQuestion, voice.isMuted])
+    // (the id lets the server refuse a question that has been overtaken)
+    avatar.speakActiveQuestion({ qid: activeQid })
+  }, [phase, activeQid, videoMode, avatar.available, avatar.status, avatar.speakActiveQuestion, voice.isMuted, paused])
+
+  // Pausing the call or muting the interviewer cuts off whatever is being said right now. (While it is muted the question is
+  // on the screen as text.) Coming back -- resuming, or unmuting -- says the question again if it had not been heard to the end:
+  // the video hook knows whether it was (cut off, never spoken, or spoken while the browser kept the sound off).
+  const interruptInterviewer = avatar.interrupt
+  const replayIfUnheard = avatar.replayIfUnheard
+  const onHoldRef = useRef({ paused: false, muted: false })
+  useEffect(() => {
+    const before = onHoldRef.current
+    onHoldRef.current = { paused, muted: voice.isMuted }
+    if (paused || voice.isMuted) {
+      if (!before.paused && !before.muted) { try { interruptInterviewer() } catch { /* nothing was being said */ } }
+      return
+    }
+    if ((before.paused || before.muted) && phase === 'live' && videoMode && avatar.available && activeQid) {
+      try { replayIfUnheard(activeQid) } catch { /* best effort: the Repeat button is still there */ }
+    }
+    // Only the moment the candidate pauses, resumes, mutes or unmutes matters here, not every change of the other values.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paused, voice.isMuted])
 
   // Mic control. The browser provider passes CUMULATIVE final buffer each
   // time — so we OVERWRITE transcript with `f`, never append. Interim results
@@ -546,7 +600,8 @@ export default function InterviewPage() {
     // replaying via browser TTS while an avatar is active would produce a
     // second, overlapping voice.
     if (videoMode && avatar.available) {
-      if (avatar.status === 'ready' || avatar.status === 'speaking') avatar.speakActiveQuestion()
+      // (the candidate asked to hear the question again: just the question, not the greeting that opened the interview)
+      if (avatar.status === 'ready' || avatar.status === 'speaking') avatar.speakActiveQuestion({ repeat: true, qid: activeQid })
       return
     }
     if (!voice.canSpeak) return
@@ -600,7 +655,7 @@ export default function InterviewPage() {
     // against the same question. The server is now the sole authority on
     // question sequencing, so a double submit here would desync the client
     // from session.current_question.
-    if (evaluating || completing) return { ok: false, busy: true }
+    if (evaluating || completing || submittingRef.current) return { ok: false, busy: true }
     // The words still being recognised count too: submitting only the finalised part dropped the last sentence.
     const ans = (typeof override === 'string' ? override : composeDraft(transcript, voice.partial)).trim()
     if (!ans) {
@@ -615,7 +670,20 @@ export default function InterviewPage() {
     const fillers = countFillers(ans)
     const questionId = currentQuestion.id
     const wasFollowUp = isFollowUp
+    const run = runIdRef.current   // (if the candidate hangs up while this is on its way, the reply is ignored: see restart)
 
+    // A video interviewer reacts the instant an answer goes out ("mm-hm, thank you") and, if the next question is slow,
+    // says "give me a moment" -- the way a person fills the seconds they need. Never while the interviewer is muted, and the
+    // acknowledgement only once per question (a retried send does not say it again).
+    const interviewerReacts = conversational && videoMode && avatar.available && !voice.isMuted
+      && (avatar.status === 'ready' || avatar.status === 'speaking')
+    let bridgeTimer = null
+    if (interviewerReacts) {
+      if (ackedQidRef.current !== questionId) { ackedQidRef.current = questionId; avatar.speakAck() }
+      bridgeTimer = setTimeout(() => { bridgeTimer = null; avatar.speakBridge() }, BRIDGE_AFTER_MS)
+    }
+
+    submittingRef.current = true
     setEvaluating(true)
     try {
       const r = await fetch(`/api/interview/${session.id}/evaluate`, {
@@ -623,6 +691,8 @@ export default function InterviewPage() {
         body: JSON.stringify({ questionId, answer: ans }),
       })
       const d = await r.json()
+      clearTimeout(bridgeTimer); bridgeTimer = null // the reply is here: no "give me a moment" for a question that has arrived
+      if (runIdRef.current !== run) return { ok: false, stale: true }   // the candidate has left this interview meanwhile
       if (!r.ok) throw Object.assign(new Error(d.error || 'Evaluation failed'), { stale: shouldResyncAfterError(d.error) })
       setAnswers((a) => ({
         ...a,
@@ -650,14 +720,15 @@ export default function InterviewPage() {
         setSession((s) => s ? { ...s, current_question: d.next_question, coverage: d.coverage ?? s.coverage, turn_state: d.turn_state ?? s.turn_state } : s)
       } else if (turn.kind === 'complete') {
         setSession((s) => s ? { ...s, coverage: d.coverage ?? s.coverage, turn_state: d.turn_state ?? s.turn_state } : s)
-        await complete()
+        await complete({ goodbye: true })
       } else {
         let outcome = 'none'
         try { outcome = await resyncSession() } catch { /* fall through to completing with what we have */ }
-        if (outcome === 'none') await complete()
+        if (outcome === 'none') await complete({ goodbye: true })
       }
       return { ok: true }
     } catch (e) {
+      if (runIdRef.current !== run) return { ok: false, stale: true }
       if (e?.stale) {
         // The server has moved on from the question we sent (a double submit, a second tab, a lost reply). Re-read
         // where it is. A typed or spoken-and-reviewed answer is kept, so the candidate only has to press Submit
@@ -684,15 +755,32 @@ export default function InterviewPage() {
       // (A conversation shows its own "trying again" status instead of a toast.)
       if (!conversational) toast.error(e.message, { action: { label: 'Retry', onClick: () => submitAnswer() } })
       return { ok: false, error: e.message }
-    } finally { setEvaluating(false) }
+    } finally { clearTimeout(bridgeTimer); submittingRef.current = false; setEvaluating(false) }
   }
 
-  const complete = async () => {
+  // `opts.goodbye` is set when the interview has ended because there was nothing left to ask (not when the candidate ended
+  // it early): in a video interview the interviewer then says goodbye, in the same breath as the report being built.
+  const goodbyeStartedRef = useRef(false)
+  const complete = async (opts) => {
+    // (complete() often runs after an await, so what the candidate has done meanwhile -- muted the interviewer, paused -- is read
+    // from liveRef, not from the values this function was created with)
+    const live = liveRef.current
+    const run = runIdRef.current
+    const sayGoodbye = opts?.goodbye === true && !goodbyeStartedRef.current
+      && videoMode && avatar.available && !live.muted && !live.paused && (live.avatarStatus === 'ready' || live.avatarStatus === 'speaking')
+    if (sayGoodbye) goodbyeStartedRef.current = true
     setCompleting(true)
     try {
+      // The goodbye is spoken while the report is being built, so the wait is not silent. It is the server that writes it
+      // (services/interview/opening.js) and the server that decides the interview really has ended.
+      const goodbye = sayGoodbye ? avatar.speakClosing() : null
       const r = await fetch(`/api/interview/${session.id}/complete`, { method: 'POST' })
       const d = await r.json()
+      if (runIdRef.current !== run) return   // the candidate has left this interview meanwhile: its report does not take the screen
       if (!r.ok) throw new Error(d.error || 'Failed')
+      // Let the interviewer finish (a few seconds at most) before the report takes the screen and the connection closes.
+      const goodbyeOutcome = await waitForGoodbye(goodbye)
+      if (runIdRef.current !== run) return
       // Add client-side transcript aggregates.
       const allTranscript = Object.values(answers).map((a) => a.answer).join(' ')
       const totalMs = Object.values(answers).reduce((s, a) => s + (a.transcript_meta?.duration_ms || 0), 0)
@@ -747,10 +835,14 @@ export default function InterviewPage() {
           })
           .catch(() => { try { recording.releaseStream() } catch {} })
       }
-      if (voice.canSpeak && !voice.isMuted) {
+      // (When a live interviewer was on the call the plain voice says nothing more: a second, different voice closing the same
+      // interview, one of them reading out a percentage, would undo the conversation that just happened. The report is on the
+      // screen. Without one -- an ordinary voice interview, or a call whose picture failed -- the plain voice does the closing.)
+      const liveInterviewer = videoMode && avatar.available && live.avatarStatus !== 'error'
+      if (!liveInterviewer && goodbyeOutcome !== 'spoken' && goodbyeOutcome !== 'timeout' && voice.canSpeak && !liveRef.current.muted) {
         voice.speak(`That is a wrap. Your interview readiness is ${d.readiness_score} percent. Let us review together.`).catch(() => {})
       }
-    } catch (e) { toast.error(e.message) } finally { setCompleting(false) }
+    } catch (e) { if (runIdRef.current === run) toast.error(e.message) } finally { setCompleting(false) }
   }
 
   const endEarly = async () => {
@@ -759,10 +851,14 @@ export default function InterviewPage() {
       toast.error('Answer at least one question before ending.')
       return
     }
+    // (the interviewer stops mid-sentence: the candidate has ended the call)
+    try { avatar.interrupt() } catch { /* nothing was being said */ }
     await complete()
   }
 
   const restart = () => {
+    runIdRef.current += 1          // anything still on its way for the interview being left is ignored when it arrives
+    submittingRef.current = false
     if (voice.isListening) stopMic()
     voice.cancelSpeak()
     if (videoMode) video.stopPreview()
@@ -784,6 +880,8 @@ export default function InterviewPage() {
     // to call even if the avatar was never connected.
     avatar.disconnect()
     avatarSpokenForQidRef.current = null
+    ackedQidRef.current = null
+    goodbyeStartedRef.current = false
     setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setTranscript(''); setNovaSpokenForQid(null); setTextMode(false)
     setVideoModeRaw(false); setShowCountdown(false); setPaused(false); setRecordingId(null)
   }
@@ -832,6 +930,7 @@ export default function InterviewPage() {
               voice={voice}
               textMode={textMode} setTextMode={setTextMode}
               videoMode={videoMode} video={video}
+              interviewerName={videoMode && avatar.available && avatar.displayName ? avatar.displayName : null}
               showCountdown={showCountdown}
               onEnableVideo={handleEnableVideo}
               onUseAudioInstead={handleUseAudioInstead}
@@ -864,6 +963,7 @@ export default function InterviewPage() {
               submitAnswer={submitAnswer}
               evaluating={evaluating}
               endEarly={endEarly}
+              onLeave={restart}
               completing={completing}
             />
           )}
@@ -1128,8 +1228,10 @@ function DiagRow({ label, value, good, warn }) {
 
 function WelcomePhase({
   session, voice, textMode, setTextMode, onReady, onCancel,
-  videoMode, video, showCountdown, onEnableVideo, onUseAudioInstead, onCountdownDone,
+  videoMode, video, interviewerName, showCountdown, onEnableVideo, onUseAudioInstead, onCountdownDone,
 }) {
+  // With a real interviewer on screen (a video interview with an avatar) the brief is theirs, not Nova's.
+  const briefBy = interviewerName || nova.name
   const durationEst = (session.question_count_target || 5) * 3
   // Video mode needs the camera preview stream resolved before "I'm ready"
   // can meaningfully start the countdown -- the consent gate handles that.
@@ -1149,7 +1251,7 @@ function WelcomePhase({
             {videoMode && video.stream ? <CameraPreviewTile video={video} size="md" /> : <NovaAvatar speaking={voice.isSpeaking} size="lg" />}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-[10px] uppercase tracking-[0.32em] text-primary/80">{nova.name} · Interview brief</div>
+            <div className="text-[10px] uppercase tracking-[0.32em] text-primary/80">{briefBy} · Interview brief</div>
             <h2 className="mt-1 font-display text-2xl md:text-3xl leading-snug text-foreground/95">
               Ready when you are.
             </h2>
@@ -1158,6 +1260,14 @@ function WelcomePhase({
                 ? 'We will talk it through like a real interview: I ask, you answer out loud, and I reply when you pause. Your words appear live as captions, and if an answer is thin I will follow up before we move on. There is nothing to press while we talk.'
                 : "I'll speak each question aloud. You answer with your voice — your transcript builds live on screen. If a response is thin, I'll ask a follow-up before we move on."}
             </p>
+            {/* Said once, calmly, BEFORE the call starts (and not on the call itself): the candidate knows what they are
+                talking to, and then gets the real-call experience. */}
+            {videoMode && interviewerName ? (
+              <p data-testid="ai-disclosure" className="mt-3 inline-flex max-w-2xl items-start gap-2 text-[12px] leading-relaxed text-muted-foreground">
+                <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
+                <span>AI-led interview: your interviewer is an AI, so treat it like a real call.</span>
+              </p>
+            ) : null}
 
             <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-2 sm:gap-3">
               <BriefStat label="Interview type" value={capitalize(session.type)} />
@@ -1196,7 +1306,7 @@ function WelcomePhase({
                   className="text-[12px] uppercase tracking-widest text-muted-foreground hover:text-foreground transition inline-flex items-center gap-1.5"
                 >
                   {voice.isMuted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-                  {voice.isMuted ? 'Unmute Nova' : 'Mute Nova'}
+                  {voice.isMuted ? 'Unmute' : 'Mute'} {interviewerName ? 'interviewer' : 'Nova'}
                 </button>
                 <button
                   type="button"
@@ -1221,7 +1331,7 @@ function LivePhase({
   videoMode, video, avatar, internalAvatar, recordingActive, paused, onPause, onResume,
   showTranscript, setShowTranscript, editingTranscript, setEditingTranscript,
   startMic, stopMic, replayQuestion,
-  submitAnswer, evaluating, endEarly, completing,
+  submitAnswer, evaluating, endEarly, onLeave, completing,
 }) {
   // Part C avatar layer — true only when a real, connected-or-connecting
   // avatar is actually presenting this interview; every other mode
@@ -1232,7 +1342,9 @@ function LivePhase({
   // 12: fail explicitly, never fake — the honest failure already surfaced
   // once via the page-level toast in InterviewPage).
   const avatarActive = videoMode && avatar.available && avatar.status !== 'error'
-  const interviewerSpeaking = avatarActive ? avatar.speaking : voice.isSpeaking
+  // With a live interviewer, "speaking" covers the gaps too (a line is queued, being fetched, or still going out), so
+  // the microphone never opens in the half-second between "mm-hm, thank you" and the question.
+  const interviewerSpeaking = avatarActive ? (avatar.speaking || avatar.busy) : voice.isSpeaking
   // With a photoreal or in-house avatar the interviewer has a name and a face; otherwise it is Nova, as before.
   const askerName = avatarActive && avatar.displayName ? avatar.displayName
     : internalAvatar.active && internalAvatar.displayName ? internalAvatar.displayName
@@ -1348,6 +1460,22 @@ function LivePhase({
   })
   const busyMessage = completing ? 'Wrapping up your interview report…' : 'Reading your answer and preparing the next question…'
 
+  // ---- The call screen (a video interview with a live interviewer) -----------------------------------------------------------
+  // The question is ASKED, not written down. It appears as text only when the candidate turns captions on, mutes the
+  // interviewer, or the question could not be spoken (see questionTextVisible). The switch is remembered in this browser.
+  const [captionsOn, setCaptionsOn] = useState(false)
+  useEffect(() => {
+    try { setCaptionsOn(window.localStorage.getItem(CAPTIONS_KEY) === '1') } catch { /* private window: captions start off */ }
+  }, [])
+  const toggleCaptions = () => {
+    const next = !captionsOn
+    setCaptionsOn(next)
+    try { window.localStorage.setItem(CAPTIONS_KEY, next ? '1' : '0') } catch { /* not remembered; still switched */ }
+  }
+  const speechFailed = !!avatar.speechProblem && (!avatar.speechProblem.qid || avatar.speechProblem.qid === session.current_question?.id)
+  // (while the browser keeps the interviewer's sound off until a tap, the face talks and nobody hears it: the question is written too)
+  const showQuestionText = questionTextVisible({ captions: captionsOn, muted: voice.isMuted, speechFailed, blocked: avatarActive && !!avatar.audioBlocked })
+
   // The newest words the candidate has said or typed for this question. A recogniser that stops on its own drops the
   // words it had not finalised yet; this keeps them so the restarted recogniser carries them over.
   const bestDraftRef = useRef('')
@@ -1401,7 +1529,7 @@ function LivePhase({
     // A beat for the recogniser to hand over its last words; the text the timer was watching is what is sent.
     setTimeout(() => latest.current.submitAnswer(text), 150)
   }
-  const modeRef = useRef({ conversational: false })
+  const modeRef = useRef({ conversational: false, quick: false })
   // Stops whichever voice is talking (the browser's speech, or a connected avatar). Used by the stuck-speech watchdog.
   const cancelSpeech = () => {
     try { voice.cancelSpeak() } catch {}
@@ -1411,6 +1539,7 @@ function LivePhase({
   useEffect(() => {
     latest.current = { submitAnswer, stopMic, startMic, onTurnEnd, draft, cancelSpeech }
     modeRef.current.conversational = conversational
+    modeRef.current.quick = conversational && avatarActive
   })
   const silenceRef = useRef(null)
   if (!silenceRef.current) {
@@ -1418,7 +1547,9 @@ function LivePhase({
       onCountdown: setAutoSubmitIn,
       // Voice mode waits a fixed four seconds. A video conversation asks endOfTurnDelayMs instead: it waits longer
       // after "and then..." or "let me think", answers a long finished answer sooner, and never arms for "um".
-      delayMs: (text) => (modeRef.current.conversational ? endOfTurnDelayMs(text) : SILENCE_SUBMIT_MS),
+      // (With a live interviewer on screen the pause is the quick profile: the same rules, a shorter wait, so the
+      // conversation keeps its pace. Never shorter than a person's natural breath, see QUICK_PAUSE_*.)
+      delayMs: (text) => (modeRef.current.conversational ? endOfTurnDelayMs(text, { quick: modeRef.current.quick }) : SILENCE_SUBMIT_MS),
       minChars: () => (modeRef.current.conversational ? TURN_MIN_CHARS : MIN_AUTO_SUBMIT_CHARS),
       onFire: (text) => latest.current.onTurnEnd(text),
     })
@@ -1473,8 +1604,9 @@ function LivePhase({
     sendFailuresRef.current = 0; setSendFailures(0)
     sendConversationalAnswer(latest.current.draft)
   }
-  // Asking for the question again needs a voice to ask it with, and nothing else being said or sent right now.
-  const repeatDisabled = (avatarActive ? (avatar.status !== 'ready' && avatar.status !== 'speaking') : (!voice.canSpeak || voice.isMuted || voice.isSpeaking))
+  // Asking for the question again needs a voice to ask it with (a muted interviewer cannot be asked to speak), and nothing else being
+  // said or sent right now.
+  const repeatDisabled = (avatarActive ? (voice.isMuted || (avatar.status !== 'ready' && avatar.status !== 'speaking')) : (!voice.canSpeak || voice.isMuted || voice.isSpeaking))
     || (conversational && (sending || completing || paused))
 
   // Auto-start mic when Nova finishes speaking the question (voice mode only).
@@ -1514,9 +1646,19 @@ function LivePhase({
 
   // Record that the interviewer (Nova's browser TTS, or the real avatar)
   // started speaking for this question.
+  // (qKey is a dependency because the next question can arrive while the interviewer is still saying "mm-hm, thank you":
+  // `interviewerSpeaking` does not change then, but this is a new question and it has been spoken for.)
   useEffect(() => {
     if (interviewerSpeaking) { wasSpeakingRef.current = true; conv.current.spoke = true }
-  }, [interviewerSpeaking])
+  }, [interviewerSpeaking, qKey])
+
+  // The quick "mm-hm, thank you" is asked for ahead of time, as soon as the candidate starts answering, so it is ready the
+  // instant the answer goes out. (Asking again within 90 seconds is a no-op.)
+  const hasWords = hasAnswerContent(draft)
+  const prefetchAck = avatar.prefetchAck
+  useEffect(() => {
+    if (conversational && avatarActive && hasWords && !paused) { try { prefetchAck() } catch { /* best effort */ } }
+  }, [conversational, avatarActive, hasWords, paused, qKey, prefetchAck])
 
   // ---- Video conversation: the microphone opens by itself, and comes back by itself --------------------------
   // nextMicAction() (tested in plain node) decides; this effect only carries it out. It opens the microphone half a
@@ -1557,12 +1699,17 @@ function LivePhase({
   // No Submit and no mic button means a stuck voice cannot be worked around by the candidate, so: if the browser never
   // says the interviewer has finished speaking (a known speech-synthesis quirk), stop waiting after a generous time
   // for a question of this length, so the microphone can still open.
+  // (A live interviewer says more than the question: the greeting before the first one, "mm-hm", "give me a moment". The video hook
+  // knows exactly when it has finished and ends a lost "silent" itself, so for the live interviewer this is only a far-off last
+  // resort; the question's length says nothing about how long the whole stretch of speech is.)
   useEffect(() => {
     if (!conversational || !interviewerSpeaking) return
-    const ms = Math.min(90000, Math.max(15000, 8000 + String(activeQuestionText || '').length * 90))
+    const ms = avatarActive
+      ? AVATAR_SPEECH_WATCHDOG_MS
+      : Math.min(90000, Math.max(15000, 8000 + String(activeQuestionText || '').length * 90))
     const t = setTimeout(() => latest.current.cancelSpeech(), ms)
     return () => clearTimeout(t)
-  }, [conversational, interviewerSpeaking, activeQuestionText])
+  }, [conversational, interviewerSpeaking, activeQuestionText, avatarActive])
   // A microphone that never reports back must not leave the page waiting forever: after six seconds try again.
   useEffect(() => {
     if (!conversational || !requestingMic) return
@@ -1577,6 +1724,54 @@ function LivePhase({
     bestDraftRef.current = ''
   }, [qKey])
   useEffect(() => () => clearTimeout(retryTimerRef.current), [])
+
+  // ---- A video interview with a live interviewer is a call ------------------------------------------------------------------
+  // Everything above (the microphone opening by itself, the pause timer, retries, typing as a fallback) is the same for the
+  // call and for every other mode; only what is drawn differs. The interviewer fills the screen, the question is spoken
+  // rather than written, and nothing on it says "thinking" or what the interviewer is (the honest line is on the screen
+  // before the call). If the live picture fails, avatarActive turns false and the layout below takes over in the normal voice.
+  if (avatarActive) {
+    const voiceTrouble = (voice.error || micBlocked) && !textMode && (!conversational || micStalled)
+    const voiceNotice = !voiceTrouble ? ''
+      : (conversational && micStalled)
+        ? 'I could not keep your microphone open. Retry the microphone, or type your answer instead.'
+        : (voice.error?.userMessage || voice.error?.message || micHealthMessage || 'The microphone is not working.')
+    return (
+      <AvatarCall
+        avatar={avatar}
+        video={video}
+        name={askerName}
+        progress={`Question ${Math.min(askedCount + 1, total)} of ${total}`}
+        timer={timerLabel}
+        recording={!!recordingActive}
+        status={callStatus(status, { askerName, typing: typingNow })}
+        indicator={status.indicator}
+        ownWords={draft ? captionTail(draft) : ''}
+        sending={sending || completing}
+        questionText={showQuestionText ? (activeQuestionText || '') : ''}
+        captionsOn={captionsOn} onToggleCaptions={toggleCaptions}
+        muted={voice.isMuted} onToggleMute={voice.toggleMute}
+        paused={paused} onPause={onPause} onResume={onResume}
+        typing={typingNow} typedValue={transcript} onTypedChange={setTranscript} onTypedSubmit={() => submitAnswer()}
+        canSubmit={controls.canSubmit} submitLabel={controls.submitLabel}
+        typeToggleLabel={controls.typeToggleLabel} typeToggleDisabled={controls.typeToggleDisabled} onToggleTyping={toggleVideoTyping}
+        repeatLabel={controls.repeatLabel} repeatDisabled={repeatDisabled} onRepeat={handleRepeat}
+        showRetryMic={controls.showRetryMic} onRetryMic={retryMic} showRetrySend={controls.showRetrySend} onRetrySend={retrySend}
+        onEnd={endEarly} ending={completing}
+        // Hanging up before a single answer has been given just leaves (there is no report to build from nothing): the
+        // microphone is closed first, then the page does what Cancel does on the welcome screen. With words on their way (a
+        // half-said answer, one being sent) it asks first, because leaving would lose them.
+        nothingToReport={askedCount === 0}
+        canEndWithoutConfirm={askedCount === 0 && !sending && !completing && !hasWords}
+        onLeave={() => { try { if (voice.isListening) stopMic() } catch { /* closing anyway */ } onLeave?.() }}
+        // "Tap to hear your interviewer": the sound starts, and the question that was said into silence is said again.
+        onTapToHear={async () => { const ok = await avatar.resumeAudio(); if (ok) avatar.replayIfUnheard(session.current_question?.id) }}
+        notice={voiceNotice}
+        noticeActionLabel={voiceNotice ? 'Retry microphone' : ''}
+        onNoticeAction={conversational ? retryMic : handleRetryMic}
+      />
+    )
+  }
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
@@ -1671,9 +1866,7 @@ function LivePhase({
             feature existed — never a fake/placeholder avatar in its place
             (requirement 12). */}
         <div className="relative z-10">
-          {avatarActive ? (
-            <InterviewerAvatarStage avatar={avatar} size="lg" />
-          ) : internalAvatar.active ? (
+          {internalAvatar.active ? (
             // The free in-house avatar: this session's interviewer, drawn in code, speaking with the
             // browser's own voice. If it ever fails it hands over to the plain orb below.
             <InternalInterviewerFace

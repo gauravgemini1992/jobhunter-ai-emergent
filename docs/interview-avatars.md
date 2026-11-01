@@ -14,9 +14,16 @@ A `SIMLI_API_KEY` that happens to exist never switches the paid provider on by i
 
 ### What the candidate gets
 
-- A real-looking person on a video tile (waist-up, natural blinking and head movement) whose mouth follows the interviewer's voice.
+- **A video call, not a widget.** The interview opens as a full-screen call (`packages/ui/interview/AvatarCall.jsx`): the interviewer's picture fills the whole window (a 16:9 picture, so on a laptop or a big screen there is no empty space around it; on a phone held upright the middle of it is shown), the candidate's own camera is a small tile in the top corner, and the only things written on top are the interviewer's name, "Question 2 of 5", a timer, a small REC mark and a slim bar of round buttons (repeat the question, captions, mute the interviewer, type instead, pause, end). Nothing is hidden behind the call: it covers the dashboard, locks the page behind it and keeps keyboard focus inside it.
+- **The question is asked, not written down.** The interviewer says it. It appears as text only when the candidate turns captions on, mutes the interviewer, or the question could not be spoken (so nobody is ever left without it).
+- **The question is never lost.** Pausing the call or muting the interviewer cuts off whatever is being said at once (while muted, the question is written on the screen). Coming back (Resume, unmute, or "Tap to hear your interviewer" after a browser kept the sound off) says the question again from the start if it had not been heard to the end, and only then: a question that was heard in full is not repeated. A long greeting and first question is never cut off by a timer.
+- **Hanging up never strands anything.** With nothing answered yet, End simply leaves (the camera and microphone are released and the set-up screen is back; no report is built from nothing). With words half-said, half-typed, or an answer still being checked, it asks once first, because leaving would lose them; an answer that is still being checked when the candidate leaves changes nothing afterwards and nothing is said once they have gone. There is no microphone switch on the call (it only silenced the *recording*, not the listening, which is worse than none): Pause is what stops the microphone.
+- **No "thinking" and no label on the face.** There is no spinner under the picture and no "thinking", "reading", "AI" or "avatar" anywhere on the call (`callStatus()` in `lib/interview/conversation-turns.js` is the one place that decides what, if anything, is written, and its tests fail if those words come back). Whose turn it is shows as a colour on the round mark by the buttons, not as words.
+- **A natural rhythm.** The moment an answer is sent the interviewer says a short "mm-hm, thank you" (fixed lines, `services/interview/opening.js`), and if the next question is still not ready 3.5 seconds later, a short "give me a moment" (at most once per question). The microphone opens by itself half a second after the interviewer finishes, and a live interviewer answers after about 1.7 seconds of quiet instead of the 2.3 seconds of the plain voice interview (`endOfTurnDelayMs(text, { quick: true })`).
+- A real-looking person (waist-up, natural blinking and head movement) whose mouth follows the interviewer's voice.
 - A different person and a different voice for each of the nine interviewers, as in the roster in `services/interview/interviewer-persona.js`. Which one a candidate meets is still decided by the existing rotation and stored on the session; the avatar never changes it.
 - Warmth that comes through the voice. The faces themselves have no expression control (see the limits), so the delivery changes with the moment of the interview: welcoming at the start, genuinely appreciative after a strong answer, gentle, patient and reassuring after a weak one, attentive in between. The tone is picked from the last answer's stored verdict, so it adds no AI call, and it only changes how the already-chosen question is said, never what is asked or how anything is scored.
+- A personal opening and goodbye. The interviewer greets the candidate by first name, says who they are and what the conversation is for (the role and company the candidate typed), tells them how it will go in their own manner (a warm interviewer reassures, a direct one says it will ask for specifics) and then asks the first question. At the end, while the report is built, they thank the candidate and say the feedback is coming, without saying how it went. The words are written by code from the session's facts (`services/interview/opening.js`; see `docs/interview-engine.md`), not by a model, so they are checked, free and never say anything surprising.
 - If the avatar is unavailable for any reason (monthly cap reached, Simli down, the connection dropping mid-interview), the page carries on with the normal voice and orb. The interview is never blocked by the avatar.
 
 ### Who plays whom
@@ -74,7 +81,9 @@ A failure explains itself in the Render log within seconds, without anyone openi
 | `[avatar] speech not prepared` | The question's audio could not be made (the text-to-speech call failed). Same fields, `stage` = `speech`. |
 | `[avatar] reported by the page` | Something only a browser can see: the connection never opened (`stage` = `connect`, including the 15 second timeout), the stream ended or errored while running (`runtime`), or the page's own start-up or audio step failed. |
 
-The page reports through `POST /api/interview/:id/avatar/report` (signed in, rate limited like the other light AI calls). The text of a report comes from the browser, so it is treated as untrusted: control characters are removed, anything that looks like a token, key or password is replaced by `[hidden]`, the text is cut at 240 characters, the stage must be one of four known words, and the status must be a real HTTP status. A report never carries the candidate's words, an answer or a question, and the route reads no stored data and calls no paid service. The page sends at most six reports per interview and the same failure only once. Healthy endings and a candidate leaving on purpose send nothing.
+The page reports through `POST /api/interview/:id/avatar/report` (signed in, rate limited like the other light AI calls). (Until this was fixed the route was written but not listed in the API router, so no report from a browser ever reached the log. `tests/interview/avatar-problem.mjs` now reads the real router and the routes the page calls and fails if they ever disagree.) The text of a report comes from the browser, so it is treated as untrusted: control characters are removed, anything that looks like a token, key or password is replaced by `[hidden]`, the text is cut at 240 characters, the stage must be one of four known words, and the status must be a real HTTP status. A report never carries the candidate's words, an answer or a question, and the route reads no stored data and calls no paid service. The page sends at most six reports per interview and the same failure only once. Healthy endings and a candidate leaving on purpose send nothing.
+
+**What the candidate's browser actually did.** The server can see that a session was made and that speech was requested, but not whether the picture played or the sound came out. So once, a few seconds after the interviewer first speaks (and once more later), the page sends a handful of numbers and yes/no answers under `stage` = `health`: how long the connection took, the picture's size (and whether it is the wide one), whether the picture element is playing, whether the sound element is paused, muted or was blocked by the browser, whether the picture service reported the mouth moving, and how many pieces were played. Only these known fields are kept, each clamped to a sane range; it can carry no text from the candidate. At most two are sent per interview. If a candidate says "I could see her but heard nothing", this line is what to read.
 
 The interview id is logged under the key `interview`, not `session`, because the logger blanks any field called `session` as a possible login token.
 
@@ -83,7 +92,10 @@ The interview id is logged under the key `interview`, not `session`, because the
 | Variable | Effect |
 |---|---|
 | `SIMLI_MONTHLY_MINUTES_CAP` | Monthly cap in minutes, default 45. |
-| `SIMLI_CAMERA_ZOOM` | Starting camera zoom for the video, a number above 0 and at most 4. Unset uses Simli's own framing. Try it only if the faces look too distant or too close in the live tile. |
+| `SIMLI_CAMERA_ZOOM` | Starting camera zoom for the video, a number above 0 and at most 4. Unset uses Simli's own framing. Try it only if the faces look too distant or too close on the live call. |
+| `SIMLI_STREAM_WIDTH`, `SIMLI_STREAM_HEIGHT` | The picture Simli draws. Default 1366 x 768 (16:9) so it fills a laptop screen; any size Simli accepts (both sides 512 to 1920, shape 1:1, 16:9 or 9:16) is used, anything else means the default. |
+| `SIMLI_STREAM_FRAMING` | `off` asks for no size at all (Simli's own 768 x 768 square). Use it if Simli ever refuses the wide picture on the current plan: the page then shows the square picture cropped to fill the window. |
+| `SIMLI_AVATAR_POSITION_X`, `SIMLI_AVATAR_POSITION_Y` | Where the person sits on the canvas, 0 to 1 (default centred across, 1 = bottom edge). |
 | `SIMLI_CHARACTER_01_FACE_ID` … `SIMLI_CHARACTER_09_FACE_ID` | Use a custom face instead of the preset for that interviewer. |
 | `SIMLI_BASE_URL` | Leave empty for Simli's default. |
 | `INTERVIEW_TTS_MODEL`, `INTERVIEW_TTS_VOICE` | Speech model and the fallback voice. The delivery instructions are only sent to `gpt-4o*` speech models; older ones would reject them. |
@@ -97,24 +109,54 @@ getAvatarProvider(env)  -> session.avatar  ------------> useInterviewAvatar
   none | simli | internal   {character_id, available,      connect(): POST /avatar/session
                              provider}  (no key, no         SimliClient(token, video, audio, ice)
                              face id, ever)                 speakActiveQuestion(): POST /avatar/speech
-                                                              20 ms PCM chunks -> SimliClient
+                                                              speakClosing():        POST /avatar/speech
+                                                              speakAck() / speakBridge()
+                                                              20 ms PCM chunks -> SimliClient, paced to the
+                                                              clock (lib/interview/speech-pacer.js)
 POST /avatar/session
   budget.check()  -- usage from Simli history, cap, fail closed
   /compose/token  -- faceId, maxSessionLength cut to what is left
   /compose/ice
-POST /avatar/speech
-  question text from the STORED session (nothing from the client)
+POST /avatar/speech   body: nothing | {repeat: true} | {kind: 'closing' | 'ack' | 'bridge'}
+                      plus {part: 0..49} and {qid: '<question id>'}
+  refused, before anything is paid for, unless the interview is a
+  VIDEO interview that is still running and whose interviewer can
+  be shown (the goodbye may arrive just after the interview was
+  marked complete): avatar-not-video, avatar-not-running,
+  avatar-unavailable (picture service off, or out of minutes)
+  question text from the STORED session (nothing from the client);
+  the first question of a video interview comes with its greeting,
+  the goodbye is composed here and only after the interview ended;
+  'ack' ("mm-hm, thank you") and 'bridge' ("give me a moment") are
+  fixed lines picked by the session's seed
+  a long question is cut at a natural break into parts (the first
+  short, so the first words come quickly) and the page asks for
+  them one at a time; each part is cached for ten minutes
+  (24 MB, in memory); a job that never answers is given up on after
+  25 seconds so it cannot block that line for good. Starting an
+  interview prepares only the first question; after each answer the
+  next question and the "mm-hm" and "give me a moment" for the turn
+  after it are prepared in the background (and the page asks for the
+  "mm-hm" ahead as soon as the candidate starts speaking), so most
+  requests are a cache hit and nobody pays for lines an abandoned
+  interview never needed
   voice + delivery from the roster and the last answer's verdict
   OpenAI gpt-4o-mini-tts (PCM 24 kHz) -> resample 16 kHz -> base64
 ```
 
-The Simli key stays on the server. The browser receives a token that lives five minutes and the connection servers, and never calls the SDK helpers that take the key. The interview page asks for nothing but the session id: the character and the words come from the stored session, so the avatar cannot be pointed at a different person or made to say something else. The question-choice, answer-analysis and coverage code never references the avatar or its delivery; the tests check that.
+The Simli key stays on the server. The browser receives a token that lives five minutes and the connection servers, and never calls the SDK helpers that take the key. The interview page asks for nothing but the session id and, for speech, one of two closed switches (say the question again without the greeting; say the goodbye): the character and the words come from the stored session and from the server's own writer, so the avatar cannot be pointed at a different person or made to say something else. The question-choice, answer-analysis and coverage code never references the avatar or its delivery; the tests check that.
 
 ### Honest limits
 
-- **No expression control.** Simli's realtime API accepts audio, not "smile" or "look concerned" (its docs list playing animations on command as upcoming). Empathy is therefore carried by the voice and the wording, and by the lip-synced face moving naturally with it. Listening and idle moments look the weakest, because the face is only animated while it has audio to follow.
+- **No expression control, and that caps how lifelike it can look.** Simli's realtime API accepts audio, not "smile", "nod" or "look concerned" (its docs list playing animations on command as upcoming). The picture is generated by Simli's model: lip-sync, blinking and small head and shoulder movement come from it, and between sentences it plays its own idle motion (the session is created with `handleSilence`). Empathy is therefore carried by the voice and the wording. More human body language (nodding while you answer, gestures, a changing expression) is not something this service can be told to do; it would take a different provider, probably a paid one, and a decision about cost.
+- **Slow replies are covered, not removed.** After an answer is sent the server reads it and chooses the next question, which takes about four to nine seconds. The spoken "mm-hm" at once and the "give me a moment" after 3.5 seconds fill that time the way a person would; they do not shorten it.
+- **A quick turn can cut off a long thought.** The live interviewer replies after about 1.7 seconds of quiet (longer after a long answer). A candidate who pauses for longer than that in the middle of a thought can be cut off; pausing the interview or typing the answer avoids it.
+- **The interviewer is not hidden.** The welcome screen, before anything starts, says once and calmly: "AI-led interview: your interviewer is an AI, so treat it like a real call." Inside the call nothing repeats it, nothing says "avatar" or "thinking", and the interviewer never claims to be a person (the greeting and goodbye say who they are and what the conversation is for, nothing more). That is a deliberate line: telling people they are talking to an AI is a transparency duty in a growing number of places (for example Article 50 of the EU AI Act) and the right thing to do either way, and it costs the experience very little. Do not remove it, and do not add wording that suggests a human is on the call.
 - **Face match is approximate.** The presets are a fixed set. Leila H. is described with a hijab and no preset wears one; Rajiv M. and Daniel K. have no glasses; Peter H. looks younger than described. A custom face (paid plan) fixes any of these. Differences like these show only in the picture, never in anything said.
-- **Not fully tested against the live service.** The code follows Simli's published contract and is tested against fakes (no key was available in the build environment). The first real interview after switching it on found one gap that a fake could not (the guard's reading of a brand-new account, fixed above); the live token, ICE and video steps have not yet been seen working. Watch the Render log for `[avatar-budget]`, `[avatar]` and `[simli]` lines. If the framing looks off, try `SIMLI_CAMERA_ZOOM`.
+- **Not fully tested against the live service.** The code follows Simli's published contract and is tested against fakes (no key was available in the build environment). The first real interview after switching it on found one gap that a fake could not (the guard's reading of a brand-new account, fixed above), and once that was fixed the live face did appear on a real candidate's screen, so the token, connection and video steps have been seen working. What nobody has seen live yet: the interviewer speaking every line through that face (the speech-to-face hand-over, lip-sync and sound quality on real machines), the wide 1366×768 picture (whether the free plan accepts that size; if it does not, the connection is retried without it), the full-screen call layout and how the face is framed in it. The browser tests draw a still photo in place of the live video, so they prove the layout and the timing, not what the real face looks like. The page now sends one small "health" report after the first spoken line (did the face play, did the sound start, a few timings), so the first real interview shows in the Render log as an `[avatar] health` line. Watch the Render log for `[avatar-budget]`, `[avatar]` and `[simli]` lines. If the framing looks off, try `SIMLI_CAMERA_ZOOM`.
+- **The greeting and goodbye are fixed pools of wording, not a conversation.** They vary by the interview's seed and the interviewer's warmth but are not generated, so they cannot react to the candidate beyond the role, company and first name. The interviewer's reactions during the interview are the engine's existing lead-ins before a changed topic. If a candidate's profile has no usable first name the greeting simply omits it.
+- **The greeting adds roughly 15 to 20 seconds of avatar time per interview**, and the goodbye roughly 10, counted against the monthly minute cap like everything else the avatar says.
+- **The candidate's first name is sent to the voice service** (OpenAI text-to-speech) as part of the spoken greeting and goodbye, because the avatar has to say it. It is not in any prompt a model reads.
 - **Voices were not listened to.** The voice names are real OpenAI voices chosen to match each person's presented gender and manner; whether each sounds right is a matter of taste. Change `AVATAR_VOICES` to taste.
 - **Cost depends on Simli's current pricing**, which the cap bounds in minutes but not in dollars. Check their pricing page before raising the cap.
 
@@ -123,7 +165,8 @@ The Simli key stays on the server. The browser receives a token that lives five 
 ```
 npm run test:avatars            # all of the below
 npm run test:avatar-provider    # the provider switch and the nine-face mapping
-npm run test:photoreal-avatar   # the spending guard, voices and delivery, the service wiring, the failure log and report route, the browser hook
+npm run test:photoreal-avatar   # the spending guard, voices and delivery (including the goodbye's tone), the service wiring and the rules for when the server will make speech at all, the failure log and report route (and that every route the page calls is reachable through the router), how a line is cut into parts, the short-lived speech cache with its 25 s deadline, the pacer that hands sound to the face at speaking pace, and the browser hook (greeting, repeat and goodbye requests, interrupting, a question that was not heard being asked again)
+npm run test:interviewer-opening  # the greeting, goodbye, "mm-hm" and "give me a moment" writers, and the wait for the goodbye
 npm run test:internal-avatar    # the illustrated in-house avatar
 npm run test:create-simli-character
 ```

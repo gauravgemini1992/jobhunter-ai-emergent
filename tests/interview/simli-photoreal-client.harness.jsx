@@ -9,8 +9,8 @@ import { useInterviewAvatar } from '@/hooks/useInterviewAvatar'
 export { registry } from './simli-photoreal-client.fake-simli.mjs'
 export const ctx = { api: null, renders: 0 }
 
-function Demo({ avatarMeta, sessionId = 's1', connectTimeoutMs }) {
-  const api = useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs })
+function Demo({ avatarMeta, sessionId = 's1', connectTimeoutMs, speechTimeoutMs, speakingGraceMs }) {
+  const api = useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs, speechTimeoutMs, speakingGraceMs })
   ctx.api = api
   ctx.renders++
   return (

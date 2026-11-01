@@ -163,7 +163,11 @@ export function CameraPreviewTile({ video, size = 'md', className = '' }) {
 // ---------------------------------------------------------------------------
 // Compact control row: camera toggle, mic toggle, device selectors.
 // ---------------------------------------------------------------------------
-export function VideoControlsBar({ video }) {
+// `showMic={false}` leaves the microphone switch out: on the interview call it only silences the RECORDING of the candidate, while the
+// words the interviewer hears come from the browser's own speech recogniser, which keeps listening. A switch that looks like
+// "mute" and does not stop the listening would be worse than none; on the call, Pause is what turns the microphone off.
+// `large` makes the buttons 44 px, the size a finger needs on a phone.
+export function VideoControlsBar({ video, showMic = true, large = false }) {
   const hasMultiCam = video.devices.cameras.length > 1
   const hasMultiMic = video.devices.microphones.length > 1
   return (
@@ -175,15 +179,19 @@ export function VideoControlsBar({ video }) {
         offLabel="Turn camera on"
         onIcon={<Camera className="w-4 h-4" />}
         offIcon={<CameraOff className="w-4 h-4" />}
+        large={large}
       />
-      <IconToggle
-        active={video.micOn}
-        onClick={video.toggleMic}
-        onLabel="Mute microphone"
-        offLabel="Unmute microphone"
-        onIcon={<Mic className="w-4 h-4" />}
-        offIcon={<MicOff className="w-4 h-4" />}
-      />
+      {showMic ? (
+        <IconToggle
+          active={video.micOn}
+          onClick={video.toggleMic}
+          onLabel="Mute microphone"
+          offLabel="Unmute microphone"
+          onIcon={<Mic className="w-4 h-4" />}
+          offIcon={<MicOff className="w-4 h-4" />}
+          large={large}
+        />
+      ) : null}
       {hasMultiCam && (
         <Select value={video.selectedCameraId || undefined} onValueChange={video.selectCamera}>
           <SelectTrigger className="h-9 rounded-full text-[11px] bg-white/[0.03] border-white/10 px-3 w-auto min-w-[130px]">
@@ -208,7 +216,7 @@ export function VideoControlsBar({ video }) {
   )
 }
 
-function IconToggle({ active, onClick, onLabel, offLabel, onIcon, offIcon }) {
+function IconToggle({ active, onClick, onLabel, offLabel, onIcon, offIcon, large = false }) {
   return (
     <button
       type="button"
@@ -216,7 +224,8 @@ function IconToggle({ active, onClick, onLabel, offLabel, onIcon, offIcon }) {
       aria-label={active ? onLabel : offLabel}
       title={active ? onLabel : offLabel}
       className={cn(
-        'w-9 h-9 rounded-full grid place-items-center border transition',
+        large ? 'w-11 h-11' : 'w-9 h-9',
+        'rounded-full grid place-items-center border transition',
         active ? 'border-purple-500/50 bg-purple-500/10 text-purple-300' : 'border-red-500/40 bg-red-500/10 text-red-300'
       )}
     >

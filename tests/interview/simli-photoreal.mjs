@@ -446,6 +446,86 @@ try {
     await p2.createRealtimeSession({ faceId: FACE })
     t.eq('camera' in tokenBody(api2), false, 'an out-of-range zoom is dropped, never sent')
   }
+  // The picture shape: a wide frame, so the interviewer can fill a laptop screen like a real video call (Trinity-2 faces).
+  {
+    const SIMLI_ENV_FOR_FRAMING = { INTERVIEW_AVATAR_PROVIDER: 'simli', SIMLI_API_KEY: KEY }
+    t.eq([providerMod.DEFAULT_STREAM_WIDTH, providerMod.DEFAULT_STREAM_HEIGHT], [1366, 768], 'the default wide picture is 1366x768, the 16:9 size Simli\'s own interview example uses')
+    for (const [w, h, ok] of [[1366, 768, true], [1280, 720, true], [1920, 1080, true], [1024, 576, true], [768, 768, true], [768, 1365, true], [720, 1280, true], [910, 512, true], [911, 512, true], [1600, 900, true], [1366, 767, false], [1000, 700, false], [800, 600, false], [511, 511, false], [1920, 1081, false], [2560, 1440, false], [3840, 2160, false], [1366.5, 768, false], ['1366', 768, false], [null, null, false], [NaN, 768, false]]) {
+      t.eq(providerMod.isAllowedStreamShape(w, h), ok, `shape ${JSON.stringify(w)}x${JSON.stringify(h)} ${ok ? 'is allowed' : 'is refused'}`)
+    }
+    const dflt = { streaming_width: 1366, streaming_height: 768, avatar_position_x: 0.5, avatar_position_y: 1 }
+    t.eq(providerMod.parseStreamFraming({}), dflt, 'framing: nothing set = the default wide picture, centred, anchored at the bottom')
+    t.eq(providerMod.parseStreamFraming(undefined), providerMod.parseStreamFraming(process.env), 'framing: no argument reads the real environment')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_STREAM_FRAMING: 'off' }), null, 'framing: off = ask for no size')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_STREAM_FRAMING: ' OFF ' }), null, 'framing: off is read leniently')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_STREAM_FRAMING: 'on' }), dflt, 'framing: any other value of the switch keeps it on')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_STREAM_WIDTH: '1280', SIMLI_STREAM_HEIGHT: '720' }), { ...dflt, streaming_width: 1280, streaming_height: 720 }, 'framing: a valid size is taken as written')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_STREAM_WIDTH: '1280' }), dflt, 'framing: only one side given = the default size (never half of a size)')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_STREAM_WIDTH: '1280', SIMLI_STREAM_HEIGHT: '800' }), dflt, 'framing: a shape Simli would refuse = the default size')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_STREAM_WIDTH: 'wide', SIMLI_STREAM_HEIGHT: 'tall' }), dflt, 'framing: text = the default size')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_AVATAR_POSITION_X: '0.4', SIMLI_AVATAR_POSITION_Y: '0.9' }), { ...dflt, avatar_position_x: 0.4, avatar_position_y: 0.9 }, 'framing: positions in 0..1 are taken')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_AVATAR_POSITION_X: '0', SIMLI_AVATAR_POSITION_Y: '0' }), { ...dflt, avatar_position_x: 0, avatar_position_y: 0 }, 'framing: zero is a real position, not "unset"')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_AVATAR_POSITION_X: '1.5', SIMLI_AVATAR_POSITION_Y: '-1' }), dflt, 'framing: positions outside 0..1 = the defaults')
+    t.eq(providerMod.parseStreamFraming({ SIMLI_AVATAR_POSITION_X: '', SIMLI_AVATAR_POSITION_Y: 'abc' }), dflt, 'framing: empty / text positions = the defaults')
+
+    // asked for in the token request, next to everything that was already there
+    const api = simliApi(); const p = new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api, framing: dflt, cameraZoom: 1.2 })
+    await p.createRealtimeSession({ faceId: FACE, sessionAggregator: 'interview:abc' })
+    const body = tokenBody(api)
+    t.eq([body.streaming_width, body.streaming_height, body.avatar_position_x, body.avatar_position_y], [1366, 768, 0.5, 1], 'the wide picture is asked for in the token request')
+    t.eq([body.faceId, body.apiVersion, body.handleSilence, body.audioInputFormat, body.camera], [FACE, 'v2', true, 'pcm16', { zoom: 1.2 }], 'next to everything the request already carried')
+    t.eq(api.calls.filter(c => c.url.endsWith('/compose/token')).length, 1, 'one token request when Simli accepts it')
+    // without a framing nothing about the shape is sent
+    const api0 = simliApi(); await new SimliAvatarProvider({ apiKey: KEY, fetchImpl: api0 }).createRealtimeSession({ faceId: FACE })
+    t.eq(Object.keys(tokenBody(api0)).filter(k => /^(streaming_|avatar_position)/.test(k)), [], 'framing null: no size field is sent')
+
+    // Simli refuses the shape: the session is asked for again WITHOUT it (the candidate loses nothing but the wide picture)
+    const warns = []; const realWarn = console.warn; console.warn = (...a) => warns.push(a.join(' '))
+    try {
+      for (const status of [400, 403, 422]) {
+        const seen = []
+        const refuseShape = async (url, o = {}) => {
+          seen.push({ url: String(url), body: o.body ? JSON.parse(o.body) : null })
+          if (String(url).endsWith('/compose/token')) {
+            const b = JSON.parse(o.body)
+            if ('streaming_width' in b) return json({ detail: 'streaming_width not allowed on this plan' }, status)
+            return json({ session_token: 'tok-narrow' })
+          }
+          if (String(url).endsWith('/compose/ice')) return json([])
+          throw new Error(`unexpected ${url}`)
+        }
+        const handle = await new SimliAvatarProvider({ apiKey: KEY, fetchImpl: refuseShape, framing: dflt }).createRealtimeSession({ faceId: FACE })
+        const tokens = seen.filter(s => s.url.endsWith('/compose/token'))
+        t.eq([handle.sessionToken, tokens.length], ['tok-narrow', 2], `a ${status} about the picture shape: asked again, and the session starts`)
+        t.ok('streaming_width' in tokens[0].body && !Object.keys(tokens[1].body).some(k => /^(streaming_|avatar_position)/.test(k)), `${status}: the second request carries no shape at all`)
+        t.eq([tokens[1].body.faceId, tokens[1].body.maxIdleTime, tokens[1].body.audioInputFormat], [FACE, 480, 'pcm16'], `${status}: and the rest of it is the same`)
+      }
+      t.ok(warns.some(w => /wide picture was refused/.test(w) && /not allowed on this plan/.test(w)), 'the refusal and Simli\'s reason are logged', warns.join(' | '))
+      t.ok(!warns.some(w => w.includes(KEY)), 'without the key')
+    } finally { console.warn = realWarn }
+    // failures that are not about the shape are not retried
+    for (const status of [401, 429, 500, 503]) {
+      let calls = 0
+      const down = async (url) => { if (String(url).endsWith('/compose/token')) { calls++; return json({ detail: 'nope' }, status) } return json([]) }
+      let err = null
+      try { await new SimliAvatarProvider({ apiKey: KEY, fetchImpl: down, framing: dflt }).createRealtimeSession({ faceId: FACE }) } catch (e) { err = e }
+      t.eq([calls, err?.status], [1, status], `a ${status} is not about the shape: one request, raised as it is`)
+    }
+    // no shape was sent, so a 422 cannot be about it: not retried
+    {
+      let calls = 0
+      const bad = async (url) => { if (String(url).endsWith('/compose/token')) { calls++; return json({ detail: 'bad' }, 422) } return json([]) }
+      let err = null
+      try { await new SimliAvatarProvider({ apiKey: KEY, fetchImpl: bad }).createRealtimeSession({ faceId: FACE }) } catch (e) { err = e }
+      t.eq([calls, err?.status], [1, 422], 'with no shape asked for, a 422 is raised after one request')
+    }
+    // the production factory asks for the wide picture by default and honours the switches
+    const wide = getAvatarProvider(SIMLI_ENV_FOR_FRAMING)
+    t.ok(wide._framing && wide._framing.streaming_width === 1366, 'the production provider asks for the wide picture by default')
+    t.eq(getAvatarProvider({ ...SIMLI_ENV_FOR_FRAMING, SIMLI_STREAM_FRAMING: 'off' })._framing, null, 'and SIMLI_STREAM_FRAMING=off turns that off')
+    t.ok(getAvatarProvider({ ...SIMLI_ENV_FOR_FRAMING, SIMLI_STREAM_WIDTH: '1280', SIMLI_STREAM_HEIGHT: '720' }) !== wide, 'a changed shape builds a new provider')
+    t.ok(getAvatarProvider(SIMLI_ENV_FOR_FRAMING) === wide, 'and the same settings reuse one')
+  }
   {
     // voice + delivery reach the text-to-speech step, and only when given
     const seen = []
@@ -455,6 +535,106 @@ try {
     t.eq(seen[0], { text: 'Tell me about yourself.', userId: 'u1', voice: 'coral', instructions: 'Be warm.' }, 'text is trimmed and voice + instructions are passed through')
     await p.prepareSpeechAudio({ text: 'Hello', userId: 'u1' })
     t.eq(['voice' in seen[1], 'instructions' in seen[1]], [false, false], 'when omitted, the provider\'s own defaults apply (the keys are not sent at all)')
+  }
+  {
+    // the same line is made once (the speech memory), and a different voice or delivery is a different line
+    let made = 0
+    const gate = { wait: null }
+    const tts = { name: 'fake', supportsTTS: () => true, synthesizeSpeech: async () => { made += 1; if (gate.wait) await gate.wait; return { bytes: Buffer.alloc(48000), sampleRate: 24000 } } }
+    const p = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts })
+    const a = await p.prepareSpeechAudio({ text: 'Hello there.', userId: 'u1', voice: 'coral', instructions: 'Be warm.' })
+    t.eq([a.format, a.sampleRate, a.channels], ['pcm_s16le', 16000, 1], 'the audio is 16-bit mono at the rate the picture service takes')
+    t.near(a.durationMs, 1000, 2, 'the length is sent along (one second of 24 kHz sound is one second at 16 kHz), so the page can pace and time out without guessing')
+    t.eq(a.audioBase64.length, Math.ceil(32000 / 3) * 4, 'and the audio is the right size for that length')
+    const b = await p.prepareSpeechAudio({ text: '  Hello there.  ', userId: 'someone-else', voice: 'coral', instructions: 'Be warm.' })
+    t.eq([made, b === a], [1, true], 'the same words in the same voice and delivery are made once, whoever asks')
+    await p.prepareSpeechAudio({ text: 'Hello there.', userId: 'u1', voice: 'sage', instructions: 'Be warm.' })
+    await p.prepareSpeechAudio({ text: 'Hello there.', userId: 'u1', voice: 'coral', instructions: 'Be stern.' })
+    await p.prepareSpeechAudio({ text: 'Hello there!', userId: 'u1', voice: 'coral', instructions: 'Be warm.' })
+    t.eq(made, 4, 'a different voice, a different delivery, or different words are each made separately')
+
+    // two requests at the same moment are one job
+    let release
+    gate.wait = new Promise((r) => { release = r })
+    const before = made
+    const first = p.prepareSpeechAudio({ text: 'At the same moment.', userId: 'u1', voice: 'coral' })
+    const second = p.prepareSpeechAudio({ text: 'At the same moment.', userId: 'u1', voice: 'coral' })
+    await new Promise((r) => setImmediate(r))
+    release()
+    const [one, two] = await Promise.all([first, second])
+    gate.wait = null
+    t.eq([made - before, one === two], [1, true], 'two requests for one line at the same moment cost one speech job')
+
+    // a failure is not kept
+    let calls = 0
+    const flaky = { name: 'flaky', supportsTTS: () => true, synthesizeSpeech: async () => { calls += 1; if (calls === 1) throw new Error('busy'); return { bytes: Buffer.alloc(4800), sampleRate: 24000 } } }
+    const pf = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: flaky })
+    await t.rejects(() => pf.prepareSpeechAudio({ text: 'Try again.', userId: 'u1' }), 'the first attempt fails')
+    const ok = await pf.prepareSpeechAudio({ text: 'Try again.', userId: 'u1' })
+    t.eq([calls, ok.format], [2, 'pcm_s16le'], 'the next request tries again and succeeds')
+  }
+  {
+    // the memory can be turned off, or replaced
+    let made = 0
+    const tts = { name: 'fake', supportsTTS: () => true, synthesizeSpeech: async () => { made += 1; return { bytes: Buffer.alloc(4800), sampleRate: 24000 } } }
+    const off = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts, speechCache: null })
+    await off.prepareSpeechAudio({ text: 'Same.', userId: 'u1' })
+    await off.prepareSpeechAudio({ text: 'Same.', userId: 'u1' })
+    t.eq(made, 2, 'with the speech memory switched off (speechCache: null) every request is made afresh')
+    const mine = { calls: 0, getOrMake(key, make) { this.calls += 1; return make() } }
+    const custom = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts, speechCache: mine })
+    await custom.prepareSpeechAudio({ text: 'Same.', userId: 'u1' })
+    t.eq(mine.calls, 1, 'and a memory of the caller\'s own can be used instead')
+    const a = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts })
+    const b = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts })
+    made = 0
+    await a.prepareSpeechAudio({ text: 'Same.', userId: 'u1' })
+    await b.prepareSpeechAudio({ text: 'Same.', userId: 'u1' })
+    t.eq(made, 2, 'two providers do not share a memory')
+  }
+  {
+    // speech made ahead of time
+    let made = 0
+    const tts = { name: 'fake', supportsTTS: () => true, synthesizeSpeech: async () => { made += 1; return { bytes: Buffer.alloc(9600), sampleRate: 24000 } } }
+    const p = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts })
+    t.eq(p.warmSpeechAudio({ text: 'Warm me up.', userId: 'u1', voice: 'coral', instructions: 'Calm.' }), undefined, 'making speech ahead of time returns nothing and does not make anyone wait')
+    const asked = await p.prepareSpeechAudio({ text: 'Warm me up.', userId: 'u1', voice: 'coral', instructions: 'Calm.' })
+    t.eq([made, asked.format], [1, 'pcm_s16le'], 'a line made ahead is what the page gets later, without a second speech job')
+    p.warmSpeechAudio({ text: 'Warm me up.', userId: 'u1', voice: 'coral', instructions: 'Calm.' })
+    await new Promise((r) => setImmediate(r))
+    t.eq(made, 1, 'and making it ahead twice makes it once')
+
+    // it never throws, whatever it is given or whatever goes wrong
+    for (const bad of [undefined, null, {}, { text: '' }, { text: '   ' }, { text: 42 }, 'text']) {
+      let threw = false
+      try { p.warmSpeechAudio(bad) } catch { threw = true }
+      t.eq(threw, false, `making ${JSON.stringify(bad)} ahead of time is quietly ignored`)
+    }
+    const broken = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: { name: 'broken', supportsTTS: () => true, synthesizeSpeech: async () => { throw new Error('speech service down') } } })
+    let unhandled = null
+    const onUnhandled = (e) => { unhandled = e }
+    process.once('unhandledRejection', onUnhandled)
+    broken.warmSpeechAudio({ text: 'This will fail.', userId: 'u1' })
+    await new Promise((r) => setTimeout(r, 30))
+    process.off('unhandledRejection', onUnhandled)
+    t.eq(unhandled, null, 'a failure while making speech ahead is not an unhandled error (nothing crashes later)')
+    const lateAsk = await broken.prepareSpeechAudio({ text: 'This will fail.', userId: 'u1' }).catch((e) => e)
+    t.ok(lateAsk instanceof Error, 'and the real request, when it comes, sees the real failure rather than a remembered one')
+
+    const noKey = new SimliAvatarProvider({ apiKey: null, ttsProvider: tts })
+    made = 0
+    noKey.warmSpeechAudio({ text: 'No key.', userId: 'u1' })
+    await new Promise((r) => setImmediate(r))
+    t.eq(made, 0, 'an unconfigured provider makes nothing (and says nothing)')
+  }
+  {
+    // the base provider knows the method too, so nothing has to check which provider is in use
+    const { InterviewAvatarProvider, NullAvatarProvider } = await import('@/services/interview/avatar/avatar-provider.js')
+    for (const Provider of [InterviewAvatarProvider, NullAvatarProvider]) {
+      const base = new Provider()
+      t.eq(typeof base.warmSpeechAudio, 'function', `${Provider.name}: can be asked to make speech ahead of time`)
+      t.eq(base.warmSpeechAudio({ text: 'x' }), undefined, `${Provider.name}: and by default does nothing`)
+    }
   }
 
   // =========================================================================================================
@@ -531,10 +711,13 @@ try {
     ['answers that is not a list', { answers: 'nope' }, 'opening'],
   ]) t.eq(momentForSession(session), expected, `moment: ${label} -> ${expected}`)
 
-  const MOMENTS = ['opening', 'after_strong', 'after_weak', 'steady']
+  const MOMENTS = ['opening', 'after_strong', 'after_weak', 'steady', 'closing']
   const byMoment = Object.fromEntries(MOMENTS.map(m => [m, speechInstructions({ characterId: 1, moment: m })]))
-  t.eq(new Set(MOMENTS.map(m => byMoment[m].instructions)).size, 4, 'the four moments are delivered differently')
+  t.eq(new Set(MOMENTS.map(m => byMoment[m].instructions)).size, 5, 'the five moments are delivered differently')
   t.ok(/welcoming/i.test(byMoment.opening.instructions), 'the opening is welcoming and relaxed')
+  t.ok(/wrapping up a good conversation/i.test(byMoment.closing.instructions) && /unhurried/i.test(byMoment.closing.instructions) && /never sound like you are announcing a result/i.test(byMoment.closing.instructions), 'the goodbye is warm and unhurried, and never announces a result')
+  t.eq(expressionForMoment('closing'), 'ACKNOWLEDGING', 'and its expression is the roster\'s ACKNOWLEDGING')
+  t.eq(momentForSession({ answers: [ans('weak'), ans('weak')] }), 'after_weak', 'the goodbye is never read off a session: the caller asks for it by name')
   t.ok(/appreciative/i.test(byMoment.after_strong.instructions), 'after a strong answer the interviewer sounds genuinely appreciative')
   t.ok(/gentle/i.test(byMoment.after_weak.instructions) && /patient/i.test(byMoment.after_weak.instructions) && /reassuring/i.test(byMoment.after_weak.instructions), 'after a weak answer the interviewer is gentle, patient and reassuring')
   t.ok(/never sound disappointed or critical/i.test(byMoment.after_weak.instructions), 'and is told never to sound disappointed or critical')
@@ -600,10 +783,12 @@ try {
     const ttsCalls = []
     OpenAIProvider.prototype.synthesizeSpeech = async function (params) { ttsCalls.push(params); return { bytes: Buffer.alloc(4800), sampleRate: 24000, format: 'pcm_s16le', channels: 1, model: 'm', voice: params.voice, requestedAt: '' } }
     const sessions = {
-      s_open: { persona: { character: { id: 1 }, warmth: 4 }, current_question: { question: 'Tell me about yourself.' }, answers: [] },
-      s_strong: { persona: { character: { id: 4 }, warmth: 4 }, current_question: { question: 'What did you learn from that project?' }, answers: [ans('excellent', 93)] },
-      s_weak: { persona: { character: { id: 7 }, warmth: 2 }, current_question: { question: 'How would you handle that differently?' }, answers: [ans('strong', 80), ans('weak', 31)] },
-      s_noq: { persona: { character: { id: 2 } }, current_question: null, answers: [] },
+      s_open: { mode: 'video', status: 'in_progress', persona: { character: { id: 1 }, warmth: 4 }, current_question: { question: 'Tell me about yourself.' }, answers: [] },
+      s_strong: { mode: 'video', status: 'in_progress', persona: { character: { id: 4 }, warmth: 4 }, current_question: { question: 'What did you learn from that project?' }, answers: [ans('excellent', 93)] },
+      s_weak: { mode: 'video', status: 'in_progress', persona: { character: { id: 7 }, warmth: 2 }, current_question: { question: 'How would you handle that differently?' }, answers: [ans('strong', 80), ans('weak', 31)] },
+      s_noq: { mode: 'video', status: 'in_progress', persona: { character: { id: 2 } }, current_question: null, answers: [] },
+      s_text: { mode: 'text', status: 'in_progress', persona: { character: { id: 1 }, warmth: 4 }, current_question: { question: 'Tell me about yourself.' }, answers: [] },
+      s_over: { mode: 'video', status: 'complete', persona: { character: { id: 1 }, warmth: 4 }, current_question: { question: 'Tell me about yourself.' }, answers: [] },
       s_nochar: { persona: {}, current_question: { question: 'x' }, answers: [] },
       s_char2: { persona: { character: { id: 2 } }, current_question: { question: 'x' }, answers: [] },
     }
@@ -623,6 +808,8 @@ try {
       await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 'missing' }), 'an unknown session is refused', undefined)
       await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'someone-else', sessionId: 's_open' }), 'another user\'s session is refused', undefined)
       await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_noq' }), 'a session with no question has nothing to say', 'avatar-no-question')
+      await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_text' }), 'a text interview has no live interviewer, so nothing is spoken for it', 'avatar-not-video')
+      await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_over' }), 'and neither is an interview that has already ended', 'avatar-not-running')
       t.eq(ttsCalls.length, 0, 'and no speech is paid for in those cases')
       process.env.INTERVIEW_AVATAR_PROVIDER = 'none'
       await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_open' }), 'with the avatar switched off, no speech is prepared', 'avatar-unavailable')
@@ -669,8 +856,18 @@ try {
     t.ok(/avatar\.displayName/.test(page), 'the caption under the face uses the interviewer name from the avatar hook')
 
     const serviceSrc = read('services/interview/interview.service.js')
-    t.ok(/avatarSpeechDelivery\(session\)/.test(serviceSrc) && /prepareSpeechAudio\(\{ text, userId, voice, instructions \}\)/.test(serviceSrc), 'the service derives voice and delivery from the stored session and passes them on')
-    t.ok(/async prepareAvatarSpeech\(\{ userId, sessionId \}\)/.test(serviceSrc) && /async createAvatarSession\(\{ userId, sessionId \}\)/.test(serviceSrc), 'and still accepts nothing from the client but the session id')
+    t.ok(/avatarSpeechDelivery\(session\)/.test(serviceSrc) && /const common = \{ userId, voice: plan\.delivery\.voice, instructions: plan\.delivery\.instructions \}/.test(serviceSrc) && /prepareSpeechAudio\(\{ text: (plan\.text|pieces\[part\]), \.\.\.common \}\)/.test(serviceSrc), 'the service derives voice and delivery from the stored session and passes them on')
+    // The speech request carries the session id and CLOSED switches only (which kind of line; say the question again
+    // without the greeting; which part; which question the page means), never words: what is said is written by the
+    // server (the engine's question, and opening.js's greeting, goodbye, acknowledgement and bridge lines).
+    const routeSrc = read('app/api/[[...path]]/route.js')
+    const speechLine = routeSrc.split('\n').find(l => l.includes("sub === 'avatar/speech'")) || ''
+    t.ok(/async prepareAvatarSpeech\(\{ userId, sessionId, repeat = false, kind = 'question', part, qid \}\)/.test(serviceSrc) && /async createAvatarSession\(\{ userId, sessionId \}\)/.test(serviceSrc), 'and accepts nothing from the client but the session id and the closed switches')
+    t.ok(!/prepareAvatarSpeech\(\{[^}]*\btext\b/.test(serviceSrc) && !/prepareAvatarSpeech\(\{[^}]*\btext\b/.test(speechLine), 'never a text to say')
+    t.ok(/repeat: speechBody\?\.repeat === true/.test(speechLine) && /\['closing', 'ack', 'bridge'\]\.includes\(speechBody\?\.kind\) \? speechBody\.kind : 'question'/.test(speechLine), 'the route turns the body into exactly those: a true, and one of four kinds (anything else is the question)')
+    t.ok(/Number\.isInteger\(speechBody\?\.part\)/.test(speechLine) && /\/\^\[A-Za-z0-9_-\]\{1,64\}\$\/\.test\(speechBody\.qid\)/.test(speechLine), 'a part is a small whole number and a question id looks like an id; nothing else gets through')
+    t.ok(!/speechBody\??\.(text|message|content|words)/.test(speechLine), 'and reads no words from the body')
+    t.ok(/checkLimit\(userId, 'avatar_speech'\)/.test(speechLine) && !/ai_expensive/.test(speechLine), 'speech has its own, wider rate limit (several requests per turn must never be refused mid-conversation)')
 
     const scoringFiles = ['services/interview/interview-orchestrator.js', 'services/interview/answer-analysis.service.js', 'services/interview/competency-coverage.js']
     t.ok(scoringFiles.every(f => !/speech-style|simli|avatar/i.test(read(f))), 'question choice, answer analysis and coverage never reference the avatar or its delivery (empathy is presentation only)')

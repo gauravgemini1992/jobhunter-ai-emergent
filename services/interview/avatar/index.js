@@ -17,7 +17,7 @@
 // INTERVIEW_AVATAR_PROVIDER = none (default) | simli | internal. Anything else, including an empty value
 // or a typo, means none: the safe state.
 import { NullAvatarProvider } from './avatar-provider.js'
-import { SimliAvatarProvider, parseCameraZoom } from './simli-provider.js'
+import { SimliAvatarProvider, parseCameraZoom, parseStreamFraming } from './simli-provider.js'
 import { InternalAvatarProvider } from './internal/internal-provider.js'
 import { resolveCharacterAsset } from './character-assets.js'
 import { simliBudget, monthlyMinutesCap } from './simli-budget.js'
@@ -33,14 +33,15 @@ export function avatarProviderMode(env = process.env) {
   return 'none'
 }
 
-// One Simli provider per key + cap + zoom, so a changed setting is picked up and a repeated lookup is free.
+// One Simli provider per key + cap + zoom + picture shape, so a changed setting is picked up and a repeated lookup is free.
 const simliByKey = new Map()
 function simliFor(env) {
   const apiKey = env?.SIMLI_API_KEY
   if (!apiKey || apiKey === '__missing__') return null
   const capMinutes = monthlyMinutesCap(env)
   const cameraZoom = parseCameraZoom(env?.SIMLI_CAMERA_ZOOM)
-  const cacheKey = `${apiKey}|${env?.SIMLI_BASE_URL || ''}|${capMinutes}|${cameraZoom ?? ''}`
+  const framing = parseStreamFraming(env)
+  const cacheKey = `${apiKey}|${env?.SIMLI_BASE_URL || ''}|${capMinutes}|${cameraZoom ?? ''}|${framing ? Object.values(framing).join('x') : 'none'}`
   let provider = simliByKey.get(cacheKey)
   if (!provider) {
     provider = new SimliAvatarProvider({
@@ -49,6 +50,7 @@ function simliFor(env) {
       budget: simliBudget,
       capMinutes,
       cameraZoom,
+      framing,
     })
     simliByKey.set(cacheKey, provider)
   }

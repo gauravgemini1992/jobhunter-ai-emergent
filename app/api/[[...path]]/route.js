@@ -45,7 +45,7 @@ import { repos } from '@/repositories'
 import { CoachChatRequestSchema, CareerProfileUpdateSchema } from '@/packages/types/schemas'
 import { rateLimit, LIMITS } from '@/lib/rate-limit'
 import { log } from '@/lib/logger'
-import { avatarProblemFields } from '@/services/interview/avatar/avatar-problem.js'
+import { avatarProblemFields, avatarHealthFields } from '@/services/interview/avatar/avatar-problem.js'
 
 function checkLimit(userId, bucket) {
   const cfg = LIMITS[bucket] || LIMITS.ai_light
@@ -1471,7 +1471,7 @@ async function handler(request, { params }) {
     // ---- Interview Intelligence ----
     if (route === '/interview/start' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.startSession({ ...b, userId }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
     if (route === '/interview/sessions' && method === 'GET') return cors(NextResponse.json({ items: await interviewIntelligenceService.listSessions(userId) }))
-    const im = route.match(/^\/interview\/([^/]+)(?:\/(evaluate|complete|video-presence|avatar\/session|avatar\/speech))?$/)
+    const im = route.match(/^\/interview\/([^/]+)(?:\/(evaluate|complete|video-presence|avatar\/session|avatar\/speech|avatar\/report))?$/)
     if (im) {
       const [, id, sub] = im
       if (!sub && method === 'GET') { const d = await interviewIntelligenceService.getSession(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
@@ -1492,11 +1492,17 @@ async function handler(request, { params }) {
       // nothing on 1 Nov 2026, when the spending guard switched the avatar off). Nothing secret is logged: the cleaner
       // in avatar-problem.js treats every field as untrusted text.
       if (sub === 'avatar/session' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.createAvatarSession({ userId, sessionId: id }))) } catch (e) { const status = e.code === 'avatar-unavailable' ? 503 : 400; log.warn('[avatar] session not started', avatarProblemFields({ interviewId: id, stage: 'session', code: e.code, reason: e.reason, status, message: e.message })); return cors(NextResponse.json({ error: e.message, code: e.code }, { status })) } }
-      if (sub === 'avatar/speech' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); try { return cors(NextResponse.json(await interviewIntelligenceService.prepareAvatarSpeech({ userId, sessionId: id }))) } catch (e) { const status = e.code === 'avatar-unavailable' ? 503 : 400; log.warn('[avatar] speech not prepared', avatarProblemFields({ interviewId: id, stage: 'speech', code: e.code, reason: e.reason, status, message: e.message })); return cors(NextResponse.json({ error: e.message, code: e.code }, { status })) } }
+      // Speech has its own, wider rate limit: one spoken line is fetched in a few parts and every answer gets a quick
+      // acknowledgement, which is several requests per turn (see lib/rate-limit.js). The body holds only closed switches,
+      // never words: kind (question | closing | ack | bridge), repeat, part (a small whole number) and qid (the id the server
+      // gave the question). Anything else is ignored.
+      if (sub === 'avatar/speech' && method === 'POST') { const rl = checkLimit(userId, 'avatar_speech'); if (rl) return cors(rl); let speechBody = null; try { speechBody = await request.json() } catch { speechBody = null } const speechKind = ['closing', 'ack', 'bridge'].includes(speechBody?.kind) ? speechBody.kind : 'question'; const speechPart = Number.isInteger(speechBody?.part) && speechBody.part >= 0 && speechBody.part < 50 ? speechBody.part : undefined; const speechQid = typeof speechBody?.qid === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(speechBody.qid) ? speechBody.qid : undefined; try { return cors(NextResponse.json(await interviewIntelligenceService.prepareAvatarSpeech({ userId, sessionId: id, repeat: speechBody?.repeat === true, kind: speechKind, part: speechPart, qid: speechQid }))) } catch (e) { const status = e.code === 'avatar-unavailable' ? 503 : e.code === 'avatar-stale' ? 409 : 400; log.warn('[avatar] speech not prepared', avatarProblemFields({ interviewId: id, stage: 'speech', code: e.code, reason: e.reason, status, message: e.message })); return cors(NextResponse.json({ error: e.message, code: e.code }, { status })) } }
       // What only the BROWSER can see of the avatar (a connection that never opened, a stream that ended) is reported
       // here, so a failure on a candidate's screen shows in the server log within seconds. Cheap: it touches no stored
       // data and no paid service, and the cleaner treats every field as untrusted text.
-      if (sub === 'avatar/report' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); let b = null; try { b = await request.json() } catch { b = null } log.warn('[avatar] reported by the page', avatarProblemFields({ interviewId: id, stage: b?.stage, code: b?.code, status: b?.status, message: b?.message })); return cors(NextResponse.json({ ok: true })) }
+      // (A 'health' report is not a problem: it is the page's numbers about whether the picture and the voice actually
+      // played, sent once per interview. It is logged as information, and only its known number/yes-no fields are kept.)
+      if (sub === 'avatar/report' && method === 'POST') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); let b = null; try { b = await request.json() } catch { b = null } if (b?.stage === 'health') { log.info('[avatar] health', avatarHealthFields({ interviewId: id, health: b?.health })) } else { log.warn('[avatar] reported by the page', avatarProblemFields({ interviewId: id, stage: b?.stage, code: b?.code, status: b?.status, message: b?.message })) } return cors(NextResponse.json({ ok: true })) }
     }
 
     // ---- Phase E — Interview Recording Upload + Server-Verifiable

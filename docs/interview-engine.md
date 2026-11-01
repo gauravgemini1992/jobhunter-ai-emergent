@@ -89,6 +89,21 @@ When a topic ends the next question starts with a short lead-in so the change of
 
 The avatar speaks the lead-in and the question together. The core question is stored separately (`core_question`) and is what the answer is scored against.
 
+## The greeting and the goodbye (video interviews only)
+
+A real interviewer says hello before the first question and goodbye after the last. In a video interview the avatar does both. The words are written by **code, not by a model** (`services/interview/opening.js`), from facts the session already holds: the interviewer's first name, the candidate's first name (from their own profile or résumé analysis), the role and company they typed, the interview type and the interviewer's warmth. Because it is code, it is checked as plain text in the tests: always 14 to 60 words, never a question, never "undefined" or an empty "the  role", each name said once, and a warm interviewer reassures where a direct one says it will ask for specifics. The interview's seed picks the wording, so two interviews do not open alike.
+
+- **The greeting** is kept next to the first question as `current_question.opening` (`{id, text}`). It is **never inside** `question` or `core_question`, so scoring, repeat detection and every model prompt see the question alone. Only the first question has one. The speech route says it before the question, in one go; a "repeat" says the question alone.
+- **The goodbye** is composed by the server when the page asks for it and only once the interview has really ended (at least one answer, no question left). It thanks the candidate by first name and says the feedback is being put together; it never says how the interview went. It is spoken while the report is built, and the page waits (at most 15 seconds) for the interviewer to finish before the report replaces the screen.
+- **The candidate's first name** is kept on the session as `candidate_first_name` for the goodbye and stripped from the public view. It goes into exactly one place besides the screen: the spoken text sent to the voice service (OpenAI text-to-speech) that the avatar needs to say it. It is never put in a prompt a model reads (the question writer, the answer analysis and the scorer), and the dossier that does reach models still has the name scrubbed. The tests check that no model prompt of a video interview contains it.
+- **Not a video interview, or no avatar:** nothing changes. A text or voice interview has no greeting. If the avatar cannot start, the plain voice asks the questions without the greeting and says its usual closing line. When an avatar is on offer the page no longer reads the "Hello, I'm Nova" brief aloud, so two different voices do not both introduce the interview; the brief stays on screen as text, labelled with the interviewer's name.
+
+### The short lines around the questions
+
+Two more fixed lines are written by the same code (`composeAck`, `composeBridge` in `services/interview/opening.js`): the quick "mm-hm, thank you" the interviewer says the moment an answer is sent, and the "give me just a moment" that fills a slow wait. Both are picked from a small pool by the interview's seed and the turn number, say nothing about the answer, use no name and ask nothing. The page asks for them by kind (`ack`, `bridge`), never with words of its own.
+
+**Who may be spoken to, and what is made ahead.** The speech route refuses (before any text-to-speech is paid for) unless the interview is a **video** interview that is **still running** and whose interviewer **can be shown**: a text or voice interview, an interview that has ended or been abandoned, and one whose picture service is switched off or out of minutes are all refused with their own code (`avatar-not-video`, `avatar-not-running`, `avatar-unavailable`). The goodbye is the one exception to "still running", because it is asked for a moment before the report is stored and may arrive just after the interview was marked complete. Starting an interview prepares only the first question's speech in the background; after each answer the next question and the acknowledgement and "give me a moment" for the turn after it are prepared. Anything prepared ahead is for the same words, voice and delivery that are asked for later, is never made twice, and is given up on after 25 seconds if the speech service never answers.
+
 ## When something fails
 
 The engine is built to degrade, not to stop:
@@ -99,7 +114,7 @@ The engine is built to degrade, not to stop:
 
 ## What is saved on a session
 
-`engine_version: 2`, `engine_seed`, `dossier`, `depth_calibration`, `thread` (the topic in progress), `turn_log`, `follow_ups_used`, and, once the interview is complete, `flow_summary`. None of this is sent to the browser: the public session view strips the dossier (résumé content), the thread, the turn log, the calibration, the summary and the seed. The thread and the log hold no question or answer text.
+`engine_version: 2`, `engine_seed`, `dossier`, `depth_calibration`, `thread` (the topic in progress), `turn_log`, `follow_ups_used`, and, once the interview is complete, `flow_summary`. A video interview also has `candidate_first_name` and its first question has `opening` (see above). None of this is sent to the browser except the greeting text, which is spoken to the candidate: the public session view strips the dossier (résumé content), the thread, the turn log, the calibration, the summary, the seed and the stored first name. The thread and the log hold no question or answer text.
 
 ## Reading the log
 
@@ -131,7 +146,9 @@ runs the whole family in plain node, with the model calls replaced by scripted o
 
 `interview-continuity-simulation` plays whole interviews through the engine (strong, weak, declining, off-topic, clarifying and failing-model candidates) and asserts the reasons, the limits, the lead-in variety, the recovery path and that no input is ever modified.
 
-`interview-service-v2` runs the real `startSession`, `evaluateAnswer`, `completeSession` and `getSession` of `interview.service.js` against a fake database (every read and write goes through JSON, as it would through MongoDB) and asserts what is saved after each turn, what the browser is shown, what is logged, the kill switch at the start and flipped in the middle of an interview, a model that is down, and a session that started before the engine existed.
+`interview-service-v2` runs the real `startSession`, `evaluateAnswer`, `completeSession` and `getSession` of `interview.service.js` against a fake database (every read and write goes through JSON, as it would through MongoDB) and asserts what is saved after each turn, what the browser is shown, what is logged, the kill switch at the start and flipped in the middle of an interview, a model that is down, and a session that started before the engine existed. It also covers a video interview's greeting and goodbye: what is saved and what is hidden, that the name is in no model prompt, and exactly what the avatar is asked to say at the start, after a follow-up and at the end.
+
+`interviewer-opening` tests the greeting and goodbye writer on its own: first names from every shape of profile value (titles, "Last, First", capitals, accents, placeholders, e-mail addresses), hostile role and company text, a property check over all nine interviewers, every interview type and warmth, and many seeds, and the wait for the goodbye.
 
 ## What this cannot promise
 

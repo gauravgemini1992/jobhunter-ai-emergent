@@ -52,15 +52,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 // The server, in miniature: it knows which question is current, refuses an answer sent for any other one, and can be
 // told to fail the next few evaluations or to move a question to a new id (a stale client).
-function makeServer({ evalDelayMs = 0, completeDelayMs = 0, failEvaluate = 0, staleErrorOnce = false, avatar = { available: false, provider: 'none', reason: 'off' } } = {}) {
-  const state = { idx: 0, evaluates: [], accepted: [], completes: 0, gets: 0, failEvaluate, staleOnce: false, rotatedIds: {} }
-  const idOf = (i) => state.rotatedIds[i] || Q[i].id
+function makeServer({ evalDelayMs = 0, completeDelayMs = 0, failEvaluate = 0, staleErrorOnce = false, count = Q.length, avatar = { available: false, provider: 'none', reason: 'off' } } = {}) {
+  // `count` shortens the interview (the first `count` questions of Q) for tests that are about its beginning or its end.
+  const QS = Q.slice(0, count)
+  const state = { idx: 0, evaluates: [], accepted: [], completes: 0, gets: 0, failEvaluate, staleOnce: false, rotatedIds: {}, avatarSessions: 0, avatarSpeech: [], avatarReports: [] }
+  const idOf = (i) => state.rotatedIds[i] || QS[i].id
   const session = () => ({
     id: 'sess-e2e-video', type: 'behavioral', difficulty: 'medium', target_role: 'Backend Engineer', target_company: null,
-    questions: [], question_count_target: 4, mode: 'video',
+    questions: [], question_count_target: QS.length, mode: 'video',
     persona: { character: { id: 1, name: 'Amara O.' } },
-    current_question: state.idx < Q.length ? { ...full(Q[state.idx]), id: idOf(state.idx) } : null,
-    coverage: { total: 4, covered: state.idx, percent_covered: Math.round((state.idx / 4) * 100) },
+    current_question: state.idx < QS.length ? { ...full(QS[state.idx]), id: idOf(state.idx) } : null,
+    coverage: { total: QS.length, covered: state.idx, percent_covered: Math.round((state.idx / QS.length) * 100) },
     turn_state: { state: 'asking', description: 'Asking' },
     avatar,
   })
@@ -88,17 +90,17 @@ function makeServer({ evalDelayMs = 0, completeDelayMs = 0, failEvaluate = 0, st
         if (staleErrorOnce && !state.staleOnce) {
           state.staleOnce = true
           call.failed = true
-          state.rotatedIds[state.idx] = `${Q[state.idx].id}-fresh` // the server has moved to a new id for this question
+          state.rotatedIds[state.idx] = `${QS[state.idx].id}-fresh` // the server has moved to a new id for this question
           return route.fulfill({ status: 400, json: { error: 'Question not found' } })
         }
         if (body.questionId !== idOf(state.idx)) { call.failed = true; return route.fulfill({ status: 400, json: { error: 'Question not found' } }) }
         state.accepted.push({ questionId: body.questionId, answer: body.answer })
         state.idx += 1
-        const done = state.idx >= Q.length
+        const done = state.idx >= QS.length
         return route.fulfill({
           json: {
-            ...evalBody(), is_complete: done, next_question: done ? null : full({ ...Q[state.idx], id: idOf(state.idx) }),
-            coverage: { total: 4, covered: state.idx, percent_covered: Math.round((state.idx / 4) * 100) },
+            ...evalBody(), is_complete: done, next_question: done ? null : full({ ...QS[state.idx], id: idOf(state.idx) }),
+            coverage: { total: QS.length, covered: state.idx, percent_covered: Math.round((state.idx / QS.length) * 100) },
             turn_state: { state: done ? 'complete' : 'asking', description: 'x' },
           },
         })
@@ -109,6 +111,9 @@ function makeServer({ evalDelayMs = 0, completeDelayMs = 0, failEvaluate = 0, st
         return route.fulfill({ json: { readiness_score: 72, dimensions: {}, top_gaps: [], strengths: [], summary: 'ok', next_steps: [], estimated_practice_minutes: 20 } })
       }
       if (/\/api\/interview\/[^/]+\/video-presence$/.test(p)) return route.fulfill({ json: { ok: true } })
+      if (/\/api\/interview\/[^/]+\/avatar\/session$/.test(p)) { state.avatarSessions += 1; return route.fulfill({ status: 503, json: { error: 'The AI interviewer avatar is not configured yet.', code: 'avatar-unavailable' } }) }
+      if (/\/api\/interview\/[^/]+\/avatar\/speech$/.test(p)) { state.avatarSpeech.push(route.request().postData() || ''); return route.fulfill({ status: 503, json: { error: 'no avatar here', code: 'avatar-unavailable' } }) }
+      if (/\/api\/interview\/[^/]+\/avatar\/report$/.test(p)) { state.avatarReports.push(route.request().postData() || ''); return route.fulfill({ json: { ok: true } }) }
       if (/\/api\/interview\/[^/]+$/.test(p) && method === 'GET') { state.gets += 1; return route.fulfill({ json: session() }) }
       return route.fulfill({ json: {} })
     })
@@ -648,6 +653,57 @@ test.describe('video interview is a conversation', () => {
     await expectPhase(page, 'your_turn')
     await speakAnswer(page, 'I owned the incident and rolled back the release.')
     await expect(qLocator(page, 1)).toBeVisible({ timeout: 15000 })
+  })
+
+  test('a video interview with no avatar is introduced and closed by the plain voice, exactly as before', async ({ page }) => {
+    const errors = watchErrors(page)
+    const server = makeServer({ count: 1 })
+    await server.install(page)
+    await prepare(page, { speechMs: 300 })
+    await page.goto('/interview', { waitUntil: 'domcontentloaded' })
+    await chooseMode(page, 'Video')
+    await page.getByRole('button', { name: /start video interview/i }).click()
+    await page.getByRole('button', { name: /enable camera/i }).click()
+    await expect(page.getByText(/there is nothing to press while we talk/i)).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('Nova · Interview brief')).toBeVisible()
+    await expect(page.getByRole('button', { name: /^mute nova$/i }), 'the mute button still names Nova').toBeVisible()
+    await expect.poll(() => spokenCount(page, "Hello, I'm Nova"), { timeout: 10000, message: 'Nova reads the interview brief aloud' }).toBe(1)
+    await page.getByRole('button', { name: /i'm ready/i }).click()
+    await expect(qLocator(page, 0)).toBeVisible({ timeout: 30000 })
+    await waitForMic(page)
+    await speakAnswer(page, 'I owned the incident from the first page to the postmortem and rolled back the release.')
+    await expect(page.getByRole('button', { name: /start another interview/i })).toBeVisible({ timeout: 45000 })
+    expect(await spokenCount(page, 'That is a wrap'), 'the plain voice closes the interview, as it always has').toBe(1)
+    expect([server.state.avatarSessions, server.state.avatarSpeech.length], 'no avatar was ever asked for').toEqual([0, 0])
+    expect(errors, 'no uncaught page errors').toEqual([])
+  })
+
+  test('an avatar that is offered but cannot start: the brief is the interviewer\'s (not read by a second voice), the plain voice takes over the questions and the goodbye, and no goodbye is requested from the avatar', async ({ page }) => {
+    const errors = watchErrors(page)
+    const server = makeServer({ count: 1, avatar: { character_id: 1, available: true, provider: 'simli' } })
+    await server.install(page)
+    await prepare(page, { speechMs: 300 })
+    await page.goto('/interview', { waitUntil: 'domcontentloaded' })
+    await chooseMode(page, 'Video')
+    await page.getByRole('button', { name: /start video interview/i }).click()
+    await page.getByRole('button', { name: /enable camera/i }).click()
+    await expect(page.getByText(/there is nothing to press while we talk/i)).toBeVisible({ timeout: 15000 })
+    await expect(page.getByText('Amara O. · Interview brief'), 'the brief belongs to the interviewer the candidate will meet').toBeVisible()
+    await expect(page.getByText('Nova · Interview brief')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^mute interviewer$/i })).toBeVisible()
+    await page.waitForTimeout(1500)
+    expect(await spokenCount(page, "Hello, I'm Nova"), 'a different voice must not introduce itself before the interviewer does').toBe(0)
+    await page.getByRole('button', { name: /i'm ready/i }).click()
+    await expect(qLocator(page, 0)).toBeVisible({ timeout: 30000 })
+    // the avatar is refused (503), so the plain voice asks the question, once, and the interview carries on
+    await expect.poll(() => spokenCount(page, Q[0].question), { timeout: 20000, message: 'the question is still spoken by the plain voice' }).toBe(1)
+    expect(server.state.avatarSessions, 'the avatar was tried once').toBe(1)
+    await waitForMic(page)
+    await speakAnswer(page, 'I owned the incident from the first page to the postmortem and rolled back the release.')
+    await expect(page.getByRole('button', { name: /start another interview/i })).toBeVisible({ timeout: 45000 })
+    expect(await spokenCount(page, 'That is a wrap'), 'with the avatar down, the plain voice says the goodbye').toBe(1)
+    expect(server.state.avatarSpeech, 'and the avatar was never asked for any speech, goodbye included').toEqual([])
+    expect(errors, 'no uncaught page errors').toEqual([])
   })
 
   test('with the in-house face the interviewer has a name and the conversation is the same: nothing to press', async ({ page }) => {

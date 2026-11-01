@@ -42,6 +42,7 @@ import { InterviewAvatarProvider } from './avatar-provider.js'
 import { getProvider } from '@/services/ai/providers/index.js'
 import { resamplePCM16Mono } from './pcm-resample.js'
 import { DEFAULT_MONTHLY_MINUTES_CAP } from './simli-budget.js'
+import { createSpeechCache, speechCacheKey } from './speech-cache.js'
 
 const DEFAULT_BASE_URL = 'https://api.simli.ai'
 // Documented realtime input rate for Simli's client SDK (see the
@@ -82,6 +83,52 @@ export function parseCameraZoom(value) {
   return Number.isFinite(n) && n > 0 && n <= 4 ? n : null
 }
 
+// ---- The shape of the picture --------------------------------------------------------------------------------------
+// Trinity-2 faces (every ready-made face we use) can be filmed in a wide frame instead of Simli's default square one.
+// A wide picture fills a laptop screen like a real video call; a square one can only be shown as a small tile or
+// cropped hard. Simli accepts 1:1, 16:9 and 9:16 (each side at least 512, within one pixel of the exact ratio) and
+// ignores these fields for older faces. 1366x768 is the 16:9 size Simli's own documentation uses for an interview
+// layout: it is exactly as tall as the avatar's own frame, so none of the head or hands is cropped, and the extra
+// width is filled with the avatar's background.
+export const DEFAULT_STREAM_WIDTH = 1366
+export const DEFAULT_STREAM_HEIGHT = 768
+const MIN_STREAM_SIDE = 512
+const MAX_STREAM_SIDE = 1920
+
+/** True for a size Simli accepts: both sides between 512 and 1920 and the shape 1:1, 16:9 or 9:16 (within one pixel). */
+export function isAllowedStreamShape(width, height) {
+  if (!Number.isInteger(width) || !Number.isInteger(height)) return false
+  if (width < MIN_STREAM_SIDE || height < MIN_STREAM_SIDE || width > MAX_STREAM_SIDE || height > MAX_STREAM_SIDE) return false
+  return Math.abs(width - height) <= 1 || Math.abs(width - (height * 16) / 9) <= 1 || Math.abs(height - (width * 16) / 9) <= 1
+}
+
+const envNumber = (v) => {
+  if (v === undefined || v === null || String(v).trim() === '') return null
+  const n = Number(String(v).trim())
+  return Number.isFinite(n) ? n : null
+}
+
+/**
+ * The picture shape to ask Simli for, read from the environment so it can be tuned without a release:
+ *   SIMLI_STREAM_FRAMING=off     ask for no size at all (Simli's own 768x768 square)
+ *   SIMLI_STREAM_WIDTH / HEIGHT  a size Simli accepts (see isAllowedStreamShape); anything else means the default
+ *   SIMLI_AVATAR_POSITION_X / Y  where the avatar sits on the canvas, 0 to 1 (default 0.5 across, 1 = bottom edge)
+ * @returns {null | { streaming_width: number, streaming_height: number, avatar_position_x: number, avatar_position_y: number }}
+ */
+export function parseStreamFraming(env = process.env) {
+  if (String(env?.SIMLI_STREAM_FRAMING ?? '').trim().toLowerCase() === 'off') return null
+  let width = envNumber(env?.SIMLI_STREAM_WIDTH)
+  let height = envNumber(env?.SIMLI_STREAM_HEIGHT)
+  if (!isAllowedStreamShape(width, height)) { width = DEFAULT_STREAM_WIDTH; height = DEFAULT_STREAM_HEIGHT }
+  const unit = (value, fallback) => (value !== null && value >= 0 && value <= 1 ? value : fallback)
+  return {
+    streaming_width: width,
+    streaming_height: height,
+    avatar_position_x: unit(envNumber(env?.SIMLI_AVATAR_POSITION_X), 0.5),
+    avatar_position_y: unit(envNumber(env?.SIMLI_AVATAR_POSITION_Y), 1),
+  }
+}
+
 export class SimliAvatarProvider extends InterviewAvatarProvider {
   /**
    * @param {object} [opts]
@@ -90,6 +137,8 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
    *   that exercise request shaping on their own rely on.
    * @param {number} [opts.capMinutes] monthly cap in minutes, used with `budget`
    * @param {number | null} [opts.cameraZoom] optional Trinity-2 starting zoom (SIMLI_CAMERA_ZOOM), null = Simli's own framing
+   * @param {ReturnType<typeof parseStreamFraming>} [opts.framing] the picture shape to ask for (see parseStreamFraming),
+   *   null = ask for none and take Simli's square default. If Simli refuses it the session is started without it.
    */
   constructor({
     apiKey = process.env.SIMLI_API_KEY,
@@ -99,8 +148,14 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
     budget = null,
     capMinutes = DEFAULT_MONTHLY_MINUTES_CAP,
     cameraZoom = null,
+    framing = null,
+    speechCache = undefined,
   } = {}) {
     super()
+    this._framing = framing
+    // Speech that has already been made (or is being made) is reused instead of paid for again; see speech-cache.js.
+    // `null` switches it off (tests that count text-to-speech calls pass it).
+    this._speechCache = speechCache === undefined ? createSpeechCache() : speechCache
     this._apiKey = apiKey && apiKey !== '__missing__' ? apiKey : null
     this._baseUrl = baseUrl.replace(/\/+$/, '')
     // Injectable for tests; defaults to the real OpenAI provider lazily
@@ -168,19 +223,27 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
       sessionLengthSec = Math.max(60, Math.min(maxSessionLengthSec, Math.floor(gate.remainingMinutes * 60)))
     }
 
-    const tokenRes = await this._call('/compose/token', {
-      method: 'POST',
-      body: {
-        faceId,
-        apiVersion: 'v2',
-        ...(sessionAggregator ? { sessionAggregator } : {}),
-        handleSilence: true,
-        maxSessionLength: sessionLengthSec,
-        maxIdleTime: maxIdleTimeSec,
-        audioInputFormat: 'pcm16',
-        ...(this._cameraZoom ? { camera: { zoom: this._cameraZoom } } : {}),
-      },
-    })
+    const baseBody = {
+      faceId,
+      apiVersion: 'v2',
+      ...(sessionAggregator ? { sessionAggregator } : {}),
+      handleSilence: true,
+      maxSessionLength: sessionLengthSec,
+      maxIdleTime: maxIdleTimeSec,
+      audioInputFormat: 'pcm16',
+      ...(this._cameraZoom ? { camera: { zoom: this._cameraZoom } } : {}),
+    }
+    let tokenRes
+    try {
+      tokenRes = await this._call('/compose/token', { method: 'POST', body: { ...baseBody, ...(this._framing || {}) } })
+    } catch (e) {
+      // A picture shape Simli does not accept (or that this plan does not allow) must cost the candidate nothing:
+      // ask again for Simli's own framing, and say so in the log. Any other failure (a bad key, an outage, a rate
+      // limit) is not about the shape and is raised as it is.
+      if (!this._framing || ![400, 403, 422].includes(e?.status)) throw e
+      console.warn(`[simli] the wide picture was refused (${this._reasonLine({ error: e.message })}); starting with Simli's own framing instead`)
+      tokenRes = await this._call('/compose/token', { method: 'POST', body: baseBody })
+    }
     if (!tokenRes?.session_token || tokenRes.session_token === 'FAIL TOKEN') {
       throw Object.assign(new Error(this._reasonLine(tokenRes) || 'Simli did not return a usable session token.'), { code: 'avatar-session-failed' })
     }
@@ -212,14 +275,33 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
     const tts = this._resolveTTSProvider()
     if (!tts.supportsTTS()) throw Object.assign(new Error(`${tts.name} does not support speech synthesis (needed for the avatar's voice).`), { code: 'avatar-tts-unavailable' })
 
-    const synthesized = await tts.synthesizeSpeech({
-      text: trimmed,
-      userId,
-      ...(voice ? { voice } : {}),
-      ...(instructions ? { instructions } : {}),
-    })
-    const resampled = resamplePCM16Mono(synthesized.bytes, synthesized.sampleRate, SIMLI_REALTIME_SAMPLE_RATE)
-    return { audioBase64: resampled.toString('base64'), sampleRate: SIMLI_REALTIME_SAMPLE_RATE, format: 'pcm_s16le', channels: 1 }
+    const make = async () => {
+      const synthesized = await tts.synthesizeSpeech({
+        text: trimmed,
+        userId,
+        ...(voice ? { voice } : {}),
+        ...(instructions ? { instructions } : {}),
+      })
+      const resampled = resamplePCM16Mono(synthesized.bytes, synthesized.sampleRate, SIMLI_REALTIME_SAMPLE_RATE)
+      // 16-bit mono: two bytes per sample. The length is sent along so the page can pace and time out without guessing.
+      const durationMs = Math.round((resampled.length / 2 / SIMLI_REALTIME_SAMPLE_RATE) * 1000)
+      return { audioBase64: resampled.toString('base64'), sampleRate: SIMLI_REALTIME_SAMPLE_RATE, format: 'pcm_s16le', channels: 1, durationMs }
+    }
+    if (!this._speechCache) return make()
+    return this._speechCache.getOrMake(speechCacheKey({ text: trimmed, voice, instructions }), make)
+  }
+
+  /**
+   * Starts making a line of speech in the background so it is ready (or nearly) when the page asks for it. Never
+   * throws and never waits: a failure here just means the page's own request will try again. Used for the next
+   * question, the quick acknowledgement and the goodbye; see InterviewIntelligenceService.warmAvatarSpeech().
+   * @param {{ text: string, userId?: string, voice?: string, instructions?: string }} params
+   */
+  warmSpeechAudio(params) {
+    try {
+      const promise = this.prepareSpeechAudio(params)
+      promise.catch(() => {})
+    } catch { /* a line that cannot be started is simply asked for later */ }
   }
 
   /**
