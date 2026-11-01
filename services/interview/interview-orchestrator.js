@@ -47,6 +47,14 @@
 // `is_follow_up` is already true is never offered a follow-up of its own,
 // regardless of what analyzeAnswer() returns for it.
 //
+// TWO ENGINES, ONE ENTRY POINT. The functions exported at the bottom of this file choose the engine per call:
+//   engine: 'v2'  -> turn-engine.js (the continuity engine: topics with named break points, follow-ups built on the
+//                    candidate's own words, every question passed through the question checker). If it ever throws,
+//                    the answer is processed by the classic engine below instead and the turn is tagged
+//                    `recovered_from_error`, so a bug in the new engine can never leave a candidate stuck.
+//   anything else -> the classic engine in this file, byte-for-byte what shipped before (the kill switch
+//                    INTERVIEW_QUESTION_ENGINE=classic selects it for every new turn).
+//
 // TESTABILITY: like answer-analysis.service.js and
 // question-generation.service.js, this genuinely orchestrates AI calls (via
 // both of those), so it is not plain-node-smoke-testable. Both AI-calling
@@ -61,6 +69,8 @@ import { generateCompetencyQuestion, normalizeGeneratedQuestion } from './questi
 import { createCoverageTracker, recordCoverageTurn, selectNextCompetency } from './competency-coverage.js'
 import { createInterviewTurnState, transition } from './interview-state-machine.js'
 import { lintQuestionTextForCategoryDrift } from './competency-matrix.js'
+import { startTurnsV2, processTurnV2, generateQuestionId } from './turn-engine.js'
+import { createThread, normalizeThread, recordAnswerInThread, recordFollowUpInThread, buildTurnLogEntry, appendTurnLog } from './continuity-engine.js'
 
 function findCompetencyInPlan(competencyPlan, id) {
   return (competencyPlan?.competencies || []).find((c) => c && c.id === id) || null
@@ -100,7 +110,7 @@ function safeTransition(turnState, event, meta) {
  * @param {string} [input.userId]
  * @param {Function} [input.generateQuestionJSON] - injectable, forwarded to generateCompetencyQuestion()
  */
-export async function startInterviewTurns({ competencyPlan, roleProfile, persona, jobDescription, companyBrief, resumeText, userId, generateQuestionJSON } = {}) {
+async function startClassicTurns({ competencyPlan, roleProfile, persona, jobDescription, companyBrief, resumeText, userId, generateQuestionJSON } = {}) {
   let turnState = createInterviewTurnState()
   turnState = safeTransition(turnState, 'start')
 
@@ -154,7 +164,7 @@ export async function startInterviewTurns({ competencyPlan, roleProfile, persona
  * @param {Function} [input.generateAnalysisJSON] - injectable, forwarded to analyzeAnswer()
  * @param {Function} [input.generateQuestionJSON] - injectable, forwarded to generateCompetencyQuestion()
  */
-export async function processAnswerTurn({
+async function processClassicTurn({
   answer, currentQuestion, roleProfile, persona, jobDescription, companyBrief, resumeText,
   memory, coverage, turnState, competencyPlan, priorQuestionTexts, allowHybridWith = [],
   maxPrimaryQuestions, askedPrimaryCount, userId, generateAnalysisJSON, generateQuestionJSON,
@@ -245,4 +255,108 @@ export async function processAnswerTurn({
   nextTurnState = safeTransition(nextTurnState, 'ask_next_question', { competencyId: fullCompetency?.id })
 
   return { analysis, memory: nextMemory, coverage: nextCoverage, turnState: nextTurnState, next_question: nextQuestion, is_complete: false, source: 'next_competency' }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Engine selection and recovery
+// ---------------------------------------------------------------------------------------------------------------
+
+const lastHistoryEntry = (turnState) => {
+  const h = turnState && Array.isArray(turnState.history) ? turnState.history : []
+  return h.length ? h[h.length - 1] : null
+}
+
+/** The classic engine reads the question text; in a v2 interview that is the core question, without the spoken lead-in. */
+function forClassic(question) {
+  if (!question || typeof question !== 'object') return question
+  return { ...question, question: question.core_question || question.question }
+}
+
+/**
+ * Session start. `engine: 'v2'` opens the interview with the continuity engine (and returns the first topic, the turn
+ * log and the follow-up count along with the usual `{turnState, coverage, question}`); anything else is the classic
+ * engine, unchanged. If the v2 engine throws, the classic engine opens the interview and the result carries the same
+ * extra fields, so the caller persists one shape either way.
+ *
+ * @param {object} input  the classic inputs (see startClassicTurns), plus for v2: engine, dossier, calibration, seed, newId
+ */
+export async function startInterviewTurns(input = {}) {
+  if (input.engine !== 'v2') return startClassicTurns(input)
+  try {
+    return await startTurnsV2(input)
+  } catch (e) {
+    console.error('[interview/orchestrator] the v2 engine failed to open the interview; opening it with the classic engine:', e?.message || e)
+    const classic = await startClassicTurns(input)
+    const newId = typeof input.newId === 'function' ? input.newId : generateQuestionId
+    const id = newId()
+    const question = {
+      ...classic.question, id, thread_id: id, core_question: classic.question?.question || '', bridge: '', bridge_id: null, bridge_kind: null,
+      generation_meta: { ...(classic.question?.generation_meta || {}), engine: 'classic_recovery' },
+    }
+    const thread = createThread({ questionId: id, competencyId: question.competency_id, competencyLabel: question.competency_label })
+    const turnLog = appendTurnLog([], buildTurnLogEntry({
+      n: 0, questionId: id, competencyId: question.competency_id, kind: 'primary', decision: { action: 'start', reason: 'opening_question' },
+      method: question.generation_meta.method, issues: 'engine_error',
+    }))
+    return { turnState: classic.turnState, coverage: classic.coverage, question, thread, turnLog, followUpsUsed: 0 }
+  }
+}
+
+/** The classic engine's result for an answer, dressed in the fields the v2 engine returns (topic, log, decision). */
+function tagRecovered(classic, input) {
+  const newId = typeof input.newId === 'function' ? input.newId : generateQuestionId
+  const current = input.currentQuestion || {}
+  const log = Array.isArray(input.turnLog) ? input.turnLog : []
+  const turnNo = (Number(log[log.length - 1]?.n) || 0) + 1
+  const before = normalizeThread(input.thread)
+  let used = Math.max(0, Math.round(Number(input.followUpsUsed)) || 0)
+  let nextQuestion = null
+  let thread = recordAnswerInThread(before, classic.analysis)
+  const asked = classic.next_question
+  if (asked) {
+    const id = newId()
+    const deeper = classic.source === 'follow_up'
+    nextQuestion = {
+      ...asked, id, thread_id: deeper ? (before.id ?? current.thread_id ?? current.id ?? id) : id, core_question: asked.question || '', bridge: '', bridge_id: null, bridge_kind: null,
+      generation_meta: { ...(asked.generation_meta || {}), engine: 'classic_recovery' },
+    }
+    if (deeper) { thread = recordFollowUpInThread(thread, { action: 'follow_up', move: 'drill_down' }); used += 1 }
+    else thread = createThread({ questionId: id, competencyId: asked.competency_id, competencyLabel: asked.competency_label })
+  }
+  const action = classic.source === 'follow_up' ? 'follow_up' : classic.source === 'complete' ? 'complete' : 'next_question'
+  const finished = lastHistoryEntry(classic.turnState)?.reason
+  const decision = {
+    action,
+    reason: action === 'complete' && typeof finished === 'string' && finished ? finished : 'recovered_from_error',
+    thread_break_reason: action === 'follow_up' ? null : 'recovered_from_error',
+    move: action === 'follow_up' ? 'drill_down' : null, anchor: null, source: null, needs_text: false, hook: null, counts_toward_pool: action === 'follow_up',
+    bridge_kind: null, limit: null, pool_left: null,
+  }
+  // The classic engine made this decision after the v2 engine failed: say so in the log, whatever the decision was.
+  const entry = buildTurnLogEntry({
+    n: turnNo, questionId: current.id, competencyId: current.competency_id, kind: current.is_follow_up ? 'follow_up' : 'primary',
+    answerKind: classic.analysis?.answer_kind, evidence: classic.analysis?.evidence_quality,
+    decision: action === 'complete' ? decision : { ...decision, reason: 'recovered_from_error' },
+    method: nextQuestion?.generation_meta?.method, issues: 'engine_error', analysisMethod: classic.analysis?.analysis_meta?.method,
+  })
+  return { ...classic, next_question: nextQuestion, thread, turn_log: appendTurnLog(log, entry), follow_ups_used: used, decision: action === 'complete' ? decision : { ...decision, reason: 'recovered_from_error' }, entry }
+}
+
+/**
+ * One answer. `engine: 'v2'` runs the continuity engine and returns, besides the classic fields, `thread`, `turn_log`,
+ * `follow_ups_used`, `decision` and `entry`; anything else is the classic engine, unchanged. A v2 failure is caught
+ * here and the classic engine processes the answer instead (the decision's reason is `recovered_from_error`).
+ *
+ * @param {object} input  the classic inputs (see processClassicTurn), plus for v2: engine, dossier, calibration, thread,
+ *   turnLog, followUpsUsed, generateFollowUpJSON, seed, newId
+ */
+export async function processAnswerTurn(input = {}) {
+  if (input.engine !== 'v2') return processClassicTurn(input)
+  try {
+    return await processTurnV2(input)
+  } catch (e) {
+    console.error('[interview/orchestrator] the v2 engine failed on this answer; the classic engine processes it so the interview carries on:', e?.message || e)
+    const classic = await processClassicTurn({ ...input, currentQuestion: forClassic(input.currentQuestion) })
+    return tagRecovered(classic, input)
+  }
 }
