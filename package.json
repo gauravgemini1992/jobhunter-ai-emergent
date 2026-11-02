@@ -38,6 +38,8 @@
         "test:security-recording-exposure": "node tests/security/no-recording-exposure.mjs",
         "test:security-no-plaintext-fallback": "node tests/security/no-plaintext-resume-fallback.mjs",
         "test:security-safe-cors-default": "node tests/security/safe-cors-default.mjs",
+        "test:security-no-powered-by": "node tests/security/no-powered-by-header.mjs",
+        "test:security-no-error-echo": "node tests/security/no-error-echo-daily-brief.mjs",
         "test:security-admin-authorization": "node --import ./scripts/lib/register-at-alias.mjs tests/security/admin-authorization.mjs",
         "test:security-application-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/application-ownership.mjs",
         "test:security-external-application-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/external-application-ownership.mjs",

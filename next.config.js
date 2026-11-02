@@ -64,6 +64,9 @@ const serverActionsOrigins = [...new Set([
 
 const nextConfig = {
   output: 'standalone',
+  // ZAP scan (Nov 2026): the `X-Powered-By: Next.js` header names the framework for nothing, so it is off
+  // (tests/security/no-powered-by-header.mjs).
+  poweredByHeader: false,
   // Lint is a separate quality gate (`yarn lint`), not a build gate. ESLint
   // was only wired up (Phase 2, Aug 2026) after this project had already
   // accumulated ~66 pre-existing lint issues (mostly cosmetic
