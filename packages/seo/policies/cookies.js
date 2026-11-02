@@ -12,6 +12,12 @@ export const cookies = {
   title: 'Cookie Policy',
   summary: 'The few cookies and similar tools Not Cooked Jobs uses, what each one is for, which ones need your consent and how to change your choice.',
   updated: P.updated,
+  glance: [
+    { icon: 'lock', title: 'Essential: always on', text: 'Sign-in and your cookie choice. The Service does not work without them.', to: 'essential' },
+    { icon: 'eye', title: 'Analytics: only if you accept', text: 'Google Analytics and Microsoft Clarity load only after you accept them.', to: 'analytics' },
+    { icon: 'check', title: 'No advertising cookies', text: 'We do not use marketing or advertising cookies today.', to: 'marketing' },
+    { icon: 'cookie', title: 'Change your mind any time', text: 'Use "Cookie settings" at the bottom of any page. Your saved answers are shown again.', to: 'your-choices' },
+  ],
   sections: [
     {
       id: 'what-they-are',

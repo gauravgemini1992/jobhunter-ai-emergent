@@ -8,6 +8,12 @@ export const shipping = {
   title: 'Shipping and Delivery Policy',
   summary: 'Not Cooked Jobs is a digital service and nothing is shipped. This page says when a paid plan or credit becomes active and what to do if it does not.',
   updated: P.updated,
+  glance: [
+    { icon: 'globe', title: 'Nothing is shipped', text: 'It is an online service: no courier, no delivery address and no delivery charge.', to: 'digital-service' },
+    { icon: 'zap', title: 'Active within minutes', text: 'A plan or credit switches on as soon as Razorpay confirms your payment.', to: 'delivery-time' },
+    { icon: 'clock', title: `Not active after ${P.activationCheckMinutes} minutes?`, text: 'Email billing with your payment ID. We fix it, or we refund you in full.', to: 'not-active' },
+    { icon: 'wifi', title: 'Use it from anywhere', text: 'Any browser, any place you can connect. Payments are taken in Indian rupees.', to: 'availability' },
+  ],
   sections: [
     {
       id: 'digital-service',

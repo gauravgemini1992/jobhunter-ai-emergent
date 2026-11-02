@@ -18,6 +18,12 @@ export const privacy = {
   title: 'Privacy Policy',
   summary: 'What personal data Not Cooked Jobs collects, why, who handles it, how long we keep it and how to use your rights.',
   updated: P.updated,
+  glance: [
+    { icon: 'file', title: 'What we keep', text: 'The text of your resumes, your career profile, tracker, interviews and settings. Not the original resume file.', to: 'data-we-collect' },
+    { icon: 'video', title: 'Only video is recorded', text: 'Video interviews are recorded. Text and voice interviews are not.', to: 'audio-video' },
+    { icon: 'cookie', title: 'Analytics only if you accept', text: 'The analytics tools load only after you accept them, and you can change your choice from any footer.', to: 'cookies' },
+    { icon: 'trash', title: 'Your data, your call', text: `Ask us to show, correct or delete your data. We answer within ${P.privacyRequestReplyDays} days.`, to: 'your-rights' },
+  ],
   sections: [
     {
       id: 'about',

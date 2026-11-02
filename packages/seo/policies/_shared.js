@@ -44,6 +44,11 @@ export function usableAiActions(plan) {
   return Math.min(pool, capped)
 }
 
+// The small cards under the heading of a policy page ("at a glance"). Each is { icon, title, text, to }: `to` is the id of the section
+// the card leads to, and `icon` is one of these names (PolicyPage.jsx draws the matching icon). Same rules as every other line of
+// policy text: no price, number of days or email typed in; ask the catalog and business.js.
+export const GLANCE_ICONS = ['user', 'bot', 'card', 'scale', 'lock', 'clock', 'mail', 'shield', 'video', 'trash', 'cookie', 'undo', 'zap', 'globe', 'check', 'file', 'info', 'eye', 'wifi']
+
 // How a plan is paid for, in one sentence (used by the Terms table and the pricing cards).
 export function billingNote(plan) {
   if (!plan.price_paise) return 'No payment needed'

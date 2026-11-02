@@ -16,6 +16,12 @@ export const refund = {
     ? 'Nothing renews, so there is nothing to cancel. When you get your money back, how long a refund takes and how to ask. Clear mistakes are refunded in full.'
     : 'How to cancel, when you get your money back and how refunds are paid. You can cancel at any time, and clear mistakes are refunded in full.',
   updated: P.updated,
+  glance: [
+    { icon: 'check', title: 'Mistakes are refunded in full', text: 'Charged twice, charged the wrong amount, or paid and the plan did not activate.', to: 'duplicate-or-wrong-charge' },
+    { icon: 'undo', title: `${windowDays} working days for a first purchase`, text: 'Ask within this time, with light use since you paid, and we refund it in full.', to: 'first-payment' },
+    { icon: 'info', title: 'The Trial Pass is not refundable', text: 'Access starts at once. The exception is a double charge or a plan that did not activate.', to: 'trial-pass' },
+    { icon: 'mail', title: 'Ask by email', text: `Send the payment ID to billing. We reply within ${P.supportReplyWorkingDays} working days, and an approved refund reaches you in about ${P.refundCreditWorkingDays}.`, to: 'how-to-ask' },
+  ],
   sections: [
     {
       id: 'at-a-glance',

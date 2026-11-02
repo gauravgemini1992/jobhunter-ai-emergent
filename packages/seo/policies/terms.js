@@ -14,6 +14,14 @@ export const terms = {
   title: 'Terms of Service',
   summary: 'The rules for using Not Cooked Jobs: who can use it, what the plans and payments are, what we promise and what we do not.',
   updated: P.updated,
+  glance: [
+    { icon: 'user', title: `${P.minAge} or older`, text: 'You must be old enough to make a binding contract. We do not offer the Service to children.', to: 'eligibility' },
+    { icon: 'bot', title: 'AI is advisory', text: 'Scores and suggestions can be wrong. Check them before you send anything to an employer.', to: 'ai' },
+    PASSES
+      ? { icon: 'card', title: 'Pay once, nothing renews', text: 'A paid plan is one payment for its period. It ends by itself and is not charged again.', to: 'plans-and-payments' }
+      : { icon: 'card', title: 'Renews until you cancel', text: 'Monthly and yearly plans renew each period. You can cancel in the app and keep access until it ends.', to: 'plans-and-payments' },
+    { icon: 'scale', title: 'Indian law', text: `Governed by the laws of ${P.governingLaw}, with the courts at ${P.courts}. Your consumer rights stay.`, to: 'governing-law' },
+  ],
   sections: [
     {
       id: 'agreement',
