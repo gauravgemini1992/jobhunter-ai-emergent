@@ -23,6 +23,11 @@ import { createHash } from 'node:crypto'
 
 export const SPEECH_CACHE_MAX_BYTES = 24 * 1024 * 1024
 export const SPEECH_CACHE_TTL_MS = 10 * 60 * 1000
+/**
+ * How long a FIXED line is kept (the "mm-hm, thank you" bank): the same words in the same voice for every interview, so a line made
+ * once is ready for every later interview that day instead of being made again after ten minutes. Still bounded by the byte limit.
+ */
+export const SPEECH_CACHE_LASTING_TTL_MS = 6 * 60 * 60 * 1000
 /** Longer than a healthy line takes (a few seconds) and than the page waits for one (20 s), short enough to be a deadline. */
 export const SPEECH_CACHE_PENDING_MS = 25 * 1000
 
@@ -43,7 +48,7 @@ function sizeOf(value) {
  */
 export function createSpeechCache({ maxBytes = SPEECH_CACHE_MAX_BYTES, ttlMs = SPEECH_CACHE_TTL_MS, pendingMs = SPEECH_CACHE_PENDING_MS, now = Date.now } = {}) {
   const deadlineMs = Number.isFinite(pendingMs) && pendingMs > 0 ? pendingMs : SPEECH_CACHE_PENDING_MS
-  /** @type {Map<string, { promise: Promise<any>, bytes: number, at: number, done: boolean }>} */
+  /** @type {Map<string, { promise: Promise<any>, bytes: number, at: number, done: boolean, ttl: number }>} */
   const entries = new Map()
   let hits = 0
   let joins = 0
@@ -52,7 +57,7 @@ export function createSpeechCache({ maxBytes = SPEECH_CACHE_MAX_BYTES, ttlMs = S
   function dropExpired() {
     const t = now()
     for (const [key, entry] of entries) {
-      if (entry.done && t - entry.at > ttlMs) entries.delete(key)
+      if (entry.done && t - entry.at > entry.ttl) entries.delete(key)
     }
   }
 
@@ -82,9 +87,11 @@ export function createSpeechCache({ maxBytes = SPEECH_CACHE_MAX_BYTES, ttlMs = S
      * @template T
      * @param {string} key
      * @param {() => Promise<T>} make
+     * @param {{ lasting?: boolean }} [options] `lasting: true` (exactly true) keeps a finished line for SPEECH_CACHE_LASTING_TTL_MS
+     *   instead of the normal time. The request that makes a line decides; asking again with or without it changes nothing.
      * @returns {Promise<T>}
      */
-    getOrMake(key, make) {
+    getOrMake(key, make, options) {
       // (a missing maker is a mistake in the caller; keeping "nothing" under a key would make it look like speech)
       if (typeof make !== 'function') return Promise.reject(new TypeError('getOrMake needs a function that makes the speech'))
       dropExpired()
@@ -95,7 +102,8 @@ export function createSpeechCache({ maxBytes = SPEECH_CACHE_MAX_BYTES, ttlMs = S
         return existing.promise
       }
       misses += 1
-      const entry = { promise: null, bytes: 0, at: now(), done: false }
+      const lasting = !!options && typeof options === 'object' && options.lasting === true
+      const entry = { promise: null, bytes: 0, at: now(), done: false, ttl: lasting ? Math.max(ttlMs, SPEECH_CACHE_LASTING_TTL_MS) : ttlMs }
       const job = Promise.resolve().then(make)
       // The deadline: if the job has not answered by then, the entry fails like any other failure (it is not kept, and the
       // line can be made again), and whatever the job says later is ignored.

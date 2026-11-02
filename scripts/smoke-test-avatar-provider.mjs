@@ -271,12 +271,18 @@ async function section8and9() {
   const prepareAvatarSpeechSig = serviceSrc.match(/async prepareAvatarSpeech\(\{([^}]*)\}\)/)?.[1] || ''
   assert(/^\s*userId,\s*sessionId\s*$/.test(createAvatarSessionSig), 'createAvatarSession() accepts ONLY {userId, sessionId} -- no client-supplied characterId', createAvatarSessionSig)
   // prepareAvatarSpeech() takes the two ids plus a few CLOSED switches that the route cleans first (say it again, which line,
-  // which part of it, which question the page means) -- never any words to say
+  // which part of it, which question the page means, and the shape of the answer an acknowledgement follows: one of three
+  // words) -- never any words to say
   const speechParams = prepareAvatarSpeechSig.split(',').map((p) => p.split('=')[0].trim()).filter(Boolean)
-  assert(speechParams.includes('userId') && speechParams.includes('sessionId') && speechParams.every((p) => ['userId', 'sessionId', 'repeat', 'kind', 'part', 'qid'].includes(p)), 'prepareAvatarSpeech() accepts ONLY the two ids and the closed switches (repeat, kind, part, qid) -- no client-supplied text', prepareAvatarSpeechSig)
+  assert(speechParams.includes('userId') && speechParams.includes('sessionId') && speechParams.every((p) => ['userId', 'sessionId', 'repeat', 'kind', 'part', 'qid', 'ackKind'].includes(p)), 'prepareAvatarSpeech() accepts ONLY the two ids and the closed switches (repeat, kind, part, qid, ackKind) -- no client-supplied text', prepareAvatarSpeechSig)
   assert(!speechParams.includes('text'), 'and has no `text` parameter at all', prepareAvatarSpeechSig)
   assert(serviceSrc.includes('session.persona?.character?.id'), 'createAvatarSession() sources the character id from the persisted session, not a parameter')
-  assert(/const session = await repos\.interview\.findById\(sessionId, userId\)[\s\S]{0,300}this\._spokenPlan\(session, \{ kind, repeat \}\)/.test(serviceSrc) && serviceSrc.includes('const current = session.current_question'), 'prepareAvatarSpeech() sources the words from the persisted session (its current_question, or the server\'s own fixed lines), not a parameter')
+  assert(/const session = await repos\.interview\.findById\(sessionId, userId\)[\s\S]{0,300}this\._spokenPlan\(session, \{ kind, repeat, ackKind \}\)/.test(serviceSrc) && serviceSrc.includes('const current = session.current_question'), 'prepareAvatarSpeech() sources the words from the persisted session (its current_question, or the server\'s own fixed lines), not a parameter')
+  // ackKind is a closed word: the route lets only 'long' and 'unsure' through (anything else is 'default'), and the service
+  // re-checks it against the fixed list, so no text can travel in it
+  const routeSrc = fs.readFileSync(new URL('../app/api/[[...path]]/route.js', import.meta.url), 'utf8')
+  assert(/\['long', 'unsure'\]\.includes\(speechBody\?\.ackKind\) \? speechBody\.ackKind : 'default'/.test(routeSrc), 'the route lets only the closed words "long" and "unsure" through as ackKind (everything else becomes "default")')
+  assert(/ACK_KINDS\.includes\(ackKind\) \? ackKind : 'default'/.test(serviceSrc), 'the service re-checks ackKind against the fixed list before using it')
 
   // (9) The inverse boundary: the DECISION path (the orchestrator) never
   // imports or references the avatar layer at all -- proving the avatar is

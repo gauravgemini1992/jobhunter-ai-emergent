@@ -41,6 +41,7 @@
 import { InterviewAvatarProvider } from './avatar-provider.js'
 import { getProvider } from '@/services/ai/providers/index.js'
 import { resamplePCM16Mono } from './pcm-resample.js'
+import { polishSpeechPcm } from './pcm-polish.js'
 import { DEFAULT_MONTHLY_MINUTES_CAP } from './simli-budget.js'
 import { createSpeechCache, speechCacheKey } from './speech-cache.js'
 
@@ -50,6 +51,13 @@ const DEFAULT_BASE_URL = 'https://api.simli.ai'
 // it is a constant here rather than a parameter threaded through from
 // callers who have no actual choice in the matter.
 const SIMLI_REALTIME_SAMPLE_RATE = 16000
+// Shorter than this, a synthesized line is not speech (the shortest real line, "Mm-hm.", is several hundred milliseconds).
+const MIN_SPEECH_MS = 50
+
+/** INTERVIEW_AUDIO_POLISH=off (or 0 / false / no) sends the resampled voice exactly as it is: no trimming, levelling or fades. */
+function audioPolishEnabled(env = process.env) {
+  return !/^(?:off|0|false|no)$/i.test(String(env?.INTERVIEW_AUDIO_POLISH ?? 'on').trim())
+}
 const DEFAULT_MAX_SESSION_LENGTH_SEC = 3600
 // How long Simli keeps a stream open with no audio sent to it. A candidate's answer can run several
 // minutes while the avatar has nothing to say, so 5 minutes (Simli's default) is too tight; 8 minutes
@@ -262,12 +270,13 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
   }
 
   /**
-   * @param {{ text: string, userId?: string, voice?: string, instructions?: string }} params
+   * @param {{ text: string, userId?: string, voice?: string, instructions?: string, lasting?: boolean }} params
    *   `voice` and `instructions` are this interviewer's own voice and delivery (see speech-style.js);
-   *   when omitted the text-to-speech provider's defaults apply.
+   *   when omitted the text-to-speech provider's defaults apply. `lasting: true` marks a FIXED line (the acknowledgement bank:
+   *   the same words in the same voice for every interview) that the speech memory keeps for hours instead of minutes.
    * @returns {Promise<import('./avatar-provider.js').AvatarSpeechAudio>}
    */
-  async prepareSpeechAudio({ text, userId, voice, instructions } = {}) {
+  async prepareSpeechAudio({ text, userId, voice, instructions, lasting } = {}) {
     if (!this.isConfigured()) throw Object.assign(new Error('Simli avatar provider is not configured (no SIMLI_API_KEY).'), { code: 'avatar-provider-unavailable' })
     const trimmed = (text || '').trim()
     if (!trimmed) throw Object.assign(new Error('prepareSpeechAudio requires non-empty text.'), { code: 'avatar-empty-text' })
@@ -282,13 +291,23 @@ export class SimliAvatarProvider extends InterviewAvatarProvider {
         ...(voice ? { voice } : {}),
         ...(instructions ? { instructions } : {}),
       })
-      const resampled = resamplePCM16Mono(synthesized.bytes, synthesized.sampleRate, SIMLI_REALTIME_SAMPLE_RATE)
+      // 24 kHz -> 16 kHz with a proper low-pass (no harsh aliasing), then trim the voice model's leading and trailing
+      // silence, bring the line to a steady speaking level and fade its edges (pcm-polish.js). INTERVIEW_AUDIO_POLISH=off
+      // skips the second step and sends the resampled sound exactly as it is.
+      const resampled = polishSpeechPcm(
+        resamplePCM16Mono(synthesized.bytes, synthesized.sampleRate, SIMLI_REALTIME_SAMPLE_RATE),
+        { rate: SIMLI_REALTIME_SAMPLE_RATE, enabled: audioPolishEnabled() },
+      )
       // 16-bit mono: two bytes per sample. The length is sent along so the page can pace and time out without guessing.
       const durationMs = Math.round((resampled.length / 2 / SIMLI_REALTIME_SAMPLE_RATE) * 1000)
+      // A line with no usable sound in it (the speech service answered with an empty body, or a click) is a failure, not a line. It
+      // must not reach the memory below: the memory keeps a result for minutes, and for hours when the line is a fixed one (the
+      // acknowledgement bank), so an empty one would silence that line for every interview until it expired. A failure is not kept.
+      if (!(durationMs >= MIN_SPEECH_MS)) throw Object.assign(new Error('The speech service returned no usable sound for this line.'), { code: 'avatar-speech-empty' })
       return { audioBase64: resampled.toString('base64'), sampleRate: SIMLI_REALTIME_SAMPLE_RATE, format: 'pcm_s16le', channels: 1, durationMs }
     }
     if (!this._speechCache) return make()
-    return this._speechCache.getOrMake(speechCacheKey({ text: trimmed, voice, instructions }), make)
+    return this._speechCache.getOrMake(speechCacheKey({ text: trimmed, voice, instructions }), make, { lasting: lasting === true })
   }
 
   /**

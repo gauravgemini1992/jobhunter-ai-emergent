@@ -4,8 +4,11 @@
 //   - the connection starts from our server's short-lived token and ends cleanly,
 //   - if the avatar service ends the stream by itself (session length, idle limit, monthly cap, network),
 //     the hook reports `error`, which is what makes the interview page carry on in the normal voice,
-//   - speech is fetched in parts, handed over at speaking pace in 20 ms pieces, queued (the quick reply, then the question),
-//     can be interrupted at once, and two utterances never interleave,
+//   - speech is fetched in parts, handed over at speaking pace in pieces (the tests use small 20 ms pieces so every rule can be
+//     seen; the page itself sends 6000-byte pieces a quarter of a second ahead, see tests/interview/speech-pacer.mjs), queued (the quick reply,
+//     then the question), can be interrupted at once, and two utterances never interleave,
+//   - the acknowledgement is asked for ahead by bank (plain, long, unsure), played whole, dropped if it is late, followed by a
+//     short beat; nothing is ever said while the next question is being made,
 //   - a question that could not be spoken (all or in part) is reported to the page so it can show the question as text,
 //   - a few numbers about what the browser did go to our server once or twice per interview.
 //
@@ -18,6 +21,7 @@ import fs from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createSuite } from './internal-avatar-test-kit.mjs'
 import { avatarHealthFields } from '../../services/interview/avatar/avatar-problem.js'
+import { LEAD_MS as PACER_LEAD_MS, CHUNK_MS as PACER_CHUNK_MS } from '../../lib/interview/speech-pacer.js'
 
 const t = createSuite('simli-photoreal-client')
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -118,12 +122,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms))
 const SIMLI = { available: true, provider: 'simli', character_id: 1 }
 
 try {
-  const { mount, ctx, act, registry } = await import(pathToFileURL(outfile).href)
+  const { mount, ctx, act, registry, PART_GAP_MS } = await import(pathToFileURL(outfile).href)
   const statusOf = () => ctx.api.status
   const run = async fn => { let out; await act(async () => { out = await fn() }); return out }
   const emit = async (client, ...args) => { await act(async () => { client.emit(...args) }) }
   const settle = () => act(async () => { await sleep(15) })
-  const fresh = async (meta = SIMLI, props = {}) => { resetApi(); registry.reset(); const m = mount({ avatarMeta: meta, ...props }); await m.render(); return m }
+  // The pacer's real settings (6000-byte pieces and the lead set in lib/interview/speech-pacer.js) are tested in section 5g and by tests/interview/speech-pacer.mjs.
+  // Everything else in this file is about what the HOOK does with speech (order, dropping, interrupting, counting), and reads
+  // far more clearly with small pieces on a tight clock, so those tests run with these.
+  const SMALL_PIECES = { chunkBytes: 640, leadMs: 120, maxBehindMs: 400 }
+  const fresh = async (meta = SIMLI, props = {}) => { resetApi(); registry.reset(); const m = mount({ avatarMeta: meta, pacerSettings: SMALL_PIECES, ...props }); await m.render(); return m }
 
   // -------------------------------------------------------------------------------------------------------
   t.section('1. nothing happens without a photoreal avatar')
@@ -257,6 +265,42 @@ try {
     await m.unmount()
   }
   {
+    // The picture service's client opens an audio context in its constructor and never closes it (its stop() only ends the
+    // connection), so one is left running every time an interview connects, and a browser allows only a few. The page sends sound
+    // over the socket, never through that context, so it is closed with the client.
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start')
+    t.eq(c.audioContext.state, 'running', 'the client has opened an audio context (as the real one does)')
+    await act(async () => { ctx.api.disconnect() }); await settle()
+    t.eq([c.audioContext.closeCalls, c.audioContext.state], [1, 'closed'], 'disconnect() closes it')
+    await act(async () => { window.dispatchEvent(new window.Event('pagehide')) }); await settle()
+    t.eq(c.audioContext.closeCalls, 1, 'once, not once per page event')
+    await m.unmount()
+  }
+  {
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start')
+    await emit(c, 'error', 'WebRTC data channel closed'); await settle()
+    t.eq([statusOf(), c.audioContext.state], ['error', 'closed'], 'a stream that fails by itself leaves no audio context behind either')
+    await m.unmount()
+  }
+  {
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start')
+    c.audioContext = undefined   // a client without one (another version of the package) is stopped just the same
+    await act(async () => { ctx.api.disconnect() }); await settle()
+    t.eq([c.stopCalls, statusOf()], [1, 'idle'], 'a client with no audio context is stopped without trouble')
+    await m.unmount()
+  }
+  {
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]; await emit(c, 'start')
+    c.audioContext.close = () => { throw new Error('boom') }
+    await act(async () => { ctx.api.disconnect() }); await settle()
+    t.eq([c.stopCalls, statusOf(), ctx.api.error], [1, 'idle', null], 'an audio context that cannot be closed changes nothing')
+    await m.unmount()
+  }
+  {
     // reconnecting after a deliberate disconnect works, and a later unexpected stop is still caught
     const m = await fresh()
     await run(() => ctx.api.connect()); const first = registry.instances[0]; await emit(first, 'start')
@@ -316,7 +360,8 @@ try {
     await m.unmount()
   }
   {
-    // a question in three parts: part 0 alone first, then the others together; played in order, joined without a gap
+    // a question in three parts: part 0 alone first, then the others together; played in order, with the beat a person leaves
+    // between two sentences (the voice is trimmed to about 130 ms of silence at each join, which on its own sounds rushed)
     const { m, c } = await startedClient()
     api.speech = (body) => (body.part === 0 ? sound(200, 1, { parts: 3, part: 0 }) : sound(200, body.part + 1, { parts: 3, part: body.part }))
     t.eq(await run(() => ctx.api.speakActiveQuestion({ qid: 'q1' })), true, 'a line in three parts is spoken')
@@ -325,8 +370,12 @@ try {
     const calls = speechCalls()
     t.ok(calls[1].at - calls[0].at < 60 && Math.abs(calls[2].at - calls[1].at) < 30, 'and once it says how many parts there are, the others are asked for together, not one after another')
     t.eq(runLength(fills(c)), [[1, 10], [2, 10], [3, 10]], 'the parts are played in order, each in full')
-    const gaps = c.sentAt.slice(7).map((x, i, a) => (i ? x - a[i - 1] : 0)).slice(1)
-    t.ok(Math.max(...gaps) < 70, 'with no hole where one part ends and the next begins (the biggest wait between two pieces)', `${Math.max(...gaps).toFixed(0)} ms`)
+    const waits = c.sentAt.map((x, i, a) => (i ? x - a[i - 1] : 0)).slice(1)   // waits[j]: from piece j to piece j + 1 (ten pieces to a part)
+    const inside = waits.filter((_, j) => j >= 6 && j !== 9 && j !== 19)
+    t.ok(Math.max(...inside) < 70, 'inside a part the pieces keep speaking pace, with no hole (the biggest wait between two pieces)', `${Math.max(...inside).toFixed(0)} ms`)
+    for (const [j, label] of [[9, 'first'], [19, 'second']]) {
+      t.ok(waits[j] >= PART_GAP_MS - 20 && waits[j] < PART_GAP_MS + 90, `and at the ${label} join between parts there is a beat of about ${PART_GAP_MS} ms: a pause, not a run-on and not a hole`, `${waits[j].toFixed(0)} ms`)
+    }
     await act(async () => { await sleep(200) })
     await m.unmount()
   }
@@ -501,10 +550,10 @@ try {
   }
 
   // -------------------------------------------------------------------------------------------------------
-  t.section('5b. the quick reply, the "just a moment", the goodbye: closed switches, never words')
+  t.section('5b. the quick reply (three banks), the goodbye: closed switches, never words')
   {
     const { m, c } = await startedClient()
-    api.speech = (body) => sound(40, body.kind === 'ack' ? 5 : body.kind === 'bridge' ? 6 : body.kind === 'closing' ? 8 : body.repeat ? 3 : 1)
+    api.speech = (body) => sound(40, body.kind === 'ack' ? (body.ackKind === 'long' ? 6 : body.ackKind === 'unsure' ? 7 : 5) : body.kind === 'closing' ? 8 : body.repeat ? 3 : 1)
     t.eq(await run(() => ctx.api.speakActiveQuestion()), true, 'the question is spoken')
     t.eq(speechBodies()[0], { part: 0 }, 'with just the part (the first question comes with the greeting, decided by the server)')
     t.eq(await run(() => ctx.api.speakActiveQuestion({ repeat: true })), true, 'asking to hear it again')
@@ -517,11 +566,19 @@ try {
     t.eq(speechBodies()[4], { kind: 'closing', part: 0 }, 'and sends exactly one switch, whatever it was handed')
     t.eq(await run(() => ctx.api.speakAck('words', { kind: 'closing' })), true, 'the quick reply finishes')
     t.eq(speechBodies()[5], { kind: 'ack', part: 0 }, 'and is asked for as itself, whatever it was handed')
-    t.eq(await run(() => ctx.api.speakBridge('words', { kind: 'closing' })), true, 'the "just a moment" finishes')
-    t.eq(speechBodies()[6], { kind: 'bridge', part: 0 }, 'and is asked for as itself, whatever it was handed')
-    t.eq(speechCalls().map(x => x.url), Array(7).fill('/api/interview/s1/avatar/speech'), 'always to our own speech route')
-    t.ok(speechBodies().every(b => Object.keys(b).every(k => ['kind', 'repeat', 'qid', 'part'].includes(k))), 'and every request holds only the four closed switches, never words')
-    t.eq(runLength(fills(c)).map(x => x[0]), [1, 3, 1, 8, 5, 6], 'each one spoke its own audio, in the order asked (the two plain questions run together: same sound)')
+    t.eq(await run(() => ctx.api.speakAck({ ackKind: 'long' })), true, 'the longer thanks finishes even when it was not fetched ahead')
+    t.eq(speechBodies()[6], { kind: 'ack', part: 0 }, 'but then the plain reply is what is asked for (one the server has made already), never a line that would have to be made now')
+    t.eq([ctx.api.prefetchAck('long'), ctx.api.prefetchAck('unsure')], [true, true], 'the other banks are asked for ahead of time')
+    t.eq(speechBodies().slice(7), [{ kind: 'ack', ackKind: 'long', part: 0 }, { kind: 'ack', ackKind: 'unsure', part: 0 }], 'each naming its bank: one of three fixed words')
+    await act(async () => { await sleep(30) })
+    t.eq(await run(() => ctx.api.speakAck({ ackKind: 'long' })), true, 'the longer thanks is said')
+    t.eq(await run(() => ctx.api.speakAck({ ackKind: 'unsure' })), true, 'and so is the kind one')
+    for (const bad of ['praise', 'DEFAULT', 'long ', '', 42, null, { x: 1 }, ['long']]) await run(() => ctx.api.speakAck({ ackKind: bad }))
+    t.ok(speechBodies().slice(9).every(b => b.kind === 'ack' && !('ackKind' in b)), 'a bank that is not one of the three is the plain one: nothing but the plain request goes out')
+    t.eq(speechCalls().map(x => x.url), Array(17).fill('/api/interview/s1/avatar/speech'), 'always to our own speech route')
+    t.ok(speechBodies().every(b => Object.keys(b).every(k => ['kind', 'ackKind', 'repeat', 'qid', 'part'].includes(k))), 'and every request holds only the five closed switches, never words')
+    t.eq(runLength(fills(c)).map(x => x[0]), [1, 3, 1, 8, 5, 6, 7, 5], 'each one spoke its own audio, in the order asked (the two plain questions run together: same sound)')
+    t.eq(typeof ctx.api.speakBridge, 'undefined', 'and there is no "just a moment" any more: the interviewer never says one')
     await act(async () => { await sleep(200) })
     await m.unmount()
   }
@@ -563,7 +620,7 @@ try {
   }
 
   // -------------------------------------------------------------------------------------------------------
-  t.section('5c. a conversation: the quick reply first, a beat, then the question; "just a moment" only while it is needed')
+  t.section('5c. a conversation: the quick reply first, a beat, then the question; a reply that is late is dropped')
   {
     const { m, c } = await startedClient()
     api.speech = (body) => (body.kind === 'ack' ? sound(200, 5) : sound(200, 1, { parts: 1 }))
@@ -591,60 +648,42 @@ try {
     await m.unmount()
   }
   {
-    // the "just a moment" fills a long wait, but the real question removes it if it has not started
-    const { m, c } = await startedClient()
-    api.speech = (body) => (body.kind === 'ack' ? sound(400, 5) : body.kind === 'bridge' ? sound(200, 6) : sound(200, 1))
+    // the reply's words have not arrived (a slow server): the reply is dropped, its request cancelled, and the question is not held back
+    const { m, c } = await startedClient(SIMLI, { ackLateMs: 150 })
+    api.speech = (body) => (body.kind === 'ack' ? { ...sound(300, 5), delayMs: 1500 } : sound(200, 1))
     const ack = ctx.api.speakAck()
     await act(async () => { await sleep(10) })
-    const bridge = ctx.api.speakBridge()
-    const question = ctx.api.speakActiveQuestion({ qid: 'q3' })
-    t.eq(await run(() => Promise.all([ack, bridge, question])), [true, false, true], 'the question arrived before the "just a moment" began, so that is dropped')
-    t.ok(!fills(c).includes(6), 'and never said')
-    t.eq(runLength(fills(c)).map(x => x[0]), [5, 1], 'only the reply, then the question')
-    t.eq(problemBodies(), [], 'a "just a moment" that was dropped on purpose is not reported as a problem')
-    await act(async () => { await sleep(300) })
-    await m.unmount()
-  }
-  {
-    // the "just a moment" is at the front but its words have not even arrived: the question does not wait for them
-    const { m, c } = await startedClient()
-    api.speech = (body) => (body.kind === 'bridge' ? { ...sound(200, 6), delayMs: 1500 } : sound(200, 1))
-    const bridge = ctx.api.speakBridge()
-    await act(async () => { await sleep(20) })
     const t0 = performance.now()
     const question = ctx.api.speakActiveQuestion({ qid: 'q3' })
-    t.eq(await run(() => Promise.all([bridge, question])), [false, true], 'the "just a moment" whose words had not arrived is dropped; the question is spoken')
-    t.ok(c.sentAt[0] - t0 < 400, 'and the question starts at once, not after the slow "just a moment" would have arrived', `${(c.sentAt[0] - t0).toFixed(0)} ms`)
+    t.eq(await run(() => Promise.all([ack, question])), [false, true], 'a reply that is late is dropped; the question is spoken')
+    t.ok(c.sentAt[0] - t0 < 400, 'and the question starts without waiting for the slow reply', `${(c.sentAt[0] - t0).toFixed(0)} ms`)
     t.eq(runLength(fills(c)).map(x => x[0]), [1], 'only the question is said')
-    t.ok(speechCalls().filter(call => call.body?.kind === 'bridge').every(call => call.cancelled), 'the request for the dropped "just a moment" was cancelled, not left running')
-    t.eq(problemBodies(), [], 'and that is not reported as a problem either')
+    t.ok(speechCalls().filter(call => call.body?.kind === 'ack').every(call => call.cancelled), 'the request for the late reply was cancelled, not left running')
+    t.eq(problemBodies(), [], 'a reply dropped on purpose is not reported as a problem')
+    t.eq(ctx.api.speechProblem, null, 'and nothing is shown for it')
     await act(async () => { await sleep(300) })
     await m.unmount()
   }
   {
-    // a "just a moment" waiting behind the quick reply, with its words still on the way: dropped, and its request cancelled
-    const { m, c } = await startedClient()
-    api.speech = (body) => (body.kind === 'ack' ? sound(500, 5) : body.kind === 'bridge' ? { ...sound(200, 6), delayMs: 2000 } : sound(100, 1))
+    // a reply that is a little slow but inside the window is still said, and the question follows it
+    const { m, c } = await startedClient(SIMLI, { ackLateMs: 600 })
+    api.speech = (body) => (body.kind === 'ack' ? { ...sound(100, 5), delayMs: 100 } : sound(100, 1))
     const ack = ctx.api.speakAck()
-    await act(async () => { await sleep(20) })
-    const bridge = ctx.api.speakBridge()
-    await act(async () => { await sleep(20) })
     const question = ctx.api.speakActiveQuestion({ qid: 'q3' })
-    t.eq(await run(() => Promise.all([ack, bridge, question])), [true, false, true], 'the queued "just a moment" is dropped and the question is spoken')
-    t.eq(runLength(fills(c)).map(x => x[0]), [5, 1], 'only the reply, then the question')
-    t.ok(speechCalls().filter(call => call.body?.kind === 'bridge').every(call => call.cancelled), 'and its slow request was cancelled')
+    t.eq(await run(() => Promise.all([ack, question])), [true, true], 'a reply that arrives in time is said, then the question')
+    t.eq(runLength(fills(c)).map(x => x[0]), [5, 1], 'in that order')
     await act(async () => { await sleep(300) })
     await m.unmount()
   }
   {
-    // a "just a moment" that is already being said is finished first, and the question follows it
+    // a reply that fails outright costs the interview nothing: the question is still said
     const { m, c } = await startedClient()
-    api.speech = (body) => (body.kind === 'bridge' ? sound(500, 6) : sound(100, 1))
-    const bridge = ctx.api.speakBridge()
-    await act(async () => { await sleep(80) })
+    api.speech = (body) => (body.kind === 'ack' ? refused(503, 'avatar-unavailable') : sound(100, 1))
+    const ack = ctx.api.speakAck()
     const question = ctx.api.speakActiveQuestion({ qid: 'q3' })
-    t.eq(await run(() => Promise.all([bridge, question])), [true, true], 'a "just a moment" that has begun is finished, then the question')
-    t.eq(runLength(fills(c)).map(x => x[0]), [6, 1], 'in that order')
+    t.eq(await run(() => Promise.all([ack, question])), [false, true], 'a reply that cannot be made is skipped; the question is spoken')
+    t.eq(runLength(fills(c)).map(x => x[0]), [1], 'only the question is said')
+    t.eq(ctx.api.speechProblem, null, 'and the page is not asked to show anything for it')
     await act(async () => { await sleep(300) })
     await m.unmount()
   }
@@ -668,28 +707,17 @@ try {
     await m.unmount()
   }
   {
-    // the question is slow: the "just a moment" is said after the reply, and the question follows it
+    // the longer thanks for a long answer: said first, then the beat, then the question
     const { m, c } = await startedClient()
-    api.speech = (body) => (body.kind === 'ack' ? sound(100, 5) : body.kind === 'bridge' ? sound(100, 6) : sound(100, 1))
-    await run(() => ctx.api.speakAck())
-    t.eq(await run(() => ctx.api.speakBridge()), true, 'a "just a moment" after the reply is said')
-    t.eq(await run(() => ctx.api.speakBridge()), false, 'but not twice in a row')
-    t.eq(await run(() => ctx.api.speakActiveQuestion({ qid: 'q3' })), true, 'then the question')
-    t.eq(runLength(fills(c)).map(x => x[0]), [5, 6, 1], 'in that order')
-    t.eq(await run(() => ctx.api.speakBridge()), false, 'and never on top of a question')
+    api.speech = (body) => (body.kind === 'ack' ? sound(100, body.ackKind === 'long' ? 6 : 5) : sound(100, 1))
+    ctx.api.prefetchAck('long')
+    await act(async () => { await sleep(30) })
+    const ack = ctx.api.speakAck({ ackKind: 'long' })
+    const question = ctx.api.speakActiveQuestion({ qid: 'q3' })
+    t.eq(await run(() => Promise.all([ack, question])), [true, true], 'the longer thanks and the question are both said')
+    t.eq(runLength(fills(c)).map(x => x[0]), [6, 1], 'in that order')
+    t.eq(speechBodies()[0], { kind: 'ack', ackKind: 'long', part: 0 }, 'and the longer thanks was asked for by its bank')
     await act(async () => { await sleep(300) })
-    await m.unmount()
-  }
-  {
-    // a "just a moment" is refused while a question is waiting
-    const { m } = await startedClient()
-    api.speech = (body) => (body.kind === 'ack' ? sound(200, 5) : sound(200, 1))
-    ctx.api.speakAck()
-    ctx.api.speakActiveQuestion({ qid: 'q3' })
-    const bridge = await run(() => ctx.api.speakBridge())
-    t.eq(bridge, false, 'a "just a moment" is not queued when the question is already on its way')
-    t.ok(!speechBodies().some(b => b.kind === 'bridge'), 'and not even asked for')
-    await act(async () => { await sleep(700) })
     await m.unmount()
   }
   {
@@ -717,6 +745,49 @@ try {
     t.eq(fills(c), Array(5).fill(5), 'it is the one that was fetched')
     await run(() => ctx.api.speakAck())
     t.eq(speechCalls().length, 2, 'a second answer without a new head start fetches its own')
+    await act(async () => { await sleep(250) })
+    await m.unmount()
+  }
+  {
+    // one head start per bank, each once; the one that fits the answer is used
+    const { m, c } = await startedClient()
+    api.speech = (body) => sound(100, body.kind === 'ack' ? (body.ackKind === 'long' ? 6 : body.ackKind === 'unsure' ? 7 : 5) : 1)
+    for (const bank of ['default', 'long', 'unsure', 'long', 'unsure', undefined, 'praise']) ctx.api.prefetchAck(bank)
+    await act(async () => { await sleep(40) })
+    t.eq(speechBodies(), [{ kind: 'ack', part: 0 }, { kind: 'ack', ackKind: 'long', part: 0 }, { kind: 'ack', ackKind: 'unsure', part: 0 }],
+      'one request per bank, however often each is asked for (a bank that does not exist is the plain one)')
+    await run(() => ctx.api.speakAck({ ackKind: 'unsure' }))
+    t.eq([speechCalls().length, fills(c)], [3, Array(5).fill(7)], 'the kind one was ready: it is used, no new request')
+    await run(() => ctx.api.speakAck({ ackKind: 'long' }))
+    t.eq([speechCalls().length, fills(c).slice(5)], [3, Array(5).fill(6)], 'the longer thanks likewise')
+    await run(() => ctx.api.speakAck())
+    t.eq([speechCalls().length, fills(c).slice(10)], [3, Array(5).fill(5)], 'and the plain one')
+    await run(() => ctx.api.speakAck({ ackKind: 'long' }))
+    t.eq(speechBodies().length, 4, 'each head start is used once: the next answer asks again')
+    await act(async () => { await sleep(250) })
+    await m.unmount()
+  }
+  {
+    // the line that fits the answer is still being made but the plain one is ready: the plain one is said, at once
+    const { m, c } = await startedClient()
+    api.speech = (body) => (body.ackKind === 'long' ? { ...sound(100, 6), delayMs: 1000 } : sound(100, body.kind === 'ack' ? 5 : 1))
+    ctx.api.prefetchAck()
+    ctx.api.prefetchAck('long')
+    await act(async () => { await sleep(40) })
+    const t0 = performance.now()
+    t.eq(await run(() => ctx.api.speakAck({ ackKind: 'long' })), true, 'the answer ends while the longer thanks is still being made')
+    t.eq(fills(c), Array(5).fill(5), 'the plain reply, which is ready, is said instead')
+    t.ok(c.sentAt[0] - t0 < 250, 'at once, not after the slow one', `${(c.sentAt[0] - t0).toFixed(0)} ms`)
+    await act(async () => { await sleep(250) })
+    await m.unmount()
+    t.ok(speechCalls().filter(x => x.body.ackKind === 'long').every(x => x.cancelled), 'leaving the page cancels a head start that was still on its way')
+  }
+  {
+    // nothing was fetched ahead: the plain reply is asked for, never one that would have to be made now
+    const { m } = await startedClient()
+    api.speech = () => sound(100, 5)
+    await run(() => ctx.api.speakAck({ ackKind: 'unsure' }))
+    t.eq(speechBodies(), [{ kind: 'ack', part: 0 }], 'with no head start, the plain reply is asked for')
     await act(async () => { await sleep(250) })
     await m.unmount()
   }
@@ -769,7 +840,10 @@ try {
     await run(() => ctx.api.speakAck())
     t.eq(speechCalls().filter(x => x.body.kind === 'ack').length, 1, 'and it is used')
     await act(async () => { await sleep(250) })
+    ctx.api.prefetchAck('long')
+    await act(async () => { await sleep(10) })
     await m.unmount()
+    t.ok(speechCalls().filter(x => x.body.ackKind === 'long').every(x => x.cancelled), 'but leaving the page cancels a head start that is still on its way')
     void c
   }
 
@@ -815,11 +889,11 @@ try {
     await m.unmount()
   }
   {
-    // the quick reply and the "just a moment" are extras: reported, but never shown as a problem
+    // the quick reply is an extra: reported, but never shown as a problem
     const { m } = await startedClient()
     api.speech = [refused(503, 'avatar-unavailable', 'The AI interviewer avatar is not configured yet.')]
     t.eq(await run(() => ctx.api.speakAck()), false, 'a quick reply that cannot be made reports false')
-    t.eq(await run(() => ctx.api.speakBridge()), false, '...a "just a moment" too')
+    t.eq(await run(() => ctx.api.speakAck({ ackKind: 'long' })), false, '...the longer thanks too')
     t.eq([ctx.api.speechProblem, ctx.api.error], [null, null], 'the interview loses nothing: no problem is raised')
     t.eq(problemBodies().length, 1, 'the same refusal is written to our log once')
     await m.unmount()
@@ -975,6 +1049,87 @@ try {
     await act(async () => { await sleep(250) })
     t.eq(statusOf(), 'ready', 'or change its status')
     await m.unmount()
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  t.section('5g. the real pacer settings, and the page being told when each line begins')
+  {
+    // no test settings: pieces of the size the picture service recommends, the first ones ahead of the speaking clock
+    const { m, c } = await startedClient(SIMLI, { pacerSettings: undefined })
+    api.speech = [sound(1000, 4)]
+    await run(() => ctx.api.speakActiveQuestion({ qid: 'q1' }))
+    t.eq(c.sent.map(b => b.length), [6000, 6000, 6000, 6000, 6000, 2000], 'a second of speech goes out in 6000-byte pieces (what the picture service recommends), the last one shorter')
+    t.ok(c.sent.every(b => b.length % 2 === 0), 'always whole 16-bit samples')
+    const opening = Math.floor(PACER_LEAD_MS / PACER_CHUNK_MS) + 1   // the pieces that fall inside the lead and go out together
+    t.ok(c.sentAt[opening - 1] - c.sentAt[0] < 80, `the first ${opening} pieces go out together: the lead (${PACER_LEAD_MS} ms of sound) is handed over ahead of the clock`, `${(c.sentAt[opening - 1] - c.sentAt[0]).toFixed(0)} ms for ${opening} pieces`)
+    t.ok(c.sentAt[opening] - c.sentAt[0] > 0.5 * (opening * PACER_CHUNK_MS - PACER_LEAD_MS), 'the next one waits for its time instead of going out with them', `${(c.sentAt[opening] - c.sentAt[0]).toFixed(0)} ms for piece ${opening + 1}`)
+    t.ok(c.sentAt[5] - c.sentAt[0] > 300, 'and the rest follows at speaking pace, not in one lump', `${(c.sentAt[5] - c.sentAt[0]).toFixed(0)} ms for six`)
+    await act(async () => { await sleep(700) })
+    await m.unmount()
+  }
+  {
+    // the page is told when each line begins to be handed over (for timing, never for the interview itself)
+    const starts = []
+    const { m } = await startedClient(SIMLI, { onSpeechStart: (info) => starts.push(info) })
+    api.speech = (body) => sound(100, body.kind === 'ack' ? 5 : 1)
+    const ack = ctx.api.speakAck()
+    const question = ctx.api.speakActiveQuestion({ qid: 'q2' })
+    await run(() => Promise.all([ack, question]))
+    t.eq(starts.map(x => x.kind), ['ack', 'question'], 'once per line, in the order they were spoken')
+    t.ok(starts.every(x => Number.isFinite(x.at)) && starts[1].at > starts[0].at, 'with the time it began')
+    await act(async () => { await sleep(250) })
+    await m.unmount()
+  }
+  {
+    // The time given for a line is when it will be HEARD. A question queued behind "mm-hm" is handed over while the acknowledgement is
+    // still being spoken (the service is kept a little ahead), but it is heard only after the acknowledgement and the beat: that is
+    // the moment the candidate's wait ends, and what the page's turn timing must report.
+    const starts = []
+    const { m } = await startedClient(SIMLI, { onSpeechStart: (info) => starts.push(info), ackGapMs: 100 })
+    api.speech = (body) => (body.kind === 'ack' ? sound(300, 5) : sound(100, 1))
+    const ack = ctx.api.speakAck()
+    const question = ctx.api.speakActiveQuestion({ qid: 'q2' })
+    await run(() => Promise.all([ack, question]))
+    const heardAfter = starts[1].at - starts[0].at
+    t.ok(heardAfter >= 300 + 100 - 30, 'the question is timed from when it is heard: after the 300 ms acknowledgement and the 100 ms beat, not from when its first piece was handed over', `${heardAfter.toFixed(0)} ms`)
+    t.ok(heardAfter < 300 + 100 + 90, 'and no later than that', `${heardAfter.toFixed(0)} ms`)
+    await act(async () => { await sleep(250) })
+    await m.unmount()
+  }
+  {
+    // A line that begins a new run (nothing is being spoken) is heard as soon as it is handed over.
+    const starts = []
+    const { m } = await startedClient(SIMLI, { onSpeechStart: (info) => starts.push(info) })
+    api.speech = [sound(100, 1)]
+    const before = performance.now()
+    await run(() => ctx.api.speakActiveQuestion({ qid: 'q3' }))
+    t.ok(starts[0].at >= before && starts[0].at - before < 60, 'a line that begins from silence is timed from now', `${(starts[0].at - before).toFixed(0)} ms`)
+    await act(async () => { await sleep(250) })
+    await m.unmount()
+  }
+  {
+    // a page whose timing code throws does not stop the interviewer
+    const { m, c } = await startedClient(SIMLI, { onSpeechStart: () => { throw new Error('page bug') } })
+    api.speech = [sound(100, 1)]
+    t.eq(await run(() => ctx.api.speakActiveQuestion({ qid: 'q2' })), true, 'a callback that throws changes nothing')
+    t.eq(c.sent.length, 5, 'and the whole line was spoken')
+    await act(async () => { await sleep(250) })
+    await m.unmount()
+  }
+
+  {
+    // the beat after the reply is the page's to set (a number, or a function), and a bad value is the default beat
+    for (const [label, gap, lo, hi] of [['a number', 500, 440, 560], ['a function', () => 600, 540, 660], ['a bad value', 'long', 240, 360], ['a throwing function', () => { throw new Error('x') }, 240, 360]]) {
+      const { m, c } = await startedClient(SIMLI, { ackGapMs: gap })
+      api.speech = (body) => (body.kind === 'ack' ? sound(100, 5) : sound(100, 1))
+      const ack = ctx.api.speakAck()
+      const question = ctx.api.speakActiveQuestion({ qid: 'q2' })
+      await run(() => Promise.all([ack, question]))
+      const fromAckToQuestion = c.sentAt[fills(c).indexOf(1)] - c.sentAt[0]
+      t.ok(fromAckToQuestion >= lo && fromAckToQuestion <= hi, `${label}: the question follows the reply after the beat the page set`, `${fromAckToQuestion.toFixed(0)} ms after the reply began (100 ms of reply + the beat, less the 120 ms the pacer sends ahead)`)
+      await act(async () => { await sleep(300) })
+      await m.unmount()
+    }
   }
 
   // -------------------------------------------------------------------------------------------------------

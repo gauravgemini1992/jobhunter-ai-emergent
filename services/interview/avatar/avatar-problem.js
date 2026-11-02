@@ -81,6 +81,41 @@ export function avatarHealthFields(p = {}) {
   return out
 }
 
+// How long one turn of the conversation took, as the candidate's browser saw it: the numbers behind "it feels slow". One report
+// per answer (a video interview with a live interviewer), written as `[turn-latency] page` next to the server's own
+// `[turn-latency] server` line, so the two can be laid side by side. Only clamped numbers and a few fixed words: nothing the
+// candidate said or was asked can be in it.
+const TURN_NUMBERS = new Set([
+  'eot_ms',        // how long the page waited in silence before deciding the answer was finished
+  'ack_ms',        // from the answer being sent until the first sound of the acknowledgement
+  'fetch_ms',      // from the answer being sent until the server's reply arrived
+  'question_ms',   // from the answer being sent until the first sound of the next question
+  'total_ms',      // from the candidate's last word until the first sound of the next question (eot_ms + question_ms)
+  'answer_words',  // how long the answer was
+])
+const TURN_ACKS = new Set(['default', 'long', 'unsure', 'none'])   // which acknowledgement bank was said ('none': nothing was said)
+const TURN_ENDS = new Set(['normal', 'complete', 'unfinished', 'thinking_aloud', 'long_answer'])   // why the page decided the answer was over
+
+/**
+ * The known fields of one turn-latency report, cleaned. Anything unknown, of the wrong type or out of range is dropped.
+ * @param {{ interviewId?: unknown, turn?: unknown }} [p]
+ */
+export function avatarTurnFields(p = {}) {
+  const { interviewId, turn } = p || {}
+  const out = { interview: cleanProblemId(interviewId) }
+  const h = turn && typeof turn === 'object' && !Array.isArray(turn) ? turn : {}
+  const own = (key) => (Object.prototype.hasOwnProperty.call(h, key) ? h[key] : undefined)   // (never something inherited)
+  for (const key of TURN_NUMBERS) {
+    const v = own(key)
+    if (typeof v === 'number' && Number.isFinite(v)) out[key] = Math.max(0, Math.min(Math.round(v), key === 'answer_words' ? 100_000 : 600_000))
+  }
+  const ack = own('ack')
+  const end = own('end')
+  out.ack = typeof ack === 'string' && TURN_ACKS.has(ack) ? ack : 'none'
+  if (typeof end === 'string' && TURN_ENDS.has(end)) out.end = end
+  return out
+}
+
 /**
  * The fields of one avatar problem as they go into a log line. Safe to call with anything.
  * @param {{ interviewId?: unknown, stage?: unknown, code?: unknown, reason?: unknown, status?: unknown, message?: unknown }} [p]

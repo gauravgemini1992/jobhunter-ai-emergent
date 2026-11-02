@@ -9,7 +9,7 @@ import { createSuite } from './internal-avatar-test-kit.mjs'
 import { createSilenceSubmitter } from '../../lib/interview/answer-flow.js'
 import {
   TURN_PAUSE_BASE_MS, TURN_PAUSE_EXTRA_MS, TURN_PAUSE_LONG_ANSWER_MS, TURN_PAUSE_MIN_MS, TURN_PAUSE_MAX_MS, LONG_ANSWER_WORDS,
-  QUICK_PAUSE_BASE_MS, QUICK_PAUSE_EXTRA_MS, QUICK_PAUSE_LONG_ANSWER_MS, QUICK_PAUSE_MIN_MS,
+  QUICK_PAUSE_BASE_MS, QUICK_PAUSE_EXTRA_MS, QUICK_PAUSE_LONG_ANSWER_MS, QUICK_PAUSE_MIN_MS, QUICK_PAUSE_COMPLETE_MS, COMPLETE_ANSWER_WORDS,
   TURN_MIN_CHARS, MAX_AUTO_SEND_FAILURES, TAKE_YOUR_TIME_AFTER_S, STILL_THERE_AFTER_S,
   MIC_OPEN_AFTER_SPEECH_MS, MIC_OPEN_FALLBACK_MS, MIC_RESTART_DELAY_MS, MAX_MIC_RESTARTS_PER_QUESTION,
   isSubmittableDraft, isThinkingAloud, isOnlyThinking, hasAnswerContent, soundsUnfinished, endOfTurnPlan, endOfTurnDelayMs,
@@ -65,6 +65,9 @@ t.ok(QUICK_PAUSE_MIN_MS >= 1200, 'quick profile: never below 1.2 s (a breath bet
 t.ok(QUICK_PAUSE_BASE_MS < TURN_PAUSE_BASE_MS && QUICK_PAUSE_LONG_ANSWER_MS < TURN_PAUSE_LONG_ANSWER_MS && QUICK_PAUSE_MIN_MS < TURN_PAUSE_MIN_MS, 'quick profile: the waits really are shorter than the normal ones')
 t.ok(QUICK_PAUSE_BASE_MS >= 1500, 'quick profile: a finished sentence still waits at least 1.5 s')
 t.ok(QUICK_PAUSE_BASE_MS + QUICK_PAUSE_EXTRA_MS >= 3000, 'quick profile: an unfinished sentence still waits at least 3 s (cutting someone off mid-thought is the worst outcome)')
+t.ok(QUICK_PAUSE_LONG_ANSWER_MS < QUICK_PAUSE_COMPLETE_MS && QUICK_PAUSE_COMPLETE_MS < QUICK_PAUSE_BASE_MS, 'quick profile: a long clean answer < a full thought < a short reply')
+t.ok(QUICK_PAUSE_COMPLETE_MS >= 1500, 'quick profile: a full thought still waits at least 1.5 s')
+t.ok(COMPLETE_ANSWER_WORDS >= 8 && COMPLETE_ANSWER_WORDS < LONG_ANSWER_WORDS, 'a "full thought" is a real sentence, shorter than a long answer')
 t.ok(LONG_ANSWER_WORDS >= 30, 'a "long answer" is a real paragraph')
 t.ok(MAX_AUTO_SEND_FAILURES >= 2 && MAX_AUTO_SEND_FAILURES <= 5, 'a failed send is retried a few times, not forever')
 
@@ -101,6 +104,13 @@ for (const s of ['I led the migration of the billing system.', 'Kafka.', 'No', '
 }
 t.ok(!soundsUnfinished(''), 'nothing is not unfinished')
 t.ok(soundsUnfinished('yes but'), '"yes but" is clearly going on')
+for (const s of ['we moved the job to a queue and it worked, um', 'we moved the job to a queue and it worked uh', 'we shipped it erm', 'it was a hard call, hmm']) {
+  t.ok(soundsUnfinished(s), `"${s}" ends on a filler: the speaker is still looking for words`)
+}
+t.ok(!soundsUnfinished('we moved the job to a queue and it worked, um, fine'), 'a filler in the middle does not matter')
+t.ok(!soundsUnfinished('we moved the job to a queue and it worked.'), 'and a full stop still ends the sentence')
+t.eq(endOfTurnPlan('We moved the billing job to a queue and it worked um').reason, 'unfinished', 'a trailing "um" earns the longer wait')
+t.eq(endOfTurnPlan('We moved the billing job to a queue and it worked um', { quick: true }).delayMs, QUICK_PAUSE_BASE_MS + QUICK_PAUSE_EXTRA_MS, 'in the quick profile too')
 t.ok(soundsUnfinished('we owned the rollback and then we'), 'a trailing "we" is a lead-in')
 t.ok(soundsUnfinished('the cache was warmed before the release and the deploy was'), 'a trailing "was" in a long sentence is unfinished')
 
@@ -149,8 +159,11 @@ t.section('endOfTurnPlan with { quick: true }: the live interviewer answers soon
     ['I think', QUICK_PAUSE_BASE_MS + QUICK_PAUSE_EXTRA_MS, 'unfinished'],
     ['So I would, uh, let me think.', TURN_PAUSE_MAX_MS, 'thinking_aloud'],
     [long, QUICK_PAUSE_LONG_ANSWER_MS, 'long_answer'],
-    [long.slice(0, -1), QUICK_PAUSE_BASE_MS, 'normal'],
+    [long.slice(0, -1), QUICK_PAUSE_COMPLETE_MS, 'complete'],
     [`${long.slice(0, -1)} and`, QUICK_PAUSE_BASE_MS + QUICK_PAUSE_EXTRA_MS, 'unfinished'],
+    ['We moved the billing job to a queue and it cut the nightly runtime in half', QUICK_PAUSE_COMPLETE_MS, 'complete'],
+    ['We moved the billing job to a queue and it cut the nightly runtime in half um', QUICK_PAUSE_BASE_MS + QUICK_PAUSE_EXTRA_MS, 'unfinished'],
+    ['We moved the billing job to a queue and then we', QUICK_PAUSE_BASE_MS + QUICK_PAUSE_EXTRA_MS, 'unfinished'],
   ]
   for (const [text, ms, reason] of cases) {
     const p = endOfTurnPlan(text, quick)
@@ -177,7 +190,9 @@ t.section('endOfTurnPlan with { quick: true }: the live interviewer answers soon
     const n = endOfTurnPlan(text)
     const q = endOfTurnPlan(text, quick)
     compared++
-    t.eq(q.reason, n.reason, `same classification either way for ${JSON.stringify(String(text).slice(0, 30))} (${n.reason})`)
+    // (the quick profile also tells a full thought from a short reply; everything else is classified the same way)
+    if (n.reason === 'normal') t.ok(['normal', 'complete'].includes(q.reason), `a normal pause is a normal or a complete one when quick for ${JSON.stringify(String(text).slice(0, 30))} (${q.reason})`)
+    else t.eq(q.reason, n.reason, `same classification either way for ${JSON.stringify(String(text).slice(0, 30))} (${n.reason})`)
     t.ok(q.delayMs <= n.delayMs, `the quick wait is never longer (${q.delayMs} <= ${n.delayMs})`)
     if (q.delayMs !== Infinity) t.ok(q.delayMs >= QUICK_PAUSE_MIN_MS && q.delayMs <= TURN_PAUSE_MAX_MS, `the quick wait stays within ${QUICK_PAUSE_MIN_MS}-${TURN_PAUSE_MAX_MS} ms (${q.delayMs})`)
     if (n.reason === 'thinking_aloud') t.eq(q.delayMs, n.delayMs, 'stalling waits just as long in the quick profile')
@@ -279,10 +294,10 @@ t.section('the pause timer with the quick profile (a live interviewer on screen)
   s.touch('I led the migration')
   clock.advance(1000)
   s.touch('I led the migration of the billing system and then I rolled it back.')
-  clock.advance(QUICK_PAUSE_BASE_MS - 1)
+  clock.advance(QUICK_PAUSE_COMPLETE_MS - 1)
   t.eq(fired.length, 0, 'quick: the candidate kept talking, so the pause counts from the new words')
   clock.advance(1)
-  t.eq(fired.length, 1, 'quick: and answers 1.7 s after the finished sentence')
+  t.eq(fired.length, 1, 'quick: and answers 1.5 s after the finished thought')
 }
 {
   const { clock, fired, s } = conversationSubmitter({ quick: true })
@@ -338,7 +353,9 @@ t.section('conversationStatus: one calm line, never a button instruction')
   t.ok(/not available/i.test(st({ typing: true, voiceUnavailable: true }).hint), 'voice unavailable explains itself')
   t.eq(st({ interviewerSpeaking: true }).indicator, 'speaking', 'indicator: the interviewer speaking')
   t.eq(st({ listening: true }).indicator, 'listening', 'indicator: listening')
-  t.eq(st({ evaluating: true }).indicator, 'thinking', 'indicator: thinking')
+  t.eq(st({ evaluating: true }).indicator, 'noting', 'indicator: the answer is being noted (a pen, never a spinner)')
+  t.eq(st({ evaluating: true }).label, 'Noting your answer', 'the answer is being noted, not "thinking"')
+  t.eq(st({ evaluating: true, sendFailures: 1 }).label, 'Trying again…', 'a failed send says so')
 
   // The complaint: a video interview that talks about Record and Submit. No conversational state may.
   const bools = [false, true]
@@ -348,10 +365,11 @@ t.section('conversationStatus: one calm line, never a button instruction')
       const s = st({ interviewerSpeaking, listening, hasDraft, evaluating, completing, paused, requestingMic, micStalled, listeningSeconds, sendFailures, askerName: 'Amara O.' })
       checked++
       if (/submit|record|press|click|tap|button/i.test(`${s.label} ${s.hint}`)) t.ok(false, `status mentions a control: ${JSON.stringify(s)}`)
+      if (/\bwait|waiting|moment|hold on|hang on|one sec|please|thinking/i.test(`${s.label} ${s.hint}`)) t.ok(false, `status asks the candidate to wait, or says "thinking": ${JSON.stringify(s)}`)
       if (!s.label || !s.hint || !s.phase || !s.indicator) t.ok(false, `status is incomplete: ${JSON.stringify(s)}`)
     }
   }
-  t.ok(checked > 1000, `${checked} conversational states checked: none of them says Record, Submit, press, click or tap`)
+  t.ok(checked > 1000, `${checked} conversational states checked: none of them says Record, Submit, press, click or tap, asks anyone to wait, or says "thinking"`)
 }
 
 t.section('callStatus: the call screen never says thinking, AI or the name of a control')
@@ -367,7 +385,7 @@ t.section('callStatus: the call screen never says thinking, AI or the name of a 
     ['send_failed', { sendFailures: MAX_AUTO_SEND_FAILURES }, 'I could not send that', true],
     ['mic_stalled', { micStalled: true }, 'I cannot hear you right now', true],
     ['thinking', { evaluating: true, sendFailures: 1 }, 'Trying again…', true],
-    ['thinking', { evaluating: true }, 'One moment…', false],
+    ['thinking', { evaluating: true }, 'Noting your answer', true],
     ['interviewer_speaking', { interviewerSpeaking: true, ...amara }, 'Amara O. is speaking', false],
     ['hearing_you', { listening: true, hasDraft: true }, 'Listening', false],
     ['your_turn', { listening: true }, 'Your turn', false],
@@ -381,15 +399,15 @@ t.section('callStatus: the call screen never says thinking, AI or the name of a 
   }
   t.eq(cs({ interviewerSpeaking: true }).label, 'Your interviewer is speaking', 'no name given: a plain default, never a made-up one')
   t.eq(cs({ interviewerSpeaking: true }, { askerName: '   ' }).label, 'Your interviewer is speaking', 'a blank name falls back too')
-  t.eq(cs({ evaluating: true }, { typing: true }).visible, true, 'typing an answer: "One moment…" is shown while it is sent')
-  t.eq(cs({ evaluating: true }, { typing: false }).visible, false, 'speaking an answer: nothing is written, the interviewer simply answers')
+  t.eq(cs({ evaluating: true }, { typing: true }).label, 'Noting your answer', 'typing an answer: the same quiet line while it is sent')
+  t.eq(cs({ evaluating: true }, { typing: false }).visible, true, 'speaking an answer: the quiet line is shown too (a pen and three words, never a spinner and never a request to wait)')
   t.eq(cs({ typing: true }).label, 'Typing instead of speaking', 'typing instead of speaking keeps its own line')
   t.eq(cs({ typing: true }).visible, true, 'and it is written on the screen')
   t.eq(cs({ typing: true, voiceUnavailable: true }).label, 'Type your answer', 'no microphone: "Type your answer"')
   t.eq(callStatus({ phase: 'typing' }).label, 'Type your answer', 'a typing state with no label of its own still reads sensibly')
 
   // The complaint, for every state the page can be in: no "thinking", no "AI", no "avatar", no control named.
-  const FORBIDDEN = /thinking|avatar|\bai\b|artificial|virtual|robot|\bbot\b|synthetic|submit|record|press|click|tap|button/i
+  const FORBIDDEN = /thinking|avatar|\bai\b|artificial|virtual|robot|\bbot\b|synthetic|submit|record|press|click|tap|button|wait|moment|hold on|hang on|one sec|please/i
   const VISIBLE_PHASES = new Set(['wrapping_up', 'paused', 'send_failed', 'mic_stalled', 'typing', 'take_your_time', 'still_there'])
   const bools = [false, true]
   let checked = 0
@@ -403,7 +421,7 @@ t.section('callStatus: the call screen never says thinking, AI or the name of a 
           checked++
           if (FORBIDDEN.test(c.label)) t.ok(false, `call status says something it should not: ${JSON.stringify(c)}`)
           if (!c.label || typeof c.label !== 'string' || c.phase !== status.phase || typeof c.visible !== 'boolean') t.ok(false, `call status is malformed: ${JSON.stringify(c)} for ${status.phase}`)
-          const mayShow = VISIBLE_PHASES.has(c.phase) || (c.phase === 'thinking' && (status.retrying === true || typingOption))
+          const mayShow = VISIBLE_PHASES.has(c.phase) || c.phase === 'thinking'
           if (c.visible && !mayShow) t.ok(false, `${c.phase} is written on the screen but should only be announced: ${JSON.stringify(c)}`)
           if (!c.visible && VISIBLE_PHASES.has(c.phase)) t.ok(false, `${c.phase} should be written on the screen: ${JSON.stringify(c)}`)
           if (c.visible) shown++

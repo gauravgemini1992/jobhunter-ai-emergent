@@ -61,6 +61,9 @@ On Emergent deployment, `.env` is injected automatically.
 | `SIMLI_CHARACTER_01_FACE_ID` ... `SIMLI_CHARACTER_09_FACE_ID` | Optional custom face (paid Simli plan) replacing the ready-made face for that interviewer. |
 | `SIMLI_BASE_URL` | Leave empty for Simli's default. |
 | `INTERVIEW_TTS_MODEL`, `INTERVIEW_TTS_VOICE` | Speech model (default `gpt-4o-mini-tts`) and fallback voice. Each interviewer has their own voice; tone instructions go to `gpt-4o*` models only. |
+| `INTERVIEW_TTS_VOICE_MAP` | Optional JSON such as `{"1":"marin","3":"cedar"}`: another OpenAI voice for individual interviewers (ids 1 to 9). Bad entries are ignored one by one. |
+| `INTERVIEW_TTS_INSTRUCTIONS` | Optional extra delivery guidance for every spoken line (one line, at most 300 characters), for example `Speak a little slower.` |
+| `INTERVIEW_AUDIO_POLISH` | `off` sends the interviewer's voice exactly as the speech model made it (no trimming of silence, levelling or fades). Default on. |
 
 ## Kill switches (all optional; leave unset for the normal behaviour)
 | Var | Effect |

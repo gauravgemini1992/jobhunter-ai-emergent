@@ -146,7 +146,13 @@
         "test:speech-parts": "node --no-warnings tests/interview/speech-parts.mjs",
         "test:speech-cache": "node --no-warnings tests/interview/speech-cache.mjs",
         "test:speech-pacer": "node --no-warnings tests/interview/speech-pacer.mjs",
-        "test:photoreal-avatar": "node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/simli-photoreal.mjs && node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/avatar-problem.mjs && node --no-warnings tests/interview/speech-parts.mjs && node --no-warnings tests/interview/speech-cache.mjs && node --no-warnings tests/interview/speech-pacer.mjs && node --no-warnings tests/interview/simli-photoreal-client.mjs",
+        "test:pcm-audio": "node --no-warnings tests/interview/pcm-audio.mjs",
+        "test:ack-kind": "node --no-warnings tests/interview/ack-kind.mjs",
+        "test:presence": "node --no-warnings tests/interview/presence.mjs",
+        "test:turn-report": "node --no-warnings tests/interview/turn-report.mjs",
+        "test:speech-style": "node --no-warnings tests/interview/speech-style.mjs",
+        "test:no-waiting-words": "node --no-warnings tests/interview/no-waiting-words.mjs",
+        "test:photoreal-avatar": "node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/simli-photoreal.mjs && node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/avatar-problem.mjs && node --no-warnings tests/interview/speech-parts.mjs && node --no-warnings tests/interview/speech-cache.mjs && node --no-warnings tests/interview/speech-pacer.mjs && node --no-warnings tests/interview/pcm-audio.mjs && node --no-warnings tests/interview/ack-kind.mjs && node --no-warnings tests/interview/presence.mjs && node --no-warnings tests/interview/turn-report.mjs && node --no-warnings tests/interview/speech-style.mjs && node --no-warnings tests/interview/no-waiting-words.mjs && node --no-warnings tests/interview/conversation-turns.mjs && node --no-warnings tests/interview/simli-photoreal-client.mjs",
         "test:avatars": "npm run test:avatar-provider && npm run test:photoreal-avatar && npm run test:internal-avatar && npm run test:create-simli-character"
     },
     "dependencies": {

@@ -10,7 +10,7 @@
 // Pure module, plain node:  node --no-warnings tests/interview/speech-parts.mjs
 import { createSuite } from './internal-avatar-test-kit.mjs'
 import { splitSpeech, FIRST_PART_MAX_CHARS, LATER_PART_MAX_CHARS, MAX_SPEECH_PARTS } from '../../services/interview/avatar/speech-parts.js'
-import { composeOpening, composeClosing, composeAck, composeBridge, spokenWithOpening } from '../../services/interview/opening.js'
+import { composeOpening, composeClosing, composeAck, ACK_KINDS, spokenWithOpening } from '../../services/interview/opening.js'
 
 const t = createSuite('speech-parts')
 const squash = (s) => String(s ?? '').replace(/\s+/g, ' ').trim()
@@ -182,7 +182,8 @@ t.section('7. the real greetings, questions and goodbyes')
   }
   // the little lines are never cut at all
   for (let turn = 0; turn < 12; turn += 1) {
-    for (const line of [composeAck({ seed: 's', turn }).text, composeBridge({ seed: 's', turn }).text]) {
+    for (const kind of ACK_KINDS) {
+      const line = composeAck({ seed: 's', turn, kind }).text
       t.eq(splitSpeech(line), [line], `"${line}" is one part`)
     }
   }

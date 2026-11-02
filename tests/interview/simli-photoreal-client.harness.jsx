@@ -7,10 +7,11 @@ import { createRoot } from 'react-dom/client'
 import { useInterviewAvatar } from '@/hooks/useInterviewAvatar'
 
 export { registry } from './simli-photoreal-client.fake-simli.mjs'
+export { PART_GAP_MS, ACK_GAP_MS } from '@/hooks/useInterviewAvatar'
 export const ctx = { api: null, renders: 0 }
 
-function Demo({ avatarMeta, sessionId = 's1', connectTimeoutMs, speechTimeoutMs, speakingGraceMs }) {
-  const api = useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs, speechTimeoutMs, speakingGraceMs })
+function Demo({ avatarMeta, sessionId = 's1', connectTimeoutMs, speechTimeoutMs, speakingGraceMs, ackLateMs, ackGapMs, pacerSettings, onSpeechStart }) {
+  const api = useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs, speechTimeoutMs, speakingGraceMs, ackLateMs, ackGapMs, pacerSettings, onSpeechStart })
   ctx.api = api
   ctx.renders++
   return (

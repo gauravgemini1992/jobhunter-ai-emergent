@@ -2,13 +2,13 @@
 // Everything here runs the real production modules; only the network is faked, so no SIMLI_API_KEY,
 // OPENAI_API_KEY or internet is needed and nothing can reach a real service.
 //
-//   1-4  the monthly minute cap (the spending guard)    services/interview/avatar/simli-budget.js
-//   5-6  the provider obeys the guard, session length   services/interview/avatar/simli-provider.js
-//   7    switch + public view                           services/interview/avatar/index.js
-//   8    voice and tone per interviewer and moment      services/interview/avatar/speech-style.js
-//   9    OpenAI speech "instructions"                   services/ai/providers/openai.provider.js
-//   10   the service wires it all together              services/interview/interview.service.js
-//   11   static guards (client never sees the key, avatar never feeds scoring, lazy loading)
+//   1-3  the monthly minute cap (the spending guard)    services/interview/avatar/simli-budget.js
+//   4    the provider obeys the guard; session length; the speech memory   services/interview/avatar/simli-provider.js
+//   5    switch + public view                           services/interview/avatar/index.js
+//   6-7  voice per interviewer, delivery per moment     services/interview/avatar/speech-style.js
+//   8    OpenAI speech "instructions"                   services/ai/providers/openai.provider.js
+//   9    the service wires it all together              services/interview/interview.service.js
+//   10   static guards (client never sees the key, avatar never feeds scoring, lazy loading)
 //
 // Run: node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/simli-photoreal.mjs
 import fs from 'node:fs'
@@ -537,6 +537,25 @@ try {
     t.eq(['voice' in seen[1], 'instructions' in seen[1]], [false, false], 'when omitted, the provider\'s own defaults apply (the keys are not sent at all)')
   }
   {
+    // the voice is tidied on its way out: dead air before and after the words is shortened, the words are not touched
+    const rate = 24000
+    const voice = Buffer.alloc(Math.round(rate * 0.5) * 2)                    // half a second of "speech" (a 300 Hz tone)
+    for (let i = 0; i < voice.length / 2; i++) voice.writeInt16LE(Math.round(6000 * Math.sin((2 * Math.PI * 300 * i) / rate)), i * 2)
+    const line = Buffer.concat([Buffer.alloc(Math.round(rate * 0.3) * 2), voice, Buffer.alloc(Math.round(rate * 0.4) * 2)])   // 300 ms before, 400 ms after
+    const tts = { name: 'fake', supportsTTS: () => true, synthesizeSpeech: async () => ({ bytes: line, sampleRate: rate }) }
+    const saved = process.env.INTERVIEW_AUDIO_POLISH
+    try {
+      delete process.env.INTERVIEW_AUDIO_POLISH
+      const polished = await new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts, speechCache: null }).prepareSpeechAudio({ text: 'Tidy.', userId: 'u1' })
+      t.near(polished.durationMs, 500 + 30 + 100, 25, 'by default the line keeps its words plus a breath before (30 ms) and 100 ms after, not the 700 ms of silence the voice model added')
+      process.env.INTERVIEW_AUDIO_POLISH = 'off'
+      const raw = await new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts, speechCache: null }).prepareSpeechAudio({ text: 'Tidy.', userId: 'u1' })
+      t.near(raw.durationMs, 1200, 2, 'with INTERVIEW_AUDIO_POLISH=off the whole line is sent as the voice model made it')
+    } finally {
+      if (saved === undefined) delete process.env.INTERVIEW_AUDIO_POLISH; else process.env.INTERVIEW_AUDIO_POLISH = saved
+    }
+  }
+  {
     // the same line is made once (the speech memory), and a different voice or delivery is a different line
     let made = 0
     const gate = { wait: null }
@@ -572,6 +591,21 @@ try {
     await t.rejects(() => pf.prepareSpeechAudio({ text: 'Try again.', userId: 'u1' }), 'the first attempt fails')
     const ok = await pf.prepareSpeechAudio({ text: 'Try again.', userId: 'u1' })
     t.eq([calls, ok.format], [2, 'pcm_s16le'], 'the next request tries again and succeeds')
+
+    // A line with no usable sound in it is a failure too, and is not remembered. (The speech service can answer with an empty body, or
+    // a click; remembered, it would silence that line for everyone for the length of the memory, which is HOURS for the fixed
+    // acknowledgement lines.)
+    let hollowCalls = 0
+    const hollow = { name: 'hollow', supportsTTS: () => true, synthesizeSpeech: async () => { hollowCalls += 1; return { bytes: Buffer.alloc(hollowCalls === 1 ? 0 : hollowCalls === 2 ? 480 : 4800), sampleRate: 24000 } } }
+    const ph = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: hollow })
+    const empty = await ph.prepareSpeechAudio({ text: 'Say something.', userId: 'u1', lasting: true }).catch((e) => e)
+    t.eq(empty?.code, 'avatar-speech-empty', 'a speech service that returns no sound at all is an error with its own code, not an empty line')
+    const click = await ph.prepareSpeechAudio({ text: 'Say something.', userId: 'u1', lasting: true }).catch((e) => e)
+    t.eq([click?.code, hollowCalls], ['avatar-speech-empty', 2], 'so is a 10 ms click, and the second request was made afresh (the empty one was not kept)')
+    const fine = await ph.prepareSpeechAudio({ text: 'Say something.', userId: 'u1', lasting: true })
+    t.eq([hollowCalls, fine.format, fine.durationMs], [3, 'pcm_s16le', 100], 'and when the service does produce sound, the next request gets it')
+    const again = await ph.prepareSpeechAudio({ text: 'Say something.', userId: 'u1', lasting: true })
+    t.eq([hollowCalls, again === fine], [3, true], 'which is then remembered as usual')
   }
   {
     // the memory can be turned off, or replaced
@@ -585,6 +619,14 @@ try {
     const custom = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts, speechCache: mine })
     await custom.prepareSpeechAudio({ text: 'Same.', userId: 'u1' })
     t.eq(mine.calls, 1, 'and a memory of the caller\'s own can be used instead')
+    // fixed lines (the acknowledgement bank) ask the memory to keep them for hours; nothing else does
+    const seenOptions = []
+    const spy = { getOrMake(key, make, options) { seenOptions.push(options); return make() } }
+    const spied = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts, speechCache: spy })
+    await spied.prepareSpeechAudio({ text: 'Fixed line.', userId: 'u1', lasting: true })
+    await spied.prepareSpeechAudio({ text: 'Ordinary line.', userId: 'u1' })
+    await spied.prepareSpeechAudio({ text: 'Odd flag.', userId: 'u1', lasting: 'yes' })
+    t.eq(seenOptions.map((o) => o?.lasting === true), [true, false, false], 'only an explicit lasting: true reaches the memory as a long-lived line')
     const a = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts })
     const b = new SimliAvatarProvider({ apiKey: KEY, ttsProvider: tts })
     made = 0
@@ -789,8 +831,15 @@ try {
       s_noq: { mode: 'video', status: 'in_progress', persona: { character: { id: 2 } }, current_question: null, answers: [] },
       s_text: { mode: 'text', status: 'in_progress', persona: { character: { id: 1 }, warmth: 4 }, current_question: { question: 'Tell me about yourself.' }, answers: [] },
       s_over: { mode: 'video', status: 'complete', persona: { character: { id: 1 }, warmth: 4 }, current_question: { question: 'Tell me about yourself.' }, answers: [] },
-      s_nochar: { persona: {}, current_question: { question: 'x' }, answers: [] },
-      s_char2: { persona: { character: { id: 2 } }, current_question: { question: 'x' }, answers: [] },
+      s_nochar: { mode: 'video', status: 'in_progress', persona: {}, current_question: { question: 'x' }, answers: [] },
+      s_char2: { mode: 'video', status: 'in_progress', persona: { character: { id: 2 } }, current_question: { question: 'x' }, answers: [] },
+      // a paid picture stream is only ever started for a video interview that is still running
+      s_char2_text: { mode: 'text', status: 'in_progress', persona: { character: { id: 2 } }, current_question: { question: 'x' }, answers: [] },
+      s_char2_audio: { mode: 'audio', status: 'in_progress', persona: { character: { id: 2 } }, current_question: { question: 'x' }, answers: [] },
+      s_char2_nomode: { status: 'in_progress', persona: { character: { id: 2 } }, current_question: { question: 'x' }, answers: [] },
+      s_char2_done: { mode: 'video', status: 'complete', persona: { character: { id: 2 } }, current_question: null, answers: [] },
+      s_char2_completed: { mode: 'video', status: 'completed', persona: { character: { id: 2 } }, current_question: null, answers: [] },
+      s_char2_gone: { mode: 'video', status: 'abandoned', persona: { character: { id: 2 } }, current_question: { question: 'x' }, answers: [] },
     }
     repos.interview = { findById: async (id, userId) => (userId === 'u1' ? sessions[id] || null : null) }
     process.env.INTERVIEW_AVATAR_PROVIDER = 'simli'; process.env.SIMLI_API_KEY = KEY
@@ -803,6 +852,33 @@ try {
         t.eq(ttsCalls[0]?.text, sessions[id].current_question.question, `${label}: the words are exactly the question the engine decided`)
         t.eq(ttsCalls[0]?.userId, 'u1', `${label}: the request is attributed to the candidate for usage logging`)
         t.eq([out.sampleRate, out.format, out.channels, typeof out.audioBase64], [16000, 'pcm_s16le', 1, 'string'], `${label}: the answer is 16 kHz PCM for the avatar`)
+        // Exactly what the stored session decides, not merely something that sounds right (this replaces a search through the
+        // service's source text for the same promise).
+        const decided = avatarSpeechDelivery(sessions[id])
+        t.eq([ttsCalls[0]?.voice, ttsCalls[0]?.instructions], [decided.voice, decided.instructions], `${label}: the voice and the delivery are exactly the ones the session's interviewer and the moment decide`)
+      }
+      // Nothing the browser sends can change the words: whatever else comes with the request (a text, a message, the words
+      // themselves) is ignored, and the question is what is said. (Replaces a search of the source for a `text` parameter.)
+      // (Watched at the provider, because the speech memory answers a repeated line without calling the speech service again.)
+      {
+        const asked = []
+        const realPrepare = SimliAvatarProvider.prototype.prepareSpeechAudio
+        SimliAvatarProvider.prototype.prepareSpeechAudio = function (params) { asked.push(params); return realPrepare.call(this, params) }
+        try {
+          for (const extra of [{ text: 'Say something else.' }, { message: 'Say something else.' }, { content: 'Say something else.' }, { words: 'Say something else.' }, { question: 'Say something else.' }, { instructions: 'Shout.', voice: 'echo' }]) {
+            asked.length = 0
+            await svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_open', ...extra })
+            t.eq([asked.length, asked[0]?.text, asked[0]?.voice, asked[0]?.instructions], [1, sessions.s_open.current_question.question, 'coral', avatarSpeechDelivery(sessions.s_open).instructions], `an extra ${Object.keys(extra).join('+')} from the browser changes neither the words nor the voice`)
+          }
+          // The fixed acknowledgement lines are asked to be kept for hours (they are the same words for everyone); a question, whole
+          // or in parts, is not. (Seen at the provider: the speech service itself is never told.)
+          asked.length = 0
+          await svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_strong', kind: 'ack' })
+          await svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_strong' })
+          await svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 's_strong', part: 0 })
+          t.eq(asked.map((a) => a.lasting === true), [true, false, false], 'only the fixed acknowledgement is asked to be kept for hours, not a question (whole or in parts)')
+          t.eq(asked.map((a) => a.voice), ['onyx', 'onyx', 'onyx'], 'all in the same interviewer\'s voice')
+        } finally { SimliAvatarProvider.prototype.prepareSpeechAudio = realPrepare }
       }
       ttsCalls.length = 0
       await t.rejects(() => svc.prepareAvatarSpeech({ userId: 'u1', sessionId: 'missing' }), 'an unknown session is refused', undefined)
@@ -824,6 +900,25 @@ try {
       t.eq(handle.maxSessionLengthSec, 35 * MIN, 'a session is limited to what is left of the month (45 - 10 = 35 minutes)')
       t.ok(!JSON.stringify(handle).includes(KEY) && handle.faceId === SIMLI_PRESET_FACES[2].id, 'the browser receives the token, not the key')
       await t.rejects(() => svc.createAvatarSession({ userId: 'u1', sessionId: 's_nochar' }), 'a session without an interviewer cannot start an avatar', 'avatar-no-character')
+
+      // The picture stream is the one paid-by-the-minute thing: a text or voice interview, one that has ended, or a session of
+      // someone else must never be able to start it, and Simli must not even be contacted when they try.
+      simliBudget.reset(); resetNet()
+      const callsBeforeRefusals = net.calls.length
+      for (const [id, code, what] of [
+        ['s_char2_text', 'avatar-not-video', 'a typed interview'],
+        ['s_char2_audio', 'avatar-not-video', 'a voice-only interview'],
+        ['s_char2_nomode', 'avatar-not-video', 'a session that never said it was a video interview'],
+        ['s_char2_done', 'avatar-not-running', 'an interview that is complete'],
+        ['s_char2_completed', 'avatar-not-running', 'an interview that is completed'],
+        ['s_char2_gone', 'avatar-not-running', 'an interview that was abandoned'],
+      ]) {
+        await t.rejects(() => svc.createAvatarSession({ userId: 'u1', sessionId: id }), `${what} cannot start a picture stream`, code)
+      }
+      await t.rejects(() => svc.createAvatarSession({ userId: 'someone-else', sessionId: 's_char2' }), 'and neither can someone else\'s session', undefined)
+      await t.rejects(() => svc.createAvatarSession({ userId: 'u1', sessionId: 'missing' }), 'or one that does not exist', undefined)
+      t.eq([tokenCalls().length, iceCalls().length, net.calls.length - callsBeforeRefusals], [0, 0, 0], 'and Simli was not contacted at all, not even to read the minutes left')
+
       simliBudget.reset(); resetNet(); net.usedSeconds = 45 * MIN
       const before = net.calls.length
       await t.rejects(() => svc.createAvatarSession({ userId: 'u1', sessionId: 's_char2' }), 'with the month used up, starting a session fails with the code the API turns into 503', 'avatar-unavailable')
@@ -855,16 +950,20 @@ try {
     t.ok(!/import\s*\{[^}]*InternalInterviewerFace[^}]*\}\s*from/.test(page), 'and is not bundled into the page unless used (opt-in only)')
     t.ok(/avatar\.displayName/.test(page), 'the caption under the face uses the interviewer name from the avatar hook')
 
+    // (That the service derives the voice and delivery from the stored session, keeps the fixed acknowledgement for hours and
+    // cuts long lines into parts is checked by RUNNING it, not by reading its source: section 9 above, and
+    // interview-service-v2.mjs, which asks the real service for every kind and every part and compares what reaches the speech
+    // service with what the page asks for later.)
     const serviceSrc = read('services/interview/interview.service.js')
-    t.ok(/avatarSpeechDelivery\(session\)/.test(serviceSrc) && /const common = \{ userId, voice: plan\.delivery\.voice, instructions: plan\.delivery\.instructions \}/.test(serviceSrc) && /prepareSpeechAudio\(\{ text: (plan\.text|pieces\[part\]), \.\.\.common \}\)/.test(serviceSrc), 'the service derives voice and delivery from the stored session and passes them on')
     // The speech request carries the session id and CLOSED switches only (which kind of line; say the question again
     // without the greeting; which part; which question the page means), never words: what is said is written by the
-    // server (the engine's question, and opening.js's greeting, goodbye, acknowledgement and bridge lines).
+    // server (the engine's question, and opening.js's greeting, goodbye and acknowledgement lines).
     const routeSrc = read('app/api/[[...path]]/route.js')
     const speechLine = routeSrc.split('\n').find(l => l.includes("sub === 'avatar/speech'")) || ''
-    t.ok(/async prepareAvatarSpeech\(\{ userId, sessionId, repeat = false, kind = 'question', part, qid \}\)/.test(serviceSrc) && /async createAvatarSession\(\{ userId, sessionId \}\)/.test(serviceSrc), 'and accepts nothing from the client but the session id and the closed switches')
+    t.ok(/async prepareAvatarSpeech\(\{ userId, sessionId, repeat = false, kind = 'question', part, qid, ackKind \}\)/.test(serviceSrc) && /async createAvatarSession\(\{ userId, sessionId \}\)/.test(serviceSrc), 'and accepts nothing from the client but the session id and the closed switches')
     t.ok(!/prepareAvatarSpeech\(\{[^}]*\btext\b/.test(serviceSrc) && !/prepareAvatarSpeech\(\{[^}]*\btext\b/.test(speechLine), 'never a text to say')
-    t.ok(/repeat: speechBody\?\.repeat === true/.test(speechLine) && /\['closing', 'ack', 'bridge'\]\.includes\(speechBody\?\.kind\) \? speechBody\.kind : 'question'/.test(speechLine), 'the route turns the body into exactly those: a true, and one of four kinds (anything else is the question)')
+    t.ok(/repeat: speechBody\?\.repeat === true/.test(speechLine) && /\['closing', 'ack', 'bridge'\]\.includes\(speechBody\?\.kind\) \? speechBody\.kind : 'question'/.test(speechLine), 'the route turns the body into exactly those: a true, and one of the closed kinds (anything else is the question; a removed kind is refused by the service)')
+    t.ok(/\['long', 'unsure'\]\.includes\(speechBody\?\.ackKind\) \? speechBody\.ackKind : 'default'/.test(speechLine) && /ackKind: speechAckKind/.test(speechLine), 'and the shape of the answer arrives as one of three words, never as text')
     t.ok(/Number\.isInteger\(speechBody\?\.part\)/.test(speechLine) && /\/\^\[A-Za-z0-9_-\]\{1,64\}\$\/\.test\(speechBody\.qid\)/.test(speechLine), 'a part is a small whole number and a question id looks like an id; nothing else gets through')
     t.ok(!/speechBody\??\.(text|message|content|words)/.test(speechLine), 'and reads no words from the body')
     t.ok(/checkLimit\(userId, 'avatar_speech'\)/.test(speechLine) && !/ai_expensive/.test(speechLine), 'speech has its own, wider rate limit (several requests per turn must never be refused mid-conversation)')

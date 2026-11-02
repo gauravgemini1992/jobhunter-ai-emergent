@@ -8,6 +8,9 @@
 // interview is now a call (packages/ui/interview/AvatarCall.jsx): the interviewer fills the screen, the candidate's own
 // picture is a small tile in a corner, the question is ASKED out loud and not written down, and nothing on the screen
 // says "thinking" or what the interviewer is (the honest "AI-led interview" line is on the screen BEFORE the call).
+// Since then: no "give me a moment" either. The seconds the server needs between an answer and the next question are not
+// filled with words or a spinner: the interviewer says a short "mm-hm" the instant the answer goes out, the call shows a
+// still pen and "Noting your answer", and then the next question comes (docs/interview-realism.md).
 //
 // These tests drive the real /interview page in VIDEO mode with a live interviewer. The picture service is replaced by a
 // stand-in that draws a neutral silhouette into the <video> and records every piece of sound the page sends it
@@ -15,9 +18,13 @@
 // page.route, and the browser's speech recogniser and synthesiser are faked so a test decides what is "heard". They check:
 //   - the picture fills the screen at laptop, big-screen and phone sizes; the candidate's own picture is small, in a corner
 //   - no question text on the screen unless captions are on, the interviewer is muted, or the question could not be spoken
-//   - no "thinking", "AI", "avatar" or button instructions anywhere on the call (text, labels, tooltips)
-//   - the lines follow each other like speech: "mm-hm, thank you" the instant an answer is sent, then the question, in order
-//     and paced at speaking speed; "give me a moment" only when the next question is slow; an interruption drops the sound
+//   - no "thinking", "AI", "avatar" or button instructions anywhere on the call (text, labels, tooltips); a name and the
+//     role "Interviewer" (never a made-up job title)
+//   - the lines follow each other like speech: "mm-hm, thank you" the instant an answer is sent (a longer thanks for a long
+//     answer, a kinder one for "I'm not sure": picked by the SHAPE of the answer, never its quality), then the question, in
+//     order, paced at speaking speed in ~6000-byte pieces with a little lead; NOTHING is said in between (not even when the
+//     reply is slow); an interruption drops the sound
+//   - the end-of-turn timing is reported (numbers only) so the next question's delay can be read from the server log
 //   - the quick end-of-turn pause (a live interviewer answers sooner than the plain voice interview does)
 //   - captions, mute, "tap to hear", typing as a fallback, pause and end all work, and the page falls back to the normal
 //     voice interview if the picture cannot connect
@@ -61,10 +68,11 @@ const ANSWER = 'I rolled back the release and wrote the postmortem.'
 
 // The marker byte each kind of line is filled with, so a test can tell from the pieces the page sent what was said and in
 // which order. (Silence with a marker: nobody listens to it.)
-const TAG = { ack: 0x11, bridge: 0x22, question0: 0x30, question1: 0x31, closing: 0x44 }
+// (There is no "bridge" line any more: the interviewer does not say "give me a moment". The mock refuses to make one.)
+const TAG = { ack: 0x11, ackLong: 0x12, ackUnsure: 0x13, question0: 0x30, question1: 0x31, closing: 0x44 }
 const NAME_OF_TAG = Object.fromEntries(Object.entries(TAG).map(([k, v]) => [v, k]))
-// How long each line is, in ms (multiples of 20: the page hands sound over in 20 ms pieces).
-const LINE_MS = { ack: 700, bridge: 900, question0: 1300, question1: 1100, closing: 1200 }
+// How long each line is, in ms (multiples of 20; the page hands sound over in pieces of at most 6000 bytes = 187.5 ms).
+const LINE_MS = { ack: 700, ackLong: 800, ackUnsure: 900, question0: 1300, question1: 1100, closing: 1200 }
 const pcm = (ms, tag) => Buffer.alloc(Math.round(ms * 32), tag).toString('base64')
 
 // The server, in miniature: the interview, the picture session, and the interviewer's speech (in parts, each marked).
@@ -121,9 +129,14 @@ function makeServer({
         state.speech.push({ ...body, at: Date.now() })
         if (speechDelayMs) await sleep(speechDelayMs)
         const kind = body.kind || 'question'
+        // The server no longer makes a "give me a moment" line (the real one refuses it too): if the page ever asks, this fails loudly.
+        if (kind === 'bridge') return route.fulfill({ status: 400, json: { error: 'no such line', code: 'avatar-no-kind' } })
         if (kind === 'question' && failQuestionSpeech) return route.fulfill({ status: 503, json: { error: 'no voice today', code: 'avatar-unavailable' } })
         const part = Number.isInteger(body.part) ? body.part : 0
-        const key = kind === 'question' ? `question${Math.min(part, 1)}` : kind
+        // Three banks of the same short acknowledgement (the server picks the words; each has its own marker here).
+        const key = kind === 'question' ? `question${Math.min(part, 1)}`
+          : kind === 'ack' ? (body.ackKind === 'long' ? 'ackLong' : body.ackKind === 'unsure' ? 'ackUnsure' : 'ack')
+            : kind
         const parts = kind === 'question' && !body.repeat ? 2 : 1
         if (kind === 'question' && body.repeat && part > 0) return route.fulfill({ status: 400, json: { error: 'no such part', code: 'avatar-no-part' } })
         return route.fulfill({
@@ -356,11 +369,19 @@ test.describe('the video interview is a call', () => {
     const { pieces, starts } = await fake(page)
     expect(starts, 'one connection').toBe(1)
     expect(lineNames(pieces), 'the question is said in its two parts, in order').toEqual(['question0', 'question1'])
-    expect(pieces.every((p) => p.bytes === 640 && p.ms === 20), 'sound is handed over in 20 ms pieces').toBe(true)
-    // Paced at speaking speed: the whole question is 2.4 s of sound and took about that long to hand over, not an instant.
+    // Simli's own advice: pieces of about 6000 bytes (not fifty tiny messages a second), always whole 16-bit samples.
+    expect(pieces.every((p) => p.bytes <= 6000 && p.bytes % 2 === 0), 'sound is handed over in pieces of at most 6000 bytes, whole samples only').toBe(true)
+    expect(pieces.some((p) => p.bytes === 6000), 'and the pieces are the full 6000 bytes, not tiny ones').toBe(true)
+    // Paced at speaking speed, a little AHEAD of the clock (a quarter of a second of lead): the whole question is 2.4 s of sound, so
+    // the last piece goes out about 2.4 s - 0.25 s - its own length after the first -- not in one lump, and not slower than the speech.
     const span = pieces[pieces.length - 1].wall - pieces[0].wall
-    expect(span, 'handed over at speaking pace, not in one lump').toBeGreaterThan(2000)
-    expect(span, 'and not slower than the speech').toBeLessThan(3200)
+    expect(span, 'handed over at speaking pace, not in one lump').toBeGreaterThan(1500)
+    expect(span, 'and not slower than the speech').toBeLessThan(2600)
+    test.info().annotations.push({ type: 'first-question-handover', description: JSON.stringify({ span_ms: Math.round(span), pieces: pieces.length, first_three_ms: Math.round(pieces[2].wall - pieces[0].wall) }) })
+    // The lead: the first pieces go out at once (a late timer never leaves the picture service without sound to lip-sync to). With
+    // a lead of a quarter of a second and pieces of 187.5 ms that is two pieces; the third follows about 125 ms later.
+    expect(pieces[1].wall - pieces[0].wall, 'the first two pieces (the lead) are handed over straight away').toBeLessThan(100)
+    expect(pieces[2].wall - pieces[0].wall, 'and the third follows at speaking pace, not in the same lump').toBeGreaterThan(60)
     // The page asked our server for the question by its id.
     const asked = server.state.speech.filter((s) => (s.kind || 'question') === 'question' && s.part === 0)
     expect(asked[0]?.qid, 'the request names the question it is for').toBe('q1')
@@ -398,17 +419,37 @@ test.describe('the video interview is a call', () => {
     expect(gapMs, 'the question does not talk over the acknowledgement').toBeGreaterThan(-250)
     // The question cannot start before the server has it (1.5 s here); once it has, the page starts it within half a second.
     expect(lines[1].wall - (server.state.evaluates[0].at + 1500), 'the question starts right after the reply arrives').toBeLessThan(600)
-    // No "bridge": the reply came back well within 3.5 s.
-    expect(server.state.speech.filter((s) => s.kind === 'bridge'), 'a fast reply needs no "give me a moment"').toHaveLength(0)
-    // Nothing on the screen says it is thinking, even while it was.
+    // Nothing is said in between, whatever the reply time: the page never asks for a "give me a moment" line.
+    expect(server.state.speech.filter((s) => s.kind === 'bridge'), 'no "give me a moment" line is ever asked for').toHaveLength(0)
+    // Nothing on the screen says it is thinking or asks anyone to wait.
     expect(await wordsOnTheCall(page)).not.toMatch(FORBIDDEN)
-    await expect(page.getByText(/thinking|reading your answer/i), 'no thinking label anywhere').toHaveCount(0)
+    await expect(page.getByText(/thinking|reading your answer|one moment|give me a moment|please wait|hold on/i), 'no waiting words anywhere').toHaveCount(0)
+    // The plain acknowledgement was asked for ahead of time (while the answer was being spoken) and by its shape: this answer is
+    // neither long nor unsure, so it is the plain one, and it was asked for once.
+    const acks = server.state.speech.filter((s) => s.kind === 'ack')
+    expect(acks.length, 'the acknowledgement is fetched once and reused').toBe(1)
+    expect(acks[0].ackKind ?? 'default', 'a plain answer gets the plain acknowledgement').toBe('default')
     await waitForMic(page)
     await expect(page.getByTestId('call-progress')).toHaveText('Question 2 of 3')
+    // The timing of the turn is reported when the next question begins: numbers only, never a word of the answer.
+    await expect.poll(() => server.state.reports.filter((r) => r.stage === 'turn').length, { timeout: 5000, message: 'one turn report per turn' }).toBe(1)
+    const turn = server.state.reports.find((r) => r.stage === 'turn').turn
+    test.info().annotations.push({ type: 'turn-report', description: JSON.stringify(turn) })   // (read by whoever measures: numbers only)
+    expect(Object.keys(turn).sort(), 'only timing fields and short labels').toEqual(['ack', 'ack_ms', 'answer_words', 'end', 'eot_ms', 'fetch_ms', 'question_ms', 'total_ms'])
+    expect(turn.answer_words, 'the answer is counted, not kept').toBe(9)
+    expect(turn.ack, 'which acknowledgement was said').toBe('default')
+    expect(turn.eot_ms, 'the silence waited before sending').toBeGreaterThan(1400)
+    expect(turn.eot_ms).toBeLessThan(2300)
+    expect(turn.ack_ms, 'the acknowledgement began right after the answer went out').toBeLessThan(1000)
+    expect(turn.fetch_ms, 'the server took the 1.5 s it was given').toBeGreaterThanOrEqual(1400)
+    expect(turn.question_ms, 'the next question began after the reply, with its sound prepared').toBeGreaterThan(turn.fetch_ms)
+    expect(turn.question_ms).toBeLessThan(4500)
+    expect(turn.total_ms, 'and from the candidate\'s last word: the silence waited plus the turn').toBe(turn.eot_ms + turn.question_ms)
+    expect(JSON.stringify(turn), 'no part of what was said is in the report').not.toMatch(/rolled|release|postmortem/i)
     expect(errors, 'no uncaught page errors').toEqual([])
   })
 
-  test('a slow reply: "give me a moment" after a few seconds, once, between the acknowledgement and the question', async ({ page }) => {
+  test('a slow reply: nothing is said while the next question is made, the call shows a still "Noting your answer", never "give me a moment"', async ({ page }) => {
     test.setTimeout(150000)
     const server = makeServer({ evalDelayMs: 7000 })
     await startCall(page, server)
@@ -417,15 +458,68 @@ test.describe('the video interview is a call', () => {
     await speakAnswer(page)
     await expect.poll(() => server.state.evaluates.length, { timeout: 10000 }).toBe(1)
     const sentAt = server.state.evaluates[0].at
-    await expect.poll(async () => lineNames((await fake(page)).pieces.slice(before)).length, { timeout: 30000, message: 'ack, bridge and question should all be said' }).toBeGreaterThanOrEqual(4)
+
+    // While the answer is being noted: a pen and three words, no spinner, no request to wait.
+    const status = page.getByTestId('call-status')
+    await expect(status, 'the status moment is "noting"').toHaveAttribute('data-phase', 'thinking', { timeout: 5000 })
+    await expect(status).toHaveAttribute('data-visible', 'true')
+    await expect(page.getByTestId('call-status-label')).toHaveText('Noting your answer')
+    await expect(page.getByTestId('avatar-call').locator('.animate-spin'), 'no spinner under the face').toHaveCount(0)
+    const words = await wordsOnTheCall(page)
+    expect(words, `nothing on the call may say this:\n${words}`).not.toMatch(FORBIDDEN)
+    expect(words, 'and nothing asks for patience').not.toMatch(/\bwait|moment|hold on|let me think|please|thinking/i)
+    await shot(page, 'call-3-noting-your-answer')
+
+    await expect.poll(async () => lineNames((await fake(page)).pieces.slice(before)).length, { timeout: 30000, message: 'the acknowledgement and then the question should be said' }).toBeGreaterThanOrEqual(3)
     const lines = linesOf((await fake(page)).pieces.slice(before))
-    expect(lines.map((l) => l.name), 'in this order, each once').toEqual(['ack', 'bridge', 'question0', 'question1'])
-    expect(lines[1].wall - sentAt, '"give me a moment" starts a few seconds after the answer went out').toBeGreaterThan(3000)
-    expect(lines[1].wall - sentAt).toBeLessThan(5200)
-    expect(server.state.speech.filter((s) => s.kind === 'bridge'), 'asked for once').toHaveLength(1)
-    // The real question starts only after the reply came back, and does not interleave with the bridge.
-    expect(lines[2].wall, 'the question comes after the bridge has finished').toBeGreaterThanOrEqual(lines[1].wall + lines[1].ms - 250)
+    expect(lines.map((l) => l.name), 'mm-hm, then the question: nothing in between, however long the reply took').toEqual(['ack', 'question0', 'question1'])
+    expect(server.state.speech.filter((s) => s.kind === 'bridge'), 'no "give me a moment" line is asked for').toHaveLength(0)
+    expect(lines[1].wall - sentAt, 'the question comes only once the reply is back (7 s)').toBeGreaterThan(6800)
+    // The seconds the server needs are quiet: after the last piece of "mm-hm" nothing at all is sent until the question itself.
+    expect(lines[1].wall - lines[0].endWall, 'about six seconds of nothing between the acknowledgement and the question: no filler').toBeGreaterThan(5000)
+    await expect(page.getByTestId('call-status'), 'and the note is gone once the question starts').not.toHaveAttribute('data-phase', 'thinking')
     await waitForMic(page)
+  })
+
+  test('the acknowledgement follows the SHAPE of the answer, never how good it was: a long answer, "I\'m not sure", an ordinary one', async ({ page }) => {
+    test.setTimeout(150000)
+    const server = makeServer({ evalDelayMs: 600, count: 3 })
+    await startCall(page, server)
+
+    // 1. A long answer (45 words or more, ending in a full stop) gets the longer thanks.
+    await waitForMic(page)
+    let before = (await fake(page)).pieces.length
+    const long = 'I rolled back the release as soon as the error rate crossed the line we had agreed on, then I paged the database owner, and we found a migration that held a lock far longer than it had in staging, so we reverted it, replayed the queued writes in order, wrote the timeline while it was fresh, and the next week I added a canary step and a lock timeout to the deploy checklist.'
+    expect(long.split(' ').length, 'the test answer really is long').toBeGreaterThanOrEqual(45)
+    await speakAnswer(page, long)
+    await expect.poll(() => server.state.evaluates.length, { timeout: 10000 }).toBe(1)
+    await expect.poll(async () => lineNames((await fake(page)).pieces.slice(before)).length, { timeout: 15000 }).toBeGreaterThanOrEqual(3)
+    expect(lineNames((await fake(page)).pieces.slice(before)), 'the long answer is thanked with the long line').toEqual(['ackLong', 'question0', 'question1'])
+    expect(server.state.speech.filter((s) => s.kind === 'ack').map((s) => s.ackKind ?? 'default'), 'the long line was asked for by its shape').toContain('long')
+
+    // 2. "I'm not sure" gets the kind one.
+    await waitForMic(page)
+    before = (await fake(page)).pieces.length
+    await speakAnswer(page, "I'm not sure, I have not dealt with that before.")
+    await expect.poll(() => server.state.evaluates.length, { timeout: 10000 }).toBe(2)
+    await expect.poll(async () => lineNames((await fake(page)).pieces.slice(before)).length, { timeout: 15000 }).toBeGreaterThanOrEqual(3)
+    expect(lineNames((await fake(page)).pieces.slice(before)), 'an unsure answer is met kindly').toEqual(['ackUnsure', 'question0', 'question1'])
+
+    // Whatever was said, the interviewer never asked for a "give me a moment", and none of the lines is a verdict on the answer
+    // (the server holds the words; the page only names one of three banks).
+    expect(server.state.speech.every((s) => s.kind !== 'bridge')).toBe(true)
+    expect(new Set(server.state.speech.filter((s) => s.kind === 'ack').map((s) => s.ackKind ?? 'default')), 'only the three fixed banks are ever named').toEqual(new Set(['default', 'long', 'unsure']))
+    for (const s of server.state.speech) expect(Object.keys(s).sort().join(), 'a request carries no answer text').not.toMatch(/answer|text|transcript/)
+  })
+
+  test('the call shows a name and a plain role, no invented job title and nothing about what is behind the picture', async ({ page }) => {
+    const server = makeServer()
+    await startCall(page, server)
+    await expect(page.getByTestId('call-name')).toHaveText('Amara O.')
+    await expect(page.getByTestId('call-role')).toHaveText('Interviewer')
+    const words = await wordsOnTheCall(page)
+    expect(words, 'no invented title').not.toMatch(/senior|recruiter|manager|director|head of|hiring/i)
+    expect(words, `nothing on the call may say this:\n${words}`).not.toMatch(FORBIDDEN)
   })
 
   test('interrupting: asking to hear the question again cuts the sound off at once and asks it again, by its id', async ({ page }) => {
@@ -552,7 +646,7 @@ test.describe('the video interview is a call', () => {
     await waitForMic(page, 30000)
   })
 
-  test('typing instead: a box with a Submit button, the answer is sent, "One moment…" is the only thing said while it goes', async ({ page }) => {
+  test('typing instead: a box with a Submit button, the answer is sent, "Noting your answer" is the only thing shown while it goes', async ({ page }) => {
     test.setTimeout(150000)
     const server = makeServer({ evalDelayMs: 1500 })
     await startCall(page, server)
@@ -567,7 +661,7 @@ test.describe('the video interview is a call', () => {
     await page.getByTestId('submit-answer').click()
     await expect.poll(() => server.state.evaluates.length, { timeout: 10000 }).toBe(1)
     expect(server.state.evaluates[0].answer).toBe('I rolled back the release at 2am and wrote the postmortem.')
-    await expect(page.getByTestId('call-status-label')).toHaveText('One moment…')
+    await expect(page.getByTestId('call-status-label')).toHaveText('Noting your answer')
     await expect(page.getByTestId('call-status')).toHaveAttribute('data-visible', 'true')
     expect(await wordsOnTheCall(page)).not.toMatch(/thinking/i)
     await expect(page.getByTestId('call-progress')).toHaveText('Question 2 of 3', { timeout: 15000 })

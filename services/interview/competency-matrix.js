@@ -440,34 +440,37 @@ export function describeCompetencyPlan(plan) {
 // for its type, chosen to minimize false-flagging a genuinely well-formed
 // question in the DECLARED type.
 // -------------------------------------------------------------------------
+// `say` is the plain-words form of each tell: the exact stock phrasing a question writer is asked not to use for the other
+// types (foreignTypePhrases() below). tests/interview/question-generation-v2.mjs checks that every `say` is caught by its own
+// pattern, so the wording the writer is shown and the check that rejects it cannot drift apart.
 const CATEGORY_DRIFT_SIGNALS = {
   technical: [
-    { pattern: /\bwhat (is|are) (a |an |the )?(rest\s*api|an?\s*api|http|sql|an?\s*algorithm|a\s*data structure|a\s*design pattern|a\s*microservice)\b/i, why: 'asks for a bare technical-term definition' },
-    { pattern: /\bdesign (a|an)\b[\s\S]{0,60}\b(system|architecture|database|api|service|pipeline)\b/i, why: 'asks the candidate to design a technical system' },
-    { pattern: /\b(write|implement) (a|the) (function|query|algorithm|class)\b/i, why: 'asks for hands-on code/query authoring' },
-    { pattern: /\btime complexity\b/i, why: 'asks about algorithmic complexity' },
-    { pattern: /\bhow would you (optimi[sz]e|debug|architect)\b/i, why: 'asks for a technical how-to' },
+    { pattern: /\bwhat (is|are) (a |an |the )?(rest\s*api|an?\s*api|http|sql|an?\s*algorithm|a\s*data structure|a\s*design pattern|a\s*microservice)\b/i, why: 'asks for a bare technical-term definition', say: 'what is a REST API' },
+    { pattern: /\bdesign (a|an)\b[\s\S]{0,60}\b(system|architecture|database|api|service|pipeline)\b/i, why: 'asks the candidate to design a technical system', say: 'design a system' },
+    { pattern: /\b(write|implement) (a|the) (function|query|algorithm|class)\b/i, why: 'asks for hands-on code/query authoring', say: 'write a function' },
+    { pattern: /\btime complexity\b/i, why: 'asks about algorithmic complexity', say: 'time complexity' },
+    { pattern: /\bhow would you (optimi[sz]e|debug|architect)\b/i, why: 'asks for a technical how-to', say: 'how would you optimise' },
   ],
   behavioral: [
-    { pattern: /\btell me about a time\b/i, why: 'classic past-behavior opener' },
-    { pattern: /\bdescribe a time\b/i, why: 'classic past-behavior opener' },
-    { pattern: /\bgive me an example of a time\b/i, why: 'classic past-behavior opener' },
-    { pattern: /\bwalk me through a situation where you\b/i, why: 'past-behavior framing' },
+    { pattern: /\btell me about a time\b/i, why: 'classic past-behavior opener', say: 'tell me about a time' },
+    { pattern: /\bdescribe a time\b/i, why: 'classic past-behavior opener', say: 'describe a time' },
+    { pattern: /\bgive me an example of a time\b/i, why: 'classic past-behavior opener', say: 'give me an example of a time' },
+    { pattern: /\bwalk me through a situation where you\b/i, why: 'past-behavior framing', say: 'walk me through a situation where you' },
   ],
   hr: [
-    { pattern: /\bwhere do you see yourself\b/i, why: 'career-trajectory question' },
-    { pattern: /\bwhy (are you|do you want to) (leav|chang|appl)/i, why: 'motivation/career-change question' },
-    { pattern: /\bsalary expectations?\b/i, why: 'compensation question' },
-    { pattern: /\bnotice period\b/i, why: 'logistics/HR question' },
-    { pattern: /\btell me about yourself\b/i, why: 'classic HR opener' },
-    { pattern: /\bwhy should we hire you\b/i, why: 'classic HR closer' },
+    { pattern: /\bwhere do you see yourself\b/i, why: 'career-trajectory question', say: 'where do you see yourself' },
+    { pattern: /\bwhy (are you|do you want to) (leav|chang|appl)/i, why: 'motivation/career-change question', say: 'why are you leaving' },
+    { pattern: /\bsalary expectations?\b/i, why: 'compensation question', say: 'salary expectations' },
+    { pattern: /\bnotice period\b/i, why: 'logistics/HR question', say: 'notice period' },
+    { pattern: /\btell me about yourself\b/i, why: 'classic HR opener', say: 'tell me about yourself' },
+    { pattern: /\bwhy should we hire you\b/i, why: 'classic HR closer', say: 'why should we hire you' },
   ],
   scenario: [
-    { pattern: /\bimagine (that|you)\b/i, why: 'hypothetical framing' },
-    { pattern: /\bsuppose\b/i, why: 'hypothetical framing' },
-    { pattern: /\bwhat would you do if\b/i, why: 'hypothetical framing' },
-    { pattern: /\bhow would you (handle|respond to|approach) a situation where\b/i, why: 'hypothetical framing' },
-    { pattern: /\byou (are|have been|get) (given|assigned|handed)\b/i, why: 'hypothetical setup framing' },
+    { pattern: /\bimagine (that|you)\b/i, why: 'hypothetical framing', say: 'imagine that' },
+    { pattern: /\bsuppose\b/i, why: 'hypothetical framing', say: 'suppose' },
+    { pattern: /\bwhat would you do if\b/i, why: 'hypothetical framing', say: 'what would you do if' },
+    { pattern: /\bhow would you (handle|respond to|approach) a situation where\b/i, why: 'hypothetical framing', say: 'how would you handle a situation where' },
+    { pattern: /\byou (are|have been|get) (given|assigned|handed)\b/i, why: 'hypothetical setup framing', say: 'you are given' },
   ],
 }
 
@@ -496,4 +499,27 @@ export function lintQuestionTextForCategoryDrift(text, type, { allowHybridWith =
     }
   }
   return { suspicious: reasons.length > 0, reasons }
+}
+
+/**
+ * The stock phrasings the drift lint above treats as a tell for each OTHER interview type, as plain words a question writer
+ * can be told to avoid. Measured live: the first question the writer produced for a new topic was rejected by this lint on
+ * every turn ("Suppose...", "Imagine...", "Tell me about a time..." out of habit) and the rewrite cost another model call
+ * of about 2.6 s in the middle of the candidate's wait. Telling the writer up front costs nothing.
+ *
+ * @param {string} type - the DECLARED interview type
+ * @param {object} [opts]
+ * @param {string[]} [opts.allowHybridWith] - types the round may overlap with (their phrasing is not listed)
+ * @returns {{foreignType: string, say: string}[]} empty for an unknown type
+ */
+export function foreignTypePhrases(type, { allowHybridWith = [] } = {}) {
+  if (!INTERVIEW_QUESTION_TYPES.includes(type)) return []
+  const out = []
+  for (const otherType of INTERVIEW_QUESTION_TYPES) {
+    if (otherType === type || allowHybridWith.includes(otherType)) continue
+    for (const sig of CATEGORY_DRIFT_SIGNALS[otherType] || []) {
+      if (sig.say) out.push({ foreignType: otherType, say: sig.say })
+    }
+  }
+  return out
 }

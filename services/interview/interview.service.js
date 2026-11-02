@@ -56,7 +56,7 @@ import { log } from '@/lib/logger'
 import { getAvatarProvider, toPublicAvatarView } from '@/services/interview/avatar/index.js'
 import { avatarSpeechDelivery, speechInstructions } from '@/services/interview/avatar/speech-style.js'
 import { resolveCharacterAsset } from '@/services/interview/avatar/character-assets.js'
-import { firstNameFrom, composeOpening, composeClosing, composeAck, composeBridge, spokenWithOpening } from '@/services/interview/opening'
+import { firstNameFrom, composeOpening, composeClosing, composeAck, ACK_KINDS, spokenWithOpening } from '@/services/interview/opening'
 import { splitSpeech } from '@/services/interview/avatar/speech-parts.js'
 
 export const QUESTION_TYPES = ['technical', 'behavioral', 'hr', 'scenario']
@@ -289,10 +289,10 @@ export class InterviewIntelligenceService {
     // The first line of the interview's flow log (see docs/interview-engine.md): which engine, at what depth, and how the opening question was made.
     if (useV2) log.info('[interview/flow] start', { interview: session.id, engine: 'v2', depth_tier: calibration?.tier, depth_basis: calibration?.basis, method: currentQuestion.generation_meta?.method, competency: currentQuestion.competency_id, ...(opening ? { opening: opening.id } : {}) })
     // The greeting and the first question are made while the candidate is still on the welcome screen, so the interviewer
-    // can start speaking the moment the picture is up. (Only for a video interview whose photoreal interviewer can be shown.
-    // Only the question: the quick "mm-hm" and the "give me a moment" are asked for by the page once the candidate is talking, and
-    // an interview that never gets that far should not have paid for them.)
-    this.warmAvatarSpeech(session, userId, { kinds: ['question'] })
+    // can start speaking the moment the picture is up. (Only for a video interview whose photoreal interviewer can be shown.)
+    // The plain "mm-hm, thank you" for the first answer is made with them: it is one short line, kept for hours and shared by
+    // every interview in that voice (speech-cache.js), so it costs next to nothing and is ready the instant the first answer ends.
+    this.warmAvatarSpeech(session, userId, { kinds: ['question', 'ack'] })
     try {
       const { notificationsService } = await import('@/services/notifications/notifications.service')
       await notificationsService.push({
@@ -450,7 +450,11 @@ Return JSON:
     // A video interview starts making the interviewer's next spoken lines now, while the answer is still being stored and
     // sent back, so they are ready (or nearly) when the page asks for them. An extra: it cannot fail the turn.
     this.warmAvatarSpeech({ ...session, ...patch }, userId)
+    const storeStart = Date.now()
     await repos.interview.update(sessionId, userId, patch)
+    // The numbers behind "how long until the next question": the two engines run side by side, so the turn takes as long as the
+    // slower one (`slower`), plus storing it. No answer or question text. (Its pair is `[turn-latency] page`, from the browser.)
+    log.info('[turn-latency] server', { interview: sessionId, eval_ms: evalTimed.ms, turn_ms: turnTimed.ms, store_ms: Date.now() - storeStart, total_ms: Date.now() - engineStart, slower: evalTimed.ms >= turnTimed.ms ? 'scoring' : 'next_question', attempts: turn.next_question?.generation_meta?.attempts ?? undefined })
 
     // One line per turn: where the conversation went and WHY (the break point, or the kind of follow-up). No answer or
     // question text, only the decision.
@@ -586,6 +590,9 @@ Return JSON:
   async createAvatarSession({ userId, sessionId }) {
     const session = await repos.interview.findById(sessionId, userId)
     if (!session) throw new Error('Session not found')
+    // The picture stream is billed by the minute: only a video interview that is still running may start one (a typed or voice
+    // interview, or one that has ended, would only spend minutes on nobody). Checked before anything is asked of the provider.
+    this._assertAvatarAllowed(session)
     const characterId = session.persona?.character?.id
     if (!characterId) throw Object.assign(new Error('This session has no assigned interviewer character.'), { code: 'avatar-no-character' })
 
@@ -608,18 +615,21 @@ Return JSON:
    * for the opening question) already decided, plus the two fixed lines the
    * server itself writes (opening.js).
    *
-   * Two switches, both closed sets the route cleans before they get here:
+   * Three switches, all closed sets the route cleans before they get here:
    *   kind 'question' (default)  the current question. The first question of a video interview is preceded by the
    *                              interviewer's greeting; `repeat: true` (the candidate asked to hear it again)
    *                              says the question alone.
    *   kind 'closing'             the goodbye, only once the interview has ended (answers given, no question left).
+   *   kind 'ack'                 the quick "mm-hm, thank you" said the moment an answer ends. `ackKind` ('default' | 'long' |
+   *                              'unsure') picks the bank by the SHAPE of the answer (lib/interview/ack-kind.js); the line
+   *                              is fixed text, so its sound is kept for hours and shared by every interview in that voice.
    */
-  async prepareAvatarSpeech({ userId, sessionId, repeat = false, kind = 'question', part, qid }) {
+  async prepareAvatarSpeech({ userId, sessionId, repeat = false, kind = 'question', part, qid, ackKind }) {
     const session = await repos.interview.findById(sessionId, userId)
     if (!session) throw new Error('Session not found')
     this._assertSpeechAllowed(session, kind)
 
-    const plan = this._spokenPlan(session, { kind, repeat })
+    const plan = this._spokenPlan(session, { kind, repeat, ackKind })
     // The page says which question it is speaking (an id the server made, never words). If the interview has moved on
     // since, the page's request is out of date, and speaking the new question over the old one would be worse than silence.
     if (kind === 'question' && typeof qid === 'string' && qid && session.current_question?.id !== qid) {
@@ -630,7 +640,8 @@ Return JSON:
     if (!provider.isConfigured()) throw Object.assign(new Error('The AI interviewer avatar is not configured yet.'), { code: 'avatar-unavailable' })
 
     const started = Date.now()
-    const common = { userId, voice: plan.delivery.voice, instructions: plan.delivery.instructions }
+    // (a fixed line -- the acknowledgement -- is the same words in the same voice for everyone: the speech memory keeps it for hours)
+    const common = { userId, voice: plan.delivery.voice, instructions: plan.delivery.instructions, ...(kind === 'ack' ? { lasting: true } : {}) }
     // No `part`: the whole line in one piece (an older page that does not know about parts).
     if (part === undefined || part === null) return provider.prepareSpeechAudio({ text: plan.text, ...common })
 
@@ -649,16 +660,24 @@ Return JSON:
   }
 
   /**
+   * Is this a video interview that is still running? The one question both paid things ask first: the picture stream (createAvatarSession)
+   * and the interviewer's speech (_assertSpeechAllowed). `closing` lets the goodbye through for an interview just marked complete.
+   */
+  _assertAvatarAllowed(session, { closing = false } = {}) {
+    if (session.mode !== 'video') throw Object.assign(new Error('Only a video interview has a live interviewer.'), { code: 'avatar-not-video' })
+    const status = session.status
+    const ended = status === 'complete' || status === 'completed' || status === 'abandoned'
+    if (ended && !(closing && status !== 'abandoned')) throw Object.assign(new Error('This interview has already ended.'), { code: 'avatar-not-running' })
+  }
+
+  /**
    * Only a video interview that is still running, and whose interviewer can be shown, has anything to say aloud. Anything else that
    * asks for speech (a text or voice interview, an interview that has ended, one whose picture service is switched off or out of
    * minutes) would only spend text-to-speech on nobody. The goodbye is the one exception to "still running": it is asked for a moment
    * before the report is stored, so it may arrive just after the interview was marked complete.
    */
   _assertSpeechAllowed(session, kind) {
-    if (session.mode !== 'video') throw Object.assign(new Error('Only a video interview has a live interviewer.'), { code: 'avatar-not-video' })
-    const status = session.status
-    const ended = status === 'complete' || status === 'completed' || status === 'abandoned'
-    if (ended && !(kind === 'closing' && status !== 'abandoned')) throw Object.assign(new Error('This interview has already ended.'), { code: 'avatar-not-running' })
+    this._assertAvatarAllowed(session, { closing: kind === 'closing' })
     const view = toPublicAvatarView(session.persona?.character?.id)
     if (view && view.available === false) throw Object.assign(new Error('The live interviewer is not available for this interview.'), { code: 'avatar-unavailable', reason: view.reason })
   }
@@ -670,10 +689,10 @@ Return JSON:
    * there is nothing to say of this kind right now.
    *
    * @param {object} session the stored session
-   * @param {{ kind?: 'question'|'closing'|'ack'|'bridge', repeat?: boolean }} [request]
+   * @param {{ kind?: 'question'|'closing'|'ack', repeat?: boolean, ackKind?: 'default'|'long'|'unsure' }} [request]
    * @returns {{ text: string, delivery: { voice: string, instructions: string } }}
    */
-  _spokenPlan(session, { kind = 'question', repeat = false } = {}) {
+  _spokenPlan(session, { kind = 'question', repeat = false, ackKind = 'default' } = {}) {
     const characterId = session.persona?.character?.id
     const warmth = session.persona?.warmth
     const seed = session.engine_seed || session.id
@@ -684,12 +703,15 @@ Return JSON:
       const text = composeClosing({ interviewerName: session.persona?.character?.displayName, candidateName: session.candidate_first_name, seed }).text
       return { text, delivery: speechInstructions({ characterId, moment: 'closing', warmth }) }
     }
-    if (kind === 'ack' || kind === 'bridge') {
-      // The quick "mm-hm, thank you" after an answer, or "give me just a moment" when the next question is slow. Fixed lines
-      // written by the server (opening.js); they say nothing about the answer. The turn number only picks which line.
-      const line = (kind === 'ack' ? composeAck : composeBridge)({ seed, turn: answered })
-      return { text: line.text, delivery: speechInstructions({ characterId, moment: kind, warmth }) }
+    if (kind === 'ack') {
+      // The quick "mm-hm, thank you" after an answer. A fixed line written by the server (opening.js); it says nothing about
+      // the answer. The turn number only picks which line, and `ackKind` (a closed word, never text) which bank.
+      const line = composeAck({ seed, turn: answered, kind: ACK_KINDS.includes(ackKind) ? ackKind : 'default' })
+      return { text: line.text, delivery: speechInstructions({ characterId, moment: 'ack', warmth }) }
     }
+    // ("give me just a moment" is gone: a page that was open before this change and still asks for it gets a refusal, never the
+    // question read out of turn. Any other unknown word is cleaned to the question by the route, as before.)
+    if (kind === 'bridge') throw Object.assign(new Error('The interviewer has no line of that kind.'), { code: 'avatar-no-kind' })
     const current = session.current_question
     const text = repeat === true ? (typeof current?.question === 'string' ? current.question.trim() : '') : spokenWithOpening(current)
     if (!text) throw Object.assign(new Error('This session has no current question to speak.'), { code: 'avatar-no-question' })
@@ -700,15 +722,15 @@ Return JSON:
 
   /**
    * Starts making the interviewer's next spoken lines in the background, so they are ready (or nearly) by the time the
-   * page asks for them: the question that is now current (all of its parts), the quick acknowledgement the candidate will
-   * hear after answering it and the "give me just a moment" that fills a slow wait, or the goodbye when the interview has
-   * just ended. Only for a video interview whose
+   * page asks for them: the question that is now current (all of its parts) and the plain acknowledgement the candidate will
+   * hear after answering it, or the goodbye when the interview has just ended. (The longer and the kinder acknowledgement are
+   * made when the page sees the answer is going that way, and are kept for hours once made.) Only for a video interview whose
    * photoreal interviewer can actually be shown (otherwise nobody would hear it and the speech would be paid for in
    * vain). Never throws and never waits: it is an extra, and a line it did not make in time is made when the page asks.
    *
    * @param {object} session the session as it is (or is about to be) stored
    * @param {string} userId
-   * @param {{ kinds?: Array<'question'|'ack'|'bridge'|'closing'> }} [options] limits which lines are made ahead
+   * @param {{ kinds?: Array<'question'|'ack'|'closing'> }} [options] limits which lines are made ahead
    */
   warmAvatarSpeech(session, userId, { kinds: only } = {}) {
     try {
@@ -721,15 +743,15 @@ Return JSON:
       if (!provider.isConfigured()) return
       const answered = Array.isArray(session.answers) ? session.answers.length : 0
       // (the answer being given is not stored until its evaluation is done, so while it is being evaluated the stored count is
-      // still the one used here, and the acknowledgement and the "give me just a moment" the page asks for are these very lines)
-      const kinds = (session.current_question ? ['question', 'ack', 'bridge'] : (answered >= 1 ? ['closing'] : []))
+      // still the one used here, and the acknowledgement the page asks for is this very line)
+      const kinds = (session.current_question ? ['question', 'ack'] : (answered >= 1 ? ['closing'] : []))
         .filter((kind) => !Array.isArray(only) || only.includes(kind))
       for (const kind of kinds) {
         let plan
         try { plan = this._spokenPlan(session, { kind }) } catch { continue }
         // The very same cut the page's part requests get (prepareAvatarSpeech): a line made ahead is only useful when it is
         // the same words in the same voice and delivery that are asked for later. (The short acknowledgement is one part.)
-        for (const text of splitSpeech(plan.text)) provider.warmSpeechAudio({ text, userId, voice: plan.delivery.voice, instructions: plan.delivery.instructions })
+        for (const text of splitSpeech(plan.text)) provider.warmSpeechAudio({ text, userId, voice: plan.delivery.voice, instructions: plan.delivery.instructions, ...(kind === 'ack' ? { lasting: true } : {}) })
       }
     } catch (e) {
       log.warn('[avatar] could not start preparing speech ahead', { message: String(e?.message || e).slice(0, 200) })

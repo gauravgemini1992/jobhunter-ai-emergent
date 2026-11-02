@@ -5,7 +5,7 @@
 //
 // Plain node, no alias: node --no-warnings tests/interview/interviewer-opening.mjs
 import { createSuite } from './internal-avatar-test-kit.mjs'
-import { firstNameFrom, interviewerFirstName, cleanSpokenPhrase, composeOpening, composeClosing, composeAck, composeBridge, FILLER_LINES, spokenWithOpening, OPENING_LIMITS } from '../../services/interview/opening.js'
+import { firstNameFrom, interviewerFirstName, cleanSpokenPhrase, composeOpening, composeClosing, composeAck, ACK_KINDS, ACK_LINES, spokenWithOpening, OPENING_LIMITS } from '../../services/interview/opening.js'
 import { speechInstructions } from '../../services/interview/avatar/speech-style.js'
 import { INTERVIEWER_CHARACTERS } from '../../services/interview/interviewer-persona.js'
 import { wordCount } from '../../services/interview/text-utils.js'
@@ -256,75 +256,114 @@ t.section('6. waiting for the goodbye while the report is built')
 }
 
 // =========================================================================================================
-t.section('7. the small things said between a question and the next one')
+t.section('7. the small things said the moment an answer ends')
 {
-  const PRAISE = /\b(great|good|excellent|impressive|perfect|wonderful|well done|nice|interesting|amazing|fantastic|brilliant|awesome|love|strong|weak|correct|wrong|right answer)\b/i
+  // The interviewer's reply to an answer is a short, quiet acknowledgement. It is chosen from a bank by the SHAPE of the answer (not
+  // its content): a long answer gets a longer thanks, "I'm not sure" gets a kind one, anything else a plain one. Three rules for
+  // every line in every bank: it never judges the answer, it never asks the candidate to wait, it never claims anything about itself.
+  const PRAISE = /\b(great|good|excellent|impressive|perfect|wonderful|well done|nice|interesting|amazing|fantastic|brilliant|awesome|love|strong|weak|correct|wrong|right answer|helpful|clear|useful|insightful|detailed|thorough|comprehensive|makes sense)\b/i
   const SELF = /\b(ai|a\.i\.|bot|robot|assistant|model|avatar|human|person|real|machine|program|software|artificial)\b/i
   const NEXT = /\b(next|question|ask|tell|about|answer|score|result|feedback|thinking|think|processing|loading|analy[sz]ing|wait)\b/i
-  const all = [...FILLER_LINES.ack, ...FILLER_LINES.bridge]
+  // Everything that asks for time or patience. (Measured: a spoken "give me just a moment" is what made the call feel like a queue.)
+  const WAITING = /\b(wait|waiting|moment|moments|second|seconds|sec|minute|hold on|hang on|bear with|let me|give me|please|patience|thinking|think|shortly|soon|one sec)\b/i
 
-  t.eq([FILLER_LINES.ack.length, FILLER_LINES.bridge.length], [8, 4], 'eight acknowledgements and four bridge lines')
-  t.eq(new Set(all).size, all.length, 'no line is in the pools twice, and none is in both')
-  t.ok(Object.isFrozen(FILLER_LINES) && Object.isFrozen(FILLER_LINES.ack) && Object.isFrozen(FILLER_LINES.bridge), 'the pools cannot be changed by anything that imports them')
-  for (const line of all) {
-    const words = wordCount(line)
-    t.ok(words >= 1 && words <= 6, `"${line}" is short (${words} words): said in about a second`, String(words))
-    t.ok(/[.]$/.test(line) && !/[?!]/.test(line), `"${line}" ends in a full stop and asks nothing`)
-    t.ok(!/\d/.test(line) && !/[<>{}@#$%^&*_=+\\|~`[\]]/.test(line), `"${line}" is plain words`)
-    t.ok(!PRAISE.test(line), `"${line}" does not praise, grade or judge the answer`)
-    t.ok(!SELF.test(line), `"${line}" does not say what the interviewer is (no claim of being a person, and no label either)`)
-    t.ok(!NEXT.test(line), `"${line}" says nothing about the answer, the next question or the report`)
-    t.ok(/^[A-Z]/.test(line), `"${line}" starts like a sentence`)
-  }
-  t.ok(FILLER_LINES.ack.every((l) => /\b(thank|thanks|got it|okay|alright|mm-hm|i see)\b/i.test(l)), 'every acknowledgement is an acknowledgement')
-  t.ok(FILLER_LINES.bridge.every((l) => /\b(moment|second)\b/i.test(l)), 'every bridge line asks for a moment')
+  t.eq(ACK_KINDS, ['default', 'long', 'unsure'], 'three kinds of acknowledgement: plain, for a long answer, for an uncertain one')
+  t.ok(Object.isFrozen(ACK_KINDS) && Object.isFrozen(ACK_LINES) && ACK_KINDS.every((k) => Object.isFrozen(ACK_LINES[k])), 'the banks cannot be changed by anything that imports them')
+  t.eq(Object.keys(ACK_LINES), [...ACK_KINDS], 'one bank per kind, and no bank without a kind')
+  t.ok(ACK_LINES.default.length >= 10, `the plain bank is big enough that a whole interview never repeats a line (${ACK_LINES.default.length})`)
+  t.ok(ACK_LINES.long.length >= 5 && ACK_LINES.unsure.length >= 4, `and the other two have real choice (${ACK_LINES.long.length}, ${ACK_LINES.unsure.length})`)
+  const all = ACK_KINDS.flatMap((k) => ACK_LINES[k])
+  t.eq(new Set(all).size, all.length, 'no line is in a bank twice, and none is in two banks')
+  const maxWords = { default: 6, long: 9, unsure: 7 }
 
-  // which line: stable, moves on every turn, starts in a different place for different interviews
-  for (const composer of [composeAck, composeBridge]) {
-    const name = composer === composeAck ? 'acknowledgement' : 'bridge line'
-    const pool = composer === composeAck ? FILLER_LINES.ack : FILLER_LINES.bridge
-    const kind = composer === composeAck ? 'ack' : 'bridge'
-    t.eq(composer({ seed: 'abc', turn: 3 }), composer({ seed: 'abc', turn: 3 }), `the ${name} is the same for the same interview and turn (a repeated request, or a line made ahead, is the same words)`)
+  for (const kind of ACK_KINDS) {
+    const pool = ACK_LINES[kind]
+    for (const line of pool) {
+      const words = wordCount(line)
+      t.ok(words >= 1 && words <= maxWords[kind], `[${kind}] "${line}" is short (${words} words): said in about ${kind === 'long' ? 'two' : 'one'} second${kind === 'long' ? 's' : ''}`, String(words))
+      t.ok(/[.]$/.test(line) && !/[?!]/.test(line), `[${kind}] "${line}" ends in a full stop and asks nothing`)
+      t.ok(!/\d/.test(line) && !/[<>{}@#$%^&*_=+\\|~`[\]]/.test(line), `[${kind}] "${line}" is plain words`)
+      t.ok(!PRAISE.test(line), `[${kind}] "${line}" does not praise, grade or judge the answer`)
+      t.ok(!SELF.test(line), `[${kind}] "${line}" does not say what the interviewer is`)
+      t.ok(!NEXT.test(line), `[${kind}] "${line}" says nothing about the answer, the next question or the report`)
+      t.ok(!WAITING.test(line), `[${kind}] "${line}" never asks the candidate to wait`)
+      t.ok(/^[A-Z]/.test(line), `[${kind}] "${line}" starts like a sentence`)
+      t.ok(/\b(thank|thanks|got it|okay|alright|mm-hm|i see|understood|no problem|that's (okay|fine)|i have that)\b/i.test(line), `[${kind}] "${line}" is an acknowledgement`)
+    }
+
+    // which line: stable, moves on every turn, starts in a different place for different interviews
+    t.eq(composeAck({ seed: 'abc', turn: 3, kind }), composeAck({ seed: 'abc', turn: 3, kind }), `[${kind}] the same interview and turn gives the same words (a repeated request, or a line made ahead, is the same line)`)
     for (const seed of ['a', 'seed-1', 'seed-2', '9273b113-53da-430f-a655-6747fbb1cc09', '', 12345]) {
       const seen = []
       for (let turn = 0; turn < pool.length * 2; turn += 1) {
-        const line = composer({ seed, turn })
+        const line = composeAck({ seed, turn, kind })
         seen.push(line.text)
-        t.ok(pool.includes(line.text), `${name}, seed ${JSON.stringify(seed)}, turn ${turn}: a line from the pool`)
-        t.ok(new RegExp(`^${kind}_\\d\\d$`).test(line.id) && pool[Number(line.id.slice(-2))] === line.text, `${name}: its id (${line.id}) names its line`)
-        if (turn > 0 && seen[turn] === seen[turn - 1]) t.ok(false, `${name}, seed ${JSON.stringify(seed)}: turns ${turn - 1} and ${turn} got the same line "${line.text}"`)
+        t.ok(pool.includes(line.text), `[${kind}] seed ${JSON.stringify(seed)}, turn ${turn}: a line from its own bank`)
+        t.ok(new RegExp(`^ack_${kind}_\\d\\d$`).test(line.id) && pool[Number(line.id.slice(-2))] === line.text, `[${kind}] its id (${line.id}) names its line`)
+        if (turn > 0 && seen[turn] === seen[turn - 1]) t.ok(false, `[${kind}] seed ${JSON.stringify(seed)}: turns ${turn - 1} and ${turn} got the same line "${line.text}"`)
       }
-      t.eq(new Set(seen.slice(0, pool.length)).size, pool.length, `${name}, seed ${JSON.stringify(seed)}: every line is used once before any is used again`)
-      t.eq(seen.slice(0, pool.length), seen.slice(pool.length), `${name}, seed ${JSON.stringify(seed)}: and then the order repeats`)
+      t.eq(new Set(seen.slice(0, pool.length)).size, pool.length, `[${kind}] seed ${JSON.stringify(seed)}: every line is used once before any is used again`)
+      t.eq(seen.slice(0, pool.length), seen.slice(pool.length), `[${kind}] seed ${JSON.stringify(seed)}: and then the order repeats`)
     }
-    const starts = new Set(Array.from({ length: 60 }, (_, i) => composer({ seed: `interview-${i}`, turn: 0 }).text))
-    t.ok(starts.size >= Math.min(pool.length, 3), `${name}: different interviews do not all start with the same line`, String(starts.size))
+    const starts = new Set(Array.from({ length: 60 }, (_, i) => composeAck({ seed: `interview-${i}`, turn: 0, kind }).text))
+    t.ok(starts.size >= Math.min(pool.length, 3), `[${kind}] different interviews do not all start with the same line (${starts.size})`)
     // odd input
     for (const turn of [undefined, null, 'x', NaN, -5, -0.5, Infinity, {}, [], '3', 2.9]) {
-      const out = composer({ seed: 's', turn })
-      t.ok(pool.includes(out.text), `${name}: turn ${JSON.stringify(turn) ?? String(turn)} still gives a real line`)
+      t.ok(pool.includes(composeAck({ seed: 's', turn, kind }).text), `[${kind}] turn ${JSON.stringify(turn) ?? String(turn)} still gives a real line`)
     }
-    t.eq(composer({ seed: 's', turn: 2.9 }).text, composer({ seed: 's', turn: 2 }).text, `${name}: a fractional turn counts as the whole turn before it`)
-    t.eq(composer({ seed: 's', turn: -5 }).text, composer({ seed: 's', turn: 0 }).text, `${name}: a negative turn counts as the first`)
-    t.eq(composer({ seed: 's', turn: 10 ** 9 }).text, pool[(Number(composer({ seed: 's', turn: 0 }).id.slice(-2)) + 10 ** 9) % pool.length], `${name}: a huge turn still lands on the right line`)
-    for (const facts of [undefined, null, 'text', 7, [], () => {}]) t.ok(pool.includes(composer(facts).text), `${name}: facts ${JSON.stringify(facts) ?? typeof facts} still give a real line`)
-    t.ok(pool.includes(composer().text), `${name}: no facts at all still gives a real line`)
+    t.eq(composeAck({ seed: 's', turn: 2.9, kind }).text, composeAck({ seed: 's', turn: 2, kind }).text, `[${kind}] a fractional turn counts as the whole turn before it`)
+    t.eq(composeAck({ seed: 's', turn: -5, kind }).text, composeAck({ seed: 's', turn: 0, kind }).text, `[${kind}] a negative turn counts as the first`)
+    t.eq(composeAck({ seed: 's', turn: 10 ** 9, kind }).text, pool[(Number(composeAck({ seed: 's', turn: 0, kind }).id.slice(-2)) + 10 ** 9) % pool.length], `[${kind}] a huge turn still lands on the right line`)
   }
+
+  // an unknown or missing kind is the plain one, never an error and never a made-up line
+  for (const kind of [undefined, null, '', 'bridge', 'LONG', 'angry', 7, {}, [], 'constructor', '__proto__', 'toString']) {
+    const out = composeAck({ seed: 's', turn: 1, kind })
+    t.ok(ACK_LINES.default.includes(out.text) && /^ack_default_\d\d$/.test(out.id), `kind ${JSON.stringify(kind) ?? String(kind)} falls back to the plain bank`)
+  }
+  for (const facts of [undefined, null, 'text', 7, [], () => {}]) t.ok(ACK_LINES.default.includes(composeAck(facts).text), `facts ${JSON.stringify(facts) ?? typeof facts} still give a real line`)
+  t.ok(ACK_LINES.default.includes(composeAck().text), 'no facts at all still gives a real line')
+
+  // within one interview the kinds mix, and a line is still never said twice in a row
+  {
+    const run = (kinds) => kinds.map((kind, turn) => composeAck({ seed: 'mix', turn, kind }).text)
+    const lines = run(['default', 'long', 'default', 'unsure', 'default', 'default', 'long', 'default'])
+    t.ok(lines.every((l, i) => i === 0 || l !== lines[i - 1]), 'a mixed run of kinds never says the same line twice in a row')
+    t.eq(new Set(lines).size, lines.length, 'and a short interview never repeats one at all')
+  }
+
   // they never carry a name, even when the facts do
-  for (const line of [composeAck({ seed: 's', turn: 1, candidateName: 'Priya Nair', name: 'Priya' }), composeBridge({ seed: 's', turn: 1, candidateName: 'Priya Nair', name: 'Priya' })]) {
+  {
+    const line = composeAck({ seed: 's', turn: 1, candidateName: 'Priya Nair', name: 'Priya' })
     t.ok(!/priya|nair/i.test(line.text), 'a name in the facts never reaches these lines', line.text)
   }
+
+  // the spoken bridge ("give me a moment") does not exist any more: nothing exports it
+  const opening = await import('../../services/interview/opening.js')
+  t.ok(!('composeBridge' in opening) && !('FILLER_LINES' in opening), 'there is no bridge line to speak, and no old pool to import')
 
   // how they are said: lightly and calmly, in the same voice as the questions, never the tone of an opening or of praise
   for (const characterId of INTERVIEWER_CHARACTERS.map((c) => c.id)) {
     const base = speechInstructions({ characterId, moment: 'steady', warmth: 3 })
     const ack = speechInstructions({ characterId, moment: 'ack', warmth: 3 })
-    const bridge = speechInstructions({ characterId, moment: 'bridge', warmth: 3 })
-    t.eq([ack.voice, bridge.voice], [base.voice, base.voice], `${characterId}: the acknowledgement and the bridge line are in the interviewer's own voice`)
+    t.eq(ack.voice, base.voice, `${characterId}: the acknowledgement is in the interviewer's own voice`)
     t.ok(/acknowledgement/i.test(ack.instructions) && /never enthusiastic/i.test(ack.instructions) && /judging/i.test(ack.instructions), `${characterId}: an acknowledgement is delivered quietly and without judgement`)
-    t.ok(/collect their thoughts/i.test(bridge.instructions) && /unhurried/i.test(bridge.instructions), `${characterId}: a bridge line is delivered calmly`)
-    t.ok(!/welcoming|appreciative|brighter|disappointed/i.test(`${ack.instructions} ${bridge.instructions}`), `${characterId}: neither borrows the tone of an opening, of praise, or of disappointment`)
+    t.ok(!/welcoming|appreciative|brighter|disappointed|collect their thoughts|taking a moment/i.test(ack.instructions), `${characterId}: it does not borrow the tone of an opening, of praise, of disappointment, or of someone asking for time`)
   }
+}
+
+// =========================================================================================================
+t.section('8. the goodbye asks for no time and signs off')
+{
+  const WAITING = /\b(wait|waiting|moment|moments|second|seconds|minute|hold on|hang on|bear with|let me|give me|please|patience|thinking|think|shortly|soon)\b/i
+  const seen = new Set()
+  for (const candidateName of ['Priya Nair', '']) for (let s = 0; s < 30; s += 1) {
+    const text = composeClosing({ candidateName, seed: `bye-${s}` }).text
+    seen.add(text)
+    t.ok(!WAITING.test(text), `the goodbye never asks the candidate to wait: ${text}`)
+  }
+  t.ok(seen.size >= 3, `and there are still several of them (${seen.size})`)
+  t.ok([...seen].every((x) => /\b(take care|all the best|good talking|pleasure|good luck|thank)/i.test(x)), 'each one is a proper sign-off')
 }
 
 t.finish()

@@ -4,8 +4,9 @@
 //   - every piece is sent in order, once, and the pieces put together are exactly the sound that was given;
 //   - the pieces go out on a CLOCK (a due time for each), not "wait 20 ms, send, repeat": a timer that is always a little late
 //     does not slow the voice down, and a page that was busy catches up without a hole in the sound;
-//   - the service is never given much more than a tenth of a second of sound ahead (so a stop or an interruption has almost
-//     nothing left to throw away);
+//   - the service is never given more than the lead plus one piece of sound ahead of the speaking clock (so a stop, a mute or
+//     an interruption has little left to throw away), and a timer that is late by less than the lead never leaves it with
+//     nothing to play (an empty buffer is the lip stall);
 //   - several lines in a row share one clock (no gap, no overlap), a pause between lines is part of that clock, and a line
 //     that arrives only after the last one has been spoken starts afresh instead of "catching up";
 //   - a page that was frozen for a long moment does not send everything it missed in one lump;
@@ -13,7 +14,20 @@
 //
 // Pure module with a fake clock:  node --no-warnings tests/interview/speech-pacer.mjs
 import { createSuite } from './internal-avatar-test-kit.mjs'
-import { createPacer, BYTES_PER_MS, CHUNK_MS, CHUNK_BYTES, LEAD_MS, MAX_BEHIND_MS, YIELD_EVERY } from '../../lib/interview/speech-pacer.js'
+import {
+  createPacer as createPacerRaw, BYTES_PER_MS, YIELD_EVERY,
+  CHUNK_MS as DEFAULT_CHUNK_MS, CHUNK_BYTES as DEFAULT_CHUNK_BYTES, LEAD_MS as DEFAULT_LEAD_MS, MAX_BEHIND_MS as DEFAULT_MAX_BEHIND_MS,
+} from '../../lib/interview/speech-pacer.js'
+
+// Sections 2 to 12 test the ALGORITHM (a clock, due times, a lead, catching up, one clock for several lines) at a fine grain,
+// 20 ms pieces with 120 ms of lead, because that makes every rule easy to read off the numbers. The settings the page really
+// uses (the module's own CHUNK_BYTES and LEAD_MS) are tested in section 13 with the same rules, and every number there is
+// worked out from those constants: the lead is a setting to prove on a live call, so changing it must not mean editing this file.
+const CHUNK_MS = 20
+const CHUNK_BYTES = CHUNK_MS * BYTES_PER_MS   // 640
+const LEAD_MS = 120
+const MAX_BEHIND_MS = 400
+const createPacer = (opts) => createPacerRaw({ chunkBytes: CHUNK_BYTES, leadMs: LEAD_MS, maxBehindMs: MAX_BEHIND_MS, ...opts })
 
 const t = createSuite('speech-pacer')
 
@@ -36,10 +50,11 @@ const ideal = (i, lead = LEAD_MS) => Math.max(0, i * CHUNK_MS - lead)   // when 
 
 // =========================================================================================================
 t.section('1. the constants say what the comments say')
-t.eq([BYTES_PER_MS, CHUNK_MS, CHUNK_BYTES], [32, 20, 640], '16 kHz x 2 bytes = 32 bytes a millisecond; a piece is 20 ms = 640 bytes')
-t.ok(CHUNK_BYTES % 2 === 0, 'a piece always holds whole 16-bit samples')
-t.ok(LEAD_MS >= CHUNK_MS && LEAD_MS <= 200, 'the lead is a few pieces (about a tenth of a second): enough to cover a late timer, short enough that an interruption has little to throw away', String(LEAD_MS))
-t.ok(MAX_BEHIND_MS > LEAD_MS && YIELD_EVERY >= 2, 'a page counts as frozen only well past the lead, and a burst is broken into small groups')
+t.eq([BYTES_PER_MS, DEFAULT_CHUNK_BYTES, DEFAULT_CHUNK_MS], [32, 6000, 187.5], '16 kHz x 2 bytes = 32 bytes a millisecond; a piece is 6000 bytes (3000 samples, what Simli\'s own client sends and its docs recommend) = 187.5 ms')
+t.ok(DEFAULT_CHUNK_BYTES % 2 === 0, 'a piece always holds whole 16-bit samples')
+t.ok(DEFAULT_CHUNK_BYTES >= 3000 && DEFAULT_CHUNK_BYTES <= 16000, 'and is in the range Simli documents as working well (about 6000 bytes) and well inside what a socket message may carry', String(DEFAULT_CHUNK_BYTES))
+t.ok(DEFAULT_LEAD_MS >= DEFAULT_CHUNK_MS && DEFAULT_LEAD_MS <= 600, 'the lead is at least one whole piece (a timer a little late does not leave Simli with nothing to play) but well under a second (a mute or an interruption has little left to act on); it is a setting to prove on a live call', String(DEFAULT_LEAD_MS))
+t.ok(DEFAULT_MAX_BEHIND_MS > DEFAULT_LEAD_MS && YIELD_EVERY >= 2, 'a page counts as frozen only well past the lead, and a burst is broken into small groups')
 
 // =========================================================================================================
 t.section('2. one line: every piece once, in order, exactly the sound that was given')
@@ -109,14 +124,14 @@ t.section('3. the clock: pieces go out when they are due, a little ahead of the 
 {
   // Bad settings fall back to sensible ones instead of breaking the voice.
   for (const [label, opts, expectedBurst] of [
-    ['a lead that is not a number', { leadMs: Number.NaN }, Math.floor(LEAD_MS / CHUNK_MS) + 1],
-    ['an undefined lead', { leadMs: undefined }, Math.floor(LEAD_MS / CHUNK_MS) + 1],
+    ['a lead that is not a number', { leadMs: Number.NaN }, Math.floor(DEFAULT_LEAD_MS / CHUNK_MS) + 1],
+    ['an undefined lead', { leadMs: undefined }, Math.floor(DEFAULT_LEAD_MS / CHUNK_MS) + 1],
     ['a negative lead', { leadMs: -50 }, 1],
-    ['a lead of Infinity', { leadMs: Number.POSITIVE_INFINITY }, Math.floor(LEAD_MS / CHUNK_MS) + 1],
+    ['a lead of Infinity', { leadMs: Number.POSITIVE_INFINITY }, Math.floor(DEFAULT_LEAD_MS / CHUNK_MS) + 1],
   ]) {
     const w = world()
     const p = createPacer({ send: w.send, now: w.now, sleep: w.sleep, ...opts })
-    await p.play(pcm(300))
+    await p.play(pcm(600))
     t.eq(w.sends.filter((s) => s.at === 0).length, expectedBurst, `${label}: the opening burst is ${expectedBurst} piece(s)`)
   }
 }
@@ -414,6 +429,119 @@ t.section('12. the real clock (a quick check that the defaults work)')
   await p.drain()
   const spoken = performance.now() - started
   t.ok(spoken >= 100 && spoken < 1500, 'and drain returns when it has been spoken (about 120 ms)', `${spoken.toFixed(1)} ms`)
+}
+
+// =========================================================================================================
+t.section(`13. the settings the page really uses: ${DEFAULT_CHUNK_BYTES}-byte pieces, ${DEFAULT_LEAD_MS} ms ahead`)
+{
+  const real = (opts) => createPacerRaw(opts)
+  const REAL_CHUNK = DEFAULT_CHUNK_MS
+  const due = (i) => Math.max(0, i * REAL_CHUNK - DEFAULT_LEAD_MS)
+  {
+    const w = world()
+    const p = real({ send: w.send, now: w.now, sleep: w.sleep })
+    const audio = pcm(3100)   // 99 200 bytes: sixteen whole pieces and a short one
+    const opening = Math.floor(DEFAULT_LEAD_MS / REAL_CHUNK) + 1
+    t.eq(await p.play(audio), true, 'three seconds and a bit of speech are handed over')
+    t.eq(w.sends.length, 17, 'as seventeen pieces (99 200 bytes in pieces of 6000, the last one short)')
+    t.ok(w.sends.slice(0, 16).every((s) => s.len === DEFAULT_CHUNK_BYTES) && w.sends[16].len === 99_200 - 16 * DEFAULT_CHUNK_BYTES, 'sixteen of 6000 bytes and the rest')
+    t.ok(w.sends.every((s) => s.len % 2 === 0 && s.len <= 16000), 'every piece is whole 16-bit samples and small enough for one socket message')
+    t.ok(Buffer.compare(joined(w.sends), Buffer.from(audio)) === 0, 'and together they are exactly the sound given')
+    t.eq(w.sends.map((s) => s.at), w.sends.map((_, i) => due(i)), `piece i goes out at i x 187.5 ms minus the ${DEFAULT_LEAD_MS} ms lead`)
+    t.eq(w.sends.filter((s) => s.at === 0).length, opening, `so Simli starts with ${opening} piece(s) (${opening * REAL_CHUNK} ms of sound) already in its buffer, then gets one every 187.5 ms`)
+  }
+  {
+    // never more than the lead plus one piece ahead (so ClearBuffer throws away at most that), and the lead is really kept
+    const w = world()
+    let worst = 0
+    const p = real({ send: (c) => { w.send(c); worst = Math.max(worst, p.pendingMs) }, now: w.now, sleep: w.sleep })
+    await p.play(pcm(5000))
+    t.ok(worst <= DEFAULT_LEAD_MS + REAL_CHUNK + 1e-9, `at most ${DEFAULT_LEAD_MS + REAL_CHUNK} ms of sound is ever waiting in Simli's buffer`, String(worst))
+    t.ok(worst >= DEFAULT_LEAD_MS, 'and the lead is kept (a late timer is not heard as a stall)', String(worst))
+  }
+  {
+    // a busy page: every timer 25 ms late (much later than the old design could take) and the voice still ends on time
+    const LATE = 25
+    const opening = Math.floor(DEFAULT_LEAD_MS / REAL_CHUNK) + 1
+    const w = world({ late: () => LATE })
+    let driest = Infinity   // the least sound waiting in Simli's buffer when a piece arrives (the opening burst is not counted: nothing is ahead yet)
+    const p = real({ send: (c) => { if (w.sends.length >= opening) driest = Math.min(driest, p.pendingMs); w.send(c) }, now: w.now, sleep: w.sleep })
+    await p.play(pcm(10_000))
+    const last = w.sends.length - 1
+    t.ok(w.sends[last].at <= due(last) + LATE + 0.0001, 'with every timer 25 ms late, the last piece is still within one late timer of its due time')
+    const worstGap = Math.max(...w.sends.slice(1).map((s, i) => s.at - w.sends[i].at))
+    t.ok(worstGap <= REAL_CHUNK + LATE + 0.0001, 'and there is never a gap between pieces longer than a piece plus one late timer', String(worstGap))
+    t.ok(driest > 0 && driest >= DEFAULT_LEAD_MS - LATE - 1e-9, `and Simli is never left with nothing to play: when each piece arrives, ${DEFAULT_LEAD_MS - LATE} ms or more of sound is still waiting (an empty buffer is the lip stall)`, String(driest))
+  }
+  {
+    // a stall of 500 ms (inside the limit) is made up in a short burst; a freeze of 2 s starts the clock again with one piece
+    for (const [stall, burst] of [[500, true], [2000, false]]) {
+      const w = world()
+      let count = 0
+      const p = real({ send: (c) => { w.send(c); count += 1; if (count === 10) w.t += stall }, now: w.now, sleep: w.sleep })
+      await p.play(pcm(8000))
+      const wake = w.sends[9].at + stall
+      const atWake = w.sends.filter((s) => s.at === wake).length
+      t.eq(atWake > 1, burst, stall < DEFAULT_MAX_BEHIND_MS ? 'a 500 ms stall is made up at once (the schedule is kept)' : 'a 2 s freeze sends one piece, not everything that was missed')
+      t.ok(Buffer.compare(joined(w.sends), Buffer.from(pcm(8000))) === 0, 'and no sound is lost either way')
+    }
+  }
+  {
+    // a stray last byte is never sent; odd or silly piece sizes fall back to whole samples
+    const w = world()
+    const p = real({ send: w.send, now: w.now, sleep: w.sleep })
+    await p.play(new Uint8Array(6001).map((_, i) => i % 200))
+    t.eq(w.sends.map((s) => s.len), [6000], 'a buffer with a stray last byte goes out as whole samples only')
+    for (const [chunkBytes, expected] of [[3001, 3000], [Number.NaN, DEFAULT_CHUNK_BYTES], [1, DEFAULT_CHUNK_BYTES], [undefined, DEFAULT_CHUNK_BYTES]]) {
+      const w2 = world()
+      const p2 = real({ send: w2.send, now: w2.now, sleep: w2.sleep, chunkBytes })
+      await p2.play(new Uint8Array(20_000))
+      t.eq(w2.sends[0].len, expected, `a piece size of ${chunkBytes} becomes ${expected} bytes`)
+    }
+  }
+  {
+    // an acknowledgement and then a question share the clock exactly as before
+    const w = world()
+    const p = real({ send: w.send, now: w.now, sleep: w.sleep })
+    await p.play(pcm(600, 1))
+    p.pause(300)
+    await p.play(pcm(2000, 2))
+    t.eq(p.sentMs, 2900, 'on one clock: 600 + 300 + 2000 ms')
+    t.near(p.pendingMs, 2900 - w.t, 1e-9, 'and what is still to be spoken is exactly what is left on that clock')
+  }
+  {
+    // lines in a row at the real settings: a part that arrives while the one before is still being spoken follows it with no gap,
+    // drain waits until the sound is over, and a line that arrives long after the last one was spoken starts afresh
+    const w = world()
+    const p = real({ send: w.send, now: w.now, sleep: w.sleep })
+    await p.play(pcm(2000, 1))
+    const firstPart = w.sends.length
+    t.near(p.pendingMs, 2000 - w.t, 1e-9, 'when the first part has been handed over, the rest of it is still to be spoken')
+    t.eq(p.active, true, 'so the pacer is still active')
+    await p.play(pcm(1000, 2))
+    t.eq(w.sends[firstPart].at, 2000 - DEFAULT_LEAD_MS, 'the second part\'s first piece is due when the first part\'s sound runs out, less the lead: no gap')
+    t.eq(p.sentMs, 3000, 'two parts on one clock: 3000 ms')
+    t.eq(await p.drain(), true, 'drain says the speech finished')
+    t.eq(w.t, 3000, 'and it waited exactly until the sound was over')
+    const next = w.sends.length
+    await p.play(pcm(300, 3))
+    t.eq(w.sends[next].at, 3000, 'the next line starts at once, on a fresh clock')
+    w.t += 5000   // everything was spoken long ago
+    const later = w.sends.length
+    await p.play(pcm(300, 4))
+    t.eq(w.sends[later].at, w.t, 'a line that arrives long after the last one was spoken starts when it arrives (no catching up)')
+    t.eq(p.sentMs, 300, 'on a fresh clock too')
+  }
+  {
+    // an interruption or a mute at the real settings: nothing more is sent, and what the service has been given and has to throw
+    // away is at most the lead plus one piece
+    const w = world()
+    let stale = false
+    const p = real({ send: (c) => { w.send(c); if (w.sends.length === 6) stale = true }, now: w.now, sleep: w.sleep, isStale: () => stale })
+    t.eq(await p.play(pcm(6000)), false, 'a speech cancelled part-way says so')
+    t.eq(w.sends.length, 6, 'and not a piece more is sent after the cancel')
+    t.ok(p.pendingMs <= DEFAULT_LEAD_MS + REAL_CHUNK + 1e-9, `and at most ${DEFAULT_LEAD_MS + REAL_CHUNK} ms of sound is left in the service to be thrown away`, String(p.pendingMs))
+  }
 }
 
 t.finish()

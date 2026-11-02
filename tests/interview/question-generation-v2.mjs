@@ -20,6 +20,8 @@ import { validateQuestion } from '../../services/interview/question-validator.js
 import { FALLBACK_BASES } from '../../services/interview/question-fallbacks.js'
 import { pickBridge, BRIDGES } from '../../services/interview/continuity-engine.js'
 import { createConversationMemory } from '../../services/interview/conversation-memory.js'
+import { INTERVIEW_QUESTION_TYPES, lintQuestionTextForCategoryDrift, foreignTypePhrases } from '../../services/interview/competency-matrix.js'
+import { CLASSIC_PROMPT_CASES, promptDigest } from './classic-question-prompt-cases.mjs'
 
 const t = createSuite('question-generation-v2')
 const COMPETENCY = { id: 'system_design', label: 'System design', description: 'Designs systems under real constraints.', goodEvidence: 'Names the constraints and trade-offs.', questionTypes: ['technical'] }
@@ -125,6 +127,51 @@ const quiet = async (fn) => { const w = console.warn; console.warn = () => {}; t
 const scripted = (...replies) => { const calls = []; const fn = async (args) => { calls.push(args); const r = replies[Math.min(calls.length - 1, replies.length - 1)]; if (r instanceof Error) throw r; return typeof r === 'function' ? r(args) : r }; fn.calls = calls; return fn }
 const userPrompt = (call) => call.messages[1].content
 
+// The engine v1 prompt must stay exactly what it was, because the classic path (and its recorded behaviour) still runs it.
+// "Equal to itself" proves nothing, so these are the digests of what the ORIGINAL code (git 6a7b9d8, the last commit before
+// engine v2; 7754606, the production baseline, gives the same ones) built for the same fixed inputs. How they were made is
+// written in classic-question-prompt-cases.mjs. If one of them has to change, recompute it from the original code, never from
+// the new code. The digest is "<sha256 of system + NUL + user> <number of characters>".
+const ORIGINAL_PROMPT_DIGESTS = {
+  'bare technical': '82ce597b858d578f9a470ac7e93f06480c64f7b295ecf6cc75741d2d642643c9 1855',
+  'bare behavioral': '0fb6aaf54a02fbc6fa547e78b45b6932a127a4c2cd75a065610051f976a3d20f 1850',
+  'bare hr': '0b65ebe4ef5ad9e81cc62e71b7277422627c8a9939f12c713dd21faac76a846b 1790',
+  'bare scenario': 'b8a867f643ff63adc242fdbf43a2dd26fa2e392605f6e32ab30c2c9b58712e49 1875',
+  'type the prompt does not know': '705980adc9c4708e04408fb1a0f1401be50dedc4dd14af40b2f5fde0239e31c8 1703',
+  'no competency at all': '5365ff5cddc3a0a48a98b373b49e4341c85fc787278b50b9fbd23f6e2cc1cfa7 1785',
+  'nothing at all': 'a674b4c9511d4ee76b4e94e0ea6eebb1ea05e8f92ac49bec23e221c6956687e7 1633',
+  'persona': 'a9b3f2855a57db81992a551fee0a94b13946ae191293dce8ac36f31b388fa73d 1845',
+  'role profile': '01c0da389988518fa2385cd951a33d840304257138f7ce4981ed4017a5b15938 2062',
+  'depth guidance': 'a6639c7857d8c857fc40a109e0ca48274aa9e7a5c2139dd577517c3170c752a3 2042',
+  'long job description': 'aae6fe84de88a0f78297805cc6f90125b57aabdfa29e34449eedcf28482d4a59 3473',
+  'company brief': 'c188ec43da99e70f176be478c38d8134b1b62b74fb7015337b1668b458fdd483 2060',
+  'company brief that failed': '82ce597b858d578f9a470ac7e93f06480c64f7b295ecf6cc75741d2d642643c9 1855',
+  'company brief with gaps': '7349f44d37e60a55e4c7d9b2199ce1b36d74d5f1fbcfd78435324142cd78f5a6 1997',
+  'memory of earlier answers': 'a91c2714018c519f583f8746c00b3c4cb72de9ae67f81825822be65c5b0d0018 2605',
+  'ten earlier questions': '2de2f4f1ceced2edfa3b6861edbe854a52179dfed68cc4c8748977dbd99e972e 2377',
+  'hybrid round': 'd254bac98d7f1e1f4c45c0fd12a88df4cb44dfe5643ce8a9eef401dd20a70d94 1970',
+  'everything at once': 'a99810aa78f0feebe01eb73d1ede75ea0470cadf039a541c6d0fb4523622fc30 5456',
+  'engine v2 inputs present but empty': '82ce597b858d578f9a470ac7e93f06480c64f7b295ecf6cc75741d2d642643c9 1855',
+  'engine v2 inputs absent, everything else given': '1c4d2b2e338d4fb1b19747e75de9f07d4e2a3b17511c611f36d1b809a75153e5 2984',
+}
+
+t.section('the classic question prompt is byte-for-byte what the original code built (digests recorded from git)')
+{
+  t.eq(CLASSIC_PROMPT_CASES.map((c) => c.name).sort(), Object.keys(ORIGINAL_PROMPT_DIGESTS).sort(), 'every input has a recorded digest and every digest has an input')
+  for (const c of CLASSIC_PROMPT_CASES) {
+    const now = promptDigest(buildCompetencyQuestionPrompt(c.args))
+    t.eq(now, ORIGINAL_PROMPT_DIGESTS[c.name], `${c.name}: the prompt is exactly what the original code built`)
+  }
+  // The digests really tell the inputs apart (a digest that never changed would make this whole section vacuous).
+  const distinct = new Set(Object.values(ORIGINAL_PROMPT_DIGESTS))
+  t.eq(distinct.size, CLASSIC_PROMPT_CASES.length - 2, 'only the two inputs that are meant to give the plain prompt share a digest')
+  t.eq(ORIGINAL_PROMPT_DIGESTS['engine v2 inputs present but empty'], ORIGINAL_PROMPT_DIGESTS['bare technical'], 'empty engine v2 inputs are the plain prompt')
+  t.eq(ORIGINAL_PROMPT_DIGESTS['company brief that failed'], ORIGINAL_PROMPT_DIGESTS['bare technical'], 'a company brief that failed adds nothing (as it always did)')
+  // And a v2 prompt is NOT the classic one (the digest check would catch a leak in the other direction).
+  const v2 = buildCompetencyQuestionPrompt({ competency: COMPETENCY, type: 'technical', dossierBlock: 'CANDIDATE BACKGROUND\nx', depthNote: 'senior' })
+  t.ok(promptDigest(v2) !== ORIGINAL_PROMPT_DIGESTS['bare technical'], 'a prompt built with engine v2 inputs is different from the plain one')
+}
+
 t.section('v2 prompt: background, field notes and depth reach the writer; the classic prompt is untouched')
 {
   const classic = buildCompetencyQuestionPrompt({ competency: COMPETENCY, type: 'technical' })
@@ -141,6 +188,52 @@ t.section('v2 prompt: background, field notes and depth reach the writer; the cl
   t.ok(b.user.includes('"bridge"'), 'a lead-in is requested when asked for')
   t.ok(b.user.includes('They described cutting retries during an outage.'), 'with what the candidate just said')
   t.ok(b.user.lastIndexOf('"bridge"') > b.user.indexOf('"expected_duration_sec"'), 'as an extra field after the usual ones')
+}
+
+// Measured live: on every turn that needed a new topic the first question the writer produced was rejected by the type
+// check ("category_drift:block"), and the second write cost another 2.6 s. The writer reached for "Suppose...", "Imagine...",
+// "Tell me about a time..." out of habit. Now the v2 prompt names the stock phrasings that belong to the OTHER types.
+t.section('v2 prompt: the writer is told which stock phrasings belong to other interview types')
+{
+  const AVOID_MARK = 'belong to other interview types'
+  const classic = buildCompetencyQuestionPrompt({ competency: COMPETENCY, type: 'technical' })
+  t.ok(!classic.user.includes(AVOID_MARK), 'the classic prompt does not carry the list (it stays byte-for-byte what it was)')
+
+  for (const type of INTERVIEW_QUESTION_TYPES) {
+    const list = foreignTypePhrases(type)
+    t.ok(list.length >= 9, `${type}: a real list of foreign phrasings (${list.length})`)
+    t.ok(list.every((p) => p.foreignType !== type), `${type}: none of its own phrasings are listed`)
+    t.ok(new Set(list.map((p) => p.say)).size === list.length, `${type}: no phrase is listed twice`)
+    const uncaught = list.filter((p) => !lintQuestionTextForCategoryDrift(p.say, type).reasons.some((r) => r.foreignType === p.foreignType))
+    t.eq(uncaught.map((p) => p.say), [], `${type}: every listed phrase is one the checker really rejects (list and checker cannot drift apart)`)
+    const p = buildCompetencyQuestionPrompt({ competency: COMPETENCY, type, dossierBlock: V2.dossierBlock, fieldNotesBlock: V2.fieldNotesBlock, depthNote: V2.depthNote })
+    t.ok(p.user.includes(AVOID_MARK), `${type}: the v2 prompt carries the list`)
+    t.ok(list.every((x) => p.user.includes(`"${x.say}"`)), `${type}: every foreign phrase is quoted in it`)
+    const note = p.user.slice(p.user.indexOf('Stock phrasings'), p.user.indexOf('Ask the question directly'))
+    const ownPhrases = INTERVIEW_QUESTION_TYPES.flatMap((o) => foreignTypePhrases(o)).filter((x) => x.foreignType === type)
+    t.ok(note.length > 0 && ownPhrases.length > 0 && ownPhrases.every((x) => !note.includes(`"${x.say}"`)), `${type}: its own phrasings are not in the "never use" sentence`)
+  }
+
+  // the two phrasings the writer reached for most often, by declared type
+  const tech = foreignTypePhrases('technical').map((x) => x.say)
+  t.ok(tech.includes('suppose') && tech.includes('imagine that') && tech.includes('tell me about a time'), 'a technical round is told off "suppose", "imagine that" and "tell me about a time"')
+  const hr = foreignTypePhrases('hr').map((x) => x.say)
+  t.ok(hr.includes('tell me about a time') && !hr.includes('tell me about yourself'), 'an HR round may say "tell me about yourself" but not "tell me about a time"')
+  const beh = foreignTypePhrases('behavioral').map((x) => x.say)
+  t.ok(beh.includes('time complexity') && !beh.includes('tell me about a time'), 'a behavioral round may say "tell me about a time" but not "time complexity"')
+
+  // an explicit hybrid round may borrow the other type's phrasing, as the checker allows
+  const hybrid = foreignTypePhrases('behavioral', { allowHybridWith: ['scenario'] })
+  t.ok(!hybrid.some((x) => x.foreignType === 'scenario') && hybrid.some((x) => x.foreignType === 'technical'), 'a behavioral+scenario round may use scenario phrasing, still not technical')
+  const hp = buildCompetencyQuestionPrompt({ competency: COMPETENCY, type: 'behavioral', allowHybridWith: ['scenario'], dossierBlock: V2.dossierBlock, depthNote: V2.depthNote })
+  t.ok(!hp.user.includes('"imagine that"') && hp.user.includes('"time complexity"'), 'and the prompt for it leaves scenario phrasing out of the list')
+
+  // a lead-in request alone is already a v2 prompt; an unknown type gets no list and no crash
+  const bridged = buildCompetencyQuestionPrompt({ competency: COMPETENCY, type: 'technical', bridgeRequest: { summary: 'They described a retry storm.' } })
+  t.ok(bridged.user.includes(AVOID_MARK), 'a prompt that asks for a lead-in carries the list too')
+  t.eq(foreignTypePhrases('astrology'), [], 'an unknown type has nothing to avoid')
+  t.eq(foreignTypePhrases(undefined), [], 'no type, nothing to avoid')
+  t.ok(!buildCompetencyQuestionPrompt({ competency: COMPETENCY, type: 'astrology', dossierBlock: V2.dossierBlock }).user.includes(AVOID_MARK), 'and an unknown type does not get an empty "never use" sentence')
 }
 
 t.section('v2: a good question is asked as written, with one call')

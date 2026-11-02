@@ -12,7 +12,7 @@ const t = createSuite('avatar-problem')
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const read = rel => fs.readFileSync(path.join(repoRoot, rel), 'utf8')
 
-const { avatarProblemFields, avatarHealthFields, cleanProblemText, cleanProblemCode, cleanProblemId } = await import('@/services/interview/avatar/avatar-problem.js')
+const { avatarProblemFields, avatarHealthFields, avatarTurnFields, cleanProblemText, cleanProblemCode, cleanProblemId } = await import('@/services/interview/avatar/avatar-problem.js')
 
 // =========================================================================================================
 t.section('1. the fields of one problem')
@@ -87,7 +87,7 @@ t.ok(/method === 'POST'/.test(reportRoute) && /checkLimit\(userId, 'ai_light'\)/
 t.ok(/avatarProblemFields\(/.test(reportRoute) && /log\.warn\('\[avatar\] reported by the page'/.test(reportRoute), 'it logs through the same cleaner')
 t.ok(!/request\.headers|cookie|authorization/i.test(reportRoute), 'and never reads headers or cookies')
 t.ok(!/interviewIntelligenceService|repos\./.test(reportRoute), 'it touches no stored data and calls no paid service')
-t.ok(/import \{ avatarProblemFields, avatarHealthFields \} from '@\/services\/interview\/avatar\/avatar-problem(\.js)?'/.test(route), 'the route imports the cleaners')
+t.ok(/import \{ avatarProblemFields, avatarHealthFields(, avatarTurnFields)? \} from '@\/services\/interview\/avatar\/avatar-problem(\.js)?'/.test(route), 'the route imports the cleaners')
 t.ok(!/SIMLI_API_KEY|x-simli-api-key/.test(read('services/interview/avatar/avatar-problem.js').replace(/\/\/.*$/gm, '')), 'the cleaner never touches the key')
 t.ok(/b\?\.stage === 'health'/.test(reportRoute) && /log\.info\('\[avatar\] health', avatarHealthFields\(\{ interviewId: id, health: b\?\.health \}\)\)/.test(reportRoute), 'a health report goes through its own cleaner and is written as information, not as a warning')
 t.ok(/else \{ log\.warn\('\[avatar\] reported by the page', avatarProblemFields\(/.test(reportRoute), 'every other report still goes through the problem cleaner, as before')
@@ -172,6 +172,37 @@ t.section('5. every avatar route the page calls is reachable through the router'
   t.ok(!router.test('/interview/abc/avatar/unknown'), 'a sub-route that does not exist is not matched')
   t.ok(!router.test('/interview/abc/avatar/report/extra'), 'nor one with something added to it')
   t.ok(router.test('/interview/abc/evaluate') && router.test('/interview/abc/complete') && router.test('/interview/abc'), 'the older interview routes are still routed')
+}
+
+// =========================================================================================================
+t.section('11. how long one turn took (the numbers behind "it feels slow")')
+{
+  const id = '9273b113-53da-430f-a655-6747fbb1cc09'
+  const full = { eot_ms: 1500, ack_ms: 820, fetch_ms: 5400, question_ms: 6900, total_ms: 8400, answer_words: 63, ack: 'long', end: 'complete' }
+  t.eq(avatarTurnFields({ interviewId: id, turn: full }), { interview: id, ...full }, 'a full report keeps every known field')
+  t.eq(avatarTurnFields({ interviewId: 'i1', turn: { ack_ms: 900.6 } }), { interview: 'i1', ack_ms: 901, ack: 'none' }, 'a partial report keeps what it has; a decimal is rounded; the acknowledgement defaults to "none"')
+  t.eq(avatarTurnFields({ turn: { total_ms: -40 } }).total_ms, 0, 'a negative number becomes 0')
+  t.eq(avatarTurnFields({ turn: { total_ms: 1e15 } }).total_ms, 600_000, 'a huge duration is capped at ten minutes')
+  t.eq(avatarTurnFields({ turn: { answer_words: 1e15 } }).answer_words, 100_000, 'and a huge word count at a hundred thousand')
+  for (const bad of ['5', null, undefined, NaN, Infinity, {}, [], true]) t.ok(!('ack_ms' in avatarTurnFields({ turn: { ack_ms: bad } })), `a number field holding ${JSON.stringify(bad) ?? String(bad)} is dropped`)
+  for (const kind of ['default', 'long', 'unsure', 'none']) t.eq(avatarTurnFields({ turn: { ack: kind } }).ack, kind, `acknowledgement "${kind}" is kept`)
+  for (const bad of ['praise', 'DEFAULT', 'long ', '', 5, null, {}, 'hack<script>']) t.eq(avatarTurnFields({ turn: { ack: bad } }).ack, 'none', `acknowledgement ${JSON.stringify(bad)} becomes "none"`)
+  for (const end of ['normal', 'complete', 'unfinished', 'thinking_aloud', 'long_answer']) t.eq(avatarTurnFields({ turn: { end } }).end, end, `end-of-turn reason "${end}" is kept`)
+  for (const bad of ['other', '', 5, null, {}, 'COMPLETE']) t.ok(!('end' in avatarTurnFields({ turn: { end: bad } })), `end-of-turn reason ${JSON.stringify(bad)} is dropped`)
+  const hostile = avatarTurnFields({ interviewId: 'i1', turn: { ack_ms: 5, answer: 'my salary is 90000', transcript: 'secret', email: 'a@b.co', note: 'x'.repeat(5000), __proto__: { total_ms: 1 }, constructor: 'x' } })
+  t.eq(Object.keys(hostile).sort(), ['ack', 'ack_ms', 'interview'], 'anything unknown is dropped: no text of the candidate can reach the log')
+  t.eq(avatarTurnFields(), { interview: undefined, ack: 'none' }, 'no input at all is an empty, safe record')
+  t.eq(avatarTurnFields(null).ack, 'none', 'null input is safe')
+  t.eq(avatarTurnFields('text').ack, 'none', 'a string input is safe')
+  for (const bad of ['a'.repeat(65), 'has space', 'line\nbreak', '<script>', '', undefined, null, 5, {}]) t.eq(avatarTurnFields({ interviewId: bad, turn: {} }).interview, undefined, `interview id ${JSON.stringify(bad)} is dropped`)
+  t.ok(JSON.stringify(avatarTurnFields({ interviewId: 'i1', turn: { ...Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`k${i}`, i])), ack_ms: 5 } })).length < 200, 'a flood of unknown keys cannot make a long log line')
+}
+t.ok(/b\?\.stage === 'turn'/.test(reportRoute) && /log\.info\('\[turn-latency\] page', avatarTurnFields\(\{ interviewId: id, turn: b\?\.turn \}\)\)/.test(reportRoute), 'a turn report goes through its own cleaner and is written as `[turn-latency] page`, information, not a warning')
+t.ok(/import \{ avatarProblemFields, avatarHealthFields, avatarTurnFields \}/.test(route), 'the route imports the cleaner')
+{
+  const svc = read('services/interview/interview.service.js')
+  t.ok(/log\.info\('\[turn-latency\] server', \{ interview: sessionId, eval_ms: evalTimed\.ms, turn_ms: turnTimed\.ms, store_ms:/.test(svc), 'the server writes `[turn-latency] server` for every answer: both engines, storing, the total, which one was slower')
+  t.ok(!/\[turn-latency\] server[^\n]*(answer|question_text|transcript)/.test(svc), 'and no answer or question text is in that line')
 }
 
 t.finish()

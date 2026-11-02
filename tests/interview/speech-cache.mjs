@@ -10,7 +10,7 @@
 //
 // Pure module (node:crypto only):  node --no-warnings tests/interview/speech-cache.mjs
 import { createSuite } from './internal-avatar-test-kit.mjs'
-import { createSpeechCache, speechCacheKey, SPEECH_CACHE_MAX_BYTES, SPEECH_CACHE_TTL_MS, SPEECH_CACHE_PENDING_MS } from '../../services/interview/avatar/speech-cache.js'
+import { createSpeechCache, speechCacheKey, SPEECH_CACHE_MAX_BYTES, SPEECH_CACHE_TTL_MS, SPEECH_CACHE_PENDING_MS, SPEECH_CACHE_LASTING_TTL_MS } from '../../services/interview/avatar/speech-cache.js'
 
 const t = createSuite('speech-cache')
 const line = (n, bytes = 100) => ({ audioBase64: 'A'.repeat(bytes), sampleRate: 16000, format: 'pcm_s16le', channels: 1, durationMs: n })
@@ -207,6 +207,63 @@ t.section('7. different caches do not share anything')
   await a.getOrMake('k', async () => line(1))
   t.ok(a.has('k') && !b.has('k'), 'each cache holds its own lines')
   t.eq(a.stats().misses + b.stats().misses, 1, 'and counts its own requests')
+}
+
+// =========================================================================================================
+t.section('7b. fixed lines (the "mm-hm, thank you" bank) are kept for hours, not minutes')
+{
+  // The acknowledgements are the same words for everyone, so a line made once is ready for every later interview in that voice
+  // instead of being made again after ten minutes. Everything else about the cache (bounded memory, failures not kept, a
+  // deadline for a stuck job) is unchanged.
+  t.ok(SPEECH_CACHE_LASTING_TTL_MS >= 60 * 60_000 && SPEECH_CACHE_LASTING_TTL_MS <= 24 * 60 * 60_000, `a lasting line lives for hours (${SPEECH_CACHE_LASTING_TTL_MS / 3_600_000} h)`)
+  t.ok(SPEECH_CACHE_LASTING_TTL_MS > SPEECH_CACHE_TTL_MS, 'much longer than an ordinary line')
+  const c = clock()
+  const cache = createSpeechCache({ ttlMs: 60_000, now: c.now })
+  let made = 0
+  const make = async () => { made += 1; return line(made) }
+  await cache.getOrMake('plain', make)
+  await cache.getOrMake('fixed', make, { lasting: true })
+  t.eq(made, 2, 'both were made')
+  c.tick(61_000)
+  t.ok(!cache.has('plain'), 'the ordinary line is gone after its ten minutes (here: one)')
+  t.ok(cache.has('fixed'), 'the fixed line is still there')
+  c.tick(SPEECH_CACHE_LASTING_TTL_MS - 62_000)
+  t.ok(cache.has('fixed'), 'and stays until just before its time is up')
+  c.tick(2_000)
+  t.ok(!cache.has('fixed'), 'and then goes')
+  await cache.getOrMake('fixed', make, { lasting: true })
+  t.eq(made, 3, 'so it is made again if it is asked for then')
+
+  // a line asked for with and without the flag is one line: the first request decides how long it lives
+  const c2 = clock()
+  const cache2 = createSpeechCache({ ttlMs: 60_000, now: c2.now })
+  let made2 = 0
+  const make2 = async () => { made2 += 1; return line(made2) }
+  await cache2.getOrMake('k', make2, { lasting: true })
+  await cache2.getOrMake('k', make2)
+  t.eq(made2, 1, 'asking for it again without the flag is a hit, not a second job')
+  c2.tick(120_000)
+  t.ok(cache2.has('k'), 'and it keeps the long life it was given')
+
+  // odd options are ignored, never a crash
+  for (const options of [undefined, null, 'lasting', 5, [], {}, { lasting: 'yes' }, { lasting: 0 }]) {
+    const c3 = clock()
+    const cache3 = createSpeechCache({ ttlMs: 60_000, now: c3.now })
+    await cache3.getOrMake('k', async () => line(1), options)
+    c3.tick(61_000)
+    t.ok(!cache3.has('k'), `options ${JSON.stringify(options) ?? 'undefined'} give an ordinary line`)
+  }
+
+  // memory is still bounded: a lasting line is the oldest-first like any other when space runs out
+  const c4 = clock()
+  const cache4 = createSpeechCache({ maxBytes: 250, ttlMs: 60_000, now: c4.now })
+  await cache4.getOrMake('a', async () => line(1, 100), { lasting: true })
+  c4.tick(10)
+  await cache4.getOrMake('b', async () => line(2, 100))
+  c4.tick(10)
+  await cache4.getOrMake('c', async () => line(3, 100))
+  t.ok(cache4.stats().bytes <= 250, 'the byte limit holds with lasting lines in it')
+  t.ok(!cache4.has('a') && cache4.has('b') && cache4.has('c'), 'and the oldest goes first, lasting or not')
 }
 
 // =========================================================================================================

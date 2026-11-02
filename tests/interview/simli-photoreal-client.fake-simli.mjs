@@ -25,6 +25,9 @@ export class SimliClient {
     this.sentAt = []   // when each piece went out (ms, performance.now)
     this.cleared = 0
     this.stopCalls = 0
+    // The real client opens an AudioContext in its constructor (16 kHz, for a worklet we never use) and never closes it: its stop()
+    // only ends the connection. Same shape here: close() on a closed one rejects, as in a browser.
+    this.audioContext = { state: 'running', closeCalls: 0, close() { this.closeCalls += 1; if (this.state === 'closed') return Promise.reject(new Error('Cannot close a closed AudioContext')); this.state = 'closed'; return Promise.resolve() } }
     this.started = false
     registry.instances.push(this)
   }

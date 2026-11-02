@@ -63,7 +63,7 @@ import { aiService } from '@/services/ai/ai.service'
 import { AI_OPERATIONS } from '@/services/ai/task-routing'
 import { describeRoleProfile } from './role-profile.js'
 import { summarizeMemory } from './conversation-memory.js'
-import { INTERVIEW_QUESTION_TYPES, DEPTH_TIERS, lintQuestionTextForCategoryDrift } from './competency-matrix.js'
+import { INTERVIEW_QUESTION_TYPES, DEPTH_TIERS, lintQuestionTextForCategoryDrift, foreignTypePhrases } from './competency-matrix.js'
 import { validateQuestion, validateBridge, buildRegenerationAddendum, summarizeIssues } from './question-validator.js'
 import { buildGroundedPrimary } from './question-fallbacks.js'
 import { BRIDGE_KINDS, pickBridge, composeSpokenQuestion } from './continuity-engine.js'
@@ -90,7 +90,21 @@ function depthTierToDifficulty(tier) {
 }
 
 // -------- Prompt construction (pure) --------
-//
+
+// Engine v2 only. One sentence that names the stock phrasings belonging to the OTHER interview types, grouped by the type each
+// belongs to (for a technical round: `behavioral: "tell me about a time", ...; scenario: "suppose", ...`), because the question
+// checker rejects them. Empty when the type is unknown or there is nothing to avoid.
+function avoidPhrasingNote(type, allowHybridWith) {
+  const byType = new Map()
+  for (const { foreignType, say } of foreignTypePhrases(type, { allowHybridWith })) {
+    if (!byType.has(foreignType)) byType.set(foreignType, [])
+    byType.get(foreignType).push(`"${say}"`)
+  }
+  if (!byType.size) return ''
+  const groups = [...byType].map(([foreignType, phrases]) => `${foreignType}: ${phrases.join(', ')}`).join('; ')
+  return ` Stock phrasings that belong to other interview types are rejected by the question checker, so never use them or their framing (${groups}). Ask the question directly, in the voice of a ${type} question.`
+}
+
 // Deliberately grounds the model in the SAME structural boundary
 // competency-matrix.js enforces mechanically (isCompetencyValidForType() at
 // the caller's competency-selection step, lintQuestionTextForCategoryDrift()
@@ -101,7 +115,8 @@ function depthTierToDifficulty(tier) {
 //                                               depth, and how deep to pitch the question
 //   bridgeRequest {summary}                     also write a one-sentence lead-in, because this question starts a new
 //                                               topic right after the candidate's last answer
-// With none of them the prompt is byte-for-byte what it was before.
+// With none of them the prompt is byte-for-byte what it was before (tests/interview/question-generation-v2.mjs compares it,
+// for 19 fixed inputs, with digests of what the original code built).
 export function buildCompetencyQuestionPrompt({ competency, type, roleProfile, persona, jobDescription, companyBrief, memory, priorQuestionTexts, allowHybridWith = [], dossierBlock, fieldNotesBlock, depthNote, bridgeRequest } = {}) {
   const memorySummary = summarizeMemory(memory)
   const semantics = TYPE_SEMANTICS[type] || 'stay strictly within the declared interview type'
@@ -116,6 +131,10 @@ export function buildCompetencyQuestionPrompt({ competency, type, roleProfile, p
   const v2Task = hasBackground
     ? '\n\nHOW TO WRITE IT: say it the way a skilled human interviewer would say it aloud: one or two short, natural sentences that ask for ONE thing. When the candidate\'s background above gives something real that fits this competency (a role, a project, an achievement or a tool), build the question on that, in your own words -- never read the résumé back or list it. Otherwise ask a specific question about real work in this field at this candidate\'s level. Use present-day terminology for the field. Do not name an employer, tool or number that is not in the background above or the job description. No stock questions ("tell me about yourself"), no textbook definitions, no yes/no questions, no praise.'
     : ''
+  // Engine v2 only (the classic prompt stays byte-for-byte as it was): name the stock phrasings that belong to the OTHER interview
+  // types. The checker rejects them, and a rejected first write used to cost a second model call (about 2.6 s) on every turn
+  // that needed a new topic. Grouped by the type they belong to so the writer sees why.
+  const v2Avoid = (hasBackground || bridgeRequest) ? avoidPhrasingNote(type, allowHybridWith) : ''
   const bridgeField = bridgeRequest
     ? ',\n  "bridge": "ONE short sentence (at most 20 words) that closes the previous answer and leads into this question. Refer to something the candidate actually said. Stay neutral: no praise, no judgement, no question."'
     : ''
@@ -132,7 +151,7 @@ ${companyBrief && !companyBrief._error ? `\nCOMPANY CONTEXT (${companyBrief._dis
 ${memorySummary ? `\nWHAT WE ALREADY KNOW FROM EARLIER IN THIS INTERVIEW (do not re-ask anything already covered here):\n${memorySummary}` : ''}
 ${Array.isArray(priorQuestionTexts) && priorQuestionTexts.length ? `\nQUESTIONS ALREADY ASKED THIS INTERVIEW (never repeat or closely rephrase any of these):\n${priorQuestionTexts.slice(-8).map((q) => `- ${q}`).join('\n')}` : ''}
 
-TASK: Write ONE ${type} interview question that probes "${competency?.label || 'this competency'}" for this specific candidate.${v2Task}
+TASK: Write ONE ${type} interview question that probes "${competency?.label || 'this competency'}" for this specific candidate.${v2Task}${v2Avoid}
 
 Return JSON:
 {

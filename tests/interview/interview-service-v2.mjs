@@ -23,7 +23,7 @@ import { careerIntelligenceService } from '../../services/intelligence/career-in
 import { notificationsService } from '../../services/notifications/notifications.service.js'
 import { getAvatarProvider } from '../../services/interview/avatar/index.js'
 import { splitSpeech } from '../../services/interview/avatar/speech-parts.js'
-import { FILLER_LINES } from '../../services/interview/opening.js'
+import { ACK_LINES } from '../../services/interview/opening.js'
 
 const t = createSuite('interview-service-v2')
 const USER = 'user-1'
@@ -509,10 +509,10 @@ t.section('what the avatar is asked to say: the greeting with the first question
     const other = (await withFlowLog(() => start(extra))).value
     spoken.length = 0
     const codes = []
-    for (const kind of ['question', 'ack', 'bridge', 'closing']) {
+    for (const kind of ['question', 'ack', 'closing']) {
       codes.push((await service.prepareAvatarSpeech({ userId: USER, sessionId: other.id, kind }).catch((e) => e)).code)
     }
-    t.eq(codes, ['avatar-not-video', 'avatar-not-video', 'avatar-not-video', 'avatar-not-video'], `a ${label} interview is refused every kind of speech, with its own code`)
+    t.eq(codes, ['avatar-not-video', 'avatar-not-video', 'avatar-not-video'], `a ${label} interview is refused every kind of speech, with its own code`)
     const partErr = await service.prepareAvatarSpeech({ userId: USER, sessionId: other.id, part: 0 }).catch((e) => e)
     t.eq([partErr.code, spoken.length], ['avatar-not-video', 0], `also when a part is asked for, and no speech is made for the ${label} interview`)
   }
@@ -539,12 +539,12 @@ t.section('speech is made only for a video interview that is still running (and 
   // running: everything is spoken
   t.eq(await ask(), { code: undefined, made: 1 }, 'a running video interview has its question spoken')
   t.eq(await ask({ kind: 'ack' }), { code: undefined, made: 1 }, 'and the quick acknowledgement')
-  t.eq(await ask({ kind: 'bridge' }), { code: undefined, made: 1 }, 'and the "give me just a moment"')
+  t.eq(await ask({ kind: 'bridge' }), { code: 'avatar-no-kind', made: 0 }, 'but there is no "give me just a moment" any more: an old page that still asks for one gets a refusal and no speech is made')
 
   // over (the report is stored): a straggling request from a page that was slow to close is refused, and costs nothing
   for (const status of ['complete', 'completed']) {
     await setState({ status })
-    for (const kind of ['question', 'ack', 'bridge']) {
+    for (const kind of ['question', 'ack']) {
       t.eq(await ask({ kind }), { code: 'avatar-not-running', made: 0 }, `a ${status} interview is refused its ${kind}, and no speech is made`)
     }
     t.eq((await ask({ part: 0 })).code, 'avatar-not-running', `also by part, once the interview is ${status}`)
@@ -556,7 +556,7 @@ t.section('speech is made only for a video interview that is still running (and 
   t.eq(await ask({ kind: 'closing' }), { code: undefined, made: 1 }, 'whichever way "complete" is spelled')
   // one that was given up on has no goodbye either
   await setState({ status: 'abandoned' })
-  for (const kind of ['question', 'ack', 'bridge', 'closing']) {
+  for (const kind of ['question', 'ack', 'closing']) {
     t.eq(await ask({ kind }), { code: 'avatar-not-running', made: 0 }, `an abandoned interview is refused its ${kind}`)
   }
   // and the goodbye of an interview that is still running but not finished is still the engine's call, not this guard's
@@ -567,7 +567,7 @@ t.section('speech is made only for a video interview that is still running (and 
   const was = process.env.INTERVIEW_AVATAR_PROVIDER
   process.env.INTERVIEW_AVATAR_PROVIDER = 'none'
   try {
-    for (const kind of ['question', 'ack', 'bridge']) {
+    for (const kind of ['question', 'ack']) {
       t.eq(await ask({ kind }), { code: 'avatar-unavailable', made: 0 }, `with the live interviewer switched off, ${kind} speech is refused`)
     }
   } finally { process.env.INTERVIEW_AVATAR_PROVIDER = was }
@@ -575,21 +575,31 @@ t.section('speech is made only for a video interview that is still running (and 
 }
 
 // =================================================================================================================
-t.section('the quick acknowledgement, the bridge line, speech in short parts, and speech made ahead of time')
+t.section('the quick acknowledgement, speech in short parts, and speech made ahead of time')
 {
   const fresh = (await withFlowLog(() => start({ mode: 'video' }))).value
   const doc0 = await saved(fresh.id)
   const asked = async (extra = {}) => { spoken.length = 0; const out = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, ...extra }); return { out, said: spoken[0], count: spoken.length } }
   const candidateFirst = doc0.candidate_first_name
 
-  // ---- the acknowledgement and the bridge line: fixed lines from the server, never about the answer ----
+  // ---- the acknowledgement: fixed lines from the server, never about the answer ----
   const ack1 = await asked({ kind: 'ack' })
-  t.ok(FILLER_LINES.ack.includes(ack1.said.text), 'the acknowledgement is one of the server\'s own fixed lines', ack1.said.text)
+  t.ok(ACK_LINES.default.includes(ack1.said.text), 'the acknowledgement is one of the server\'s own fixed lines', ack1.said.text)
   t.ok(/acknowledgement/i.test(ack1.said.instructions) && !/welcoming/i.test(ack1.said.instructions), 'delivered as a light, quiet acknowledgement, not as an opening', ack1.said.instructions)
   t.eq(ack1.said.voice, (await asked()).said.voice, 'in the interviewer\'s own voice, the same one that asks the questions')
   t.ok(!ack1.said.text.includes(candidateFirst) && !/\?/.test(ack1.said.text), 'it does not use the candidate\'s name and asks nothing', ack1.said.text)
-  const bridge1 = await asked({ kind: 'bridge' })
-  t.ok(FILLER_LINES.bridge.includes(bridge1.said.text) && /collect their thoughts/i.test(bridge1.said.instructions), 'the bridge line is one of the fixed lines, in a calm tone', bridge1.said.text)
+  // the bank is chosen by a closed word that describes the SHAPE of the answer; anything else is the plain bank
+  const longAck = await asked({ kind: 'ack', ackKind: 'long' })
+  t.ok(ACK_LINES.long.includes(longAck.said.text), 'a long answer gets a line from the longer bank', longAck.said.text)
+  const unsureAck = await asked({ kind: 'ack', ackKind: 'unsure' })
+  t.ok(ACK_LINES.unsure.includes(unsureAck.said.text), 'an uncertain one a line from the kinder bank', unsureAck.said.text)
+  for (const odd of ['default', 'bridge', 'LONG', 'angry', '', null, 7, {}, '__proto__']) {
+    t.ok(ACK_LINES.default.includes((await asked({ kind: 'ack', ackKind: odd })).said.text), `ackKind ${JSON.stringify(odd)} is the plain bank`)
+  }
+  t.eq(longAck.said.voice, ack1.said.voice, 'every bank is in the interviewer\'s own voice')
+  t.ok(/acknowledgement/i.test(longAck.said.instructions) && /acknowledgement/i.test(unsureAck.said.instructions), 'and delivered the same quiet way')
+  const noKind = await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, kind: 'bridge' }).catch((e) => e)
+  t.eq(noKind.code, 'avatar-no-kind', 'a kind that does not exist is refused, never read as the question')
   t.eq(ack1.out.part, undefined, 'asking without a part gives the whole line, exactly as before')
   const ackP = await asked({ kind: 'ack', part: 0 })
   t.eq([ackP.out.part, ackP.out.parts, ackP.out.kind], [0, 1, 'ack'], 'a short line is a single part')
@@ -648,21 +658,21 @@ t.section('the quick acknowledgement, the bridge line, speech in short parts, an
 
     service.warmAvatarSpeech(stored, USER)
     const questionParts = splitSpeech(`${stored.current_question.opening.text} ${stored.current_question.question}`)
-    t.eq(warmed.length, questionParts.length + 2, 'a new video interview has every part of the greeting and first question made ahead, plus the acknowledgement and the "give me just a moment"', String(warmed.length))
+    t.eq(warmed.length, questionParts.length + 1, 'a new video interview has every part of the greeting and first question made ahead, plus the plain acknowledgement', String(warmed.length))
+    t.eq(warmed.filter((a) => a.lasting === true).length, 1, 'and only that fixed line is marked to be kept for hours')
     // The page will later ask for exactly these; a line made ahead is only useful if it is the same words in the same voice.
     for (let i = 0; i < questionParts.length; i += 1) await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, part: i, qid: stored.current_question.id })
     await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, kind: 'ack', part: 0 })
-    await service.prepareAvatarSpeech({ userId: USER, sessionId: fresh.id, kind: 'bridge', part: 0 })
+    t.eq(requested.filter((a) => a.lasting === true).length, 1, 'the page\'s request for the acknowledgement is also marked to be kept for hours (and the questions\' are not)')
     t.eq(new Set(warmed.map(keyOf)).size, warmed.length, 'none of them is made twice')
     t.eq(warmed.map(keyOf).sort(), requested.map(keyOf).sort(), 'and each is exactly what the page asks for later: same words, same voice, same delivery')
     t.ok(warmed.every((a) => a.userId === USER), 'attributed to the candidate for usage logging')
 
-    // which lines are made ahead can be limited: starting an interview makes only the question (the acknowledgement and the
-    // "give me just a moment" are for after the first answer, so nobody pays for them if the candidate never answers)
+    // which lines are made ahead can be limited
     for (const [label, kinds, expected] of [
       ['only the question', ['question'], questionParts],
       ['only the acknowledgement', ['ack'], [service._spokenPlan(stored, { kind: 'ack' }).text]],
-      ['only the "give me just a moment"', ['bridge'], [service._spokenPlan(stored, { kind: 'bridge' }).text]],
+      ['the old "give me just a moment"', ['bridge'], []],
       ['nothing at all', [], []],
       ['a line that does not exist', ['dance'], []],
     ]) {
@@ -672,9 +682,9 @@ t.section('the quick acknowledgement, the bridge line, speech in short parts, an
     }
     warmed.length = 0
     service.warmAvatarSpeech(stored, USER, {})
-    t.eq(warmed.length, questionParts.length + 2, 'with no limit given, everything is made ahead, as before')
+    t.eq(warmed.length, questionParts.length + 1, 'with no limit given, everything is made ahead, as before')
     {
-      // ...and starting a video interview asks for the question alone
+      // ...and starting a video interview asks for the question and the plain acknowledgement
       const realWarmAtStart = service.warmAvatarSpeech
       const startCalls = []
       service.warmAvatarSpeech = function (...args) { startCalls.push(args); return realWarmAtStart.apply(this, args) }
@@ -684,8 +694,8 @@ t.section('the quick acknowledgement, the bridge line, speech in short parts, an
       const begunDoc = await saved(begun.id)
       const begunParts = splitSpeech(`${begunDoc.current_question.opening.text} ${begunDoc.current_question.question}`)
       t.eq(startCalls.length, 1, 'starting a video interview starts the speech once')
-      t.eq(startCalls[0][2], { kinds: ['question'] }, 'for the question alone')
-      t.eq(warmed.map((a) => a.text), begunParts, 'so only the greeting and the first question are made ahead, in the parts the page asks for')
+      t.eq(startCalls[0][2], { kinds: ['question', 'ack'] }, 'for the question and the plain acknowledgement')
+      t.eq(warmed.map((a) => a.text), [...begunParts, service._spokenPlan(begunDoc, { kind: 'ack' }).text], 'so the greeting and the first question are made ahead in the parts the page asks for, and the first "mm-hm, thank you" with them')
     }
 
     // the cases where nothing is made ahead

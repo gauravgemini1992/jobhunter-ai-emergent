@@ -31,7 +31,7 @@ import {
   Sparkles, Loader2, Mic, MicOff, StopCircle, RotateCcw,
   MessageSquare, Brain, Users, Lightbulb, ArrowRight, Target,
   History, Volume2, VolumeX, PenSquare, Keyboard, CheckCircle2, AlertTriangle,
-  Timer, Type, Zap, Video, Info,
+  Timer, Type, Zap, Video, Info, PenLine,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
@@ -76,11 +76,16 @@ import {
 // plain functions, tested in tests/interview/conversation-turns.mjs.
 import {
   TURN_MIN_CHARS, MAX_AUTO_SEND_FAILURES,
-  endOfTurnDelayMs, hasAnswerContent, captionTail, retryDelayPenaltyMs, conversationStatus, callStatus, questionTextVisible,
+  endOfTurnDelayMs, endOfTurnPlan, hasAnswerContent, captionTail, retryDelayPenaltyMs, conversationStatus, callStatus, questionTextVisible,
   conversationControls, isTerminalVoiceError, nextMicAction, joinSpeech,
 } from '@/lib/interview/conversation-turns'
 // The interviewer's goodbye while the report is built, and how long the page waits for it (lib/interview/goodbye.js).
 import { waitForGoodbye } from '@/lib/interview/goodbye'
+// Which short acknowledgement the interviewer says when an answer ends (by the answer's shape only), when it may say it, how long the
+// beat after it is, and the clock of a turn that becomes the `[turn-latency] page` log line.
+import { ackKindFor } from '@/lib/interview/ack-kind'
+import { mayAcknowledge, ackBeatMs, candidateStillSpeaking } from '@/lib/interview/presence'
+import { startTurnMarks, noteSpeechStart, noteFetched, turnReport, turnMarksExpired } from '@/lib/interview/turn-report'
 
 const TYPES = [
   { key: 'behavioral', label: 'Behavioral', icon: Users,        desc: 'STAR-format past-experience stories',   color: 'text-purple-400' },
@@ -103,10 +108,8 @@ const MODES = [
   { key: 'video', label: 'Video', icon: Video, desc: 'A live conversation: your interviewer asks, you just talk, and they follow up. Hands-free, camera on.' },
 ]
 
-// When the next question is slow to arrive (reading an answer takes the server a few seconds), a person says "give me a
-// moment". The interviewer does the same, this long after the answer was sent; the quick "mm-hm, thank you" before it is
-// spoken the instant the answer goes out. Both are fixed lines from the server (services/interview/opening.js).
-const BRIDGE_AFTER_MS = 3500
+// (The interviewer says one short acknowledgement the instant an answer goes out, then the next question. It does not fill the seconds in
+// between with words: a fixed "give me a moment" is what made the call feel like a queue.)
 // Whether the candidate wants the question written on the screen too (captions), remembered in this browser.
 const CAPTIONS_KEY = 'ncj_interview_captions_v1'
 // The last-resort limit on one unbroken stretch of the live interviewer speaking (a greeting, "mm-hm", a question). The video hook
@@ -226,7 +229,25 @@ export default function InterviewPage() {
   // character-assets.js), and every effect/render below that checks it is a
   // complete no-op in that case, leaving text/voice/video mode exactly as
   // they were before this feature existed. See hooks/useInterviewAvatar.js.
-  const avatar = useInterviewAvatar({ sessionId: session?.id, avatarMeta: session?.avatar })
+  // The clock of the turn in progress (lib/interview/turn-report.js): when the answer went out, when the acknowledgement and the next
+  // question were first heard. When the question begins it becomes the `[turn-latency] page` line in the server log (numbers only).
+  const turnMarksRef = useRef(null)
+  const avatar = useInterviewAvatar({
+    sessionId: session?.id,
+    avatarMeta: session?.avatar,
+    onSpeechStart: (info) => {
+      const marks = turnMarksRef.current
+      // A turn whose question was never spoken (muted, a failed speech) must not time a question said minutes later.
+      if (turnMarksExpired(marks, performance.now())) { turnMarksRef.current = null; return }
+      if (!noteSpeechStart(marks, info)) return
+      const turn = turnReport(marks)
+      turnMarksRef.current = null
+      if (turn && marks.sessionId) {
+        fetch(`/api/interview/${marks.sessionId}/avatar/report`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: 'turn', turn }), keepalive: true }).catch(() => {})
+      }
+    },
+    ackGapMs: () => ackBeatMs(session?.current_question?.id),
+  })
   // The FREE in-house avatar (nine animated portraits the browser draws itself, speaking with the
   // browser's own voice -- no vendor, no cost). Active only for a video interview whose session says
   // provider 'internal' (the default). It does not touch the Simli path above, which stays inert for it.
@@ -672,15 +693,25 @@ export default function InterviewPage() {
     const wasFollowUp = isFollowUp
     const run = runIdRef.current   // (if the candidate hangs up while this is on its way, the reply is ignored: see restart)
 
-    // A video interviewer reacts the instant an answer goes out ("mm-hm, thank you") and, if the next question is slow,
-    // says "give me a moment" -- the way a person fills the seconds they need. Never while the interviewer is muted, and the
-    // acknowledgement only once per question (a retried send does not say it again).
-    const interviewerReacts = conversational && videoMode && avatar.available && !voice.isMuted
-      && (avatar.status === 'ready' || avatar.status === 'speaking')
-    let bridgeTimer = null
-    if (interviewerReacts) {
-      if (ackedQidRef.current !== questionId) { ackedQidRef.current = questionId; avatar.speakAck() }
-      bridgeTimer = setTimeout(() => { bridgeTimer = null; avatar.speakBridge() }, BRIDGE_AFTER_MS)
+    // A video interviewer reacts the instant an answer goes out ("mm-hm, thank you"): one short line, picked by the SHAPE of the answer
+    // (a long one, or "I'm not sure"), never by whether it was any good. Then the next question, and nothing in between: the seconds
+    // the server needs are not filled with words. Never while the interviewer is muted, never over the candidate, and only once per
+    // question (a retried send does not say it again). lib/interview/presence.js decides.
+    const liveCall = conversational && videoMode && avatar.available
+    const ackKind = liveCall ? ackKindFor(ans) : 'default'
+    if (liveCall) {
+      const plan = endOfTurnPlan(ans, { quick: true })
+      turnMarksRef.current = startTurnMarks({ sessionId: session.id, answer: ans, sentAt: performance.now(), eotMs: Number.isFinite(plan.delayMs) ? plan.delayMs : undefined, end: plan.reason, ack: ackKind })
+    }
+    if (mayAcknowledge({
+      conversational, videoMode, avatarAvailable: avatar.available, avatarStatus: avatar.status, muted: voice.isMuted,
+      // Never over the candidate (the microphone and the recogniser both still hear them: an answer can go out the instant they start
+      // again) and never over a line the interviewer is still saying (its own queue, not the picture service's lagging status).
+      candidateSpeaking: candidateStillSpeaking({ micActivity: micHealth.activity, partial: voice.partial }),
+      interviewerBusy: avatar.busy === true, alreadyAcknowledged: ackedQidRef.current === questionId,
+    })) {
+      ackedQidRef.current = questionId
+      avatar.speakAck({ ackKind })
     }
 
     submittingRef.current = true
@@ -691,7 +722,7 @@ export default function InterviewPage() {
         body: JSON.stringify({ questionId, answer: ans }),
       })
       const d = await r.json()
-      clearTimeout(bridgeTimer); bridgeTimer = null // the reply is here: no "give me a moment" for a question that has arrived
+      noteFetched(turnMarksRef.current, performance.now())
       if (runIdRef.current !== run) return { ok: false, stale: true }   // the candidate has left this interview meanwhile
       if (!r.ok) throw Object.assign(new Error(d.error || 'Evaluation failed'), { stale: shouldResyncAfterError(d.error) })
       setAnswers((a) => ({
@@ -719,6 +750,7 @@ export default function InterviewPage() {
       if (turn.kind === 'next') {
         setSession((s) => s ? { ...s, current_question: d.next_question, coverage: d.coverage ?? s.coverage, turn_state: d.turn_state ?? s.turn_state } : s)
       } else if (turn.kind === 'complete') {
+        turnMarksRef.current = null   // (a goodbye is not a next question)
         setSession((s) => s ? { ...s, coverage: d.coverage ?? s.coverage, turn_state: d.turn_state ?? s.turn_state } : s)
         await complete({ goodbye: true })
       } else {
@@ -728,6 +760,7 @@ export default function InterviewPage() {
       }
       return { ok: true }
     } catch (e) {
+      turnMarksRef.current = null   // (no next question is coming from this send)
       if (runIdRef.current !== run) return { ok: false, stale: true }
       if (e?.stale) {
         // The server has moved on from the question we sent (a double submit, a second tab, a lost reply). Re-read
@@ -755,7 +788,7 @@ export default function InterviewPage() {
       // (A conversation shows its own "trying again" status instead of a toast.)
       if (!conversational) toast.error(e.message, { action: { label: 'Retry', onClick: () => submitAnswer() } })
       return { ok: false, error: e.message }
-    } finally { clearTimeout(bridgeTimer); submittingRef.current = false; setEvaluating(false) }
+    } finally { submittingRef.current = false; setEvaluating(false) }
   }
 
   // `opts.goodbye` is set when the interview has ended because there was nothing left to ask (not when the candidate ended
@@ -881,6 +914,7 @@ export default function InterviewPage() {
     avatar.disconnect()
     avatarSpokenForQidRef.current = null
     ackedQidRef.current = null
+    turnMarksRef.current = null
     goodbyeStartedRef.current = false
     setPhase('setup'); setSession(null); setAnswers({}); setFinalReport(null); setTranscript(''); setNovaSpokenForQid(null); setTextMode(false)
     setVideoModeRaw(false); setShowCountdown(false); setPaused(false); setRecordingId(null)
@@ -1428,7 +1462,7 @@ function LivePhase({
   // In video mode the candidate does not operate a recorder. The interviewer asks; the microphone opens by itself a
   // beat after they finish; live captions show what is heard; when the candidate has been quiet long enough for the
   // answer to sound finished (endOfTurnDelayMs: longer after "and then...", longer still after "let me think", never
-  // for "um"), the page sends it, shows "Thinking…", and the interviewer speaks the next question. If the browser
+  // for "um"), the page sends it, the interviewer acknowledges it and notes it, and speaks the next question. If the browser
   // stops the recogniser the page brings it back (what was already said is carried over); if it cannot, or cannot
   // listen at all, the candidate is told plainly and gets a typing box WITH a Submit button. Voice and text mode are
   // not touched by any of this: `conversational` is false for them and every branch below falls through unchanged.
@@ -1458,7 +1492,7 @@ function LivePhase({
     askerName, interviewerSpeaking, listening: voice.isListening, hasDraft: hasAnswerContent(draft), evaluating: sending, completing, paused,
     requestingMic, typing: typingNow, voiceUnavailable, micStalled, listeningSeconds: elapsedSec, sendFailures,
   })
-  const busyMessage = completing ? 'Wrapping up your interview report…' : 'Reading your answer and preparing the next question…'
+  const busyMessage = completing ? 'Wrapping up your interview report…' : 'Noting your answer…'
 
   // ---- The call screen (a video interview with a live interviewer) -----------------------------------------------------------
   // The question is ASKED, not written down. It appears as text only when the candidate turns captions on, mutes the
@@ -1656,9 +1690,13 @@ function LivePhase({
   // instant the answer goes out. (Asking again within 90 seconds is a no-op.)
   const hasWords = hasAnswerContent(draft)
   const prefetchAck = avatar.prefetchAck
+  // (the longer thanks and the kind one are asked for as soon as the answer is going that way -- by its shape only, never its quality)
+  const ackBank = hasWords ? ackKindFor(draft) : 'default'
   useEffect(() => {
-    if (conversational && avatarActive && hasWords && !paused) { try { prefetchAck() } catch { /* best effort */ } }
-  }, [conversational, avatarActive, hasWords, paused, qKey, prefetchAck])
+    if (conversational && avatarActive && hasWords && !paused) {
+      try { prefetchAck('default'); if (ackBank !== 'default') prefetchAck(ackBank) } catch { /* best effort */ }
+    }
+  }, [conversational, avatarActive, hasWords, paused, qKey, prefetchAck, ackBank])
 
   // ---- Video conversation: the microphone opens by itself, and comes back by itself --------------------------
   // nextMicAction() (tested in plain node) decides; this effect only carries it out. It opens the microphone half a
@@ -1699,7 +1737,7 @@ function LivePhase({
   // No Submit and no mic button means a stuck voice cannot be worked around by the candidate, so: if the browser never
   // says the interviewer has finished speaking (a known speech-synthesis quirk), stop waiting after a generous time
   // for a question of this length, so the microphone can still open.
-  // (A live interviewer says more than the question: the greeting before the first one, "mm-hm", "give me a moment". The video hook
+  // (A live interviewer says more than the question: the greeting before the first one, "mm-hm, thank you". The video hook
   // knows exactly when it has finished and ends a lost "silent" itself, so for the live interviewer this is only a far-off last
   // resort; the question's length says nothing about how long the whole stretch of speech is.)
   useEffect(() => {
@@ -1728,7 +1766,7 @@ function LivePhase({
   // ---- A video interview with a live interviewer is a call ------------------------------------------------------------------
   // Everything above (the microphone opening by itself, the pause timer, retries, typing as a fallback) is the same for the
   // call and for every other mode; only what is drawn differs. The interviewer fills the screen, the question is spoken
-  // rather than written, and nothing on it says "thinking" or what the interviewer is (the honest line is on the screen
+  // rather than written, and nothing on it says "thinking", asks anyone to wait, or says what the interviewer is (the honest line is on the screen
   // before the call). If the live picture fails, avatarActive turns false and the layout below takes over in the normal voice.
   if (avatarActive) {
     const voiceTrouble = (voice.error || micBlocked) && !textMode && (!conversational || micStalled)
@@ -1887,7 +1925,7 @@ function LivePhase({
             <ConversationStatusLine status={status} followUp={isFollowUp} />
           ) : (
             <div className="mt-3 text-[10px] uppercase tracking-[0.32em] text-primary/80">
-              {interviewerSpeaking ? `${askerName} is asking…` : voice.isListening ? 'Listening…' : (evaluating || completing) ? 'Thinking…' : `${askerName} asks`}
+              {interviewerSpeaking ? `${askerName} is asking…` : voice.isListening ? 'Listening…' : (evaluating || completing) ? 'Noting your answer' : `${askerName} asks`}
               {isFollowUp && !interviewerSpeaking ? ' · follow-up' : ''}
             </div>
           )}
@@ -2086,7 +2124,7 @@ function LivePhase({
             <div className="text-[12px] font-medium text-foreground/95 truncate">
               {videoMode ? status.label : (
                completing ? 'Wrapping up your report…' :
-               evaluating ? `${nova.name} is reading your answer…` :
+               evaluating ? 'Noting your answer…' :
                requestingMic ? 'Requesting microphone access…' :
                voice.isListening ? 'Recording. Press Submit when you are done, or pause and I will send it.' :
                interviewerSpeaking ? `${askerName} is speaking…` :
@@ -2155,6 +2193,8 @@ function IconGhostBtn({ children, onClick, disabled = false, label, title, tone 
 
 // The small animated mark in front of a status line: whose turn it is, without a word.
 function StatusMark({ indicator }) {
+  // The answer is being noted: a still pen, not a spinner and not dots that ask the candidate to wait.
+  if (indicator === 'noting') return <PenLine className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
   if (indicator === 'thinking') {
     return (
       <span className="inline-flex items-center gap-1" aria-hidden="true">
@@ -2171,7 +2211,7 @@ function StatusMark({ indicator }) {
 }
 
 // The one calm line of a video conversation (see conversationStatus): "Amara O. is asking…", "Your turn — I’m listening",
-// "Hearing you…", "Thinking…". It replaces every button instruction a recorder would have.
+// "Hearing you…", "Noting your answer". It replaces every button instruction a recorder would have.
 function ConversationStatusLine({ status, followUp = false }) {
   return (
     <div className="mt-3 flex flex-col items-center gap-1" role="status" aria-live="polite" data-testid="conversation-status" data-phase={status.phase}>
@@ -2188,7 +2228,7 @@ function ConversationStatusLine({ status, followUp = false }) {
 // The round mark in the bottom bar of a video conversation. Where the other modes have a big microphone button, a
 // conversation has this: it shows whose turn it is and does nothing when clicked, because there is nothing to press.
 function ConversationOrb({ status }) {
-  const Icon = status.indicator === 'speaking' ? Volume2 : status.indicator === 'thinking' ? Loader2 : status.indicator === 'paused' ? MicOff : Mic
+  const Icon = status.indicator === 'speaking' ? Volume2 : status.indicator === 'noting' ? PenLine : status.indicator === 'thinking' ? Loader2 : status.indicator === 'paused' ? MicOff : Mic
   const live = status.indicator === 'speaking' || status.indicator === 'listening'
   return (
     <div

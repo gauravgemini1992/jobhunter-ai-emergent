@@ -353,9 +353,11 @@ test.describe('video interview is a conversation', () => {
       await say(page, answers[i], true)
       const finishedAt = Date.now()
       await expect(page.getByTestId('live-caption')).toContainText(answers[i])
-      // No click: after a pause the answer is sent and the status says the interviewer is thinking.
+      // No click: after a pause the answer is sent and the status says it is being noted (a pen and three words: no spinner, no
+      // request to wait). The phase is still called 'thinking' inside the page; what the candidate reads is 'Noting your answer'.
       await expectPhase(page, 'thinking', 12000)
-      if (i === 0) await shot(page, 'video-4-thinking')
+      await expect(page.getByTestId('conversation-status-label')).toHaveText('Noting your answer')
+      if (i === 0) await shot(page, 'video-4-noting-your-answer')
       await expect.poll(() => server.state.evaluates.length, { timeout: 12000 }).toBe(i + 1)
       const pause = server.state.evaluates[i].at - finishedAt
       expect(pause, `Q${i + 1}: a finished sentence is not sent before a natural pause (waited ${pause} ms)`).toBeGreaterThan(2000)

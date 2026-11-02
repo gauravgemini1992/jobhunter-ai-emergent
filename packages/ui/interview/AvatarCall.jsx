@@ -3,14 +3,15 @@
 // things written on top are the few a call has -- who you are talking to, how far along you are, and a slim bar of
 // controls. The question is ASKED, out loud, by the interviewer; it is not written on the screen (unless the candidate
 // turns captions on, mutes the interviewer, or the question could not be spoken). There is no "thinking" label, no
-// spinner under the face, and no wording about what the interviewer is: the honest "AI-led interview" line is on the
-// screen BEFORE the interview starts (app/(dashboard)/interview/page.jsx, WelcomePhase).
+// spinner under the face and no request to wait: while an answer is being noted there is a still pen and "Noting your answer".
+// The name chip carries the interviewer's name and, beside it, the role ("Interviewer"); the honest "AI-led interview" line
+// is on the screen BEFORE the interview starts (app/(dashboard)/interview/page.jsx, WelcomePhase).
 //
 // What it shows, and when (every wording rule is a plain function in lib/interview/conversation-turns.js, tested in
 // tests/interview/conversation-turns.mjs):
-//   * status      callStatus(): almost every state is only announced to screen readers; a line is written on the screen
+//   * status      callStatus(): most states are only announced to screen readers; a line is written on the screen
 //                 only when the candidate has to know something (paused, wrapping up, trying again, "I cannot hear
-//                 you", typing, a long quiet moment).
+//                 you", typing, a long quiet moment, "Noting your answer" between the answer and the next question).
 //   * your words  what the microphone has heard so far, small, at the bottom -- the proof that you are being heard.
 //   * question    questionTextVisible(): only with captions on, the interviewer muted, or speech that failed.
 //   * controls    mic state (not a button: nothing to press; Pause is what turns the microphone off), camera, hear the question again, captions,
@@ -22,9 +23,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  AlertTriangle, Captions, CaptionsOff, Keyboard, Loader2, Mic, MicOff, Pause, PhoneOff, Play, RotateCcw, Send, Volume2, VolumeX,
+  AlertTriangle, Captions, CaptionsOff, Keyboard, Loader2, Mic, MicOff, Pause, PenLine, PhoneOff, Play, RotateCcw, Send, Volume2, VolumeX,
 } from 'lucide-react'
 import { cn } from '@/packages/utils/cn'
+import { interviewerIdentity, presenceMark } from '@/lib/interview/presence'
 import { InterviewerAvatarStage } from '@/packages/ui/interview/InterviewerAvatarStage'
 import { CameraPreviewTile, VideoControlsBar, NetworkStatusChip } from '@/packages/ui/nova/NovaVideoPresence'
 
@@ -61,8 +63,9 @@ function CallButton({ label, onClick, disabled = false, pressed, danger = false,
 // Whose turn it is, without a word: green and pulsing while the microphone is listening, purple while the interviewer
 // talks, dim otherwise. Not a button -- there is nothing to press on a call where the other side listens by itself.
 function TurnMark({ indicator, label, phase }) {
-  const Icon = indicator === 'speaking' ? Volume2 : indicator === 'paused' ? MicOff : Mic
-  const live = indicator === 'speaking' || indicator === 'listening'
+  const mark = presenceMark({ indicator })
+  const Icon = mark.kind === 'speaking' ? Volume2 : mark.kind === 'noting' ? PenLine : mark.kind === 'paused' ? MicOff : Mic
+  const live = mark.animated
   return (
     <div
       role="img"
@@ -172,6 +175,7 @@ export function AvatarCall({
 
   const statusLabel = status?.label || ''
   const statusVisible = !!status?.visible
+  const identity = interviewerIdentity(name)
   const showTypingBox = typing && !paused
   const endConfirmBox = (
     <div role="group" aria-label="End the interview?" data-testid="end-confirm" className="flex flex-wrap items-center justify-center gap-2 rounded-full border border-white/15 bg-black/70 px-4 py-2 backdrop-blur-md">
@@ -211,7 +215,8 @@ export function AvatarCall({
         style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
       >
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-[11px] text-white/85 sm:text-xs">
-          {name ? <span data-testid="call-name" className="rounded-full bg-black/45 px-3 py-1 font-medium backdrop-blur">{name}</span> : null}
+          {identity.name ? <span data-testid="call-name" className="rounded-full bg-black/45 px-3 py-1 font-medium backdrop-blur">{identity.name}</span> : null}
+          <span data-testid="call-role" className="rounded-full bg-black/35 px-2.5 py-1 text-white/70 backdrop-blur">{identity.role}</span>
           {progress ? <span data-testid="call-progress" className="rounded-full bg-black/45 px-3 py-1 backdrop-blur">{progress}</span> : null}
           {timer ? <span data-testid="call-timer" className="rounded-full bg-black/45 px-3 py-1 tabular-nums backdrop-blur">{timer}</span> : null}
           {recording ? (
@@ -251,6 +256,7 @@ export function AvatarCall({
           data-visible={statusVisible ? 'true' : 'false'}
           className={statusVisible ? 'rounded-full bg-black/55 px-4 py-1.5 text-xs text-white/95 backdrop-blur sm:text-sm' : 'sr-only'}
         >
+          {presenceMark({ indicator }).kind === 'noting' && statusVisible ? <PenLine className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-white/80" aria-hidden="true" /> : null}
           <span data-testid="call-status-label">{statusLabel}</span>
         </div>
 
@@ -288,7 +294,7 @@ export function AvatarCall({
             className="w-full max-w-2xl rounded-2xl border border-white/10 bg-black/65 p-3 backdrop-blur-md"
           >
             {sending ? (
-              <p className="px-1 py-2 text-sm italic text-white/70">One moment…</p>
+              <p className="px-1 py-2 text-sm italic text-white/70">Noting your answer…</p>
             ) : (
               <div className="flex items-end gap-2">
                 <textarea

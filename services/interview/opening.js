@@ -164,44 +164,69 @@ const STYLE = {
 }
 const LEAD = ["Let's get started.", "Here's my first question.", "Let's begin."]
 
+// The goodbye is spoken while the report is built, so it says what is happening in plain terms and signs off like a person
+// ends a call. It never asks the candidate to hold on ("give me a moment" is what made the call feel like a queue), and it
+// never says how the interview went; the report does.
 const CLOSING_NAMED = [
-  (c) => `That's everything I had for you, ${c}. Thank you for talking it through with me. Give me a moment while I put your feedback together.`,
-  (c) => `And that's all my questions, ${c}. I appreciate your time today. I'm pulling your feedback together now.`,
-  (c) => `That brings us to the end, ${c}. Thanks for the conversation. Your feedback is coming together now, so just give me a moment.`,
+  (c) => `That's everything I had for you, ${c}. Thank you for talking it through with me. Your feedback is being put together and will appear on your screen. Take care.`,
+  (c) => `And that's all my questions, ${c}. I appreciate your time today. Your feedback report is being prepared for you. It was good talking with you.`,
+  (c) => `That brings us to the end, ${c}. Thanks for the conversation. Your feedback is being prepared now, and I wish you all the best.`,
 ]
 const CLOSING_ANON = [
-  () => "That's everything I had for you. Thank you for talking it through with me. Give me a moment while I put your feedback together.",
-  () => "And that's all my questions. I appreciate your time today. I'm pulling your feedback together now.",
-  () => 'That brings us to the end. Thanks for the conversation. Your feedback is coming together now, so just give me a moment.',
+  () => "That's everything I had for you. Thank you for talking it through with me. Your feedback is being put together and will appear on your screen. Take care.",
+  () => "And that's all my questions. I appreciate your time today. Your feedback report is being prepared for you. It was good talking with you.",
+  () => 'That brings us to the end. Thanks for the conversation. Your feedback is being prepared now, and I wish you all the best.',
 ]
 
 // ---------------------------------------------------------------------------------------------------------------
-// The small things a person says between a question and the next one
+// What a person says the moment you stop talking
 // ---------------------------------------------------------------------------------------------------------------
 //
-// After an answer, the next question takes a few seconds to prepare. A person on a call does not go silent for that
-// long: they say "mm-hm, thank you" the moment you stop, and, if they need a little longer, "give me just a moment".
-// These two pools are those words. They are fixed lines written here (no model, so no wait), they say nothing about the
-// answer (they never praise it, grade it or hint at what comes next), they never address the candidate by name, and
-// they never claim to be a person. Which line is used is chosen by the interview's seed and the number of answers so
-// far, so consecutive turns never get the same line.
+// After an answer, the next question takes a few seconds to prepare. A person on a call does not go silent for that long:
+// they say "mm-hm, thank you" the moment you stop. These banks are those words. They are fixed lines written here (no
+// model, so no wait; and the sound of each line is made ahead of time and kept, so it is ready the instant it is needed),
+// they say nothing about the answer (they never praise it, grade it or hint at what comes next), they never address the
+// candidate by name, they never claim to be a person, and they NEVER ask the candidate to wait: there is no "give me a
+// moment" line any more (it was spoken when the next question was slow, and it was what made the call feel like a queue).
+// Which line is used is chosen by the interview's seed and the number of answers so far, so consecutive turns never get the
+// same line, and which BANK is chosen by the shape of the answer (never its content):
+//   default   most answers
+//   long      a long answer: a slightly longer thanks, which also covers a little more of the time the next question needs
+//   unsure    "I'm not sure", "I haven't done that": a kind, neutral reply (thanks for being upfront, no verdict)
 
-const ACK_LINES = [
-  'Mm-hm, thank you.',
-  'Okay, got it.',
-  'Right, thanks for that.',
-  'I see, thank you.',
-  'Okay, thank you.',
-  'Got it, thanks.',
-  'Alright, thanks.',
-  'Mm-hm. Okay.',
-]
-const BRIDGE_LINES = [
-  'Give me just a moment.',
-  'One moment.',
-  'Just a second.',
-  'Bear with me for a moment.',
-]
+export const ACK_KINDS = Object.freeze(['default', 'long', 'unsure'])
+
+export const ACK_LINES = Object.freeze({
+  default: Object.freeze([
+    'Mm-hm, thank you.',
+    'Okay, got it.',
+    'Right, thanks for that.',
+    'I see, thank you.',
+    'Okay, thank you.',
+    'Got it, thanks.',
+    'Alright, thanks.',
+    'Mm-hm. Okay.',
+    'Understood, thank you.',
+    'Okay, understood.',
+    'Right, okay. Thanks.',
+    'Alright, thank you.',
+  ]),
+  long: Object.freeze([
+    'Okay, thanks for walking me through that.',
+    'Right, thank you for going through that.',
+    'Mm-hm, okay. Thanks for explaining that.',
+    'Okay, I have that. Thank you.',
+    'Alright, thanks for talking me through it.',
+    'Okay, thank you for taking me through that.',
+  ]),
+  unsure: Object.freeze([
+    "That's okay, thanks for being upfront.",
+    'No problem, thank you for saying so.',
+    "That's fine, thanks for telling me.",
+    "Understood, that's okay.",
+    'Okay, no problem.',
+  ]),
+})
 
 /** A stable index into a pool of `count` lines that moves on by one for every turn, starting from a seed-chosen place. */
 function cyclingIndex(seed, turn, count, salt) {
@@ -212,28 +237,17 @@ function cyclingIndex(seed, turn, count, salt) {
 
 /**
  * The quick acknowledgement said the moment the candidate stops talking.
- * @param {{ seed?: string|number, turn?: number }} [facts] `turn` is the number of answers given so far
+ * @param {{ seed?: string|number, turn?: number, kind?: 'default'|'long'|'unsure' }} [facts] `turn` is the number of answers
+ *   given so far; an unknown `kind` is the plain one
  * @returns {{ id: string, text: string }}
  */
 export function composeAck(facts) {
   const f = isObj(facts) ? facts : {}
-  const k = cyclingIndex(f.seed ?? '', f.turn, ACK_LINES.length, 'ack')
-  return { id: `ack_${String(k).padStart(2, '0')}`, text: ACK_LINES[k] }
+  const kind = typeof f.kind === 'string' && ACK_KINDS.includes(f.kind) ? f.kind : 'default'
+  const bank = ACK_LINES[kind]
+  const k = cyclingIndex(f.seed ?? '', f.turn, bank.length, `ack:${kind}`)
+  return { id: `ack_${kind}_${String(k).padStart(2, '0')}`, text: bank[k] }
 }
-
-/**
- * The line said when the next question is taking longer than a breath.
- * @param {{ seed?: string|number, turn?: number }} [facts]
- * @returns {{ id: string, text: string }}
- */
-export function composeBridge(facts) {
-  const f = isObj(facts) ? facts : {}
-  const k = cyclingIndex(f.seed ?? '', f.turn, BRIDGE_LINES.length, 'bridge')
-  return { id: `bridge_${String(k).padStart(2, '0')}`, text: BRIDGE_LINES[k] }
-}
-
-/** Every acknowledgement and bridge line (tests check the wording rules against all of them). */
-export const FILLER_LINES = Object.freeze({ ack: Object.freeze([...ACK_LINES]), bridge: Object.freeze([...BRIDGE_LINES]) })
 
 function warmthTier(warmth) {
   const w = Number(warmth)
