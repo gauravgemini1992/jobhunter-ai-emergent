@@ -39,6 +39,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
+// When starting an interview is refused because an allowance is used up (a 402), show the plain-words notice with the
+// extra-voice-interview offer instead of a raw error (lib/billing/limit-error.js, components/billing/LimitReachedNotice.jsx).
+import LimitReachedNotice from '@/components/billing/LimitReachedNotice'
+import { parseLimitError } from '@/lib/billing/limit-error'
 import { ProgressRing } from '@/packages/ui/data-viz/ProgressRing'
 import { AIFeedbackWidget } from '@/packages/ui/feedback/AIFeedbackWidget'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -195,6 +199,8 @@ export default function InterviewPage() {
 
   // Session state
   const [starting, setStarting] = useState(false)
+  // Set when the server refuses to start an interview because a monthly allowance is used up (or voice is not in the plan).
+  const [limit, setLimit] = useState(null)
   const [session, setSession] = useState(null)
   // Part C rebuild (priority J) — the client no longer owns question
   // sequencing, order, or the follow-up decision. session.current_question
@@ -278,13 +284,16 @@ export default function InterviewPage() {
   // ---- Setup Phase ---------------------------------------------------------
   const start = async () => {
     setStarting(true)
+    setLimit(null)
     try {
       const r = await fetch('/api/interview/start', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type, targetRole, targetCompany, difficulty, questionCount: Number(questionCount) || 5, mode: videoMode ? 'video' : (textMode ? 'text' : 'audio') }),
       })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Failed')
+      const d = await r.json().catch(() => null)
+      const limitReached = parseLimitError(d, r.status)
+      if (limitReached) { setLimit(limitReached); return }
+      if (!r.ok) throw new Error(d?.error || 'Failed')
       setSession(d)
       setAnswers({})
       setTranscript('')
@@ -951,6 +960,7 @@ export default function InterviewPage() {
               difficulty={difficulty} setDifficulty={setDifficulty}
               questionCount={questionCount} setQuestionCount={setQuestionCount}
               start={start} starting={starting}
+              limit={limit} setLimit={setLimit}
               voice={voice}
               textMode={textMode} setTextMode={setTextMode}
               videoMode={videoMode} setVideoMode={setVideoMode} video={video}
@@ -1018,7 +1028,7 @@ export default function InterviewPage() {
 function SetupPhase({
   type, setType, targetRole, setTargetRole, targetCompany, setTargetCompany,
   difficulty, setDifficulty, questionCount, setQuestionCount,
-  start, starting, voice, textMode, setTextMode,
+  start, starting, limit, setLimit, voice, textMode, setTextMode,
   videoMode, setVideoMode, video,
 }) {
   // Sept 2026 fix — one derived value drives the mode selector, the Start
@@ -1151,6 +1161,15 @@ function SetupPhase({
             </SelectContent>
           </Select>
         </div>
+
+        {limit ? (
+          <LimitReachedNotice
+            limit={limit}
+            onPurchased={() => { setLimit(null); start() }}
+            onDismiss={() => setLimit(null)}
+            className="mb-4"
+          />
+        ) : null}
 
         <div className="flex items-center gap-2 flex-wrap">
           <Button

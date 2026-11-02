@@ -1,0 +1,94 @@
+// The plan catalog, the feature registry and the plan registry must agree, and must say what Gaurav approved on 1 Nov 2026.
+// No database needed.
+//   node --import ./scripts/lib/register-at-alias.mjs tests/billing/catalog.test.mjs
+import { suite } from './_helpers.mjs'
+import * as catalog from '@/services/entitlements/plan.catalog'
+import * as registry from '@/services/entitlements/plan.registry'
+import { FEATURES, FEATURE_BY_CODE, featureCategory, AI_FAIR_USAGE_CODE } from '@/services/entitlements/feature.registry'
+
+const t = suite('catalog')
+const plan = (code) => catalog.SEED_PLANS.find((p) => p.code === code)
+const quota = (p, f) => { const e = p.entitlements[f]; return !e.enabled ? 0 : e.unlimited ? -1 : e.quota }
+
+await t.test('approved prices, periods and renewal flags', () => {
+  const want = {
+    free: [0, null, false, false], trial_pass: [2000, 7, true, false],
+    basic_monthly: [20000, 30, false, true], premium_monthly: [40000, 30, false, true],
+    basic_yearly: [180000, 365, false, true], premium_yearly: [250000, 365, false, true],
+  }
+  t.eq(catalog.SEED_PLANS.map((p) => p.code), Object.keys(want), 'plan codes and order')
+  for (const [code, [paise, days, trial, renewable]] of Object.entries(want)) {
+    const p = plan(code)
+    t.eq([p.price_paise, p.duration_days, p.trial, p.renewable], [paise, days, trial, renewable], code)
+    t.eq(p.currency, 'INR', code)
+  }
+})
+
+await t.test('approved monthly allowances: AI actions / text interviews / voice interviews', () => {
+  const want = { free: [30, 1, 0], trial_pass: [20, 2, 0], basic_monthly: [150, 5, 1], premium_monthly: [400, 15, 2], basic_yearly: [150, 5, 1], premium_yearly: [250, 8, 1] }
+  for (const [code, [ai, text, voice]] of Object.entries(want)) {
+    const p = plan(code)
+    t.eq([p.fair_usage_monthly, quota(p, 'text_interviews'), quota(p, 'voice_interviews')], [ai, text, voice], code)
+  }
+})
+
+await t.test('the extra voice interview is one credit for Rs 99', () => {
+  t.eq([catalog.VOICE_PACK.code, catalog.VOICE_PACK.price_paise, catalog.VOICE_PACK.credits, catalog.VOICE_PACK.currency], ['voice_pack_1', 9900, 1, 'INR'])
+})
+
+await t.test('every plan carries exactly the registered features, each in the full entitlement shape', () => {
+  const codes = FEATURES.map((f) => f.code).sort()
+  for (const p of catalog.SEED_PLANS) {
+    t.eq(Object.keys(p.entitlements).sort(), codes, `${p.code}: feature list`)
+    for (const [f, e] of Object.entries(p.entitlements)) {
+      t.eq(Object.keys(e).sort(), ['enabled', 'fair_usage', 'priority', 'quota', 'unlimited'], `${p.code}.${f}: shape`)
+    }
+  }
+})
+
+await t.test('interviews have their own allowances and never draw from the AI pool', () => {
+  t.eq(featureCategory('text_interviews'), 'interview')
+  t.eq(featureCategory('voice_interviews'), 'voice')
+  t.ok(AI_FAIR_USAGE_CODE === 'ai_fair_usage')
+  for (const p of catalog.SEED_PLANS) {
+    t.eq(p.entitlements.text_interviews.fair_usage, false, `${p.code} text`)
+    t.eq(p.entitlements.voice_interviews.fair_usage, false, `${p.code} voice`)
+    t.eq(p.entitlements.text_interviews.unlimited, false, `${p.code} text is never unlimited`)
+    t.eq(p.entitlements.voice_interviews.unlimited, false, `${p.code} voice is never unlimited`)
+  }
+})
+
+await t.test('resume and ATS checks are AI actions: they draw from the monthly pool', () => {
+  t.eq(featureCategory('resume_analysis'), 'ai')
+  t.eq(featureCategory('ats_analysis'), 'ai')
+  for (const p of catalog.SEED_PLANS) {
+    for (const f of FEATURES.filter((x) => x.category === 'ai')) {
+      const e = p.entitlements[f.code]
+      if (e.enabled) t.eq(e.fair_usage, true, `${p.code}.${f.code} must be flagged as drawing from the pool`)
+    }
+  }
+})
+
+await t.test('paid plans are "unlimited within the pool" for every AI feature they include', () => {
+  for (const code of ['trial_pass', 'basic_monthly', 'premium_monthly', 'basic_yearly', 'premium_yearly']) {
+    for (const f of FEATURES.filter((x) => x.category === 'ai')) {
+      const e = plan(code).entitlements[f.code]
+      if (e.enabled) t.eq(e.unlimited, true, `${code}.${f.code}`)
+    }
+  }
+})
+
+await t.test('the plan registry reads the catalog (one source of truth)', () => {
+  t.ok(registry.SEED_PLANS === catalog.SEED_PLANS, 'SEED_PLANS is the catalog array')
+  t.eq(registry.UNLIMITED, catalog.UNLIMITED)
+  t.eq(registry.DEPRECATED_PLAN_CODES, catalog.DEPRECATED_PLAN_CODES)
+  t.ok(registry.PLAN_CATALOG_VERSION === catalog.PLAN_CATALOG_VERSION && catalog.PLAN_CATALOG_VERSION >= 2)
+})
+
+await t.test('feature codes are unique and the two new ones exist', () => {
+  t.eq(new Set(FEATURES.map((f) => f.code)).size, FEATURES.length)
+  t.ok(FEATURE_BY_CODE.text_interviews && FEATURE_BY_CODE.voice_interviews)
+  t.eq(FEATURE_BY_CODE.voice_interviews.unlimitedAllowed, false)
+})
+
+await t.done({ dropDb: false })

@@ -47,7 +47,7 @@ export function PlanCta({ planCode, name, free = false, paymentsEnabled = false,
           <RazorpayCheckoutButton
             planCode={planCode}
             className={`${PRIMARY} h-auto`}
-            onSuccess={() => router.push('/dashboard')}
+            onSuccess={() => router.push('/settings?tab=billing')}
           >
             {label || `Choose ${name}`}
           </RazorpayCheckoutButton>

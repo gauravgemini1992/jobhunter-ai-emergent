@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
-import { Sun, Moon, Sparkles, Bell, Key, User, Compass, RotateCcw, Target, TrendingUp, TrendingDown } from 'lucide-react'
+import { Sun, Moon, Sparkles, Bell, Key, User, Compass, RotateCcw, Target, TrendingUp, TrendingDown, CreditCard } from 'lucide-react'
+import BillingSection from '@/components/billing/BillingSection'
 import { cn } from '@/packages/utils/cn'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { replayNovaTour } from '@/packages/ui/nova/GuidedTour'
@@ -114,6 +115,7 @@ export default function SettingsPage() {
     { key: 'appearance',     label: 'Appearance',     icon: Sun },
     { key: 'ai',            label: 'AI Provider',   icon: Sparkles },
     { key: 'notifications', label: 'Notifications', icon: Bell },
+    { key: 'billing',       label: 'Billing',       icon: CreditCard },
     { key: 'security',      label: 'Security',      icon: Key },
   ]
 
@@ -350,6 +352,7 @@ export default function SettingsPage() {
               </div>
             </div>
           )}
+          {tab === 'billing' && <BillingSection />}
           {tab === 'security' && (
             <div>
               <h3 className="font-semibold mb-2">Security</h3>

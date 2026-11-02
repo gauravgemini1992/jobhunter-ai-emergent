@@ -3,10 +3,14 @@
 // Stripe or Cashfree can call the same methods later.
 import { repos } from '@/repositories'
 import { getPlanByCode } from '@/services/entitlements/plan.registry'
+import { log as logger } from '@/lib/logger'
 
 const FINAL_STATES = new Set(['completed', 'cancelled', 'expired', 'refunded', 'failed'])
 
 function ts(s) { return s ? new Date(s * 1000).toISOString() : null }
+const ms = (iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? t : null }
+// The time Razorpay stamped on the message (seconds), when the caller knows it; the browser's own "payment done" check has none.
+const stamp = (eventAt) => (Number.isFinite(Number(eventAt)) && Number(eventAt) > 0 ? Math.floor(Number(eventAt)) : null)
 
 async function log(subId, userId, event, from_status, to_status, meta = {}) {
   const now = new Date().toISOString()
@@ -29,15 +33,61 @@ async function _findSubByProviderId(providerSubscriptionId) {
   return col.findOne({ provider_subscription_id: providerSubscriptionId })
 }
 
-async function _applyPatch(providerSubscriptionId, patch, event, meta = {}) {
+// Razorpay's messages are retried, repeated and can overtake each other, so every change is made only if it still fits:
+//   eventAt      the time on the message. One older than the last message already applied to this subscription describes a past
+//                that has been overtaken, and changes nothing. (Written into the same update, so two messages arriving together
+//                cannot both win.)
+//   unlessFinal  never touch a subscription that has ended.
+//   onlyFrom     only a subscription in one of these statuses (a step that is only valid from one place, e.g. created -> authenticated).
+// Returns { before, to_status, applied, reason? }; `applied: false` means nothing was written.
+async function _applyPatch(providerSubscriptionId, patch, event, meta = {}, { eventAt = null, unlessFinal = false, onlyFrom = null } = {}) {
   const now = new Date().toISOString()
   const col = await repos.subscription.col()
   const before = await col.findOne({ provider_subscription_id: providerSubscriptionId })
   const from_status = before?.status || null
-  await col.updateOne({ provider_subscription_id: providerSubscriptionId }, { $set: { ...patch, updated_at: now } })
+  if (!before) return { before: null, to_status: null, applied: false, reason: 'unknown_subscription' }
+  const at = stamp(eventAt)
+  const filter = { provider_subscription_id: providerSubscriptionId }
+  if (at) filter.$or = [{ last_event_at: { $exists: false } }, { last_event_at: null }, { last_event_at: { $lte: at } }]
+  if (Array.isArray(onlyFrom)) filter.status = { $in: onlyFrom }
+  else if (unlessFinal) filter.status = { $nin: [...FINAL_STATES] }
+  const res = await col.updateOne(filter, { $set: { ...patch, ...(at ? { last_event_at: at } : {}), updated_at: now } })
+  if (!res.matchedCount) return { before, to_status: from_status, applied: false, reason: 'out_of_date' }
   const to_status = patch.status || from_status
-  if (before) await log(before.id, before.userId, event, from_status, to_status, meta)
-  return { before, to_status }
+  await log(before.id, before.userId, event, from_status, to_status, meta)
+  return { before, to_status, applied: true }
+}
+
+// A person has ONE renewing plan. If a second goes live while another is still running, both are billing them every cycle. A
+// message handler should not quietly decide which of the two to cancel and refund, so the newer one is marked for a person to
+// settle (needs_attention, duplicate_of) and written to the log at error level. A Trial Pass does not renew, and a plan that is
+// already set to end with its cycle is on its way out, so neither counts.
+async function flagIfDuplicate(row) {
+  try {
+    if (!row?.userId || !row.provider_subscription_id) return null
+    const col = await repos.subscription.col()
+    const others = await col.find({
+      userId: row.userId, provider_subscription_id: { $type: 'string', $ne: row.provider_subscription_id },
+      kind: { $ne: 'one_time' }, status: 'active', cancel_at_cycle_end: { $ne: true },
+    }).sort({ created_at: 1 }).limit(5).toArray()
+    const live = others.filter((o) => { const end = ms(o.current_end); return end === null || end > Date.now() })
+    if (!live.length) return null
+    await col.updateOne({ provider_subscription_id: row.provider_subscription_id }, { $set: { needs_attention: 'duplicate_subscription', duplicate_of: live[0].provider_subscription_id, duplicate_flagged_at: new Date().toISOString() } })
+    logger.error('[billing] a second renewing plan went live for one person; it needs a person to settle (cancel one, refund the other)', { subscription: String(row.provider_subscription_id).slice(0, 10), earlier: String(live[0].provider_subscription_id).slice(0, 10) })
+    return live[0]
+  } catch { return null }
+}
+
+// Has the whole price come back? A payment is paid back "in whole" when the refunds (and chargebacks) on it add up to what was paid.
+// When what was paid is not known, any money back counts as whole: better a person looks than a pass quietly stays.
+export const isWhole = (refunded, paid) => Number.isFinite(refunded) && refunded > 0 && (!Number.isFinite(paid) || paid <= 0 || refunded >= paid)
+// What a subscription is marked with when one of its charges has been paid back in whole.
+const PAYMENT_MARKS = ['payment_refunded', 'payment_disputed']
+
+// Is this picture of the paid period older than the one we hold? Then the message carrying it is a stale copy.
+function olderThanHeld(before, endIso) {
+  const held = ms(before?.current_end), incoming = ms(endIso)
+  return held !== null && incoming !== null && incoming < held
 }
 
 export const subscriptionLifecycle = {
@@ -66,23 +116,53 @@ export const subscriptionLifecycle = {
     return { ok: true, ends_at: ends.toISOString() }
   },
 
-  async activate({ providerSubscriptionId, entity }) {
-    const patch = {
-      status: 'active',
-      current_start: ts(entity.current_start), current_end: ts(entity.current_end),
-      quantity: entity.quantity, remaining_count: entity.remaining_count,
-    }
-    return _applyPatch(providerSubscriptionId, patch, 'activated', { charge_at: entity.charge_at, end_at: entity.end_at })
+  // The customer approved the payment mandate and made the first payment. Razorpay says that payment may be only a small
+  // authorisation charge, so this is NOT yet a paid plan: it records the step and switches nothing on. (Only 'active' does.)
+  async authenticate({ providerSubscriptionId, entity, eventAt }) {
+    return _applyPatch(providerSubscriptionId, { status: 'authenticated', authenticated_at: new Date().toISOString() }, 'authenticated', { paid_count: entity?.paid_count ?? null }, { eventAt, onlyFrom: ['created'] })
   },
 
-  async renew({ providerSubscriptionId, entity, payment }) {
+  // A plan is switched on only when Razorpay itself calls the subscription active AND says until when the paid period runs. A
+  // picture of the period that is older than the one we hold (a retried message) changes nothing, so a period never goes backwards.
+  async activate({ providerSubscriptionId, entity, eventAt }) {
+    const before = await _findSubByProviderId(providerSubscriptionId)
+    const end = ts(entity?.current_end)
+    if (entity?.status !== 'active') return { before, to_status: before?.status || null, applied: false, reason: 'not_active' }
+    if (!end) return { before, to_status: before?.status || null, applied: false, reason: 'no_period' }
+    if (olderThanHeld(before, end)) return { before, to_status: before?.status || null, applied: false, reason: 'older_period' }
     const patch = {
-      status: entity.status || 'active',
-      current_start: ts(entity.current_start), current_end: ts(entity.current_end),
+      status: 'active',
+      current_start: ts(entity.current_start), current_end: end,
+      quantity: entity.quantity, remaining_count: entity.remaining_count,
+      pending_since: null,
+    }
+    const res = await _applyPatch(providerSubscriptionId, patch, 'activated', { charge_at: entity.charge_at, end_at: entity.end_at }, { eventAt, unlessFinal: true })
+    if (res.applied && res.before?.status !== 'active') await flagIfDuplicate(res.before)
+    return res
+  },
+
+  // A successful charge: the plan runs on to the end of the period just paid for (never back to an older one).
+  async renew({ providerSubscriptionId, entity, payment, eventAt }) {
+    const before = await _findSubByProviderId(providerSubscriptionId)
+    const end = ts(entity?.current_end)
+    if (!end) return { before, to_status: before?.status || null, applied: false, reason: 'no_period' }
+    if (olderThanHeld(before, end)) return { before, to_status: before?.status || null, applied: false, reason: 'older_period' }
+    const patch = {
+      status: 'active',
+      current_start: ts(entity.current_start), current_end: end,
       remaining_count: entity.remaining_count,
       last_payment_id: payment?.id || null,
+      pending_since: null,
     }
-    return _applyPatch(providerSubscriptionId, patch, 'renewed', { last_payment_id: payment?.id })
+    const res = await _applyPatch(providerSubscriptionId, patch, 'renewed', { last_payment_id: payment?.id }, { eventAt, unlessFinal: true })
+    if (res.applied && res.before?.status !== 'active') await flagIfDuplicate(res.before)
+    return res
+  },
+
+  // A renewal charge failed and Razorpay is retrying. The period already paid for keeps running, so the status is left alone;
+  // the failure is on the record for a person to see.
+  async notePending({ providerSubscriptionId, entity, eventAt }) {
+    return _applyPatch(providerSubscriptionId, { pending_since: new Date().toISOString() }, 'pending', { attempts: entity?.paid_count ?? null }, { eventAt, unlessFinal: true })
   },
 
   async complete({ providerSubscriptionId, entity }) {
@@ -93,16 +173,16 @@ export const subscriptionLifecycle = {
     return _applyPatch(providerSubscriptionId, { status: 'cancelled', ended_at: new Date().toISOString() }, 'cancelled', { ended_at: entity?.ended_at })
   },
 
-  async pause({ providerSubscriptionId, entity }) {
-    return _applyPatch(providerSubscriptionId, { status: 'paused', paused_at: new Date().toISOString() }, 'paused')
+  async pause({ providerSubscriptionId, entity, eventAt }) {
+    return _applyPatch(providerSubscriptionId, { status: 'paused', paused_at: new Date().toISOString() }, 'paused', {}, { eventAt, unlessFinal: true })
   },
 
-  async resume({ providerSubscriptionId, entity }) {
-    return _applyPatch(providerSubscriptionId, { status: 'active', resumed_at: new Date().toISOString() }, 'resumed')
+  async resume({ providerSubscriptionId, entity, eventAt }) {
+    return _applyPatch(providerSubscriptionId, { status: 'active', resumed_at: new Date().toISOString() }, 'resumed', {}, { eventAt, unlessFinal: true })
   },
 
-  async halt({ providerSubscriptionId, entity }) {
-    return _applyPatch(providerSubscriptionId, { status: 'halted', halted_at: new Date().toISOString() }, 'halted')
+  async halt({ providerSubscriptionId, entity, eventAt }) {
+    return _applyPatch(providerSubscriptionId, { status: 'halted', halted_at: new Date().toISOString() }, 'halted', {}, { eventAt, unlessFinal: true })
   },
 
   async recordPaymentFailure({ userId, planCode, providerPaymentId, error, providerSubscriptionId }) {
@@ -120,25 +200,65 @@ export const subscriptionLifecycle = {
     return { ok: true }
   },
 
-  async refunded({ providerPaymentId, amount, status, providerSubscriptionId }) {
+  // Money has gone back to the customer: a refund, or a chargeback the bank took (`via: 'dispute'`). The payment row has already
+  // added it up; `refundedPaise` is everything that has come back for this payment so far and `paidPaise` what it was. Only when
+  // the parts add up to the whole is the payment "paid back in whole":
+  //   Trial Pass    the pass is withdrawn then, and only then (a part refund is a goodwill adjustment, the pass stays);
+  //   subscription  NEVER cancelled here, that is a person's decision. A charge paid back in whole puts a mark on the subscription
+  //                 (needs_attention, refunded_payment_id) and an error in the log, so it is not forgotten while the plan runs on.
+  async refunded({ providerPaymentId, refundedPaise, paidPaise, providerSubscriptionId, via = 'refund' }) {
     const now = new Date().toISOString()
-    try { await (await repos.payment.col()).updateOne({ provider_payment_id: providerPaymentId }, { $set: { refund_status: status, refund_amount: amount, updated_at: now } }) } catch {}
+    const whole = isWhole(refundedPaise, paidPaise)
+    const disputed = via === 'dispute'
+    const meta = { providerPaymentId, refunded: Number.isFinite(refundedPaise) ? refundedPaise : null, paid: Number.isFinite(paidPaise) ? paidPaise : null, whole }
     if (providerSubscriptionId) {
-      // For a full refund of a subscription payment we do NOT auto-cancel;
-      // the merchant is expected to cancel via cancel().
       const sub = await _findSubByProviderId(providerSubscriptionId)
-      if (sub) await log(sub.id, sub.userId, 'refunded', sub.status, sub.status, { providerPaymentId, amount, status })
-    } else {
-      // One-time: revoke access immediately for a full refund.
-      try {
-        const col = await repos.subscription.col()
-        const before = await col.findOne({ provider_payment_id: providerPaymentId, kind: 'one_time' })
-        if (before && before.status === 'active') {
-          await col.updateOne({ _id: before._id }, { $set: { status: 'refunded', ended_at: now, updated_at: now } })
-          await log(before.id, before.userId, 'refunded', 'active', 'refunded', { providerPaymentId, amount })
-        }
-      } catch {}
+      if (!sub) return { ok: true, whole }
+      await log(sub.id, sub.userId, disputed ? 'disputed' : 'refunded', sub.status, sub.status, meta)
+      if (whole) {
+        const mark = disputed ? 'payment_disputed' : 'payment_refunded'
+        await (await repos.subscription.col()).updateOne({ provider_subscription_id: providerSubscriptionId }, { $set: { needs_attention: mark, refunded_payment_id: providerPaymentId, needs_attention_at: now, updated_at: now } })
+        logger.error(`[billing] a subscription charge was ${disputed ? 'charged back by the bank' : 'refunded'} in full; the plan keeps running until a person decides whether to cancel it`, { subscription: String(providerSubscriptionId).slice(0, 10), payment: String(providerPaymentId).slice(0, 10), mark })
+      }
+      return { ok: true, whole }
     }
-    return { ok: true }
+    // A one-time pass (it has no subscription id).
+    const col = await repos.subscription.col()
+    const pass = await col.findOne({ provider_payment_id: providerPaymentId, kind: 'one_time' })
+    if (!pass) return { ok: true, whole }
+    if (!whole) {
+      await log(pass.id, pass.userId, disputed ? 'disputed' : 'refunded', pass.status, pass.status, meta)
+      return { ok: true, whole }
+    }
+    if (pass.status === 'active') {
+      const res = await col.updateOne({ _id: pass._id, status: 'active' }, { $set: { status: 'refunded', ended_at: now, updated_at: now } })
+      if (res.matchedCount) await log(pass.id, pass.userId, 'refunded', 'active', 'refunded', meta)
+    }
+    return { ok: true, whole }
+  },
+
+  // A refund (or a chargeback) did not stand: it failed, or the bank sided with us. What it had caused is undone, unless the other
+  // refunds on the same payment still add up to the whole price. Safe to repeat: it only acts on what is still marked.
+  async refundReversed({ providerPaymentId, refundedPaise, paidPaise, providerSubscriptionId }) {
+    if (isWhole(refundedPaise, paidPaise)) return { ok: true, reversed: false, whole: true }
+    const now = new Date().toISOString()
+    const col = await repos.subscription.col()
+    if (providerSubscriptionId) {
+      const res = await col.updateOne(
+        { provider_subscription_id: providerSubscriptionId, refunded_payment_id: providerPaymentId, needs_attention: { $in: PAYMENT_MARKS } },
+        { $unset: { needs_attention: '', refunded_payment_id: '', needs_attention_at: '' }, $set: { updated_at: now } },
+      )
+      if (!res.matchedCount) return { ok: true, reversed: false }
+      const sub = await _findSubByProviderId(providerSubscriptionId)
+      if (sub) await log(sub.id, sub.userId, 'refund_reversed', sub.status, sub.status, { providerPaymentId })
+      return { ok: true, reversed: true }
+    }
+    const pass = await col.findOne({ provider_payment_id: providerPaymentId, kind: 'one_time', status: 'refunded' })
+    if (!pass) return { ok: true, reversed: false }
+    // Back as it was: same end date. (If that date has gone by meanwhile, the pass is simply over, as it would have been.)
+    const res = await col.updateOne({ _id: pass._id, status: 'refunded' }, { $set: { status: 'active', updated_at: now }, $unset: { ended_at: '' } })
+    if (!res.matchedCount) return { ok: true, reversed: false }
+    await log(pass.id, pass.userId, 'refund_reversed', 'refunded', 'active', { providerPaymentId })
+    return { ok: true, reversed: true }
   },
 }

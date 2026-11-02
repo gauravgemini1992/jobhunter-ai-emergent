@@ -13,6 +13,8 @@ import { Badge } from '@/components/ui/badge'
 import { Mic, Sparkles, Lock, Loader2, Play, ShieldCheck, Building2, Target, Layers } from 'lucide-react'
 import { toast } from 'sonner'
 import Link from 'next/link'
+import LimitReachedNotice from '@/components/billing/LimitReachedNotice'
+import { parseLimitError } from '@/lib/billing/limit-error'
 
 const INTERVIEW_TYPES = ['HR', 'Behavioural', 'Technical', 'Leadership', 'SystemDesign']
 const DIFFICULTIES = ['easy', 'balanced', 'hard', 'very-high']
@@ -23,6 +25,8 @@ export default function MockInterviewPage() {
   const [resumes, setResumes] = useState([])
   const [jds, setJds] = useState([])
   const [starting, setStarting] = useState(false)
+  // Set when the server refuses the start because the voice allowance is used up (or voice is not in the plan).
+  const [limit, setLimit] = useState(null)
 
   const [resumeId, setResumeId] = useState('')
   const [jobDescriptionId, setJobDescriptionId] = useState('')
@@ -47,10 +51,13 @@ export default function MockInterviewPage() {
   const start = async () => {
     if (!resumeId || !interviewType) { toast.error('Pick a resume and an interview type.'); return }
     setStarting(true)
+    setLimit(null)
     try {
       const r = await fetch('/api/voice/interview/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId, jobDescriptionId: jobDescriptionId || null, interviewType, difficulty, company: company || null, roleFamily: roleFamily || null }) })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Could not start')
+      const d = await r.json().catch(() => null)
+      const limitReached = parseLimitError(d, r.status)
+      if (limitReached) { setLimit(limitReached); return }
+      if (!r.ok) throw new Error(d?.error || 'Could not start')
       // Phase 8 fix: this previously redirected to `/mock-interview/live`,
       // a route that does not exist anywhere in the app — a genuine
       // dead-end 404 found during the Phase 8 audio-reliability audit. The
@@ -133,6 +140,14 @@ export default function MockInterviewPage() {
               <Input value={jobDescriptionId} onChange={(e) => setJobDescriptionId(e.target.value)} placeholder="Paste JD id" />
             </Field>
           </div>
+          {limit ? (
+            <LimitReachedNotice
+              limit={limit}
+              onPurchased={() => { setLimit(null); start() }}
+              onDismiss={() => setLimit(null)}
+              className="mt-5"
+            />
+          ) : null}
           <div className="mt-5 flex flex-wrap items-center gap-2 justify-end">
             {/* Round 25 — interview-engine consolidation: this used to link to
                 /mock-interview/browser, a second live interview engine. That

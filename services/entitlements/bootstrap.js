@@ -14,9 +14,14 @@ export async function bootstrapEntitlements({ force = false } = {}) {
   _bootPromise = (async () => {
     const enabled = (process.env.ENTITLEMENTS_AUTO_SEED || '1') !== '0'
     if (!enabled && !force) return { skipped: true, reason: 'ENTITLEMENTS_AUTO_SEED=0' }
+    // Starting the app only INSERTS what is missing. A stored plan keeps the numbers it has until an operator applies the
+    // catalog on purpose (services/entitlements/catalog-upgrade.js, scripts/billing/upgrade-plans.mjs, or `force` here), so a
+    // deploy can never change what anybody's plan allows. NCJ_APPLY_CATALOG_AT_BOOT=on restores the old "upgrade at start".
+    const applyAtBoot = ['1', 'on', 'true', 'yes'].includes(String(process.env.NCJ_APPLY_CATALOG_AT_BOOT || '').trim().toLowerCase())
+    const insertOnly = !force && !applyAtBoot
     let plans, features
-    try { plans = await seedPlans({ force }) } catch (e) { console.error('[bootstrap] seedPlans failed:', e?.message); plans = { error: e?.message } }
-    try { features = await seedFeatureRegistry({ force }) } catch (e) { console.error('[bootstrap] seedFeatureRegistry failed:', e?.message); features = { error: e?.message } }
+    try { plans = await seedPlans({ force, insertOnly }) } catch (e) { console.error('[bootstrap] seedPlans failed:', e?.message); plans = { error: e?.message } }
+    try { features = await seedFeatureRegistry({ force, insertOnly }) } catch (e) { console.error('[bootstrap] seedFeatureRegistry failed:', e?.message); features = { error: e?.message } }
     try { await systemConfigService.ensureDefaults() } catch (e) { console.error('[bootstrap] ensureDefaults failed:', e?.message) }
     _booted = true
     return { ok: true, plans, features, at: new Date().toISOString() }

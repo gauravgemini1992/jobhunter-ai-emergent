@@ -1,0 +1,204 @@
+// The entitlement engine with the approved allowances: interviews have their own monthly limits, a voice interview spends the
+// plan's allowance first and then an extra-voice-interview credit, the AI pool is shared only by AI actions, and a subscription
+// that was cancelled at the end of the cycle keeps working until that day.
+//   node --import ./scripts/lib/register-at-alias.mjs tests/billing/engine.test.mjs
+import { suite, dbSetup, uid, giveSubscription } from './_helpers.mjs'
+
+const t = suite('engine')
+const db = await dbSetup()
+const { seedPlans } = await import('@/services/entitlements/plan.registry')
+const { seedFeatureRegistry, FEATURES } = await import('@/services/entitlements/feature.registry')
+const { SEED_PLANS } = await import('@/services/entitlements/plan.catalog')
+const { entitlementEngine: engine } = await import('@/services/entitlements/entitlement.engine')
+const { voiceCredits } = await import('@/services/entitlements/voice-credits.service')
+const { usageService } = await import('@/services/usage/usage.service')
+await seedPlans(); await seedFeatureRegistry()
+
+const bucketNow = () => { const d = new Date(); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` }
+const poolCount = async (u) => (await db.collection('feature_usage').findOne({ userId: u, feature: 'ai_fair_usage', bucket: bucketNow() }))?.count || 0
+const setCount = (u, feature, count, bucket = bucketNow()) => db.collection('feature_usage').updateOne({ userId: u, feature, bucket }, { $set: { count, id: 'x' } }, { upsert: true })
+let n = 0
+const charge = () => `chg_${++n}_${Math.random().toString(36).slice(2, 7)}`
+
+await t.test('Free: one typed interview a month, voice and video not included', async () => {
+  const u = uid('free')
+  const text = await engine.canUseFeature(u, 'text_interviews')
+  t.eq([text.ok, text.limit, text.remaining, text.plan], [true, 1, 1, 'free'])
+  const voice = await engine.canUseFeature(u, 'voice_interviews')
+  t.eq([voice.ok, voice.code, voice.status, voice.can_buy_voice_pack], [false, 'VOICE_NOT_INCLUDED', 402, true])
+  t.eq(voice.upgrade_url, '/pricing')
+})
+
+await t.test('an extra voice interview credit makes voice possible on Free, and the decision says it comes from a credit', async () => {
+  const u = uid('free-credit')
+  await voiceCredits.grantForPayment(u, { paymentId: `pay_${u}`, amountPaise: 9900 })
+  const d = await engine.canUseFeature(u, 'voice_interviews')
+  t.eq([d.ok, d.source, d.credits], [true, 'credit', 1])
+})
+
+await t.test('a voice interview spends the plan allowance first, then a credit, then nothing', async () => {
+  const u = uid('order')
+  await giveSubscription(u, 'basic_monthly')
+  await voiceCredits.grantForPayment(u, { paymentId: `pay_${u}`, amountPaise: 9900 })
+  const first = await engine.canUseFeature(u, 'voice_interviews')
+  t.eq([first.ok, first.source, first.remaining, first.credits], [true, 'plan', 1, 1])
+  const a = await engine.consumeUsage(u, 'voice_interviews', { test: 1 })
+  t.eq([a.ok, a.source], [true, 'plan'])
+  t.eq((await voiceCredits.getBalance(u)).balance, 1, 'the credit is untouched while the plan still has allowance')
+  const b = await engine.consumeUsage(u, 'voice_interviews', { test: 2 })
+  t.eq([b.ok, b.source], [true, 'credit'])
+  t.eq((await voiceCredits.getBalance(u)).balance, 0)
+  const c = await engine.consumeUsage(u, 'voice_interviews', { test: 3 })
+  t.eq(c.ok, false)
+  const d = await engine.canUseFeature(u, 'voice_interviews')
+  t.eq([d.ok, d.code, d.status, d.credits, d.can_buy_voice_pack], [false, 'QUOTA_EXCEEDED', 402, 0, true])
+})
+
+await t.test('remaining quota for voice reports the plan part, the credits, the total and where the next one comes from', async () => {
+  const u = uid('remaining')
+  await giveSubscription(u, 'premium_monthly')
+  await voiceCredits.adminGrant(u, { credits: 3, reason: 'test', actor: 'a' })
+  let q = await engine.getRemainingQuota(u, 'voice_interviews')
+  t.eq([q.limit, q.used, q.remaining, q.credits, q.total_available, q.source], [2, 0, 2, 3, 5, 'plan'])
+  t.eq(q.resets_at, new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)).toISOString(), 'first day of next month, UTC')
+  await setCount(u, 'voice_interviews', 2)
+  q = await engine.getRemainingQuota(u, 'voice_interviews')
+  t.eq([q.remaining, q.credits, q.total_available, q.source], [0, 3, 3, 'credit'])
+})
+
+await t.test('the snapshot shows the credit balance and the renewal date', async () => {
+  const u = uid('snapshot')
+  const sub = await giveSubscription(u, 'basic_yearly')
+  await voiceCredits.adminGrant(u, { credits: 2, reason: 'test', actor: 'a' })
+  const s = await engine.snapshot(u)
+  t.eq([s.plan.code, s.voice_credits.balance, s.features.voice_interviews.credits, s.features.text_interviews.limit], ['basic_yearly', 2, 2, 5])
+  t.eq(s.subscription.ends_at, sub.current_end)
+  t.eq(s.subscription.cancel_at_cycle_end, false)
+})
+
+await t.test('allowances reset on the first day of the month: last month\'s usage does not count', async () => {
+  const u = uid('month')
+  await giveSubscription(u, 'basic_monthly')
+  await setCount(u, 'text_interviews', 5, '2020-01')
+  await setCount(u, 'voice_interviews', 1, '2020-01')
+  const text = await engine.canUseFeature(u, 'text_interviews')
+  const voice = await engine.canUseFeature(u, 'voice_interviews')
+  t.eq([text.ok, text.remaining, voice.ok, voice.remaining], [true, 5, true, 1])
+})
+
+await t.test('the AI pool: only AI actions draw from it, for every catalog plan', async () => {
+  const aiCodes = FEATURES.filter((f) => f.category === 'ai').map((f) => f.code)
+  t.ok(aiCodes.includes('resume_analysis') && aiCodes.includes('ats_analysis'))
+  for (const plan of SEED_PLANS) {
+    const u = uid(`pool-${plan.code}`)
+    if (plan.code !== 'free') await giveSubscription(u, plan.code)
+    const r0 = await engine.remainingUsage(u)
+    t.eq(r0.ai_fair_usage.limit, plan.fair_usage_monthly, `${plan.code} pool size`)
+    await engine.consumeUsage(u, 'resume_analysis'); await engine.consumeUsage(u, 'ats_analysis')
+    t.eq(await poolCount(u), 2, `${plan.code}: resume and ATS analysis draw from the pool`)
+    await engine.consumeUsage(u, 'text_interviews')
+    await engine.consumeUsage(u, 'pdf_export'); await engine.consumeUsage(u, 'job_search')
+    t.eq(await poolCount(u), 2, `${plan.code}: interviews, PDF exports and job searches do not`)
+    if (plan.entitlements.voice_interviews.quota > 0) {
+      await engine.consumeUsage(u, 'voice_interviews')
+      t.eq(await poolCount(u), 2, `${plan.code}: voice interviews do not`)
+    }
+  }
+})
+
+await t.test('an empty AI pool stops AI actions but not interviews, and the pool reset does not touch interview allowances', async () => {
+  const u = uid('pool-empty')
+  await giveSubscription(u, 'basic_monthly')
+  await setCount(u, 'ai_fair_usage', 150)
+  const ai = await engine.canUseFeature(u, 'resume_analysis')
+  t.eq([ai.ok, ai.code, ai.status], [false, 'FAIR_USAGE_EXCEEDED', 402])
+  t.eq((await engine.canUseFeature(u, 'text_interviews')).ok, true)
+  t.eq((await engine.canUseFeature(u, 'voice_interviews')).ok, true)
+  await setCount(u, 'ai_fair_usage', 149)
+  t.eq((await engine.canUseFeature(u, 'ats_analysis')).ok, true)
+})
+
+await t.test('reserving is atomic: ten parallel voice interview starts on a plan with one allowance get exactly one', async () => {
+  const u = uid('reserve-plan')
+  await giveSubscription(u, 'basic_monthly')
+  const rs = await Promise.all(Array.from({ length: 10 }, () => engine.reserveUsage(u, 'voice_interviews', { chargeId: charge() })))
+  t.eq(rs.filter((r) => r.ok).length, 1)
+  t.eq(rs.filter((r) => !r.ok).every((r) => r.decision.code === 'QUOTA_EXCEEDED' && r.decision.status === 402), true)
+  t.eq(await usageService.getCount(u, 'voice_interviews', 'monthly'), 1)
+})
+
+await t.test('reserving spends the allowance and then the credits, never more than there are', async () => {
+  const u = uid('reserve-credits')
+  await giveSubscription(u, 'basic_monthly')
+  await voiceCredits.adminGrant(u, { credits: 3, reason: 'test', actor: 'a' })
+  const rs = await Promise.all(Array.from({ length: 10 }, () => engine.reserveUsage(u, 'voice_interviews', { chargeId: charge() })))
+  t.eq(rs.filter((r) => r.ok).length, 4)
+  t.eq([rs.filter((r) => r.ok && r.source === 'plan').length, rs.filter((r) => r.ok && r.source === 'credit').length], [1, 3])
+  t.eq([(await voiceCredits.getBalance(u)).balance, await usageService.getCount(u, 'voice_interviews', 'monthly')], [0, 1])
+})
+
+await t.test('a first-ever reservation racing itself creates one counter, not several', async () => {
+  const u = uid('reserve-first')
+  await giveSubscription(u, 'premium_monthly')
+  await Promise.all(Array.from({ length: 6 }, () => engine.reserveUsage(u, 'text_interviews', { chargeId: charge() })))
+  t.eq(await db.collection('feature_usage').countDocuments({ userId: u, feature: 'text_interviews', bucket: bucketNow() }), 1)
+  t.eq(await usageService.getCount(u, 'text_interviews', 'monthly'), 6)
+})
+
+await t.test('releasing a reservation gives back the allowance or the credit it took', async () => {
+  const u = uid('release')
+  await giveSubscription(u, 'basic_monthly')
+  await voiceCredits.adminGrant(u, { credits: 1, reason: 'test', actor: 'a' })
+  const a = await engine.reserveUsage(u, 'voice_interviews', { chargeId: charge() })
+  const b = await engine.reserveUsage(u, 'voice_interviews', { chargeId: charge() })
+  t.eq([a.source, b.source], ['plan', 'credit'])
+  await engine.releaseUsage(u, 'voice_interviews', b, { reason: 'creation failed' })
+  t.eq((await voiceCredits.getBalance(u)).balance, 1)
+  await engine.releaseUsage(u, 'voice_interviews', a, { reason: 'creation failed' })
+  t.eq(await usageService.getCount(u, 'voice_interviews', 'monthly'), 0)
+  const again = await engine.reserveUsage(u, 'voice_interviews', { chargeId: charge() })
+  t.eq([again.ok, again.source], [true, 'plan'])
+})
+
+await t.test('cancelled at the end of the cycle: the plan stays until the paid period ends, then Free', async () => {
+  const paid = uid('cancel-paid')
+  await giveSubscription(paid, 'basic_monthly', { status: 'cancelled', daysLeft: 12, extra: { cancel_at_cycle_end: true } })
+  t.eq((await engine.getEffectivePlan(paid)).plan.code, 'basic_monthly')
+  t.eq((await engine.snapshot(paid)).subscription.cancel_at_cycle_end, true)
+  const over = uid('cancel-over')
+  await giveSubscription(over, 'basic_monthly', { status: 'cancelled', daysLeft: -1, extra: { cancel_at_cycle_end: true } })
+  t.eq((await engine.getEffectivePlan(over)).plan.code, 'free')
+  const now = uid('cancel-now')
+  await giveSubscription(now, 'basic_monthly', { status: 'cancelled', daysLeft: 12 })
+  t.eq((await engine.getEffectivePlan(now)).plan.code, 'free', 'cancelled straight away (no cycle-end flag) means no plan')
+})
+
+await t.test('plans keep working for AI features as before: a paid plan is unlimited inside the pool', async () => {
+  const u = uid('unlimited')
+  await giveSubscription(u, 'premium_monthly')
+  const d = await engine.canUseFeature(u, 'resume_rewrite')
+  t.eq([d.ok, d.unlimited], [true, true])
+  t.eq((await engine.canUseFeature(u, 'made_up_feature')).code, 'UNKNOWN_FEATURE')
+})
+
+await t.test('a Trial Pass and then a paid plan before it ends: the better plan is the one in force, whichever row is newer', async () => {
+  const u = uid('pass-then-paid')
+  // The pass is the NEWER row on purpose (created_at / createdAt), so a "newest wins" rule would get this wrong.
+  await giveSubscription(u, 'basic_monthly', { daysLeft: 25, extra: { created_at: new Date(Date.now() - 3 * 86400e3).toISOString(), createdAt: new Date(Date.now() - 3 * 86400e3).toISOString() } })
+  await giveSubscription(u, 'trial_pass', { daysLeft: 4, extra: { kind: 'one_time', provider_subscription_id: null, created_at: new Date().toISOString(), createdAt: new Date().toISOString() } })
+  const snap = await engine.snapshot(u)
+  t.eq(snap.plan.code, 'basic_monthly')
+  t.eq(snap.subscription.plan_code, 'basic_monthly')
+  const reverse = uid('paid-then-pass')
+  await giveSubscription(reverse, 'trial_pass', { daysLeft: 4, extra: { kind: 'one_time', createdAt: new Date(Date.now() - 86400e3).toISOString() } })
+  await giveSubscription(reverse, 'premium_monthly', { daysLeft: 28, extra: { createdAt: new Date().toISOString() } })
+  t.eq((await engine.snapshot(reverse)).plan.code, 'premium_monthly')
+  const lonePass = uid('lone-pass')
+  await giveSubscription(lonePass, 'trial_pass', { daysLeft: 4, extra: { kind: 'one_time' } })
+  t.eq((await engine.snapshot(lonePass)).plan.code, 'trial_pass', 'a pass on its own is still a pass')
+  const expiredPass = uid('expired-pass')
+  await giveSubscription(expiredPass, 'trial_pass', { daysLeft: -1, extra: { kind: 'one_time' } })
+  t.eq((await engine.snapshot(expiredPass)).plan.code, 'free', 'an ended pass is the free plan again')
+})
+
+await t.done()

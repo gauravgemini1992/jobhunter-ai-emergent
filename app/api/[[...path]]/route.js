@@ -225,51 +225,15 @@ async function handler(request, { params }) {
       const rl = securityRateLimit(`rzp-webhook:${ip}`, { limit: 300, windowMs: 60_000 })
       if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
       const rawBuf = Buffer.from(await request.arrayBuffer())
+      // The signature, the replay window, the "seen this event?" claim (an event whose first attempt failed is run again on
+      // Razorpay's retry) and the dispatch all live in services/payments/webhook.service.js, where they are tested.
+      // The signature is always checked as a Razorpay one, whichever provider is selected for checkout.
       const provider = getPaymentProvider()
-      // If PAYMENT_PROVIDER != razorpay, still verify Razorpay signature for the
-      // webhook endpoint specifically (safer than switching payload types).
       const rzpModule = await import('@/services/payments/providers/razorpay/razorpay.provider')
       const rzp = provider?.name === 'razorpay' ? provider : new rzpModule.RazorpayPaymentProvider()
-      const verified = await rzp.verifyWebhook({ headers: request.headers, rawBody: rawBuf })
-      if (!verified.valid) {
-        // Fail fast, no body echo, do not leak reason.
-        return cors(NextResponse.json({ ok: false }, { status: 400 }))
-      }
-      const payload = verified.payload
-      const eventId = request.headers.get('x-razorpay-event-id') || payload.id
-      if (!eventId) return cors(NextResponse.json({ ok: false, reason: 'missing_event_id' }, { status: 400 }))
-      // Replay protection: reject events older than 5 minutes.
-      const createdSec = Number(payload.created_at || 0)
-      if (createdSec && Math.abs(Date.now() / 1000 - createdSec) > 300) {
-        // Still 200 so Razorpay stops retrying, but ignore.
-        return cors(NextResponse.json({ ok: true, stale: true }))
-      }
-      // Atomic idempotency guard using unique index on payment_events.eventId.
-      const db = await getDb()
-      try {
-        await db.collection('payment_events').insertOne({
-          eventId,
-          event: payload.event,
-          provider: 'razorpay',
-          received_at: new Date().toISOString(),
-          created_at: new Date().toISOString(),
-          processed: false,
-        })
-      } catch (e) {
-        if (e?.code === 11000) return cors(NextResponse.json({ ok: true, duplicate: true }))
-        throw e
-      }
-      // Dispatch to event handler.
-      try {
-        const { razorpayEventHandler } = await import('@/services/payments/providers/razorpay/event-handler')
-        const r = await razorpayEventHandler.handle(payload.event, payload)
-        await db.collection('payment_events').updateOne({ eventId }, { $set: { processed: true, processed_at: new Date().toISOString(), result: r } })
-        return cors(NextResponse.json({ ok: true, event: payload.event }))
-      } catch (e) {
-        await db.collection('payment_events').updateOne({ eventId }, { $set: { processed: false, error: e?.message, error_at: new Date().toISOString() } })
-        // Return 500 so Razorpay retries.
-        return cors(NextResponse.json({ ok: false, error: 'processing_failed' }, { status: 500 }))
-      }
+      const { processRazorpayWebhook } = await import('@/services/payments/webhook.service')
+      const out = await processRazorpayWebhook({ rawBody: rawBuf, headers: request.headers, provider: rzp })
+      return cors(NextResponse.json(out.body, { status: out.status }))
     }
 
     // ---- Nova (public — works for both anon and authed users) ----
@@ -1092,8 +1056,12 @@ async function handler(request, { params }) {
       const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
       try {
         const body = await request.json()
-        const out = await realtimeInterviewService.start({ ...body, userId })
-        return cors(NextResponse.json(out))
+        // A voice interview counts against the plan's voice allowance, then against an extra voice interview the person bought.
+        // The charge is taken once, here, and given back if the session cannot be created. NCJ_INTERVIEW_LIMITS=off switches it off.
+        const { runInterviewStart } = await import('@/services/entitlements/interview-limits')
+        const gate = await runInterviewStart({ userId, mode: 'audio', via: 'voice/interview/start' }, () => realtimeInterviewService.start({ ...body, userId }))
+        if (gate.denied) return cors(NextResponse.json(gate.body, { status: gate.status }))
+        return cors(NextResponse.json(gate.result))
       } catch (e) {
         console.error('[voice/interview/start]', e?.stack || e)
         return cors(NextResponse.json({ error: e.message, code: e.code }, { status: ['ONE_ACTIVE_ONLY', 'RATE_LIMIT'].includes(e.code) ? 429 : 400 }))
@@ -1469,7 +1437,19 @@ async function handler(request, { params }) {
     if (route === '/intelligence/career-graph' && method === 'GET') { return cors(NextResponse.json(await careerIntelligenceService.getCareerGraph(userId))) }
 
     // ---- Interview Intelligence ----
-    if (route === '/interview/start' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const b = await request.json(); try { return cors(NextResponse.json(await interviewIntelligenceService.startSession({ ...b, userId }))) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
+    if (route === '/interview/start' && method === 'POST') {
+      const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl)
+      const b = await request.json()
+      try {
+        // A typed interview counts against the plan's typed-interview allowance; an audio or video one against the voice
+        // allowance, then an extra voice interview the person bought. The charge is taken once, here, and given back if the
+        // session cannot be created (no resume, a failure). Over the limit: 402 with the shape lib/billing/limit-error.js reads.
+        const { runInterviewStart } = await import('@/services/entitlements/interview-limits')
+        const gate = await runInterviewStart({ userId, mode: b?.mode, via: 'interview/start' }, () => interviewIntelligenceService.startSession({ ...b, userId }))
+        if (gate.denied) return cors(NextResponse.json(gate.body, { status: gate.status }))
+        return cors(NextResponse.json(gate.result))
+      } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) }
+    }
     if (route === '/interview/sessions' && method === 'GET') return cors(NextResponse.json({ items: await interviewIntelligenceService.listSessions(userId) }))
     const im = route.match(/^\/interview\/([^/]+)(?:\/(evaluate|complete|video-presence|avatar\/session|avatar\/speech|avatar\/report))?$/)
     if (im) {
@@ -1714,7 +1694,8 @@ async function handler(request, { params }) {
 
     // ---- Subscription ----
     if (route === '/subscription/status' && method === 'GET') return cors(NextResponse.json(await subscriptionService.status(userId)))
-    if (route === '/subscription/checkout' && method === 'POST') { const { planCode } = await request.json(); const result = await subscriptionService.initiateCheckout(userId, planCode); return cors(NextResponse.json({ ...result, note: 'Razorpay integration pending API keys. Draft subscription saved.' })) }
+    // Retired: this saved a "draft" subscription and charged nothing. Real checkout is /api/payments/checkout.
+    if (route === '/subscription/checkout' && method === 'POST') return cors(NextResponse.json({ error: 'This checkout has been replaced. Use the plans on the pricing page.', code: 'LEGACY_CHECKOUT_RETIRED', use: '/api/payments/checkout' }, { status: 410 }))
 
     // ---- Admin (pricing + usage) ----
     if (route.startsWith('/admin/')) {
@@ -1726,6 +1707,14 @@ async function handler(request, { params }) {
       // before this round but was never actually applied to any /admin/*
       // route — found during the Round 10 API-authorization sweep.
       const arl = checkLimit(userId, 'admin'); if (arl) return cors(arl)
+      // ---- Admin: billing operations (voice credits, interview give-backs, plan-catalog upgrade, subscription cancel) ----
+      // Behind the guard above; the actor is always the signed-in admin. Returns null for any route that is not one of these.
+      const { adminBillingRoute } = await import('@/services/payments/admin-billing')
+      const billingOp = await adminBillingRoute({ route, method, url: request.url, readBody: () => request.json(), actor: userId })
+      if (billingOp) {
+        if (billingOp.audit) await auditLog({ userId, action: billingOp.audit.action, resource: billingOp.audit.resource, details: billingOp.audit.details, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(billingOp.body, { status: billingOp.status }))
+      }
       // ---- Admin users management (super_admin only) ----
       if (route === '/admin/users/list' && method === 'GET') return cors(NextResponse.json({ items: await adminUsersService.list() }))
       if (route === '/admin/users/add' && method === 'POST') { const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
@@ -2096,25 +2085,15 @@ async function handler(request, { params }) {
       const rl = securityRateLimit(`checkout:${userId}`, { limit: 10, windowMs: 60_000 })
       if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
       const b = await request.json().catch(() => ({}))
-      const planCode = String(b.planCode || '').trim()
-      if (!planCode) return cors(NextResponse.json({ error: 'planCode required' }, { status: 400 }))
-      const plan = await getPlanByCode(planCode)
-      if (!plan || plan.active === false) return cors(NextResponse.json({ error: 'unknown_or_inactive_plan' }, { status: 400 }))
-      if (plan.code === 'free') return cors(NextResponse.json({ error: 'free_plan_no_checkout' }, { status: 400 }))
-      const provider = getPaymentProvider()
+      // services/payments/checkout.service.js: the price is the catalog's (the browser sends a plan code and nothing else that
+      // matters), a clean 503 "payments open soon" when no Razorpay keys are set, and plain-language errors.
+      const { startCheckout } = await import('@/services/payments/checkout.service')
+      const { httpError } = await import('@/services/payments/payment-errors')
       try {
-        if (plan.duration_days && plan.renewable !== false && !plan.trial) {
-          // Recurring plan \u2192 subscription flow
-          const sub = await provider.createSubscription({ userId, planCode, metadata: { source: 'checkout', ip: clientIp(request) } })
-          return cors(NextResponse.json({ kind: 'subscription', subscription_id: sub.id, status: sub.status, short_url: sub.short_url || null, key_id: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null, plan: { code: plan.code, name: plan.name, price_paise: plan.price_paise, currency: plan.currency || 'INR', duration_days: plan.duration_days } }))
-        } else {
-          // One-time (trial_pass) \u2192 order flow. Amount is looked up SERVER-SIDE.
-          const order = await provider.createOrder({ userId, planCode, amountPaise: plan.price_paise, currency: plan.currency || 'INR', metadata: { source: 'checkout', ip: clientIp(request) } })
-          return cors(NextResponse.json({ kind: 'order', order_id: order.id, amount: order.amount, currency: order.currency, receipt: order.receipt, key_id: process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || null, plan: { code: plan.code, name: plan.name, price_paise: plan.price_paise, currency: plan.currency || 'INR', duration_days: plan.duration_days } }))
-        }
+        return cors(NextResponse.json(await startCheckout(userId, b)))
       } catch (e) {
-        const status = e.code === 'RZP_NOT_CONFIGURED' ? 503 : (e.code === 'RZP_PLAN_NOT_SYNCED' ? 409 : 500)
-        return cors(NextResponse.json({ error: e.message, code: e.code || 'CHECKOUT_FAILED' }, { status }))
+        const out = httpError(e, { correlationId: Math.random().toString(36).slice(2, 10) })
+        return cors(NextResponse.json(out.body, { status: out.status }))
       }
     }
 
@@ -2124,21 +2103,16 @@ async function handler(request, { params }) {
       const rl = securityRateLimit(`verify:${userId}`, { limit: 30, windowMs: 60_000 })
       if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
       const b = await request.json().catch(() => ({}))
-      const orderId = b.razorpay_order_id || b.razorpay_subscription_id
-      const paymentId = b.razorpay_payment_id
-      const signature = b.razorpay_signature
-      if (!orderId || !paymentId || !signature) return cors(NextResponse.json({ verified: false, reason: 'missing_fields' }, { status: 400 }))
-      const provider = getPaymentProvider()
-      const r = await provider.verifyPayment({ orderId, paymentId, signature })
-      // Persist a light-weight signature-verified marker so admins can trace client callbacks.
+      // The browser's "payment done" callback: signature checked, the order / subscription must be the caller's own, Razorpay is
+      // asked what really happened, and the same work the webhook does is done now (whichever arrives first wins; the other adds nothing).
+      const { verifyCheckout } = await import('@/services/payments/checkout.service')
+      const { httpError } = await import('@/services/payments/payment-errors')
       try {
-        await (await getDb()).collection('payments').updateOne(
-          { $or: [{ provider_order_id: orderId }, { provider_subscription_id: orderId }, { provider_payment_id: paymentId }] },
-          { $set: { userId, verify_signature_valid: !!r.valid, verify_signature_at: new Date().toISOString() } },
-          { upsert: false }
-        )
-      } catch {}
-      return cors(NextResponse.json({ verified: !!r.valid, note: 'entitlement activation happens via webhook' }))
+        return cors(NextResponse.json(await verifyCheckout(userId, b)))
+      } catch (e) {
+        const out = httpError(e, { correlationId: Math.random().toString(36).slice(2, 10) })
+        return cors(NextResponse.json({ verified: false, ...out.body }, { status: out.status }))
+      }
     }
 
     // User self-service: cancel their own subscription (Razorpay).
@@ -2146,18 +2120,24 @@ async function handler(request, { params }) {
       const rl = securityRateLimit(`sub-cancel:${userId}`, { limit: 5, windowMs: 60_000 })
       if (!rl.ok) return cors(NextResponse.json({ ok: false, reason: 'rate_limited' }, { status: 429, headers: rateLimitHeaders(rl) }))
       const b = await request.json().catch(() => ({}))
-      const providerSubscriptionId = b.provider_subscription_id
-      if (!providerSubscriptionId) return cors(NextResponse.json({ error: 'provider_subscription_id required' }, { status: 400 }))
-      // Verify the subscription belongs to this user.
-      const sub = await (await repos.subscription.col()).findOne({ provider_subscription_id: providerSubscriptionId })
-      if (!sub || sub.userId !== userId) return cors(NextResponse.json({ error: 'not_found' }, { status: 404 }))
-      const provider = getPaymentProvider()
+      // "Cancel renewal": ALWAYS at the end of the cycle the person has paid for; the browser cannot ask for anything else
+      // (an operator who must end a plan at once uses /admin/payments/subscription/cancel). Without an id, the person's own
+      // renewing subscription is used. The subscription must be the caller's.
+      const { cancelOwnSubscription } = await import('@/services/payments/subscription-cancel')
+      const { httpError } = await import('@/services/payments/payment-errors')
       try {
-        const r = await provider.cancelSubscription({ providerSubscriptionId, cancel_at_cycle_end: !!b.cancel_at_cycle_end })
-        return cors(NextResponse.json({ ok: true, status: r.status || 'cancelling' }))
+        const r = await cancelOwnSubscription(userId, { providerSubscriptionId: b.provider_subscription_id })
+        return cors(NextResponse.json({ ok: true, ...r }))
       } catch (e) {
-        return cors(NextResponse.json({ ok: false, error: e.message }, { status: 500 }))
+        const out = httpError(e, { correlationId: Math.random().toString(36).slice(2, 10), fallback: 'CANCEL_FAILED' })
+        return cors(NextResponse.json({ ok: false, ...out.body }, { status: out.status }))
       }
+    }
+
+    // Settings -> Billing: plan, renewal or end date, usage meters, extra voice interview balance and the person's own payments.
+    if (route === '/billing/summary' && method === 'GET') {
+      const { getBillingSummary } = await import('@/services/payments/billing-summary')
+      return cors(NextResponse.json(await getBillingSummary(userId)))
     }
 
     return cors(NextResponse.json({ error: `Route ${route} not found` }, { status: 404 }))

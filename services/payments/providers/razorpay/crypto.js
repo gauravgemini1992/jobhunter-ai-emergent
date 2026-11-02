@@ -24,6 +24,16 @@ export function verifyPaymentSignature(identifier, paymentId, signature) {
   return safeEqualHex(expected, signature)
 }
 
+// A subscription payment from Checkout is signed over "payment_id|subscription_id" (Razorpay's subscription docs). The
+// "subscription_id|payment_id" order is accepted as well so that a real payment is never refused over the ordering.
+export function verifySubscriptionSignature(subscriptionId, paymentId, signature) {
+  const secret = process.env.RAZORPAY_KEY_SECRET
+  if (!secret) return false
+  if (!subscriptionId || !paymentId || !signature) return false
+  return safeEqualHex(hmacHex(`${paymentId}|${subscriptionId}`, secret), signature)
+    || safeEqualHex(hmacHex(`${subscriptionId}|${paymentId}`, secret), signature)
+}
+
 export function verifyWebhookSignature(rawBody, signature) {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET
   if (!secret) return false

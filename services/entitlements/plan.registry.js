@@ -1,181 +1,83 @@
-// Plan Registry — 6 production plans. Data-only; NO business logic here.
-// User-approved v3.1.1a pricing (INR):
-//   FREE            ₹0       —
-//   TRIAL PASS      ₹20      7 days,   no renewal
-//   BASIC MONTHLY   ₹200     30 days
-//   PREMIUM MONTHLY ₹400     30 days
-//   BASIC YEARLY    ₹1800    365 days
-//   PREMIUM YEARLY  ₹2500    365 days
+// Plan Registry — the stored side of the plan catalog.
+//
+// WHAT the plans are (prices, periods, monthly allowances) is written ONCE, in plan.catalog.js. This file only
+//   * stores them in the `pricing_plans` collection (seedPlans), including the versioned upgrade of plans that were stored
+//     under an older catalog, and
+//   * looks them up (getPlanByCode, getActivePlans, planFeatureLimit).
 //
 // Every plan.entitlements[featureCode] is an object with the full shape:
 //   { enabled, quota, unlimited, priority, fair_usage }
 // so downstream code never needs to guess.
 import { repos } from '@/repositories'
-import { FEATURES, AI_FAIR_USAGE_CODE } from './feature.registry.js'
+import {
+  UNLIMITED, SEED_PLANS, DEPRECATED_PLAN_CODES, PLAN_CATALOG_VERSION, catalogPlan,
+} from './plan.catalog.js'
 
-export const UNLIMITED = -1 // sentinel — rendered as "Unlimited" everywhere
+// Re-exported so existing callers keep working: `import { SEED_PLANS, UNLIMITED } from './plan.registry'`.
+export { UNLIMITED, SEED_PLANS, DEPRECATED_PLAN_CODES, PLAN_CATALOG_VERSION }
 
-function ent(enabled, quota, { priority = 'standard', fair_usage = false } = {}) {
-  const unlimited = quota === UNLIMITED
-  return { enabled: !!enabled && (unlimited || quota > 0), quota: unlimited ? UNLIMITED : quota, unlimited, priority, fair_usage }
+// The top-level fields the catalog owns. A catalog upgrade rewrites these; it never touches anything else on the stored
+// plan (razorpay_* ids, active, visible, createdAt, coupons, notes an admin added, ...).
+const CATALOG_FIELDS = ['name', 'description', 'price_paise', 'currency', 'duration_days', 'trial', 'renewable', 'display_order', 'priority', 'fair_usage_monthly']
+
+// Razorpay plans are immutable: an id made for 19,900 paise can never charge 20,000. So when the price, currency or period of
+// a plan changes, the stored razorpay_plan_id is stale and must go. A new Razorpay plan is then made lazily, on the first
+// checkout (services/payments/providers/razorpay/sync-plans.js: ensureRazorpayPlan).
+function razorpayShapeChanged(existing, wanted) {
+  return (existing.price_paise ?? null) !== (wanted.price_paise ?? null)
+    || (existing.duration_days ?? null) !== (wanted.duration_days ?? null)
+    || (existing.currency || 'INR') !== (wanted.currency || 'INR')
 }
 
-const _off = () => ent(false, 0)
-const _on = (q, opts) => ent(true, q, opts)
-const _unl = (opts) => ent(true, UNLIMITED, opts)
-
-// -------------------- SEED --------------------
-export const SEED_PLANS = [
-  {
-    code: 'free', name: 'Free', description: 'Get started with core tools at no cost.',
-    price_paise: 0, currency: 'INR', duration_days: null, trial: false, renewable: false,
-    display_order: 1, visible: true, active: true, priority: 0,
-    fair_usage_monthly: 30,
-    entitlements: {
-      resume_analysis:         _on(3),
-      ats_analysis:            _on(3),
-      resume_rewrite:          _on(3,  { fair_usage: true }),
-      cover_letter_generation: _off(),
-      interview_preparation:   _off(),
-      linkedin_analysis:       _off(),
-      career_coach:            _off(),
-      skill_gap_analysis:      _off(),
-      job_search:              _on(5),
-      resume_builder:          _unl(),
-      job_tracker:             _unl(),
-      pdf_export:              _on(2),
-      analytics_dashboard:     _unl(),
-      future_ai_features:      _off(),
-    },
-  },
-  {
-    code: 'trial_pass', name: 'Trial Pass', description: '7 days of paid-tier access to try the platform.',
-    price_paise: 2000, currency: 'INR', duration_days: 7, trial: true, renewable: false,
-    display_order: 2, visible: true, active: true, priority: 1,
-    fair_usage_monthly: 60,
-    entitlements: {
-      resume_analysis:         _on(5),
-      ats_analysis:            _on(5),
-      resume_rewrite:          _on(5,  { fair_usage: true }),
-      cover_letter_generation: _on(5,  { fair_usage: true }),
-      interview_preparation:   _on(5,  { fair_usage: true }),
-      linkedin_analysis:       _off(),
-      career_coach:            _off(),
-      skill_gap_analysis:      _on(2,  { fair_usage: true }),
-      job_search:              _on(20),
-      resume_builder:          _unl(),
-      job_tracker:             _unl(),
-      pdf_export:              _on(5),
-      analytics_dashboard:     _unl(),
-      future_ai_features:      _off(),
-    },
-  },
-  {
-    code: 'basic_monthly', name: 'Basic Monthly', description: 'Everyday tools for active job seekers.',
-    price_paise: 20000, currency: 'INR', duration_days: 30, trial: false, renewable: true,
-    display_order: 3, visible: true, active: true, priority: 2,
-    fair_usage_monthly: 200,
-    entitlements: {
-      resume_analysis:         _on(20),
-      ats_analysis:            _on(20),
-      resume_rewrite:          _on(20, { fair_usage: true }),
-      cover_letter_generation: _on(20, { fair_usage: true }),
-      interview_preparation:   _on(20, { fair_usage: true }),
-      linkedin_analysis:       _on(20, { fair_usage: true }),
-      career_coach:            _off(),
-      skill_gap_analysis:      _on(20, { fair_usage: true }),
-      job_search:              _on(200),
-      resume_builder:          _unl(),
-      job_tracker:             _unl(),
-      pdf_export:              _on(50),
-      analytics_dashboard:     _unl(),
-      future_ai_features:      _off(),
-    },
-  },
-  {
-    code: 'premium_monthly', name: 'Premium Monthly', description: 'Unlimited access to every premium feature.',
-    price_paise: 40000, currency: 'INR', duration_days: 30, trial: false, renewable: true,
-    display_order: 4, visible: true, active: true, priority: 3,
-    fair_usage_monthly: 500,
-    entitlements: {
-      resume_analysis:         _unl({ priority: 'high' }),
-      ats_analysis:            _unl({ priority: 'high' }),
-      resume_rewrite:          _unl({ priority: 'high', fair_usage: true }),
-      cover_letter_generation: _unl({ priority: 'high', fair_usage: true }),
-      interview_preparation:   _unl({ priority: 'high', fair_usage: true }),
-      linkedin_analysis:       _unl({ priority: 'high', fair_usage: true }),
-      career_coach:            _unl({ priority: 'high', fair_usage: true }),
-      skill_gap_analysis:      _unl({ priority: 'high', fair_usage: true }),
-      job_search:              _unl({ priority: 'high' }),
-      resume_builder:          _unl({ priority: 'high' }),
-      job_tracker:             _unl({ priority: 'high' }),
-      pdf_export:              _unl({ priority: 'high' }),
-      analytics_dashboard:     _unl({ priority: 'high' }),
-      future_ai_features:      _unl({ priority: 'high', fair_usage: true }),
-    },
-  },
-  {
-    code: 'basic_yearly', name: 'Basic Yearly', description: 'Basic tier billed annually.',
-    price_paise: 180000, currency: 'INR', duration_days: 365, trial: false, renewable: true,
-    display_order: 5, visible: true, active: true, priority: 2,
-    fair_usage_monthly: 200,
-    entitlements: {
-      resume_analysis:         _on(20),
-      ats_analysis:            _on(20),
-      resume_rewrite:          _on(20, { fair_usage: true }),
-      cover_letter_generation: _on(20, { fair_usage: true }),
-      interview_preparation:   _on(20, { fair_usage: true }),
-      linkedin_analysis:       _on(20, { fair_usage: true }),
-      career_coach:            _off(),
-      skill_gap_analysis:      _on(20, { fair_usage: true }),
-      job_search:              _on(200),
-      resume_builder:          _unl(),
-      job_tracker:             _unl(),
-      pdf_export:              _on(50),
-      analytics_dashboard:     _unl(),
-      future_ai_features:      _off(),
-    },
-  },
-  {
-    code: 'premium_yearly', name: 'Premium Yearly', description: 'Premium tier billed annually — best value.',
-    price_paise: 250000, currency: 'INR', duration_days: 365, trial: false, renewable: true,
-    display_order: 6, visible: true, active: true, priority: 3,
-    fair_usage_monthly: 500,
-    entitlements: {
-      resume_analysis:         _unl({ priority: 'high' }),
-      ats_analysis:            _unl({ priority: 'high' }),
-      resume_rewrite:          _unl({ priority: 'high', fair_usage: true }),
-      cover_letter_generation: _unl({ priority: 'high', fair_usage: true }),
-      interview_preparation:   _unl({ priority: 'high', fair_usage: true }),
-      linkedin_analysis:       _unl({ priority: 'high', fair_usage: true }),
-      career_coach:            _unl({ priority: 'high', fair_usage: true }),
-      skill_gap_analysis:      _unl({ priority: 'high', fair_usage: true }),
-      job_search:              _unl({ priority: 'high' }),
-      resume_builder:          _unl({ priority: 'high' }),
-      job_tracker:             _unl({ priority: 'high' }),
-      pdf_export:              _unl({ priority: 'high' }),
-      analytics_dashboard:     _unl({ priority: 'high' }),
-      future_ai_features:      _unl({ priority: 'high', fair_usage: true }),
-    },
-  },
-]
-
-// Legacy plan codes that used to be seeded by pricing.service. Deprecated in v3.1.1a
-// but preserved with active=false so ongoing subscriptions keep resolving.
-export const DEPRECATED_PLAN_CODES = ['intro_7d', 'monthly', 'quarterly', 'annual', 'enterprise']
+// Applies the catalog definition `wanted` onto a stored plan document. Pure: returns the new document and whether a stale
+// Razorpay id was dropped.
+export function applyCatalogToStored(existing, wanted, nowIso) {
+  const doc = { ...existing }
+  for (const k of CATALOG_FIELDS) doc[k] = wanted[k]
+  // Catalog features overwrite; features the catalog does not know (added by an admin) are kept.
+  doc.entitlements = { ...(existing.entitlements || {}), ...wanted.entitlements }
+  if (doc.active === undefined) doc.active = wanted.active
+  if (doc.visible === undefined) doc.visible = wanted.visible
+  let razorpayCleared = false
+  if (existing.razorpay_plan_id && razorpayShapeChanged(existing, wanted)) {
+    doc.previous_razorpay_plan_ids = [...(existing.previous_razorpay_plan_ids || []), existing.razorpay_plan_id]
+    doc.razorpay_plan_id = null
+    doc.razorpay_plan_synced_at = null
+    doc.razorpay_plan_amount_paise = null
+    doc.razorpay_plan_period = null
+    razorpayCleared = true
+  }
+  doc.catalog_version = PLAN_CATALOG_VERSION
+  doc.catalog_applied_at = nowIso
+  return { doc, razorpayCleared }
+}
 
 // -------------------- Idempotent seed --------------------
-export async function seedPlans({ force = false } = {}) {
+// * a catalog plan that is not stored yet is inserted;
+// * a stored plan with an older (or no) catalog_version is upgraded ONCE to the catalog (see applyCatalogToStored) and
+//   stamped, so admin edits made after the upgrade survive every later seed;
+// * `force` re-applies the catalog now whatever the stored version;
+// * `insertOnly` skips that versioned upgrade: plans that are missing are still inserted and missing fields still backfilled,
+//   but a stored plan keeps its numbers. The app uses it when it starts (bootstrap.js), so putting new code on the server never
+//   changes what anyone's plan allows. The upgrade is a deliberate step (catalog-upgrade.js, scripts/billing/upgrade-plans.mjs);
+// * anything else is left alone except for backfilling fields and features that are missing altogether;
+// * legacy plan codes are switched off, never deleted, so old subscriptions keep resolving.
+export async function seedPlans({ force = false, insertOnly = false } = {}) {
   const now = new Date().toISOString()
-  let inserted = 0, updated = 0, skipped = 0, deprecated = 0
+  let inserted = 0, updated = 0, upgraded = 0, skipped = 0, deprecated = 0, razorpay_ids_cleared = 0
   for (const p of SEED_PLANS) {
     const existing = await repos.pricing.findByCode(p.code)
     if (!existing) {
-      await repos.pricing.upsert({ ...p, seeded: true, seeded_at: now })
+      await repos.pricing.upsert({ ...p, seeded: true, seeded_at: now, catalog_version: PLAN_CATALOG_VERSION, catalog_applied_at: now })
       inserted++
-    } else if (force) {
-      await repos.pricing.upsert({ ...existing, ...p, seeded: true, seeded_at: now })
-      updated++
+    } else if (force || (!insertOnly && (existing.catalog_version || 0) < PLAN_CATALOG_VERSION)) {
+      const { doc, razorpayCleared } = applyCatalogToStored(existing, p, now)
+      await repos.pricing.upsert(doc)
+      upgraded++
+      if (razorpayCleared) {
+        razorpay_ids_cleared++
+        console.warn(`[billing] plan ${p.code}: price or period changed, stored Razorpay plan id dropped (a new one is made on the next checkout)`)
+      }
     } else {
       // Preserve admin edits — only backfill missing top-level fields and missing entitlements.
       const patch = {}
@@ -183,8 +85,9 @@ export async function seedPlans({ force = false } = {}) {
       // Backfill any entitlement rows the admin hasn't customised yet.
       if (existing.entitlements && p.entitlements) {
         const mergedEnt = { ...p.entitlements, ...existing.entitlements }
-        for (const [code, val] of Object.entries(p.entitlements)) if (!existing.entitlements[code]) mergedEnt[code] = val
-        patch.entitlements = mergedEnt
+        let missing = false
+        for (const [code, val] of Object.entries(p.entitlements)) if (!existing.entitlements[code]) { mergedEnt[code] = val; missing = true }
+        if (missing) patch.entitlements = mergedEnt
       } else if (!existing.entitlements) {
         patch.entitlements = p.entitlements
       }
@@ -200,19 +103,33 @@ export async function seedPlans({ force = false } = {}) {
       deprecated++
     }
   }
-  return { inserted, updated, skipped, deprecated, total: SEED_PLANS.length }
+  return { inserted, updated, upgraded, skipped, deprecated, razorpay_ids_cleared, total: SEED_PLANS.length, catalog_version: PLAN_CATALOG_VERSION }
 }
 
 // -------------------- Lookups --------------------
+// A stored plan that predates a catalog feature (the database has not been upgraded yet, for example because
+// ENTITLEMENTS_AUTO_SEED=0) would read that feature as "not included". Fill the gap from the catalog's plan of the same
+// code, so a missing upgrade can never lock people out of a feature the plan promises. Reads only; nothing is written.
+function withCatalogDefaults(plan) {
+  if (!plan || !plan.entitlements) return plan
+  const cat = catalogPlan(plan.code)
+  if (!cat) return plan
+  let ents = null
+  for (const [code, value] of Object.entries(cat.entitlements)) {
+    if (!plan.entitlements[code]) { ents = ents || { ...plan.entitlements }; ents[code] = value }
+  }
+  return ents ? { ...plan, entitlements: ents } : plan
+}
+
 export async function getActivePlans() {
   const all = await repos.pricing.listAll()
-  return all.filter(p => p.active !== false && p.visible !== false).sort((a, b) => (a.display_order || a.order || 0) - (b.display_order || b.order || 0))
+  return all.filter(p => p.active !== false && p.visible !== false).map(withCatalogDefaults).sort((a, b) => (a.display_order || a.order || 0) - (b.display_order || b.order || 0))
 }
 
 export async function getPlanByCode(code) {
   const fromDb = await repos.pricing.findByCode(code)
-  if (fromDb) return fromDb
-  return SEED_PLANS.find(p => p.code === code) || null
+  if (fromDb) return withCatalogDefaults(fromDb)
+  return catalogPlan(code)
 }
 
 // Helper: numeric limit for a feature on a plan (-1 unlimited, 0 disabled).

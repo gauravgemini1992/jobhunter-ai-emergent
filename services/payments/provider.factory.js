@@ -3,12 +3,23 @@
 // individual provider modules. Swapping providers is a one-env-var change.
 import { MockPaymentProvider } from './provider.interface.js'
 import { RazorpayPaymentProvider } from './providers/razorpay/razorpay.provider.js'
+import { razorpayConfigured } from './providers/razorpay/client.js'
 
 let _current = null
 let _currentName = null
 
+// PAYMENT_PROVIDER says it outright. When it is not set, Razorpay is used as soon as its keys are present (so putting the
+// keys on the server is all it takes to go live), and the do-nothing mock provider otherwise.
 export function currentProviderName() {
-  return (process.env.PAYMENT_PROVIDER || 'mock').toLowerCase()
+  const explicit = String(process.env.PAYMENT_PROVIDER || '').trim().toLowerCase()
+  if (explicit) return explicit
+  return razorpayConfigured() ? 'razorpay' : 'mock'
+}
+
+// Can this server take a payment right now? (Razorpay chosen, and its keys present.) The checkout routes answer a clean 503
+// "payments open soon" when it cannot, instead of handing out the do-nothing mock provider's fake ids.
+export function paymentsEnabled() {
+  return currentProviderName() === 'razorpay' && razorpayConfigured()
 }
 
 export function getPaymentProvider() {
