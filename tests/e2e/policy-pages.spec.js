@@ -350,6 +350,56 @@ test.describe('policy pages: content as drawn (desktop)', () => {
   })
 })
 
+// The home page, at desktop and phone width.
+for (const vp of VIEWPORTS.filter((v) => v.name !== 'tablet')) {
+  test.describe(`home page footer @ ${vp.name} ${vp.width}px`, () => {
+    test.use({ viewport: { width: vp.width, height: vp.height } })
+
+    // The home page is a film with no site chrome. A visitor, and a payment provider's reviewer, must still be able to reach the
+    // pages a customer looks for before paying from the very first page, with no sign-in and without guessing a web address.
+    test('the home page ends with a footer that leads to the policy pages and the cookie choices', async ({ page }) => {
+      const where = `/ @ ${vp.name}`
+      const { response } = await open(page, '/')
+      expect.soft(response && response.status(), `${where}: HTTP status`).toBe(200)
+      await rejectCookies(page)
+
+      const footer = page.locator('footer')
+      await expect(footer, `${where}: exactly one footer`).toHaveCount(1)
+      await footer.scrollIntoViewIfNeeded()
+      const wanted = [['Pricing', '/pricing'], ['Terms', '/terms'], ['Privacy', '/privacy'], ['Refunds', '/refund'], ['Delivery', '/shipping'], ['Contact', '/contact'], ['Cookies', '/cookies']]
+      for (const [label, href] of wanted) {
+        const link = footer.getByRole('link', { name: label, exact: true })
+        await expect.soft(link, `${where}: the footer shows the "${label}" link`).toBeVisible()
+        await expect.soft(link, `${where}: "${label}" leads to ${href}`).toHaveAttribute('href', href)
+      }
+      const settings = footer.getByTestId('cookie-settings-link')
+      await expect.soft(settings, `${where}: the footer shows the "Cookie settings" button`).toBeVisible()
+
+      // nothing in the footer is cut off at the side of the screen
+      const outside = await footer.locator('a, button').evaluateAll((items) => items
+        .map((el) => ({ text: (el.textContent || '').trim(), box: el.getBoundingClientRect() }))
+        .filter(({ box }) => box.left < -1 || box.right > document.documentElement.clientWidth + 1)
+        .map(({ text }) => text))
+      expect.soft(outside, `${where}: every footer link is inside the screen`).toEqual([])
+
+      // a picture of the end of the page for a human to look at (the closing lines fade in, so give them time)
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+      await page.waitForTimeout(3000)
+      await page.screenshot({ path: path.join(SHOTS_DIR, `home-bottom-${vp.name}.png`) })
+
+      // the links answer
+      for (const [, href] of wanted) {
+        const answer = await page.request.get(href, { maxRedirects: 0, timeout: 200_000 })
+        expect.soft(answer.status() < 400, `${where}: ${href} answers (got ${answer.status()})`).toBe(true)
+      }
+
+      // and the cookie choices open from here, the same box as on every other page
+      await settings.click()
+      await expect(page.getByRole('dialog', { name: 'Cookie preferences' }), `${where}: the footer button opens "Cookie preferences"`).toBeVisible()
+    })
+  })
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The Pricing page
 // ---------------------------------------------------------------------------------------------------------------------

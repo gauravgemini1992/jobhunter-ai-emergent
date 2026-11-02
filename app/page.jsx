@@ -6,6 +6,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence, useMotionValue, animate, useScroll, useTransform } from 'framer-motion'
 import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion } from '@/components/ds'
+import { openCookieSettings } from '@/packages/ui/consent/CookieConsent'
 import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant' // eslint-disable-line no-unused-vars -- kept for backward compat, no longer rendered on marketing
 import {
   Sparkles, Brain, Target, Rocket, LineChart, Send, ArrowRight, Mic, Star,
@@ -921,6 +922,18 @@ export default function HomePage() {
           </motion.div>
         </div>
       </Scene>
+
+      {/* Legal footer. The homepage is a film with no site chrome, so this plain row is how a visitor (and a payment provider's
+          reviewer) finds the terms, privacy, refund, delivery and contact pages from the first page they see. Ordinary links with
+          no animation, so they are always there. The same pages are linked from the footer of every other public page. */}
+      <footer className="relative z-10 border-t border-white/[0.05] bg-[#030206] px-6 py-8">
+        <nav aria-label="Legal and support" className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-x-5 gap-y-1 text-[10px] uppercase tracking-[0.28em] text-muted-foreground/80">
+          {[['Pricing', '/pricing'], ['Terms', '/terms'], ['Privacy', '/privacy'], ['Refunds', '/refund'], ['Delivery', '/shipping'], ['Contact', '/contact'], ['Cookies', '/cookies']].map(([label, href]) => (
+            <Link key={href} href={href} className="inline-block py-1.5 transition hover:text-foreground">{label}</Link>
+          ))}
+          <button type="button" onClick={openCookieSettings} data-testid="cookie-settings-link" className="inline-block py-1.5 uppercase tracking-[0.28em] transition hover:text-foreground">Cookie settings</button>
+        </nav>
+      </footer>
 
       {/* v4.1 Post-Beta — Nova appears ONLY inside the authenticated OS. Marketing homepage no longer mounts it. */}
     </div>

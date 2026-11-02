@@ -725,6 +725,17 @@ if (ready) {
     check(/Cookie settings/.test(layout) && /openCookieSettings/.test(layout) && /cookie-settings-link/.test(layout), 'footer has a "Cookie settings" button that reopens the cookie choices')
     check(/'\/refund'/.test(layout) && /'\/shipping'/.test(layout) && /'\/contact'/.test(layout) && /'\/terms'/.test(layout) && /'\/privacy'/.test(layout), 'footer links to terms, privacy, refund, delivery and contact')
   } else check(false, 'MarketingLayout.jsx can be read')
+  // The home page is a film with no MarketingLayout, so it carries its own small footer. A visitor (and a payment provider's reviewer)
+  // must be able to reach the policy pages from the first page they see.
+  const home = read('app/page.jsx')
+  if (home) {
+    const footer = (home.match(/<footer[\s\S]*?<\/footer>/) || [''])[0]
+    check(footer.length > 0, 'app/page.jsx (home) has a <footer>')
+    check(['/pricing', '/terms', '/privacy', '/refund', '/shipping', '/contact', '/cookies'].every((href) => footer.includes(`'${href}'`)), 'home footer links to pricing, terms, privacy, refund, delivery, contact and cookies')
+    check(/Cookie settings/.test(footer) && /openCookieSettings/.test(footer) && /cookie-settings-link/.test(footer), 'home footer has a "Cookie settings" button that reopens the cookie choices')
+    check(/import \{ openCookieSettings \} from '@\/packages\/ui\/consent\/CookieConsent'/.test(home), 'home page imports openCookieSettings from the consent module')
+    check(!/Founding|Free during Beta|free during beta/.test(home), 'home page has no Founding / free-during-Beta copy')
+  } else check(false, 'app/page.jsx can be read')
   const tax = read('services/seo/taxonomy.js')
   check(!!tax && /'\/shipping'/.test(tax), 'sitemap list includes /shipping')
   check(!!tax && /'\/refund'/.test(tax), 'sitemap list still includes /refund')

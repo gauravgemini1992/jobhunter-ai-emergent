@@ -43,7 +43,7 @@ independent review of the first version and are the parts that matter most when 
 | 17 | A leaner Free plan (catalog version 3): 4 AI actions a month, 5 job searches, no typed or voice interviews, no downloads, no rewrite | DONE+TESTED | `catalog`, `engine`, `margin-model`, `seed-upgrade`, `interview-gate` tests |
 | 18 | Every download of a resume (Word or PDF), a cover letter (Word) or an ATS report (PDF) needs a plan with PDF export and counts against its monthly limit; the ATS report PDF used to be open to everyone | DONE+TESTED | `export-gate` test |
 | 19 | One place for the refund and support numbers (`packages/seo/business.js`): 7 working days for a first purchase, 48 hours for a plan bought again; the public policy pages and the pricing page follow the billing mode | DONE+TESTED | `tests/policy/policy-content.test.mjs` (run once in each mode), `tests/policy/site-copy.test.mjs`, `policy-pages` spec |
-| 20 | "Founding Member · Beta" is now "Early Member" in the app and in the picture shown when a link is shared; the site footer has a "Cookie settings" button that reopens the cookie choices | DONE+TESTED | `policy-content` test, `policy-pages` spec |
+| 20 | "Founding Member · Beta" is now "Early Member" in the app and in the picture shown when a link is shared; the site footer has a "Cookie settings" button that reopens the cookie choices, and the home page, which has no site chrome, ends with a small footer linking to Pricing, Terms, Privacy, Refunds, Delivery, Contact and Cookies | DONE+TESTED | `policy-content` test, `policy-pages` spec |
 | 21 | This document | DONE | |
 
 ## 2. NOT DONE, and things to know before relying on it
@@ -325,12 +325,12 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
 | Command | What it covers | Result at hand-over |
 | --- | --- | --- |
 | `npm run test:billing` | the 20 files in `tests/billing/` (280 tests): catalog, engine, checkout, passes (stacking, refunds, re-chaining), webhook, refunds and disputes, voice credits, interview gate, export gate, limit notice, admin tools, plan sync, seed and upgrade, margin model | all pass |
-| `npm run test:policy-content` | the five policy pages, the pricing page and its FAQ against the catalog and `packages/seo/business.js`, run twice: passes mode, then `NCJ_BILLING_MODE=subscriptions` | 1,273 and 1,246 pass |
+| `npm run test:policy-content` | the five policy pages, the pricing page and its FAQ against the catalog and `packages/seo/business.js`, run twice: passes mode, then `NCJ_BILLING_MODE=subscriptions` | 1,278 and 1,251 pass |
 | `npm run test:site-copy` | the public pages promise nothing the plans no longer give ("free during Beta", "unlimited", "Founding Access"), describe no page or button that does not exist, link only to mailboxes that are read, show no retired name, and take every price from the catalog | 83 pass |
 | `npm run test:e2e:billing` | Settings, then Billing in a browser, desktop and phone width: a renewing plan, a one-time pass, the Trial Pass, the Free plan, adding time end to end, cancel flow, errors | 21 pass |
 | `npm run test:e2e:pricing-checkout` | `/pricing` to checkout to Billing, with a stand-in for Razorpay's window | 6 pass |
 | `npm run test:e2e:billing-api` (needs the throwaway MongoDB above) | the real API route on a real dev server and database: summary, 410, 503, 402s, signed webhook once, failed start gives the allowance back, admin routes refuse non-admins. Run in passes mode and with `NCJ_BILLING_MODE=subscriptions` | 7 pass, both modes |
-| `npm run test:e2e:policy-pages` | the five policy pages and `/pricing` at desktop, tablet and phone width, the footer "Cookie settings" button, and what a paid plan's button asks the checkout API for. Run without the public key, with it, and with it in subscriptions mode | 27 pass and 1 skips without the key; all 28 pass with it |
+| `npm run test:e2e:policy-pages` | the five policy pages and `/pricing` at desktop, tablet and phone width, the footer "Cookie settings" button, the small footer at the end of the home page (policy links and the cookie button, at desktop and phone width), and what a paid plan's button asks the checkout API for. Run without the public key, with it, and with it in subscriptions mode | 29 pass and 1 skips without the key; all 30 pass with it |
 | `npm run test:e2e:interview-limit-notice` | the "limit reached" notice on the interview page | 3 pass |
 | `node --import ./scripts/lib/register-at-alias.mjs tests/billing/margin-model.test.mjs` | the 40 percent margin rule on the real catalog, including the worst case of a pass bought mid-month (section 13) | 7 pass |
 
