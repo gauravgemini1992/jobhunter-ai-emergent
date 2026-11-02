@@ -54,6 +54,7 @@ const POLICY_PAGES = [
   { path: '/privacy', slug: 'privacy', title: 'Privacy Policy' },
   { path: '/refund', slug: 'refund', title: 'Cancellation and Refund Policy' },
   { path: '/shipping', slug: 'shipping', title: 'Shipping and Delivery Policy' },
+  { path: '/cookies', slug: 'cookies', title: 'Cookie Policy' },
   { path: '/contact', slug: 'contact', title: 'Contact us' },
 ]
 const PRICING_PAGE = { path: '/pricing', slug: 'pricing', title: 'Pricing' }
@@ -103,24 +104,69 @@ async function shot(page, name) {
 }
 
 // Anything that reaches past the edge of the screen, other than the comparison table, which scrolls on purpose.
+//
+// Two things are checked. First, the page itself must never scroll sideways (scrollWidth against clientWidth): that is what a visitor
+// on a phone would notice. Second, every box that sticks out is listed, with one allowance: a shape that is only decoration (no text,
+// no link, no picture inside) and that sits inside a box which cuts it off before the screen edge. Glows, rings and circles are drawn
+// larger than their box on purpose; nobody can see the part that is cut off and it cannot make the page wider. Text, links and
+// pictures get no such allowance: if one of those is cut off at the screen edge, that is a real fault.
 async function overflowing(page) {
   return page.evaluate(() => {
     const width = document.documentElement.clientWidth
     const found = []
+    const sideways = document.documentElement.scrollWidth
+    if (sideways > width + 1) found.push(`page: scrolls sideways (the page is ${sideways}px wide on a ${width}px screen)`)
+    const outside = (box) => box.right > width + 1 || box.left < -1
+    const CONTENT = 'a, button, input, select, textarea, img, picture, video, canvas, iframe'
+    const isDecoration = (el) => !(el.textContent || '').trim() && !el.matches(CONTENT) && !el.querySelector(CONTENT)
+    const cutOffInsideScreen = (el) => {
+      for (let parent = el.parentElement; parent && parent !== document.documentElement; parent = parent.parentElement) {
+        if (/^(hidden|clip|auto|scroll)$/.test(getComputedStyle(parent).overflowX) && !outside(parent.getBoundingClientRect())) return true
+      }
+      return false
+    }
     for (const el of document.querySelectorAll('body *')) {
       if (el.closest('[role="region"][tabindex="0"]') || el.closest('.sr-only') || el.classList.contains('sr-only')) continue
       if (el.closest('nextjs-portal')) continue
       const box = el.getBoundingClientRect()
       if (box.width === 0 || box.height === 0) continue
-      if (box.right > width + 1 || box.left < -1) {
+      if (outside(box)) {
+        if (isDecoration(el) && cutOffInsideScreen(el)) continue
         const where = el.closest('header') ? 'header' : el.closest('footer') ? 'footer' : 'page'
-        found.push(`${where}: <${el.tagName.toLowerCase()} class="${String(el.className).slice(0, 60)}"> left=${Math.round(box.left)} right=${Math.round(box.right)} "${(el.textContent || '').trim().slice(0, 40)}"`)
+        const name = typeof el.className === 'string' ? el.className : el.getAttribute('class') || ''
+        found.push(`${where}: <${el.tagName.toLowerCase()} class="${name.slice(0, 60)}"> left=${Math.round(box.left)} right=${Math.round(box.right)} "${(el.textContent || '').trim().slice(0, 40)}"`)
       }
       if (found.length >= 8) break
     }
     return found
   })
 }
+
+// `next dev` compiles a page the first time it is asked for, and for that one visit it sends a loading screen that only JavaScript
+// swaps for the real page. In production the pages are built ahead of time, so a visitor without JavaScript never meets that screen.
+// The tests without JavaScript therefore ask for the page once, the way a search engine would, before they look at it.
+async function warm(context, baseURL, route) {
+  const response = await context.request.get(new URL(route, baseURL).toString(), { timeout: 200_000 })
+  expect(response.status(), `${route}: the warm-up request`).toBe(200)
+  await response.body()
+}
+
+// The same reason, for the whole spec: the first visit to a page costs 15 to 25 seconds of compiling in `next dev` on a small machine,
+// and the page's scripts arrive late. Without this the first test on each page measured a half-built page and failed, then passed on
+// a second go. Ask for every page the spec visits once, before the first test; a page that fails to answer here is reported by its
+// own tests.
+test.beforeAll(async () => {
+  test.setTimeout(900_000)
+  const base = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3000'
+  for (const route of ['/', '/terms', '/privacy', '/refund', '/shipping', '/cookies', '/contact', '/pricing']) {
+    try {
+      const response = await fetch(new URL(route, base), { signal: AbortSignal.timeout(200_000) })
+      await response.arrayBuffer()
+    } catch {
+      // nothing to do here: the tests that need this page will say what went wrong
+    }
+  }
+})
 
 // Checks every page has to pass. The checks are "soft": a failure is recorded and the next check still runs, so one run shows
 // everything that is wrong with a page.
@@ -225,6 +271,17 @@ for (const vp of VIEWPORTS) {
           await expect.soft(page.getByRole('complementary', { name: 'Questions about this page' }), `${where}: has the questions box`).toBeVisible()
         }
 
+        // the small cards under the heading ("at a glance"): three or four, each leading to a section
+        if (spec.slug !== 'contact') {
+          const glance = page.getByRole('list', { name: 'Key points' })
+          await expect.soft(glance, `${where}: has the "at a glance" cards`).toBeVisible()
+          const n = await glance.locator('> li').count()
+          expect.soft(n >= 3 && n <= 4, `${where}: three or four glance cards (got ${n})`).toBe(true)
+        }
+        if (spec.slug === 'cookies') {
+          await expect.soft(page.getByRole('complementary', { name: 'Your cookie choices' }), `${where}: shows the visitor's own cookie choices`).toBeVisible()
+        }
+
         // links to the other policies, never to itself
         const others = page.getByRole('navigation', { name: 'Other policies' })
         await expect.soft(others, `${where}: has the links to the other policies`).toBeVisible()
@@ -238,7 +295,9 @@ for (const vp of VIEWPORTS) {
           else await expect.soft(head, `${where}: the table header row is hidden (rows are stacked cards)`).toBeHidden()
         }
 
-        // the text keeps a readable line length, however wide the screen is
+        // the text keeps a readable line length, however wide the screen is. The limit is written in characters (ch), so it is measured
+        // once the page font has loaded: before that the fallback font is wider and the same limit comes out a few pixels larger.
+        await settle(page)
         const widest = await page.evaluate(() => Math.max(0, ...[...document.querySelectorAll('article section p')].map((p) => Math.round(p.getBoundingClientRect().width))))
         expect.soft(widest > 0 && widest <= 780, `${where}: the widest paragraph is ${widest}px, which should be 780px or less`).toBe(true)
 
@@ -350,14 +409,126 @@ test.describe('policy pages: content as drawn (desktop)', () => {
   })
 })
 
-// The home page, at desktop and phone width.
+// ---------------------------------------------------------------------------------------------------------------------
+// What the pages DO when someone reads them
+// ---------------------------------------------------------------------------------------------------------------------
+
+test.describe('policy pages: they react to the reader (desktop)', () => {
+  test.use({ viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height } })
+
+  test('/terms: a glance card leads to its section, the contents list follows the reader, the reading bar fills and "back to top" works', async ({ page }) => {
+    await open(page, '/terms')
+    await rejectCookies(page)
+
+    // a glance card leads to its section, which lands just under the header
+    const cards = page.getByRole('list', { name: 'Key points' }).locator('> li a')
+    const target = await cards.nth(1).getAttribute('href')
+    await cards.nth(1).click()
+    await expect.poll(() => page.evaluate(() => window.location.hash), { message: 'the address names the section' }).toBe(target)
+    await expect.poll(() => page.locator(`section${target}`).evaluate((el) => Math.round(el.getBoundingClientRect().top)), { message: 'the section sits under the header, not behind it' }).toBeGreaterThan(55)
+    await expect.poll(() => page.locator(`section${target}`).evaluate((el) => Math.round(el.getBoundingClientRect().top)), { message: 'the section is near the top of the screen' }).toBeLessThan(300)
+
+    // the contents list lights the section on screen (or the one right after it, when the section is short)
+    const toc = page.getByRole('navigation', { name: 'On this page' })
+    const ids = await toc.locator('a').evaluateAll((links) => links.map((a) => a.getAttribute('href').slice(1)))
+    for (const id of [ids[2], ids[Math.floor(ids.length / 2)]]) {
+      await page.evaluate((x) => { document.getElementById(x).scrollIntoView({ block: 'start' }) }, id)
+      await expect.poll(async () => {
+        const lit = await toc.locator('a[aria-current="location"]').first().getAttribute('href')
+        const at = ids.indexOf((lit || '').slice(1))
+        return at - ids.indexOf(id)
+      }, { message: `the list lights #${id} (or the next one) while it is on screen` }).toBeGreaterThanOrEqual(0)
+    }
+
+    // the reading bar is empty at the top and full at the end; "back to top" shows once the reader is far down and takes them back
+    const bar = page.getByTestId('reading-bar')
+    const filled = () => bar.evaluate((el) => Number((el.style.transform.match(/scaleX\(([\d.]+)\)/) || [])[1] || 0))
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await expect.poll(filled, { message: 'the reading bar is empty at the top' }).toBeLessThan(0.05)
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect.poll(filled, { message: 'the reading bar is full at the end' }).toBeGreaterThan(0.95)
+    const back = page.getByRole('button', { name: 'Back to top' })
+    await expect(back, 'back to top shows once the reader is far down').toBeVisible()
+    await back.click()
+    await expect.poll(() => page.evaluate(() => window.scrollY), { message: 'back to top returns to the top' }).toBeLessThan(5)
+    await expect(back, 'back to top is gone again at the top').toHaveCount(0)
+  })
+
+  test('/contact: the desk status shows, the copy button copies the address, and the questions open and close', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await open(page, '/contact')
+    await rejectCookies(page)
+
+    await expect.soft(page.getByText(/desk hours/i).first(), 'contact: says whether we are inside our desk hours').toBeVisible()
+
+    const copy = page.getByRole('button', { name: `Copy the address ${BUSINESS.emails.support}` }).first()
+    await copy.click()
+    await expect.soft(copy, 'contact: the button says it copied').toContainText('Copied')
+    expect(await page.evaluate(() => navigator.clipboard.readText()), 'contact: the address is on the clipboard').toBe(BUSINESS.emails.support)
+
+    const items = page.locator('#faq details')
+    const n = await items.count()
+    expect.soft(n, 'contact: at least five questions').toBeGreaterThanOrEqual(5)
+    await expect.soft(page.locator('#faq details[open]'), 'contact: every question starts closed').toHaveCount(0)
+    await expect.soft(items.first().locator('summary h3'), 'contact: the question itself is always visible').toBeVisible()
+    await items.first().locator('summary').click()
+    await expect.soft(items.first(), 'contact: a click opens a question').toHaveAttribute('open', '')
+    await page.getByRole('button', { name: 'Open all' }).click()
+    await expect.soft(page.locator('#faq details[open]'), 'contact: "Open all" opens every question').toHaveCount(n)
+    await page.getByRole('button', { name: 'Close all' }).click()
+    await expect.soft(page.locator('#faq details[open]'), 'contact: "Close all" closes every question').toHaveCount(0)
+    await shot(page, 'contact-top-desktop-interactive')
+  })
+
+  test('/cookies shows the visitor\'s own choices and opens the same choices box', async ({ page }) => {
+    await open(page, '/cookies')
+    const card = page.getByRole('complementary', { name: 'Your cookie choices' })
+    const analytics = card.getByRole('listitem').filter({ hasText: 'Analytics' })
+    await expect.soft(analytics, 'cookies: before a choice is made, analytics says "Not chosen"').toContainText('Not chosen')
+    await page.getByRole('button', { name: /Accept all/ }).click()
+    await expect.soft(analytics, 'cookies: after accepting, the card shows analytics as on').toContainText(/\bOn\b/)
+    await card.getByTestId('cookie-choices-open').click()
+    await expect(page.getByRole('dialog', { name: 'Cookie preferences' }), 'cookies: the card opens the same choices box as the footer').toBeVisible()
+  })
+})
+
+test.describe('policy pages: on a phone', () => {
+  test.use({ viewport: { width: VIEWPORTS[2].width, height: VIEWPORTS[2].height } })
+
+  test('/privacy: the contents list folds up behind a button and still leads to a section', async ({ page }) => {
+    await open(page, '/privacy')
+    await rejectCookies(page)
+    const toc = page.getByRole('navigation', { name: 'On this page' })
+    const button = toc.getByRole('button')
+    const list = toc.locator('ol')
+    await expect(button, 'privacy: the list starts folded').toHaveAttribute('aria-expanded', 'false')
+    await expect.soft(list, 'privacy: the folded list is hidden').toBeHidden()
+    await button.click()
+    await expect(list, 'privacy: the button opens the list').toBeVisible()
+    const link = list.locator('a').nth(2)
+    const id = (await link.getAttribute('href')).slice(1)
+    await link.click()
+    await expect.soft(list, 'privacy: choosing a section folds the list again').toBeHidden()
+    await expect.poll(() => page.locator(`#${id}`).evaluate((el) => Math.round(el.getBoundingClientRect().top)), { message: `privacy: #${id} is near the top of the screen` }).toBeLessThan(300)
+  })
+
+  test('/contact: the nine channels are one card each, and the copy buttons fit the screen', async ({ page }) => {
+    await open(page, '/contact')
+    await rejectCookies(page)
+    const cards = page.getByRole('list', { name: 'Contact channels' }).locator('> li')
+    await expect.soft(cards, 'contact: nine channels').toHaveCount(9)
+    expect.soft(await overflowing(page), 'contact: nothing reaches past the screen edge').toEqual([])
+  })
+})
+
+// The footer at the bottom of every public page, the home page included, at desktop and phone width.
 for (const vp of VIEWPORTS.filter((v) => v.name !== 'tablet')) {
-  test.describe(`home page footer @ ${vp.name} ${vp.width}px`, () => {
+  test.describe(`site footer @ ${vp.name} ${vp.width}px`, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } })
 
     // The home page is a film with no site chrome. A visitor, and a payment provider's reviewer, must still be able to reach the
     // pages a customer looks for before paying from the very first page, with no sign-in and without guessing a web address.
-    test('the home page ends with a footer that leads to the policy pages and the cookie choices', async ({ page }) => {
+    test('the home page ends with a footer that says what the product is and leads to the policy pages and the cookie choices', async ({ page }) => {
       const where = `/ @ ${vp.name}`
       const { response } = await open(page, '/')
       expect.soft(response && response.status(), `${where}: HTTP status`).toBe(200)
@@ -366,23 +537,41 @@ for (const vp of VIEWPORTS.filter((v) => v.name !== 'tablet')) {
       const footer = page.locator('footer')
       await expect(footer, `${where}: exactly one footer`).toHaveCount(1)
       await footer.scrollIntoViewIfNeeded()
+
+      // what the product is, in words, above the links
+      await expect.soft(footer.getByRole('heading', { name: 'What is Not Cooked Jobs?' }), `${where}: the footer says what the product is`).toBeVisible()
+      await expect.soft(footer.getByRole('list', { name: 'What Not Cooked Jobs does' }).locator('> li'), `${where}: four things it does`).toHaveCount(4)
+      await expect.soft(footer.getByRole('list', { name: 'What you can count on' }).locator('> li'), `${where}: four promises`).toHaveCount(4)
+      // the call to action (Clerk is stubbed as signed in, so it leads to the dashboard)
+      await expect.soft(footer.getByRole('link', { name: /Open your dashboard/ }), `${where}: the call to action leads to the dashboard`).toHaveAttribute('href', '/dashboard')
+      await expect.soft(footer.getByRole('link', { name: 'See plans and pricing' }), `${where}: and to the plans`).toHaveAttribute('href', '/pricing')
+      // the support address, with a copy button, and the reply time from business.js
+      await expect.soft(footer.locator(`a[href="mailto:${BUSINESS.emails.support}"]`), `${where}: shows the support address`).toBeVisible()
+      await expect.soft(footer, `${where}: states the reply time from business.js`).toContainText(`${BUSINESS.policy.supportReplyWorkingDays} working days`)
+
+      // the pages a customer looks for before paying: always on screen in the bottom bar, whatever the width
+      const legal = footer.getByRole('navigation', { name: 'Legal and support' })
       const wanted = [['Pricing', '/pricing'], ['Terms', '/terms'], ['Privacy', '/privacy'], ['Refunds', '/refund'], ['Delivery', '/shipping'], ['Contact', '/contact'], ['Cookies', '/cookies']]
       for (const [label, href] of wanted) {
-        const link = footer.getByRole('link', { name: label, exact: true })
+        const link = legal.getByRole('link', { name: label, exact: true })
         await expect.soft(link, `${where}: the footer shows the "${label}" link`).toBeVisible()
         await expect.soft(link, `${where}: "${label}" leads to ${href}`).toHaveAttribute('href', href)
       }
-      const settings = footer.getByTestId('cookie-settings-link')
+      const settings = legal.getByTestId('cookie-settings-link')
       await expect.soft(settings, `${where}: the footer shows the "Cookie settings" button`).toBeVisible()
 
       // nothing in the footer is cut off at the side of the screen
       const outside = await footer.locator('a, button').evaluateAll((items) => items
         .map((el) => ({ text: (el.textContent || '').trim(), box: el.getBoundingClientRect() }))
-        .filter(({ box }) => box.left < -1 || box.right > document.documentElement.clientWidth + 1)
+        .filter(({ box }) => box.width > 0 && (box.left < -1 || box.right > document.documentElement.clientWidth + 1))
         .map(({ text }) => text))
       expect.soft(outside, `${where}: every footer link is inside the screen`).toEqual([])
+      expect.soft(await overflowing(page), `${where}: nothing in the page reaches past the screen edge`).toEqual([])
 
-      // a picture of the end of the page for a human to look at (the closing lines fade in, so give them time)
+      // a picture of the whole footer for a human to look at
+      await footer.scrollIntoViewIfNeeded()
+      await settle(page)
+      await footer.screenshot({ path: path.join(SHOTS_DIR, `footer-${vp.name}.png`) })
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
       await page.waitForTimeout(3000)
       await page.screenshot({ path: path.join(SHOTS_DIR, `home-bottom-${vp.name}.png`) })
@@ -397,8 +586,55 @@ for (const vp of VIEWPORTS.filter((v) => v.name !== 'tablet')) {
       await settings.click()
       await expect(page.getByRole('dialog', { name: 'Cookie preferences' }), `${where}: the footer button opens "Cookie preferences"`).toBeVisible()
     })
+
+    test('the link columns are open on a wide screen and fold up behind their headings on a phone', async ({ page }) => {
+      const where = `/terms footer @ ${vp.name}`
+      await open(page, '/terms')
+      await rejectCookies(page)
+      const map = page.locator('footer').getByRole('navigation', { name: 'Site map' })
+      await map.scrollIntoViewIfNeeded()
+      const lists = map.locator('ul')
+      await expect(lists, `${where}: six link columns`).toHaveCount(6)
+      if (vp.width >= 768) {
+        for (let i = 0; i < 6; i += 1) await expect.soft(lists.nth(i), `${where}: column ${i + 1} is open`).toBeVisible()
+        await expect.soft(map.getByRole('button'), `${where}: nothing to fold on a wide screen`).toHaveCount(0)
+      } else {
+        const buttons = map.getByRole('button')
+        await expect(buttons, `${where}: one heading button per column`).toHaveCount(6)
+        for (let i = 0; i < 6; i += 1) {
+          await expect.soft(buttons.nth(i), `${where}: column ${i + 1} starts folded`).toHaveAttribute('aria-expanded', 'false')
+          await expect.soft(lists.nth(i), `${where}: column ${i + 1} list is hidden`).toBeHidden()
+        }
+        const legal = buttons.filter({ hasText: 'Legal' })
+        await legal.click()
+        await expect.soft(legal, `${where}: the Legal heading opens its column`).toHaveAttribute('aria-expanded', 'true')
+        await expect.soft(map.getByRole('link', { name: 'Terms of Service' }), `${where}: and shows its links`).toBeVisible()
+        await legal.click()
+        await expect.soft(map.getByRole('link', { name: 'Terms of Service' }), `${where}: and folds again`).toBeHidden()
+      }
+      // the legal bar needs no opening
+      await expect.soft(page.locator('footer').getByRole('navigation', { name: 'Legal and support' }).getByRole('link', { name: 'Terms', exact: true }), `${where}: the legal bar is always open`).toBeVisible()
+      expect.soft(await overflowing(page), `${where}: nothing reaches past the screen edge`).toEqual([])
+    })
   })
 }
+
+test('a visitor without JavaScript, or a search engine, still sees every footer link', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: VIEWPORTS[2].width, height: VIEWPORTS[2].height }, baseURL })
+  try {
+    await warm(context, baseURL, '/terms')
+    const page = await context.newPage()
+    await page.goto('/terms', { waitUntil: 'load', timeout: 200_000 })
+    const links = page.locator('footer nav[aria-label="Site map"] a')
+    expect.soft(await links.count(), 'footer without JavaScript: the link columns are in the page').toBeGreaterThan(40)
+    for (const href of ['/terms', '/privacy', '/refund', '/shipping', '/cookies', '/contact', '/pricing']) {
+      await expect.soft(page.locator(`footer a[href="${href}"]`).first(), `footer without JavaScript: links to ${href}`).toBeVisible()
+    }
+    await expect.soft(page.locator('footer nav[aria-label="Site map"] ul').first(), 'footer without JavaScript: the first column is open').toBeVisible()
+  } finally {
+    await context.close()
+  }
+})
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The Pricing page
@@ -637,4 +873,313 @@ test.describe('pricing page: what it says (desktop)', () => {
 
     expect(asked.map((body) => body.planCode), 'each click asked for exactly the plan it belongs to').toEqual(wanted)
   })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The Pricing page reacts to the reader
+// ---------------------------------------------------------------------------------------------------------------------
+
+// "Which plan fits me?" (app/pricing/PlanFinder.jsx): two rows of answers, and the suggestion that appears under them.
+const DURATION_ANSWERS = ['About a week', 'A month or two', 'Most of a year']
+const NEED_ANSWERS = ['Check my resume', 'Improve my resume', 'Practise text interviews', 'Practise voice or video interviews', 'Career coach and LinkedIn review']
+const finderOf = (page) => page.getByRole('group', { name: /Not sure which plan/ })
+const answerLabel = (finder, text) => finder.locator('label', { hasText: text }).first()
+
+// The site header is 60px tall and the section bar sits under it, so a section that was jumped to must start below about 100px,
+// and near the top of the screen rather than somewhere in the middle.
+const LANDS_FROM = 100
+const LANDS_TO = 260
+const lands = (top) => top !== null && top >= LANDS_FROM && top <= LANDS_TO
+
+// Where the top edge of an element ends up once a smooth scroll has stopped, in pixels from the top of the screen.
+//
+// A smooth scroll starts a moment after the click, so two equal readings are not enough (the element can sit still at its old place
+// before the scroll begins). The reading counts when the element is inside the wanted band and has stopped there. If it never gets
+// there, the last reading is returned after a few seconds and the test says where the element was.
+async function settledTop(page, locator, { from = LANDS_FROM, to = LANDS_TO, timeout = 7_000 } = {}) {
+  const until = Date.now() + timeout
+  let last = null
+  while (Date.now() < until) {
+    const box = await locator.boundingBox()
+    const y = box ? Math.round(box.y) : null
+    if (y !== null && y >= from && y <= to && y === last) return y
+    last = y
+    await page.waitForTimeout(120)
+  }
+  return last
+}
+
+test.describe('pricing page: it reacts to the reader (desktop)', () => {
+  test.use({ viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height } })
+
+  test('"Which plan fits me?" suggests a plan, marks its card, takes the reader there and can start again', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const finder = finderOf(page)
+    const marked = page.locator('article[data-pick]')
+    const trial = planNamed('trial_pass')
+
+    await expect(finder, 'the helper is on the page').toBeVisible()
+    await expect(finder, 'before any answer it says what to do').toContainText('Pick one answer in each row')
+    await expect(marked, 'before any answer no plan is marked').toHaveCount(0)
+    const sizes = () => page.locator('article[data-plan]').evaluateAll((cards) => cards.map((c) => { const b = c.getBoundingClientRect(); return `${Math.round(b.width)}x${Math.round(b.height)}` }))
+    const before = await sizes()
+
+    // one answer is not enough
+    await answerLabel(finder, 'About a week').click()
+    await expect(finder.getByRole('radio', { name: /About a week/ }), 'the answer is chosen').toBeChecked()
+    await expect(finder, 'one answer is not enough').toContainText('Pick one answer in each row')
+    await expect(marked, 'one answer marks no plan').toHaveCount(0)
+
+    // both answers: the Trial Pass, named, priced and marked
+    await answerLabel(finder, 'Improve my resume').click()
+    await expect(finder).toContainText('Where we would start')
+    await expect(finder).toContainText(trial.name)
+    await expect(finder).toContainText(formatInr(trial.price_paise))
+    await expect(marked, 'exactly one plan is marked').toHaveCount(1)
+    await expect(marked).toHaveAttribute('data-plan', 'trial_pass')
+    await expect(marked.locator('.pick-badge'), 'the marked plan carries the "Our suggestion" tag').toBeVisible()
+    await expect(marked.locator('.pick-badge')).toContainText('Our suggestion')
+    await expect(page.locator('article[data-plan="free"] .pick-badge'), 'a plan that is not suggested carries no tag').toBeHidden()
+    expect.soft(await sizes(), 'marking a plan moves or resizes no card').toEqual(before)
+    // the suggestion is not announced as a status message: the payments notice is the only one on the page
+    await expect.soft(page.getByRole('status'), 'the helper adds no status message').toHaveCount(PAYMENTS_ON ? 0 : 1)
+    await shot(page, 'pricing-finder-desktop')
+
+    // "See ... below" takes the reader to the card, under the header and the section bar
+    await finder.getByRole('button', { name: `See ${trial.name} below` }).click()
+    const top = await settledTop(page, page.locator('article[data-plan="trial_pass"]'))
+    expect.soft(lands(top), `the plan card lands under the header and the section bar (top edge at ${top}px)`).toBe(true)
+    await expect.soft(page, 'the address names the card').toHaveURL(/#plan-card-trial_pass$/)
+
+    // start again
+    await finder.getByRole('button', { name: 'Start again' }).click()
+    await expect(finder, 'start again clears the suggestion').toContainText('Pick one answer in each row')
+    await expect(marked, 'start again clears the mark').toHaveCount(0)
+    await expect(finder.getByRole('radio', { name: /About a week/ })).not.toBeChecked()
+    await expect(finder.getByRole('radio', { name: /Improve my resume/ })).not.toBeChecked()
+  })
+
+  test('the helper adds one extra voice interview where a plan has none, and says what it comes to in all', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const finder = finderOf(page)
+    const marked = page.locator('article[data-pick]')
+    const trial = planNamed('trial_pass')
+
+    await answerLabel(finder, 'About a week').click()
+    await answerLabel(finder, 'Practise voice or video interviews').click()
+    await expect(marked, 'a week of voice interviews: the Trial Pass').toHaveAttribute('data-plan', 'trial_pass')
+    await expect(finder, 'says what the extra voice interview costs').toContainText(`Plus ${formatInr(VOICE_PACK.price_paise)} for 1 extra voice interview`)
+    await expect(finder, 'says what it comes to in all').toContainText(`${formatInr(trial.price_paise + VOICE_PACK.price_paise)} in all`)
+
+    // a plan that already includes a voice interview needs no extra one
+    await answerLabel(finder, 'A month or two').click()
+    await expect(marked, 'a month of voice interviews: Basic Monthly').toHaveAttribute('data-plan', 'basic_monthly')
+    await expect(finder, 'no extra voice interview is added').not.toContainText('extra voice interview')
+  })
+
+  test('a yearly suggestion says what it saves and how its monthly limits compare, and the Free plan says there is nothing to pay', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const finder = finderOf(page)
+    const marked = page.locator('article[data-pick]')
+
+    await answerLabel(finder, 'Most of a year').click()
+    await answerLabel(finder, 'Career coach and LinkedIn review').click()
+    const yearly = planNamed('premium_yearly')
+    const twin = planNamed('premium_monthly')
+    await expect(marked, 'a year with the coach: Premium Yearly').toHaveAttribute('data-plan', 'premium_yearly')
+    await expect(finder, 'says what it saves').toContainText(`Costs ${formatInr(twin.price_paise * 12 - yearly.price_paise)} less than twelve ${twin.name} payments.`)
+    const same = usableAiActions(twin) === usableAiActions(yearly) && planLimits(twin).textInterviews === planLimits(yearly).textInterviews && planLimits(twin).voiceInterviews === planLimits(yearly).voiceInterviews
+    await expect(finder, 'says how its monthly limits compare').toContainText(same ? `Same monthly limits as ${twin.name}.` : `Lower monthly limits than ${twin.name}`)
+
+    // checking a resume needs nothing a free account lacks
+    await answerLabel(finder, 'A month or two').click()
+    await answerLabel(finder, 'Check my resume').click()
+    await expect(marked, 'checking a resume: the Free plan').toHaveAttribute('data-plan', 'free')
+    await expect(finder, 'the Free plan costs nothing').toContainText('Nothing to pay')
+    await expect(finder.getByRole('button', { name: `See ${planNamed('free').name} below` })).toBeVisible()
+  })
+
+  test('every pair of answers leads to one real plan, and only that plan\'s card is marked', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const finder = finderOf(page)
+    const marked = page.locator('article[data-pick]')
+    const seen = new Set()
+    for (const duration of DURATION_ANSWERS) {
+      await answerLabel(finder, duration).click()
+      for (const need of NEED_ANSWERS) {
+        const where = `${duration} + ${need}`
+        await answerLabel(finder, need).click()
+        await expect(marked, `${where}: exactly one plan is marked`).toHaveCount(1)
+        const plan = planNamed(await marked.getAttribute('data-plan'))
+        expect.soft(!!plan, `${where}: the marked card is a plan of the catalog`).toBe(true)
+        if (!plan) continue
+        seen.add(plan.code)
+        await expect.soft(finder.getByRole('button', { name: `See ${plan.name} below` }), `${where}: the suggestion names the marked plan`).toBeVisible()
+        await expect.soft(finder, `${where}: shows the plan's price`).toContainText(plan.price_paise ? formatInr(plan.price_paise) : 'Free')
+        const words = await finder.innerText()
+        expect.soft(words.match(FORBIDDEN_TEXT), `${where}: no placeholder or broken text`).toBeFalsy()
+        // what the answer asks for must be in the plan (a voice answer may be met by one extra voice interview)
+        const l = planLimits(plan)
+        if (NEED_ANSWERS.indexOf(need) >= 1) expect.soft(has(plan, 'resume_rewrite', 'cover_letter_generation') && l.pdfExports !== 0, `${where}: ${plan.name} has the resume tools`).toBe(true)
+        if (NEED_ANSWERS.indexOf(need) >= 2) expect.soft(l.textInterviews !== 0, `${where}: ${plan.name} has text interviews`).toBe(true)
+        if (NEED_ANSWERS.indexOf(need) >= 3) expect.soft(l.voiceInterviews !== 0 || /extra voice interview/.test(words), `${where}: ${plan.name} has a voice interview, or one is added`).toBe(true)
+        if (NEED_ANSWERS.indexOf(need) >= 4) expect.soft(has(plan, 'career_coach', 'linkedin_analysis'), `${where}: ${plan.name} has the coach and the LinkedIn review`).toBe(true)
+      }
+    }
+    expect.soft(seen.size, `the fifteen pairs of answers reach at least four different plans (reached ${[...seen].join(', ')})`).toBeGreaterThanOrEqual(4)
+  })
+
+  test('the section bar stays under the header, jumps to a section and lights the one being read', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const bar = page.getByRole('navigation', { name: 'Sections on this page' })
+    await expect(bar.getByRole('link'), 'four sections to jump to').toHaveCount(4)
+    const lit = bar.locator('a[aria-current="location"]')
+    const filled = () => page.getByTestId('reading-bar').evaluate((el) => Number((el.style.transform.match(/scaleX\(([\d.]+)\)/) || [])[1] || 0))
+
+    for (const [label, id] of [['Compare', 'compare'], ['Questions', 'faq'], ['Voice interview', 'extra-voice-interview'], ['Plans', 'plans']]) {
+      await bar.getByRole('link', { name: label }).click()
+      const top = await settledTop(page, page.locator(`#${id}`))
+      expect.soft(lands(top), `${label}: the section lands under the header and the bar (top edge at ${top}px)`).toBe(true)
+      await expect.soft(lit, `${label}: exactly one pill is lit`).toHaveCount(1)
+      await expect.soft(bar.getByRole('link', { name: label }), `${label}: and it is this one`).toHaveAttribute('aria-current', 'location')
+      const box = await bar.boundingBox()
+      expect.soft(box !== null && box.y >= 56 && box.y <= 110, `${label}: the bar stays under the header (top edge at ${box && Math.round(box.y)}px)`).toBe(true)
+      await expect.soft(page, `${label}: the address names the section`).toHaveURL(new RegExp(`#${id}$`))
+    }
+    // the reading bar at the top of the screen follows the page
+    await bar.getByRole('link', { name: 'Questions' }).click()
+    await settledTop(page, page.locator('#faq'))
+    await expect.poll(filled, { message: 'the reading bar is well filled down at the questions' }).toBeGreaterThan(0.4)
+  })
+
+  test('pointing at a plan in the comparison table lights its whole column and nothing else', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const region = page.getByRole('region', { name: /Comparison of all plans/ })
+    await region.scrollIntoViewIfNeeded()
+    const clear = 'rgba(0, 0, 0, 0)'
+    const background = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor)
+    const rows = region.locator('tbody tr')
+    const third = rows.nth(2).locator('td[data-col="3"]')
+    const second = rows.nth(2).locator('td[data-col="2"]')
+
+    await page.mouse.move(2, 2)
+    expect.soft(await background(third), 'at rest no column is lit').toBe(clear)
+    await expect.soft(region, 'at rest nothing is chosen').not.toHaveAttribute('data-hot', /.+/)
+
+    await region.locator('thead th[data-col="3"]').hover()
+    await expect(region, 'pointing at a heading chooses its column').toHaveAttribute('data-hot', '3')
+    await expect.poll(() => background(third), { message: 'the cells of that column light up' }).not.toBe(clear)
+    expect.soft(await background(second), 'the next column stays as it was').toBe(clear)
+    const lastRow = rows.last().locator('td[data-col="3"]')
+    await expect.poll(() => background(lastRow), { message: 'the whole column is lit, down to the last row' }).not.toBe(clear)
+
+    // pointing at a cell further along moves the light with the pointer
+    await rows.nth(1).locator('td[data-col="5"]').hover()
+    await expect(region, 'the light follows the pointer').toHaveAttribute('data-hot', '5')
+
+    await shot(page, 'pricing-compare-hover-desktop')
+    await page.mouse.move(2, 2)
+    await expect(region, 'moving away puts the light out').not.toHaveAttribute('data-hot', /.+/)
+  })
+
+  test('the questions open and close, "see what counts" opens its answer, and Open all and Close all work', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const faq = page.locator('#faq')
+    const items = faq.locator('details')
+    const total = await items.count()
+    expect(total, 'at least ten questions').toBeGreaterThanOrEqual(10)
+    await expect.soft(faq.locator('details[open]'), 'every question starts closed').toHaveCount(0)
+    await expect.soft(faq.locator('summary h3').first(), 'the question itself is always on screen').toBeVisible()
+
+    await items.first().locator('summary').click()
+    await expect.soft(items.first(), 'a click opens a question').toHaveAttribute('open', '')
+    await items.first().locator('summary').click()
+    await expect.soft(items.first(), 'a second click closes it').not.toHaveAttribute('open', '')
+
+    // the note under the plans points at the answer to "what is an AI action", and opens it
+    await page.getByRole('link', { name: 'see what counts' }).click()
+    await expect.soft(page.locator('details#what-is-an-ai-action'), '"see what counts" opens its answer').toHaveAttribute('open', '')
+    const top = await settledTop(page, page.locator('details#what-is-an-ai-action'), { from: 56 })
+    expect.soft(top !== null && top >= 56 && top <= 260, `the answer is on screen under the header (top edge at ${top}px)`).toBe(true)
+
+    await faq.getByRole('button', { name: 'Open all' }).click()
+    await expect.soft(faq.locator('details[open]'), '"Open all" opens every question').toHaveCount(total)
+    await faq.scrollIntoViewIfNeeded()
+    await shot(page, 'pricing-faq-open-desktop')
+    await faq.getByRole('button', { name: 'Close all' }).click()
+    await expect.soft(faq.locator('details[open]'), '"Close all" closes every question').toHaveCount(0)
+  })
+
+  test('an address that names a question opens that question', async ({ page }) => {
+    await open(page, '/pricing#refunds')
+    const refunds = page.locator('details#refunds')
+    await expect(refunds, 'the question named in the address is open').toHaveAttribute('open', '')
+    await expect.soft(page.locator('#faq details[open]'), 'and only that one').toHaveCount(1)
+    const top = await settledTop(page, refunds, { from: 56 })
+    expect.soft(top !== null && top >= 56 && top <= 260, `the question is on screen under the header (top edge at ${top}px)`).toBe(true)
+  })
+})
+
+test.describe('pricing page: on a phone', () => {
+  test.use({ viewport: { width: VIEWPORTS[2].width, height: VIEWPORTS[2].height } })
+
+  test('the helper works with a thumb, the suggestion fits the screen and nothing runs off the side', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const finder = finderOf(page)
+
+    // every answer is a comfortable thing to tap
+    const heights = await finder.locator('label').evaluateAll((labels) => labels.map((l) => Math.round(l.getBoundingClientRect().height)))
+    expect.soft(Math.min(...heights) >= 40, `every answer is at least 40px tall (the smallest is ${Math.min(...heights)}px)`).toBe(true)
+
+    await answerLabel(finder, 'A month or two').click()
+    await answerLabel(finder, 'Practise text interviews').click()
+    await expect(finder).toContainText('Where we would start')
+    expect.soft(await overflowing(page), 'the helper and its suggestion fit the screen').toEqual([])
+    await shot(page, 'pricing-finder-phone')
+
+    await finder.getByRole('button', { name: /^See .+ below$/ }).click()
+    const code = await page.locator('article[data-pick]').getAttribute('data-plan')
+    const top = await settledTop(page, page.locator(`article[data-plan="${code}"]`))
+    expect.soft(lands(top), `the plan card lands under the header and the section bar (top edge at ${top}px)`).toBe(true)
+  })
+
+  test('the section bar and the comparison table fit the screen, and the table scrolls inside its own box', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    const bar = page.getByRole('navigation', { name: 'Sections on this page' })
+    const box = await bar.boundingBox()
+    expect.soft(box !== null && box.height <= 100, `the section bar takes little of the screen (${box && Math.round(box.height)}px tall)`).toBe(true)
+    await bar.getByRole('link', { name: 'Compare' }).click()
+    const top = await settledTop(page, page.locator('#compare'))
+    expect.soft(lands(top), `the table section lands under the header and the bar (top edge at ${top}px)`).toBe(true)
+    expect.soft(await overflowing(page), 'nothing reaches past the screen edge').toEqual([])
+  })
+})
+
+test('the Pricing page works without JavaScript: every plan, the table and the questions are there', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height }, baseURL })
+  try {
+    await warm(context, baseURL, '/pricing')
+    const page = await context.newPage()
+    await page.goto('/pricing', { waitUntil: 'load', timeout: 200_000 })
+    await expect.soft(page.locator('article[data-plan]'), 'without JavaScript: one card per plan').toHaveCount(SEED_PLANS.length)
+    for (const plan of SEED_PLANS) {
+      await expect.soft(page.locator(`article[data-plan="${plan.code}"]`), `without JavaScript: ${plan.name} shows its price`).toContainText(formatInr(plan.price_paise))
+    }
+    await expect.soft(page.getByRole('region', { name: /Comparison of all plans/ }), 'without JavaScript: the comparison table is there').toBeVisible()
+    const first = page.locator('#faq details').first()
+    await first.locator('summary').click()
+    await expect.soft(first, 'without JavaScript: a question still opens').toHaveAttribute('open', '')
+    await expect.soft(page.locator('#faq summary h3').first(), 'without JavaScript: the questions are readable').toBeVisible()
+  } finally {
+    await context.close()
+  }
 })

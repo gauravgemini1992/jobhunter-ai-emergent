@@ -116,6 +116,7 @@ function textsOf(policy) {
   walkSections(policy.sections, 'sections')
   walkSections(policy.faq, 'faq')
   for (const c of policy.channels || []) { add(`channel:${c.label}`, c.label); add(`channel:${c.label}`, c.who); add(`channel:${c.label}`, c.reply) }
+  for (const g of policy.glance || []) { add(`glance:${g.title}`, g.title); add(`glance:${g.title}`, g.text) }
   return out
 }
 const plainOf = (policy) => textsOf(policy).map((t) => markup.stripInline(t.text)).join('\n')
@@ -269,6 +270,21 @@ if (ready) {
         else if (b.type === 'ul' || b.type === 'ol') check(Array.isArray(b.items) && b.items.length > 0 && b.items.every((i) => typeof i === 'string' && i.trim()), `${where}: list has items`)
         else if (b.type === 'table') check(Array.isArray(b.head) && b.head.length >= 2 && Array.isArray(b.rows) && b.rows.length > 0 && b.rows.every((r) => Array.isArray(r) && r.length === b.head.length && r.every((c) => typeof c === 'string' && c.trim())), `${where}: table rows match the header`)
         else check(false, `${where}: unknown block type "${b.type}"`)
+      }
+    }
+
+    // The small cards under the heading ("at a glance"): each one leads to a real section and uses an icon the page can draw.
+    if (['terms', 'privacy', 'refund', 'shipping', 'cookies'].includes(slug)) check(Array.isArray(doc.glance) && doc.glance.length > 0, `${slug}: has "at a glance" cards`)
+    if (doc.glance !== undefined) {
+      const glance = doc.glance
+      check(Array.isArray(glance) && glance.length >= 3 && glance.length <= 4, `${slug}: has 3 or 4 "at a glance" cards`, `got ${glance?.length}`)
+      const titles = (glance || []).map((g) => g.title)
+      check(new Set(titles).size === titles.length, `${slug}: the glance cards have different titles`, titles.join(' | '))
+      for (const g of glance || []) {
+        check(typeof g.title === 'string' && g.title.trim().length > 3 && g.title.length <= 48, `${slug}: glance card "${g.title}" has a short title`)
+        check(typeof g.text === 'string' && g.text.trim().length > 15 && g.text.length <= 140, `${slug}: glance card "${g.title}" has one short sentence`, g.text)
+        check((shared?.GLANCE_ICONS || []).includes(g.icon), `${slug}: glance card "${g.title}" uses an icon the page can draw`, `got ${g.icon}`)
+        check(sectionIds(doc).includes(g.to), `${slug}: glance card "${g.title}" leads to a real section`, `got #${g.to}`)
       }
     }
 
@@ -679,6 +695,90 @@ if (ready) {
   }
 
   // -------------------------------------------------------------------------------------------------------------------
+  section('pricing helper: which plan fits me?')
+  {
+    const finderMod = await load('@/app/pricing/finder')
+    const textMod = await load('@/app/pricing/plan-text')
+    if (finderMod && textMod) {
+      const shown = textMod.shownPlans()
+      const table = finderMod.buildFinder(shown)
+      const { durations, needs, results } = table
+      check(JSON.stringify(JSON.parse(JSON.stringify(table))) === JSON.stringify(table), 'finder: the whole table is plain data (it is handed to a client component)')
+      check(durations.length === 3 && needs.length === 5, 'finder: three lengths of time and five needs')
+      check(Object.keys(results).length === durations.length * needs.length, 'finder: one suggestion for every pair of answers')
+      check(new Set([...durations.map((d) => d.key), ...needs.map((n) => n.key)]).size === 8, 'finder: every answer has its own key')
+      for (const o of [...durations, ...needs]) check(typeof o.label === 'string' && o.label.length > 5 && typeof o.hint === 'string' && o.hint.length > 5, `finder: answer "${o.key}" has a label and a hint`)
+
+      // What each need asks a plan to include. Written out here a second time on purpose: if finder.js and the catalog drift apart, this fails.
+      const REQUIRED = { check: ['resume_analysis', 'ats_analysis'], improve: ['resume_rewrite', 'cover_letter_generation', 'pdf_export'], text: ['text_interviews'], voice: ['voice_interviews'], coach: ['career_coach', 'linkedin_analysis'] }
+      const ORDER = ['check', 'improve', 'text', 'voice', 'coach']
+      const kind = (p) => (!p.price_paise ? 'free' : p.trial || p.duration_days <= 7 ? 'week' : p.duration_days >= 360 ? 'year' : 'month')
+      const pack = catalog.VOICE_PACK
+      // The rupee amounts the suggestions may show: a plan, a plan plus one extra voice interview, or what a yearly plan saves.
+      const allowedPriceSet = new Set([...plans.map((x) => fmt(x.price_paise)), fmt(pack.price_paise), ...plans.map((x) => fmt(x.price_paise + pack.price_paise))])
+      for (const x of plans.filter((q) => q.duration_days === 365)) {
+        const twin = planOf(x.code.replace(/_yearly$/, '_monthly'))
+        if (twin) allowedPriceSet.add(fmt(twin.price_paise * 12 - x.price_paise))
+      }
+      // Everything a plan lacks for a need, and what that costs if the only gap is voice (one extra voice interview closes it).
+      const gap = (p, needKey) => ORDER.slice(0, ORDER.indexOf(needKey) + 1).flatMap((k) => REQUIRED[k]).filter((code) => !p.entitlements?.[code]?.enabled)
+      const total = (p, needKey) => { const g = gap(p, needKey); return g.length === 0 ? p.price_paise : g.every((c) => c === 'voice_interviews') ? p.price_paise + pack.price_paise : null }
+
+      for (const d of durations) {
+        for (const n of needs) {
+          const r = results[`${d.key}:${n.key}`]
+          const tag = `finder ${d.key}:${n.key}`
+          check(!!r, `${tag}: has a suggestion`)
+          if (!r) continue
+          const p = planOf(r.planCode)
+          check(!!p && shown.includes(p), `${tag}: suggests a plan that is on the page (${r.planCode})`)
+          if (!p) continue
+          check(r.planName === p.name, `${tag}: names the plan as the catalog does`, `${r.planName} vs ${p.name}`)
+          const g = gap(p, n.key)
+          check(g.every((c) => c === 'voice_interviews'), `${tag}: ${p.name} has everything the answer asks for (missing: ${g.join(', ') || 'nothing'})`)
+          const packs = g.length ? 1 : 0
+          check((r.extraText !== '') === (packs === 1) && (r.totalText !== '') === (packs === 1), `${tag}: an extra voice interview is added exactly when the plan has no voice interviews`)
+          if (packs) check(r.totalText === `${fmt(p.price_paise + pack.price_paise)} in all` && r.extraText.includes(fmt(pack.price_paise)), `${tag}: the total is the plan plus one extra voice interview`, `${r.extraText} / ${r.totalText}`)
+          check(r.priceText === (p.price_paise ? fmt(p.price_paise) : 'Free'), `${tag}: shows the catalog price`, r.priceText)
+          // nothing cheaper of the same length fits: the cheapest plan wins
+          const sameKind = shown.filter((x) => kind(x) === kind(p) && total(x, n.key) !== null)
+          check(sameKind.every((x) => total(x, n.key) >= total(p, n.key)), `${tag}: no cheaper plan of the same length also fits`)
+          // the length asked for is respected whenever a plan of that length fits
+          const wanted = shown.filter((x) => kind(x) === d.key && total(x, n.key) !== null)
+          const free = shown.find((x) => x.price_paise === 0 && total(x, n.key) === 0)
+          if (free) check(p.code === free.code, `${tag}: a plan that costs nothing and has everything wins`)
+          else if (wanted.length) check(kind(p) === d.key, `${tag}: a plan of the length asked for is suggested when one fits (got ${kind(p)})`)
+          // the words
+          check(Array.isArray(r.reasons) && r.reasons.length >= 2 && r.reasons.every((x) => typeof x === 'string' && x.trim().length > 3), `${tag}: has reasons`)
+          check(new RegExp(`^${shared.usableAiActions(p)} AI actions`).test(r.reasons[0]), `${tag}: the first reason is the number of AI actions the plan really allows`, r.reasons[0])
+          const all = [r.planName, r.priceText, r.periodText, r.extraText, r.totalText, ...r.reasons, ...r.notes].join('\n')
+          check(!/undefined|NaN|\bnull\b|\[object|\{\{/.test(all), `${tag}: shows no broken value`)
+          for (const m of all.match(/₹\s?[\d,]+/g) || []) check(allowedPriceSet.has(m.replace(/\s/g, '')), `${tag}: ${m} is a catalog price or a figure worked out from it`)
+          if (p.price_paise) {
+            check(r.notes.includes(shared.billingNote(p)), `${tag}: says how the plan is paid for, in the words of the plan card`)
+            if (PASSES) check(!/\/ (month|year)/.test(r.periodText), `${tag}: never says "/ month" or "/ year" when nothing renews`, r.periodText)
+          }
+          check(ORDER.indexOf(n.key) < 1 || r.reasons.some((x) => /^Resume rewrite and cover letters$/.test(x)), `${tag}: names the rewrite and cover letters once the need asks for them`)
+          check(ORDER.indexOf(n.key) < 4 || r.reasons.some((x) => /Career coach/.test(x)), `${tag}: names the career coach when the need is the coach`)
+        }
+      }
+      // A few answers whose result a person can predict, so a wrong rule shows up as plainly as a wrong number.
+      const free = planOf('free')
+      const checkOnly = gap(free, 'check').length === 0
+      if (checkOnly) for (const d of durations) check(results[`${d.key}:check`]?.planCode === 'free', `finder: ${d.key} + check my resume suggests the Free plan`)
+      check(results['week:improve']?.planCode === 'trial_pass', 'finder: a week and a better resume suggests the Trial Pass')
+      check(results['month:improve']?.planCode === 'basic_monthly', 'finder: a month or two and a better resume suggests Basic Monthly')
+      check(results['year:improve']?.planCode === 'basic_yearly', 'finder: most of a year and a better resume suggests Basic Yearly')
+      check(results['week:voice']?.planCode === 'trial_pass' && results['week:voice']?.extraText !== '', 'finder: a week of voice interviews suggests the Trial Pass plus an extra voice interview')
+      check(results['month:voice']?.planCode === 'basic_monthly' && results['month:voice']?.extraText === '', 'finder: a month of voice interviews suggests Basic Monthly, which already has one')
+      check(results['week:coach']?.planCode === 'premium_monthly' && /shortest/.test(results['week:coach'].notes.join(' ')), 'finder: no 7-day plan has the coach, so the shortest plan that does is suggested, and the page says so')
+      check(results['year:coach']?.planCode === 'premium_yearly' && results['year:coach'].notes.some((x) => /Lower monthly limits/.test(x)), 'finder: Premium Yearly is suggested for the coach, with the lower monthly limits said plainly')
+      check(results['year:improve'].notes.some((x) => /less than twelve/.test(x)), 'finder: a yearly suggestion says what it saves against twelve monthly payments')
+      if (free && checkOnly) check(results['month:check'].notes.some((x) => /cheapest way in/.test(x) && x.includes(fmt(planOf('trial_pass').price_paise))), 'finder: the Free suggestion points to the cheapest paid plan, from the catalog')
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
   section('pages, renderer and site chrome')
   const PAGE_FILES = { terms: 'app/terms/page.jsx', privacy: 'app/privacy/page.jsx', refund: 'app/refund/page.jsx', shipping: 'app/shipping/page.jsx', contact: 'app/contact/page.jsx', pricing: 'app/pricing/page.jsx' }
   for (const [name, file] of Object.entries(PAGE_FILES)) {
@@ -705,7 +805,7 @@ if (ready) {
     check(/On this page/.test(pageSrc) && /Last updated|updated=/.test(pageSrc), 'PolicyPage.jsx has a table of contents and a last-updated line')
     check(/policies\/markup/.test(pageSrc), 'PolicyPage.jsx uses the shared markup parser')
   }
-  for (const f of ['packages/seo/business.js', ...SLUGS.map((s) => `packages/seo/policies/${s}.js`), 'packages/seo/policies/_shared.js']) {
+  for (const f of ['packages/seo/business.js', ...SLUGS.map((s) => `packages/seo/policies/${s}.js`), 'packages/seo/policies/_shared.js', 'app/pricing/plan-text.js', 'app/pricing/finder.js']) {
     const src = read(f)
     check(src !== null, `${f} exists`)
     if (src) check(!/₹\s?\d/.test(src), `${f} has no hard-coded rupee amount (prices come from the catalog)`)
@@ -722,20 +822,52 @@ if (ready) {
   if (layout) {
     check(!/Founding/.test(layout), 'MarketingLayout.jsx has no Founding copy')
     check(/href: '\/pricing', +label: 'Pricing'/.test(layout), 'header nav says Pricing')
-    check(/Cookie settings/.test(layout) && /openCookieSettings/.test(layout) && /cookie-settings-link/.test(layout), 'footer has a "Cookie settings" button that reopens the cookie choices')
-    check(/'\/refund'/.test(layout) && /'\/shipping'/.test(layout) && /'\/contact'/.test(layout) && /'\/terms'/.test(layout) && /'\/privacy'/.test(layout), 'footer links to terms, privacy, refund, delivery and contact')
+    check(/import \{ SiteFooter \} from '@\/packages\/seo\/SiteFooter'/.test(layout) && /export function MarketingFooter/.test(layout), 'MarketingLayout.jsx draws the shared SiteFooter')
   } else check(false, 'MarketingLayout.jsx can be read')
-  // The home page is a film with no MarketingLayout, so it carries its own small footer. A visitor (and a payment provider's reviewer)
-  // must be able to reach the policy pages from the first page they see.
+  // One footer for every public page, the home page included (the home page is a film with no MarketingLayout). A visitor, and a payment
+  // provider's reviewer, must be able to reach the policy pages and the cookie choices from the first page they see.
+  const footerSrc = read('packages/seo/SiteFooter.jsx')
+  if (footerSrc) {
+    check(/^['"]use client['"]/.test(footerSrc.trimStart()), 'SiteFooter.jsx is a client component')
+    check(!/₹\s?\d/.test(footerSrc), 'SiteFooter.jsx has no hard-coded rupee amount')
+    check(!/Founding|Free during Beta|free during beta|JobHunter/.test(footerSrc), 'SiteFooter.jsx has no Founding / free-during-Beta / JobHunter copy')
+    check(['/pricing', '/terms', '/privacy', '/refund', '/shipping', '/contact', '/cookies'].every((href) => footerSrc.includes(`'${href}'`)), 'footer links to pricing, terms, privacy, refund, delivery, contact and cookies')
+    check(/Cookie settings/.test(footerSrc) && /openCookieSettings/.test(footerSrc) && /cookie-settings-link/.test(footerSrc), 'footer has a "Cookie settings" button that reopens the cookie choices')
+    check(/import \{ openCookieSettings \} from '@\/packages\/ui\/consent\/CookieConsent'/.test(footerSrc), 'footer imports openCookieSettings from the consent module')
+    check(/aria-label="Legal and support"/.test(footerSrc), 'footer: the legal links are a labelled navigation that is always on screen')
+    check(/BUSINESS\.policy\.supportReplyWorkingDays/.test(footerSrc) && !/\b\d+ working days\b/.test(footerSrc), 'footer: the reply time is read from business.js, not typed')
+    check(/useMediaQuery\('\(min-width: 768px\)', true\)/.test(footerSrc), 'footer: the server draws every link column open (a crawler and a visitor without JavaScript see every link)')
+  } else check(false, 'SiteFooter.jsx can be read')
   const home = read('app/page.jsx')
   if (home) {
-    const footer = (home.match(/<footer[\s\S]*?<\/footer>/) || [''])[0]
-    check(footer.length > 0, 'app/page.jsx (home) has a <footer>')
-    check(['/pricing', '/terms', '/privacy', '/refund', '/shipping', '/contact', '/cookies'].every((href) => footer.includes(`'${href}'`)), 'home footer links to pricing, terms, privacy, refund, delivery, contact and cookies')
-    check(/Cookie settings/.test(footer) && /openCookieSettings/.test(footer) && /cookie-settings-link/.test(footer), 'home footer has a "Cookie settings" button that reopens the cookie choices')
-    check(/import \{ openCookieSettings \} from '@\/packages\/ui\/consent\/CookieConsent'/.test(home), 'home page imports openCookieSettings from the consent module')
+    check(/import \{ SiteFooter \} from '@\/packages\/seo\/SiteFooter'/.test(home) && /<SiteFooter variant="home"/.test(home), 'home page ends with the shared SiteFooter')
+    check(!/<footer/.test(home), 'home page carries no footer of its own')
     check(!/Founding|Free during Beta|free during beta/.test(home), 'home page has no Founding / free-during-Beta copy')
   } else check(false, 'app/page.jsx can be read')
+  // The interactive pieces only add behaviour to words the server already drew.
+  for (const f of ['packages/seo/PageChrome.jsx', 'packages/seo/CookieChoices.jsx', 'app/pricing/PlanFinder.jsx']) {
+    const src = read(f)
+    check(src !== null, `${f} exists`)
+    if (src === null) continue
+    check(/^['"]use client['"]/.test(src.trimStart()), `${f} is a client component`)
+    check(!/₹\s?\d/.test(src), `${f} has no hard-coded rupee amount`)
+    check(!/dangerouslySetInnerHTML/.test(src), `${f} never uses dangerouslySetInnerHTML`)
+    check(!/role=["']status["']/.test(src), `${f} has no status role (the payments notice on /pricing is the only status message)`)
+    check(!/localStorage|sessionStorage/.test(src) || f.endsWith('CookieChoices.jsx'), `${f} keeps nothing in the browser`)
+  }
+  const chrome = read('packages/seo/PageChrome.jsx') || ''
+  for (const name of ['ReadingProgress', 'BackToTop', 'CopyButton', 'Spotlight', 'ScrollSpyToc', 'ScrollSpyPills', 'FaqControls', 'CompareRegion', 'DeskStatus']) {
+    check(new RegExp(`export function ${name}\\b`).test(chrome), `PageChrome.jsx exports ${name}`)
+  }
+  check(/aria-label="Back to top"/.test(chrome), 'PageChrome.jsx: the back-to-top button has a name')
+  check(/prefers-reduced-motion/.test(chrome), 'PageChrome.jsx: smooth scrolling respects the reduced-motion setting')
+  const policySrc = read('packages/seo/PolicyPage.jsx') || ''
+  for (const name of ['PolicyFrame', 'PolicyHero', 'PolicyGlance', 'PolicyToc', 'PolicyContactBox', 'PolicyLinks', 'PolicyCard', 'PolicySections', 'FaqItem']) {
+    check(new RegExp(`export (default )?function ${name}\\b`).test(policySrc), `PolicyPage.jsx exports ${name}`)
+  }
+  check(/<details/.test(policySrc) && /<summary/.test(policySrc), 'PolicyPage.jsx: a question is a <details> element, so it works without JavaScript')
+  check(!/₹\s?\d/.test(read('app/contact/page.jsx') || ''), 'app/contact/page.jsx has no hard-coded rupee amount')
+  check(/\bMarketingPageShell\b/.test(read('packages/seo/MarketingPageShell.jsx') || '') && !/overflow-hidden/.test((read('packages/seo/MarketingPageShell.jsx') || '').split('\n').filter((l) => l.includes('min-h-screen')).join('\n')), 'MarketingPageShell.jsx does not clip with overflow-hidden (a sticky header would stop sticking)')
   const tax = read('services/seo/taxonomy.js')
   check(!!tax && /'\/shipping'/.test(tax), 'sitemap list includes /shipping')
   check(!!tax && /'\/refund'/.test(tax), 'sitemap list still includes /refund')
