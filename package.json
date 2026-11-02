@@ -136,7 +136,7 @@
         "test:e2e:interview-video-conversation": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/interview-video-conversation.spec.js",
         "test:e2e:interview-avatar-fallback": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/interview-avatar-fallback.spec.js",
         "test:e2e:interview-live-call": "E2E_FAKE_SIMLI=1 bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/interview-live-call.spec.js",
-        "test:policy-content": "node --import ./scripts/lib/register-at-alias.mjs tests/policy/policy-content.test.mjs",
+        "test:policy-content": "node --import ./scripts/lib/register-at-alias.mjs tests/policy/policy-content.test.mjs && NCJ_BILLING_MODE=subscriptions node --import ./scripts/lib/register-at-alias.mjs tests/policy/policy-content.test.mjs",
         "test:site-copy": "node --import ./scripts/lib/register-at-alias.mjs tests/policy/site-copy.test.mjs",
         "test:billing": "for f in tests/billing/*.test.mjs; do node --import ./scripts/lib/register-at-alias.mjs \"$f\" || exit 1; done",
         "test:e2e:billing": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/billing-section.spec.js",

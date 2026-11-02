@@ -37,7 +37,7 @@ export default function Page() {
         <h2>Interview requests</h2>
         <p>Podcast, print, and TV interviews — please email <a href="mailto:press@notcookedjobs.com">press@notcookedjobs.com</a> with the outlet, format, and target date.</p>
         <h2>Fact check</h2>
-        <p>We aim to be a source you can trust. If any statistic or claim needs verification, email <a href="mailto:press@notcookedjobs.com">press@notcookedjobs.com</a> and we'll reply within {BUSINESS.policy.supportReplyBusinessDays} business days.</p>
+        <p>We aim to be a source you can trust. If any statistic or claim needs verification, email <a href="mailto:press@notcookedjobs.com">press@notcookedjobs.com</a> and we'll reply within {BUSINESS.policy.supportReplyWorkingDays} working days.</p>
       </MarketingPageShell>
     </>
   )

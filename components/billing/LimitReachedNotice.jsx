@@ -15,13 +15,14 @@
 // `onPurchased(result)` runs once the extra voice interview is paid for and confirmed (result.status is "complete", or "pending"
 // when Razorpay is still finishing; the credit then lands within a minute, and starting again before that can show this notice once more).
 import Link from 'next/link'
-import { Mic } from 'lucide-react'
+import { Mic, MessageSquare } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import RazorpayCheckoutButton from './razorpay-checkout-button'
 
 export default function LimitReachedNotice({ limit, onPurchased, onDismiss, className = '' }) {
   if (!limit) return null
   const pack = limit.canBuyVoicePack ? limit.voicePack : null
+  const Icon = limit.kind === 'text' ? MessageSquare : Mic
   return (
     <div
       role="alert"
@@ -31,7 +32,7 @@ export default function LimitReachedNotice({ limit, onPurchased, onDismiss, clas
     >
       <div className="flex items-start gap-3">
         <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl border border-primary/25 bg-primary/10 text-primary">
-          <Mic className="h-4 w-4" aria-hidden="true" />
+          <Icon className="h-4 w-4" aria-hidden="true" />
         </div>
         <div className="min-w-0 flex-1">
           <h3 className="text-base font-semibold text-foreground">{limit.headline}</h3>

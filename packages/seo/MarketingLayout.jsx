@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { SignedIn, SignedOut } from '@clerk/nextjs'
 import { GoldMandalaLogo } from '@/components/ds'
 import { Crown, ArrowRight, Sparkles } from 'lucide-react'
+import { openCookieSettings } from '@/packages/ui/consent/CookieConsent'
 
 const NAV = [
   { href: '/demo',              label: 'Live Demo' },
@@ -97,6 +98,7 @@ export function MarketingFooter() {
           <Link href="/shipping" className="hover:text-foreground transition">Delivery</Link>
           <Link href="/contact" className="hover:text-foreground transition">Contact</Link>
           <Link href="/cookies" className="hover:text-foreground transition">Cookies</Link>
+          <button type="button" onClick={openCookieSettings} data-testid="cookie-settings-link" className="uppercase tracking-[0.28em] hover:text-foreground transition">Cookie settings</button>
           <Link href="/status" className="hover:text-foreground transition">Status</Link>
         </div>
       </div>

@@ -5,10 +5,10 @@
 // voice_interviews) that never draw from the shared AI pool, they are taken atomically (reserveUsage), and a voice or video
 // interview can also be paid for with an extra-voice-interview credit: the plan's allowance goes first, then a credit.
 import { getPlanByCode, planFeatureLimit, planIsPremium, UNLIMITED } from './plan.registry.js'
-import { isKnownFeature, AI_FAIR_USAGE_CODE, featureResetPeriod, featureCategory } from './feature.registry.js'
+import { isKnownFeature, AI_FAIR_USAGE_CODE, featureResetPeriod, featureCategory, FEATURE_BY_CODE } from './feature.registry.js'
 import { usageService } from '@/services/usage/usage.service'
 import { repos } from '@/repositories'
-import { ERR, INTERVIEW_QUOTA_MESSAGES } from './errors.js'
+import { ERR, INTERVIEW_QUOTA_MESSAGES, notIncludedMessage } from './errors.js'
 import { eventBus } from '@/services/events/event.bus'
 import { voiceCredits } from './voice-credits.service.js'
 import { incrementWithin, decrementSlot, nextResetIso } from './atomic-usage.js'
@@ -156,7 +156,11 @@ export const entitlementEngine = {
         if (credits > 0) return buildDecision({ ok: true, code: 'ALLOWED', status: 200, message: 'ok', plan, correlationId: correlation_id, extra: { source: 'credit', credits, remaining: 0, limit: 0, used: 0, resets_at } })
         return buildDecision({ ok: false, ...ERR.VOICE_NOT_INCLUDED, plan, correlationId: correlation_id, extra: { feature: featureCode, credits: 0, remaining: 0, limit: 0, used: 0, resets_at, can_buy_voice_pack: true, voice_pack: voicePackInfo() } })
       }
-      return buildDecision({ ok: false, ...ERR.FEATURE_DISABLED, plan, correlationId: correlation_id })
+      if (featureCode === TEXT_INTERVIEW_FEATURE) {
+        return buildDecision({ ok: false, ...ERR.TEXT_NOT_INCLUDED, plan, correlationId: correlation_id, extra: { feature: featureCode, remaining: 0, limit: 0, used: 0, resets_at } })
+      }
+      // Any other tool the plan does not include: a 402 that says which plan it starts with (not a bare "disabled").
+      return buildDecision({ ok: false, ...ERR.PLAN_REQUIRED, message: notIncludedMessage(FEATURE_BY_CODE[featureCode]?.label, featureCode), plan, correlationId: correlation_id, extra: { feature: featureCode } })
     }
 
     // Fair-usage for AI-category features (both unlimited and quota'd). Interviews are not AI actions and never touch the pool.
@@ -269,8 +273,9 @@ export const entitlementEngine = {
         id: subscription.id, status: subscription.status, plan_code: subscription.plan_code, starts_at: subscription.starts_at, ends_at: endsAt,
         provider: subscription.provider || 'mock',
         cancel_at_cycle_end: subscription.cancel_at_cycle_end === true,
-        // The date the next payment is taken: only for a renewing plan that is not being cancelled.
-        renews_at: plan?.renewable && !cancelAtCycleEnd ? endsAt : null,
+        // The date the next payment is taken: only for a renewing plan that is not being cancelled. A pass (one payment for a period,
+        // `kind: 'one_time'`) never renews, whatever its plan could do in the other billing mode.
+        renews_at: plan?.renewable && !cancelAtCycleEnd && subscription.kind !== 'one_time' ? endsAt : null,
       } : null,
       is_premium: planIsPremium(plan),
       voice_credits: { balance: balance.balance, open_flags: (balance.flags || []).filter((f) => !f.resolved).length },

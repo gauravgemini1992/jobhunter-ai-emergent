@@ -113,11 +113,13 @@ await t.test('voice credits: a refund after the credit was spent leaves a flag; 
 
 await t.test('interview charges: an operator gives an interview back by session id, once, and the allowance or credit returns', async () => {
   const u = uid('ab-chg')
+  await giveSubscription(u, 'trial_pass', { daysLeft: 4, extra: { kind: 'one_time', provider_subscription_id: null } }) // Free has no typed interview; the pass has two
   const s1 = sid()
   const text = await gate.runInterviewStart({ userId: u, mode: 'text', via: 'test' }, async () => ({ id: s1 }))
   t.eq(text.denied, false)
+  t.eq((await gate.runInterviewStart({ userId: u, mode: 'text' }, async () => ({ id: sid() }))).denied, false, 'the second one of the pass')
   const blocked = await gate.runInterviewStart({ userId: u, mode: 'text' }, async () => ({ id: sid() }))
-  t.eq(blocked.denied, true, 'the one typed interview is used up')
+  t.eq(blocked.denied, true, 'both typed interviews of the pass are used up')
 
   const look = await get('/admin/interview-charges', `?session_id=${s1}`)
   t.eq([look.status, look.body.charge.feature, look.body.charge.status, look.body.charge.userId], [200, 'text_interviews', 'committed', u])

@@ -1,8 +1,9 @@
 // Checkout, in two steps.
 //
-//   startCheckout(userId, { planCode })   Makes the Razorpay order (Trial Pass, extra voice interview) or subscription (the
-//                                         renewing plans) and returns what Razorpay Checkout needs to open. The price is the
-//                                         catalog's; the browser sends a plan code and nothing else that matters.
+//   startCheckout(userId, { planCode })   Makes the Razorpay order (any plan sold as a pass, the extra voice interview) or the
+//                                         subscription (the paid plans, only in the "subscriptions" billing mode) and returns what
+//                                         Razorpay Checkout needs to open. The price is the catalog's; the browser sends a plan code
+//                                         and nothing else that matters.
 //   verifyCheckout(userId, body)          The browser's "payment done" callback. It proves the callback is genuine (HMAC with
 //                                         the key secret), that the order / subscription is the caller's own, asks Razorpay what
 //                                         really happened, and does the same thing the webhook would do. Whichever of verify and
@@ -11,7 +12,8 @@
 // Both can be handed a `provider` (tests pass one built on a stand-in for the Razorpay SDK).
 import { repos } from '@/repositories'
 import { getPlanByCode } from '@/services/entitlements/plan.registry'
-import { VOICE_PACK, PLAN_CATALOG_VERSION, catalogPlan } from '@/services/entitlements/plan.catalog'
+import { VOICE_PACK, PLAN_CATALOG_VERSION, MAX_PASS_AHEAD_DAYS, catalogPlan } from '@/services/entitlements/plan.catalog'
+import { BUSINESS } from '@/packages/seo/business'
 import { AI_FAIR_USAGE_CODE } from '@/services/entitlements/feature.registry'
 import { nextResetIso } from '@/services/entitlements/atomic-usage'
 import { usageService } from '@/services/usage/usage.service'
@@ -20,9 +22,10 @@ import { getPaymentProvider, paymentsEnabled } from './provider.factory.js'
 import { isRecurring } from './providers/razorpay/plan-ensure.js'
 import { createVoicePackOrder } from './voice-pack.service.js'
 import { fulfilOrderPayment } from './order-fulfilment.js'
+import { passKind } from './pass.service.js'
 import { findOrderRow, findSubscriptionRow, recordPaymentRow, short } from './payment-records.js'
 import { PaymentError, toPaymentError } from './payment-errors.js'
-import { formatResetDate } from '@/lib/billing/limit-error'
+import { formatResetDate, formatPassEndDate } from '@/lib/billing/limit-error'
 import { log } from '@/lib/logger'
 
 const isId = (v) => typeof v === 'string' && v.length > 0 && v.length <= 80
@@ -46,19 +49,59 @@ async function currentPlans(userId) {
   }).map((r) => ({ ...r, recurring: !!r.provider_subscription_id && r.kind !== 'one_time' }))
 }
 
+// How far ahead a plan can already be paid for when someone adds more of it (MAX_PASS_AHEAD_DAYS in the catalog: a little over
+// thirteen months). Adding time is allowed, but not without end: a slip of the finger should not park years of a plan.
+const DAY = 86400e3
+
+const blockedMessage = (code, message, r, name) => new PaymentError(code, { message, extra: { current_plan: { code: r.plan_code, name }, ends_at: r.current_end || null } })
+
 async function assertCanBuy(userId, plan) {
   const held = await currentPlans(userId)
-  const blocking = plan.trial ? held : held.filter((r) => r.recurring)
-  if (!blocking.length) return
-  const r = blocking.find((x) => x.status === 'cancelled') || blocking[0]
-  const name = (await getPlanByCode(r.plan_code))?.name || 'a plan'
-  const when = formatResetDate(r.current_end)
-  const message = r.status === 'cancelled' && when
-    ? `Your ${name} runs until ${when}. You can start a new plan after that.`
-    : plan.trial
-      ? `You already have ${name}, so a Trial Pass would add nothing.`
+
+  // A Trial Pass is for someone with no plan: anything they hold already makes it pointless.
+  if (plan.trial) {
+    if (!held.length) return
+    const r = held.find((x) => x.status === 'cancelled') || held[0]
+    const name = (await getPlanByCode(r.plan_code))?.name || 'a plan'
+    const when = formatResetDate(r.current_end)
+    const message = r.status === 'cancelled' && when ? `Your ${name} runs until ${when}. You can start a new plan after that.` : `You already have ${name}, so a Trial Pass would add nothing.`
+    throw blockedMessage('ALREADY_SUBSCRIBED', message, r, name)
+  }
+
+  // A paid plan. A plan that renews, and one still running that was bought for its period, are different cases.
+  const renewing = held.filter((r) => r.recurring)
+  if (renewing.length) {
+    const r = renewing.find((x) => x.status === 'cancelled') || renewing[0]
+    const name = (await getPlanByCode(r.plan_code))?.name || 'a plan'
+    const when = formatResetDate(r.current_end)
+    const message = r.status === 'cancelled' && when
+      ? `Your ${name} runs until ${when}. You can start a new plan after that.`
       : `You already have ${name}. To switch plans, cancel the renewal in Settings, then Billing, and start the new plan when this one ends.`
-  throw new PaymentError('ALREADY_SUBSCRIBED', { message, extra: { current_plan: { code: r.plan_code, name }, ends_at: r.current_end || null } })
+    throw blockedMessage('ALREADY_SUBSCRIBED', message, r, name)
+  }
+  if (isRecurring(plan)) return // a renewing plan is not blocked by a pass that is still running (the better plan counts while both run)
+
+  // Sold as a pass. A Trial Pass does not get in the way (the paid plan starts at once and the better plan counts); another paid plan does.
+  const paidPasses = []
+  for (const r of held) {
+    const p = await getPlanByCode(r.plan_code)
+    if (p && !p.trial) paidPasses.push({ r, p })
+  }
+  if (!paidPasses.length) return
+  const furthest = (list) => list.reduce((a, b) => (Date.parse(b.r.current_end) > Date.parse(a.r.current_end) ? b : a))
+  const same = paidPasses.filter((x) => x.r.plan_code === plan.code)
+  const other = paidPasses.filter((x) => x.r.plan_code !== plan.code)
+  if (other.length) {
+    const { r, p } = furthest(other)
+    const when = formatPassEndDate(r.current_end)
+    throw blockedMessage('ALREADY_SUBSCRIBED', `You already have ${p.name}${when ? ` until ${when}` : ''}. A different plan can be bought once it ends. To switch sooner, write to ${BUSINESS.emails.billing} and we will help.`, r, p.name)
+  }
+  const { r, p } = furthest(same)
+  const daysLeft = Math.ceil((Date.parse(r.current_end) - Date.now()) / DAY)
+  if (daysLeft >= MAX_PASS_AHEAD_DAYS) {
+    const when = formatPassEndDate(r.current_end)
+    throw blockedMessage('ALREADY_SUBSCRIBED', `Your ${p.name} already runs${when ? ` until ${when}` : ' for a long time'}, which is as far ahead as a plan can be bought. You can add more time closer to that date.`, r, p.name)
+  }
 }
 
 // The pricing page shows the CATALOG's prices; a checkout charges the STORED plan. Until the catalog upgrade has been applied to a
@@ -242,7 +285,7 @@ async function verifyOrder(userId, { orderId, paymentId, rzp, sleep }) {
 }
 
 const REJECTED = 'We could not match this payment to your order. If you were charged, write to billing@notcookedjobs.com and we will sort it out.'
-const kindOf = (planCode) => (planCode === VOICE_PACK.code ? 'voice_pack' : 'trial_pass')
+const kindOf = (planCode) => (planCode === VOICE_PACK.code ? 'voice_pack' : passKind(catalogPlan(planCode)))
 
 async function verifySubscription(userId, { subscriptionId, paymentId, rzp }) {
   const row = await findSubscriptionRow(subscriptionId)

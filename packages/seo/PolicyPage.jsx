@@ -134,7 +134,7 @@ export function PolicyContactBox() {
     <aside aria-label="Questions about this page" className="glass mt-10 rounded-3xl p-5 md:p-6">
       <div className="font-display text-xl leading-tight text-foreground/95">Questions about this page?</div>
       <p className="mt-2 text-[13px] text-muted-foreground">
-        Write to us. We answer email {policy.supportHours}, and reply to most messages within {policy.supportReplyBusinessDays} business days.
+        Write to us. We answer email {policy.supportHours}, and reply to most messages within {policy.supportReplyWorkingDays} working days.
       </p>
       <p className="mt-3 text-[13px] text-muted-foreground">
         Help: <a href={`mailto:${emails.support}`}>{emails.support}</a>. Billing and refunds: <a href={`mailto:${emails.billing}`}>{emails.billing}</a>. Privacy: <a href={`mailto:${emails.privacy}`}>{emails.privacy}</a>. Every address and the Grievance Officer are on the <Link href="/contact">Contact</Link> page.

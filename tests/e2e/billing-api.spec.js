@@ -56,12 +56,15 @@ test.describe('Billing API', () => {
   }
   const post = (request, path, data, headers = {}) => request.post(path, { data, headers: { 'content-type': 'application/json', ...headers } })
 
-  test('a new person is on Free, sees five meters, voice not included, and payments not enabled', async ({ request }) => {
+  test('a new person is on Free (4 AI actions, 5 job searches, nothing else), sees five meters, and payments are not enabled', async ({ request }) => {
     const s = await summary(request)
     expect([s.plan.code, s.status, s.payments_enabled, s.subscription]).toEqual(['free', 'free', false, null])
+    // Plans are sold as one-time passes unless the operator turns renewing plans on (NCJ_BILLING_MODE=subscriptions, see docs/billing.md).
+    expect([s.billing_mode, s.pass_period_label]).toEqual([/^\s*subscriptions\s*$/i.test(process.env.NCJ_BILLING_MODE || '') ? 'subscriptions' : 'passes', null])
     expect(s.usage.map((m) => m.key)).toEqual(['ai_actions', 'text_interviews', 'voice_interviews', 'job_search', 'pdf_export'])
     const by = Object.fromEntries(s.usage.map((m) => [m.key, m]))
-    expect([by.ai_actions.limit, by.text_interviews.limit, by.voice_interviews.included]).toEqual([30, 1, false])
+    expect([by.ai_actions.limit, by.job_search.limit], 'what Free includes').toEqual([4, 5])
+    expect([by.text_interviews.included, by.voice_interviews.included, by.pdf_export.included], 'typed interviews, voice and video, and downloads are not part of Free').toEqual([false, false, false])
     expect(s.voice_credits).toEqual({ balance: 0 })
     expect([s.voice_pack.code, s.voice_pack.price_label]).toEqual(['voice_pack_1', '₹99'])
     expect(s.payments).toEqual([])
@@ -91,15 +94,28 @@ test.describe('Billing API', () => {
     }
   })
 
-  test('a typed interview that cannot start (no resume) is a 400 and the allowance is given back, every time', async ({ request }) => {
+  test('Free has no typed interview (a 402 the page can read); on a pass one that cannot start (no resume) is a 400 and the allowance is given back, every time', async ({ request }) => {
+    const none = await post(request, '/api/interview/start', { mode: 'text', interview_type: 'behavioral' })
+    const refusal = await none.json()
+    expect([none.status(), refusal.code, refusal.feature, refusal.limit_reached, refusal.can_buy_voice_pack, refusal.upgrade_url], 'Free').toEqual([402, 'TEXT_NOT_INCLUDED', 'text_interviews', true, false, '/pricing'])
+    expect(refusal.error).toContain('Typed interviews are not part of your plan')
+
+    // A Trial Pass (two typed interviews), written the way the payment code writes a one-time pass.
+    const now = Date.now()
+    await db.collection('subscriptions').insertOne({
+      id: 'sub_e2e_pass_1', userId: USER, provider: 'razorpay', plan_code: 'trial_pass', kind: 'one_time', provider_subscription_id: null, status: 'active',
+      current_start: new Date(now - 86400e3).toISOString(), current_end: new Date(now + 5 * 86400e3).toISOString(),
+      created_at: new Date(now).toISOString(), updated_at: new Date(now).toISOString(),
+    })
     for (let i = 0; i < 3; i++) {
       const res = await post(request, '/api/interview/start', { mode: 'text', interview_type: 'behavioral' })
       const body = await res.json()
       expect([res.status(), body.code], `try ${i + 1}`).toEqual([400, 'NO_RESUME'])
     }
     const s = await summary(request)
+    expect([s.plan.code, s.status]).toEqual(['trial_pass', 'pass'])
     const typed = s.usage.find((m) => m.key === 'text_interviews')
-    expect([typed.used, typed.remaining], 'the single typed interview of the month is still there').toEqual([0, 1])
+    expect([typed.used, typed.remaining], 'both typed interviews of the pass are still there').toEqual([0, 2])
   })
 
   test('a signed webhook adds the extra voice interview once; a wrong signature or a changed body is refused', async ({ request }) => {

@@ -12,6 +12,8 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/packages/utils/cn'
 import { formatResetDate } from '@/lib/billing/limit-error'
+import { formatInr } from '@/services/entitlements/plan.catalog'
+import { BUSINESS } from '@/packages/seo/business'
 import RazorpayCheckoutButton from './razorpay-checkout-button'
 
 const CARD = 'rounded-2xl border border-border/40 bg-background/40 p-5'
@@ -33,23 +35,32 @@ const STATUS_BADGE = {
   pass: { label: 'Trial Pass', variant: 'secondary' },
 }
 
+// A "pass" is one payment for a period. The Trial Pass keeps its own badge; a paid plan bought the same way is simply Active.
+function badgeFor(summary) {
+  if (summary.status === 'pass' && !summary.plan?.trial) return { label: 'Active', variant: 'default' }
+  return STATUS_BADGE[summary.status] || STATUS_BADGE.free
+}
+
 function planSentence(summary) {
   const { status, plan, subscription } = summary
   const ends = fmtDate(subscription?.ends_at)
   const renews = fmtDate(subscription?.renews_at || subscription?.ends_at)
   if (status === 'active') return renews ? `Renews on ${renews}.` : 'Your plan is active.'
   if (status === 'cancelling') return ends ? `Renewal cancelled. Your ${plan?.name || 'plan'} plan stays until ${ends}. Nothing is taken after that.` : 'Renewal cancelled. Your plan stays until the end of the period you paid for.'
-  if (status === 'pass') return ends ? `Your Trial Pass ends on ${ends}. It does not renew.` : 'Your Trial Pass does not renew.'
+  if (status === 'pass' && plan?.trial) return ends ? `Your Trial Pass ends on ${ends}. It does not renew.` : 'Your Trial Pass does not renew.'
+  if (status === 'pass') return ends ? `Your ${plan?.name || 'plan'} plan runs until ${ends}. It does not renew, so nothing is charged again.` : `Your ${plan?.name || 'plan'} plan does not renew.`
   return 'You are on the Free plan. Plans with more interviews and AI actions are on the pricing page.'
 }
 
-function PlanCard({ summary, onChanged }) {
+function PlanCard({ summary, onChanged, onExtended }) {
   const { plan, status, subscription } = summary
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
-  const badge = STATUS_BADGE[status] || STATUS_BADGE.free
+  const badge = badgeFor(summary)
   const ends = fmtDate(subscription?.ends_at)
+  // A paid plan bought as a pass can have more time added while it runs (the new period starts when this one ends).
+  const canExtend = summary.billing_mode === 'passes' && status === 'pass' && !plan?.trial && plan?.price_paise > 0 && summary.payments_enabled && !!summary.pass_period_label
 
   async function cancelRenewal() {
     setBusy(true); setError(null)
@@ -102,11 +113,19 @@ function PlanCard({ summary, onChanged }) {
           {subscription?.can_cancel ? (
             <Button type="button" variant="outline" className="rounded-2xl" onClick={() => setConfirming(true)} data-testid="cancel-renewal">Cancel renewal</Button>
           ) : null}
+          {canExtend ? (
+            <RazorpayCheckoutButton planCode={plan.code} className="rounded-2xl" onSuccess={(_response, result) => onExtended?.(result)}>
+              Add another {summary.pass_period_label}, {formatInr(plan.price_paise)}
+            </RazorpayCheckoutButton>
+          ) : null}
           {status !== 'active' ? (
             <Button asChild variant="outline" className="rounded-2xl"><Link href="/pricing">See plans</Link></Button>
           ) : null}
         </div>
       )}
+      {canExtend && !confirming ? (
+        <p className="mt-2 text-xs text-muted-foreground" data-testid="extend-note">The added time starts when your current time ends, so no day is lost. Nothing renews by itself.</p>
+      ) : null}
     </div>
   )
 }
@@ -180,7 +199,7 @@ function VoiceCreditsCard({ summary, onPurchased }) {
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
             An extra voice interview is one voice or video interview on top of whatever your plan includes. It is used after your
-            plan&apos;s monthly ones, and it never expires. If you have not used it, write to {email} within 7 days of paying and we will refund it.
+            plan&apos;s monthly ones, and it never expires. If you have not used it, write to {email} within {BUSINESS.policy.refundWindowWorkingDays} working days of paying and we will refund it.
           </p>
           <div className="mt-3">
             {enabled ? (
@@ -294,6 +313,13 @@ export default function BillingSection() {
     if (result?.status === 'pending') { setTimeout(load, 5000); setTimeout(load, 15000) }
   }, [load])
 
+  // The same for time added to a plan.
+  const afterExtend = useCallback(async (result) => {
+    toast.success(result?.status === 'pending' ? 'Payment received. The added time will show here in a moment.' : 'Time added to your plan.')
+    await load()
+    if (result?.status === 'pending') { setTimeout(load, 5000); setTimeout(load, 15000) }
+  }, [load])
+
   return (
     <section data-testid="billing-section" aria-labelledby="billing-title">
       <h3 id="billing-title" className="font-semibold mb-1">Billing</h3>
@@ -314,7 +340,7 @@ export default function BillingSection() {
 
       {summary ? (
         <div className="space-y-4">
-          <PlanCard summary={summary} onChanged={load} />
+          <PlanCard summary={summary} onChanged={load} onExtended={afterExtend} />
           <UsageCard usage={summary.usage} />
           <VoiceCreditsCard summary={summary} onPurchased={afterPurchase} />
           <HistoryCard payments={summary.payments || []} />

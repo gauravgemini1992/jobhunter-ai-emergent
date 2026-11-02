@@ -15,12 +15,14 @@
 // plan.registry.js's seedPlans() clears the stored id when a catalog upgrade changes the price or period; this file also
 // protects against the other ways it can go stale (a price edited in the admin, an id synced by the old code).
 import { repos } from '@/repositories'
-import { catalogPlan } from '@/services/entitlements/plan.catalog'
+import { catalogPlan, billingMode } from '@/services/entitlements/plan.catalog'
 import { log } from '@/lib/logger'
 import { v4 as uuidv4 } from 'uuid'
 
-// Which of our plans are RECURRING and need a Razorpay Plan record? Trial Pass is one-time: no Razorpay Plan required.
-export function isRecurring(plan) {
+// Which of our plans are RECURRING and need a Razorpay Plan record? Trial Pass is one-time: no Razorpay Plan required. And when the
+// paid plans are sold as passes (the default billing mode, see plan.catalog.js) none of them renews, so none needs one.
+export function isRecurring(plan, mode = billingMode()) {
+  if (mode !== 'subscriptions') return false
   if (!plan?.duration_days) return false
   if (plan.trial) return false
   if (plan.code === 'free') return false
@@ -63,7 +65,8 @@ export async function ensureRazorpayPlan(planCode, { provider, sleep = (ms) => n
     await repos.pricing.upsert(fromCatalog)
     stored = await col.findOne({ code: planCode })
   }
-  if (!isRecurring(stored)) throw fail('PLAN_NOT_RECURRING', `Plan ${planCode} is not a subscription plan`)
+  // "Is this the kind of plan that has a Razorpay Plan" does not depend on how plans are sold right now (checkout decides that).
+  if (!isRecurring(stored, 'subscriptions')) throw fail('PLAN_NOT_RECURRING', `Plan ${planCode} is not a subscription plan`)
   if (!Number.isInteger(stored.price_paise) || stored.price_paise <= 0) throw fail('INVALID_AMOUNT', `Plan ${planCode} has no valid price`)
   const want = wantedRazorpayPlan(stored)
 

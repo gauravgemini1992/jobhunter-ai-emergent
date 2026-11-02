@@ -813,10 +813,13 @@ async function handler(request, { params }) {
       if (!sub && method === 'GET') { const d = await atsService.get(id, userId); return cors(d ? NextResponse.json(d) : NextResponse.json({ error: 'Not found' }, { status: 404 })) }
       if (sub === 'pdf' && method === 'GET') {
         const report = await atsService.get(id, userId); if (!report) return cors(NextResponse.json({ error: 'Not found' }, { status: 404 }))
+        // A PDF of the report is a PDF export like the resume's: plans without PDF export (Free) are told so, and every download counts.
+        const gate = await featureGate(userId, 'pdf_export'); if (!gate.ok) return cors(NextResponse.json(gate, { status: gate.status || 402 }))
         const resume = await repos.resume.findById(report.resumeId, userId)
         try {
           const buffer = await renderAtsReportPdf({ report, resume })
           const bytes = buffer instanceof Uint8Array ? buffer : Buffer.from(buffer)
+          await consume(userId, 'pdf_export', { format: 'ats_report' })
           return new Response(bytes, { status: 200, headers: {
             'Content-Type': 'application/pdf',
             'Content-Disposition': `attachment; filename="ATS_Report_${id}.pdf"`,

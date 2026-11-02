@@ -104,6 +104,25 @@ await t.test('the margins match the ones in the approved pricing model (a change
   }
 })
 
+// Allowances start again on the 1st of each UTC month, but a pass starts the day it is bought. A 30-day pass bought mid-month therefore
+// touches two calendar months and, in the worst case, a customer could use a whole month's allowance in each. The 40% rule above is for
+// one month's allowance; this test records what the worst case is, so the number is known rather than guessed. (Anchoring the
+// allowance to the pass start would remove it; see docs/billing.md, "Allowances and passes".)
+await t.test('worst case for a pass that straddles two calendar months: the whole allowance used in both months still earns something', () => {
+  const lines = []
+  for (const p of paid.filter((x) => !x.trial)) {
+    const buckets = p.duration_days >= 300 ? 13 : 2
+    const base = planMargin(p, VOICE.mid)
+    const lim = planLimits(p)
+    const cost = (lim.aiActions * ACTION + lim.textInterviews * TEXT_INTERVIEW + lim.voiceInterviews * VOICE.mid) * buckets
+    const fee = FEE_ORDER * base.price // passes are ordinary orders: the lower fee applies
+    const margin = (base.net - fee - cost) / base.net
+    lines.push(`${p.name.padEnd(18)} ${String(buckets).padStart(2)} buckets  margin ${pct(margin)}  (one bucket: ${pct(base.margin)})`)
+    t.ok(margin > 0, `${p.name} would lose money in the worst case: ${pct(margin)}`)
+  }
+  console.log(`\n       ${lines.join('\n       ')}\n`)
+})
+
 await t.test('sensitivity: the same table at the high voice cost (printed; a plan under 40% here is a labelled warning, not a failure)', () => {
   console.log('\n       plan                      price   cost@mid  margin@mid   cost@high  margin@high')
   for (const r of rows) {

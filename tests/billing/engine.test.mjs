@@ -20,13 +20,32 @@ const setCount = (u, feature, count, bucket = bucketNow()) => db.collection('fea
 let n = 0
 const charge = () => `chg_${++n}_${Math.random().toString(36).slice(2, 7)}`
 
-await t.test('Free: one typed interview a month, voice and video not included', async () => {
+await t.test('Free: no typed, voice or video interview; each refusal says what is missing and where to get it', async () => {
   const u = uid('free')
   const text = await engine.canUseFeature(u, 'text_interviews')
-  t.eq([text.ok, text.limit, text.remaining, text.plan], [true, 1, 1, 'free'])
+  t.eq([text.ok, text.code, text.status, text.plan, text.feature, text.limit, text.remaining], [false, 'TEXT_NOT_INCLUDED', 402, 'free', 'text_interviews', 0, 0])
+  t.ok(text.message.includes('Typed interviews are not part of your plan') && text.message.includes('Trial Pass') && text.message.includes('₹20'), text.message)
+  t.eq([text.can_buy_voice_pack, text.upgrade_url], [undefined, '/pricing'], 'no voice pack on a typed interview')
   const voice = await engine.canUseFeature(u, 'voice_interviews')
   t.eq([voice.ok, voice.code, voice.status, voice.can_buy_voice_pack], [false, 'VOICE_NOT_INCLUDED', 402, true])
   t.eq(voice.upgrade_url, '/pricing')
+})
+
+await t.test('Free: the paid-only tools say they are part of a pass or plan (a 402 with a message), not "disabled"', async () => {
+  const u = uid('free-gated')
+  // The message names the cheapest plan that really has the tool, from the catalog: the Trial Pass for these three ...
+  for (const [f, label] of [['resume_rewrite', 'Resume Rewrite'], ['pdf_export', 'PDF Export'], ['cover_letter_generation', 'Cover Letter']]) {
+    const d = await engine.canUseFeature(u, f)
+    t.eq([d.ok, d.code, d.status], [false, 'PLAN_REQUIRED', 402], f)
+    t.ok(d.message.startsWith(`${label}`) && d.message.includes('is not part of your plan') && d.message.includes('the Trial Pass (₹20 for 7 days)'), `${f}: ${d.message}`)
+    t.eq(d.feature, f)
+  }
+  // ... and Premium Monthly for the career coach, which the Trial Pass and Basic do not include.
+  const coach = await engine.canUseFeature(u, 'career_coach')
+  t.eq([coach.ok, coach.code, coach.status], [false, 'PLAN_REQUIRED', 402])
+  t.ok(coach.message.includes('Premium Monthly (₹400 for 30 days)') && !coach.message.includes('Trial Pass'), coach.message)
+  const ok = await engine.canUseFeature(u, 'resume_analysis')
+  t.eq([ok.ok, ok.limit, ok.remaining], [true, 2, 2], 'the two Free tools still work')
 })
 
 await t.test('an extra voice interview credit makes voice possible on Free, and the decision says it comes from a credit', async () => {

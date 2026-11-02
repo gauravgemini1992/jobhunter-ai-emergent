@@ -80,6 +80,21 @@ await t.test('a used-up typed-interview allowance has no voice-pack button, only
   t.ok(h.includes('See plans'))
 })
 
+await t.test('a Free person asking for a typed interview is told it is not part of the plan and pointed to the Trial Pass and the plans', () => {
+  const limit = parseLimitError(body({
+    code: 'TEXT_NOT_INCLUDED', feature: 'text_interviews', mode: 'text', plan: 'free', limit: 0, used: 0, remaining: 0, can_buy_voice_pack: false, voice_pack: PACK, resets_at: null,
+    error: 'Typed interviews are not part of your plan. They are included in the Trial Pass (₹20 for 7 days) and the paid plans.',
+  }), 402)
+  t.eq([limit.kind, limit.code, limit.canBuyVoicePack, limit.headline], ['text', 'TEXT_NOT_INCLUDED', false, 'Typed interviews are not part of your plan'])
+  t.ok(limit.detail.includes('Trial Pass') && limit.detail.includes('pricing'), limit.detail)
+  const h = html(limit)
+  t.ok(h.includes('data-testid="limit-reached-notice"') && h.includes('role="alert"'))
+  t.ok(h.includes('Typed interviews are not part of your plan'), 'headline')
+  t.ok(!h.includes('used this month') && !h.includes('starts again'), 'no "0 of 0 used" and no reset date on something that is not included')
+  t.ok(!h.includes('Buy extra voice interview'), 'a voice credit does not help a typed interview')
+  t.ok(/<a [^>]*href="\/pricing"[^>]*>See plans<\/a>/.test(h), 'link to the plans')
+})
+
 await t.test('the server decides whether the extra interview can be bought; the notice never invents the offer', () => {
   const limit = parseLimitError(body({ can_buy_voice_pack: false }), 402)
   t.ok(!html(limit).includes('Buy extra voice interview'))

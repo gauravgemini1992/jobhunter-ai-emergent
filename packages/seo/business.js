@@ -53,21 +53,22 @@ export const BUSINESS = {
   },
 
   // Numbers the policies promise. Every "within N days / hours" in the public text is one of these.
+  // "Working day" always means Monday to Friday, excluding public holidays in India (the text says so where it first matters).
   policy: {
-    updated: '1 November 2026',
+    updated: '2 November 2026',
     minAge: 18, // under 18 is a child under the Digital Personal Data Protection Act, 2023, so we do not offer the service to them
-    refundWindowDays: 7, // first payment on a paid plan, and an unused extra voice interview
-    lightUsePercent: 10, // at most this share of the plan's AI actions used, and no interview started, to qualify for the first-payment refund
-    renewalRefundHours: 48, // tell us this soon after a renewal charge
-    supportReplyBusinessDays: 2,
+    refundWindowWorkingDays: 7, // first purchase of a paid plan, and an unused extra voice interview: ask within this many working days of paying
+    lightUsePercent: 10, // at most this share of the plan's AI actions used, and no interview started, to qualify for the first-purchase refund
+    repeatRefundHours: 48, // a later purchase of a plan (bought again, or more time added): tell us this soon after paying and have not used it
+    refundCreditWorkingDays: 7, // an approved refund normally reaches the original payment method within this many working days of the approval
+    supportReplyWorkingDays: 2,
     grievanceAckHours: 24,
     grievanceResolveDays: 15,
-    refundProcessBusinessDays: 5, // we start an approved refund within this many business days
-    bankShowBusinessDays: '5 to 10', // banks usually show it this many business days later
     activationCheckMinutes: 30, // a plan or credit that is still not active this long after payment is a problem to report
     privacyRequestReplyDays: 30, // access, correction and deletion requests
     liabilityCapMonths: 3,
     supportHours: 'Monday to Friday, 09:00 to 19:00 IST',
+    workingDays: 'Monday to Friday, excluding public holidays in India',
     governingLaw: 'India',
     courts: 'Bengaluru, Karnataka',
   },

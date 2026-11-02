@@ -11,8 +11,16 @@ export function getConsent() {
   try { return JSON.parse(localStorage.getItem(LS_KEY) || 'null') } catch { return null }
 }
 export function setConsent(v) {
+  const before = getConsent()
   try { localStorage.setItem(LS_KEY, JSON.stringify({ ...v, at: new Date().toISOString() })) } catch {}
   try { window.dispatchEvent(new CustomEvent('ncj:consent-updated', { detail: v })) } catch {}
+  // Taking analytics back: a tool that has already started in this page cannot be unloaded, so the page starts again without it.
+  if (before?.analytics && !v?.analytics) { try { setTimeout(() => window.location.reload(), 200) } catch {} }
+}
+
+// "Cookie settings" in the site footer: reopens the preferences with the saved choice, so a choice can be changed as easily as it was made.
+export function openCookieSettings() {
+  try { window.dispatchEvent(new CustomEvent('ncj:open-cookie-settings')) } catch {}
 }
 
 export function CookieConsent() {
@@ -24,6 +32,18 @@ export function CookieConsent() {
     const c = getConsent()
     if (!c) setVisible(true)
     else setPrefs({ essential: true, analytics: !!c.analytics, marketing: !!c.marketing })
+  }, [])
+
+  // The footer's "Cookie settings" link asks for the preferences to be shown again.
+  useEffect(() => {
+    const open = () => {
+      const c = getConsent()
+      setPrefs({ essential: true, analytics: !!c?.analytics, marketing: !!c?.marketing })
+      setVisible(false)
+      setShowManage(true)
+    }
+    window.addEventListener('ncj:open-cookie-settings', open)
+    return () => window.removeEventListener('ncj:open-cookie-settings', open)
   }, [])
 
   const acceptAll = () => { setConsent({ essential: true, analytics: true, marketing: true }); setVisible(false) }

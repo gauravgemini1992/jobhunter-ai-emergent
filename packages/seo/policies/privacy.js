@@ -5,7 +5,7 @@
 // disagree; the list of service providers is checked against the integrations in tests/policy/policy-content.test.mjs.
 
 import { RETENTION_POLICIES } from '@/services/maintenance/retention.policy'
-import { B, P, mail, operatorSentence, grievanceBlocks } from './_shared'
+import { B, P, PASSES, mail, operatorSentence, grievanceBlocks } from './_shared'
 
 function days(collection) {
   const policy = RETENTION_POLICIES.find((p) => p.collection === collection)
@@ -47,7 +47,7 @@ export const privacy = {
             '**Jobs and applications.** The jobs you search for, save or mark as favourites, your saved searches, and the applications and offers you track, with the notes, dates and reminders you add.',
             '**Interviews.** The role, company and difficulty you choose, the questions asked, your answers as text, the scores and feedback, and, for video interviews, the recording and transcript described under Audio, video and recordings.',
             '**AI content.** Your messages to the career coach and what the AI tools write for you, such as rewrites, cover letters and roadmaps.',
-            '**Payments.** The records that Razorpay sends us: payment, order and subscription IDs, status, the type of payment method, amount, currency, the email address and phone number you gave at checkout and, depending on the method, details such as a UPI address or the last four digits and network of a card. We never receive your full card number, CVV, UPI PIN or net banking password.',
+            `**Payments.** The records that Razorpay sends us: payment and order ${PASSES ? '' : 'and subscription '}IDs, status, the type of payment method, amount, currency, the email address and phone number you gave at checkout and, depending on the method, details such as a UPI address or the last four digits and network of a card. We never receive your full card number, CVV, UPI PIN or net banking password.${PASSES ? ' We do not keep your card or UPI details for charging you again.' : ''}`,
             '**Usage and technical data.** Page visits (see Cookies and similar technology), crash reports, page speed measurements, a log of each AI request (the feature, provider, model, timing and size of the request, not its content), and the counters we need to apply your plan limits.',
             '**Settings and messages.** Your notification settings, the notifications we create for you, and the emails you send us.',
           ],
@@ -94,7 +94,7 @@ export const privacy = {
           items: [
             'run the features you ask for: analyse and rewrite your resume, match it against jobs, search for jobs, track applications and run practice interviews',
             'send your resume text, job descriptions, answers and messages to the AI providers listed below, so that they can produce your results',
-            'apply the limits of your plan, take payments and manage renewals and refunds',
+            PASSES ? 'apply the limits of your plan, take payments and process refunds' : 'apply the limits of your plan, take payments and manage renewals and refunds',
             'send the messages you have asked for, such as reminders and notifications, and reply when you write to us',
             'keep the Service secure, prevent abuse and fraud, and find and fix errors',
             'understand in general how the Service is used, so that we can improve it',
@@ -103,7 +103,7 @@ export const privacy = {
         },
         {
           type: 'p',
-          text: `**Why we may do this.** We process your personal data because you have given your consent, by creating an account and by choosing to use a feature, and so that we can provide the Service you asked for. You can withdraw your consent at any time by writing to ${mail('privacy')}. If you do, we may no longer be able to provide the parts of the Service that need that data.`,
+          text: `**Why we may do this.** We process your personal data because you have given your consent, by creating an account and by choosing to use a feature, and so that we can provide the Service you asked for. You can withdraw your consent at any time by writing to ${mail('privacy')}, and you can withdraw your consent to analytics cookies yourself, at any time, with the "Cookie settings" link at the bottom of every page. If you withdraw your consent to the data we need to run your account, we may no longer be able to provide the parts of the Service that need it.`,
         },
         {
           type: 'p',
@@ -129,7 +129,7 @@ export const privacy = {
             ['OpenAI', 'AI language models, speech-to-text and text-to-speech', 'The text of your resume and of job descriptions, your answers and messages and, for video interviews, the audio of your recording'],
             ['Google Gemini', 'An alternative AI language model that we can use in place of OpenAI', 'The same kind of text that OpenAI receives, whenever Gemini is selected'],
             ['Simli', 'Moves the face of the AI interviewer in video interviews, where that option is on', "The interviewer's spoken questions as audio. It does not receive your answers, camera or microphone"],
-            ['Razorpay', 'Takes payments and manages renewals and refunds', 'Your payment details, which you enter on its checkout. We keep the payment records it sends us. See its [privacy policy](https://razorpay.com/privacy/)'],
+            ['Razorpay', PASSES ? 'Takes payments and processes refunds' : 'Takes payments and manages renewals and refunds', 'Your payment details, which you enter on its checkout. We keep the payment records it sends us. See its [privacy policy](https://razorpay.com/privacy/)'],
             ['Resend', 'Sends the email messages we send you', 'Your email address and the message'],
             ['Sentry', 'Finds and reports crashes', 'The error message, the page address and your browser and device details. It runs whether or not you accept analytics cookies'],
             ['Google Analytics 4', 'Measures how the Service is used, only if you accept analytics cookies', 'The pages you view and your browser and device details, with your IP address anonymised'],
@@ -161,7 +161,7 @@ export const privacy = {
           type: 'ul',
           items: [
             '**Essential.** Needed to sign you in and keep the Service secure. These are always on.',
-            '**Analytics.** Google Analytics 4 and Microsoft Clarity load only if you accept analytics cookies in the banner. Google Analytics 4 is set to anonymise IP addresses. Your choice is saved in your browser, not on our servers, and clearing this site\'s data in your browser shows the banner again so that you can choose again.',
+            '**Analytics.** Google Analytics 4 and Microsoft Clarity load only if you accept analytics cookies in the banner. Google Analytics 4 is set to anonymise IP addresses. Your choice is saved in your browser, not on our servers. You can change it at any time with the "Cookie settings" link at the bottom of every page; turning analytics off stops the tools straight away.',
             '**Marketing.** None are in use.',
           ],
         },

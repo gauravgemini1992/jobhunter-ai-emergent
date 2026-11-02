@@ -1,7 +1,7 @@
 // Shipping and Delivery Policy. Not Cooked Jobs is a digital service, so this page explains how a paid plan or credit is
 // delivered, and what to do when it is not. Plain data, no React; numbers come from business.js.
 
-import { P, mail } from './_shared'
+import { P, PASSES, mail } from './_shared'
 
 export const shipping = {
   slug: 'shipping',
@@ -29,8 +29,16 @@ export const shipping = {
       blocks: [
         {
           type: 'p',
-          text: 'A plan or credit is switched on electronically as soon as Razorpay confirms your payment to us. This normally happens within minutes. You can see your plan and your allowances under Settings → Billing.',
+          text: 'A plan or credit is switched on electronically as soon as Razorpay confirms your payment to us. This normally happens within minutes. You can see your plan, the date it ends and your allowances under Settings → Billing.',
         },
+        ...(PASSES
+          ? [
+              {
+                type: 'p',
+                text: 'A paid plan runs for the period you bought, counted from the moment your payment is confirmed. If you buy the same plan while it is still running, the new period starts when the running one ends. Nothing renews.',
+              },
+            ]
+          : []),
         {
           type: 'p',
           text: 'Some payments take longer to confirm, for example a UPI or netbanking payment that your bank leaves pending. Access starts when the payment is confirmed, not when you first try to pay.',
@@ -47,7 +55,7 @@ export const shipping = {
         },
         {
           type: 'p',
-          text: `We reply within ${P.supportReplyBusinessDays} business days. Please write as soon as you see the problem, so that we can find the payment while it is fresh.`,
+          text: `We reply within ${P.supportReplyWorkingDays} working days. Please write as soon as you see the problem, so that we can find the payment while it is fresh.`,
         },
       ],
     },

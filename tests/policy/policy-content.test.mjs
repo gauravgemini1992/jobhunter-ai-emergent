@@ -8,6 +8,9 @@
 // browser; tests/e2e/policy-pages.spec.js then checks how the pages look.
 //
 // Run:    node --import ./scripts/lib/register-at-alias.mjs tests/policy/policy-content.test.mjs
+// Modes:  the pages follow NCJ_BILLING_MODE (passes: one payment per period, nothing renews = the default; subscriptions: the paid plans
+//         renew). The text must describe what really happens in the mode it was built for, so run it in both:
+//         NCJ_BILLING_MODE=subscriptions node --import ./scripts/lib/register-at-alias.mjs tests/policy/policy-content.test.mjs
 // Strict: NCJ_POLICY_STRICT=1 ...  also FAILS while the operator details (legal name, address, phone, Grievance Officer's
 //         name) are still empty in packages/seo/business.js. Without it the gap is only printed as a WARNING, so the
 //         build stays green while the details are being collected. Run it strict before the pages go live.
@@ -152,15 +155,16 @@ if (ready) {
     check(typeof addr === 'string' && addr === `${key}@notcookedjobs.com`, `email ${key}@notcookedjobs.com is defined`, `got ${addr}`)
   }
   check(P.minAge === 18, 'minimum age is 18')
-  check(P.updated === '1 November 2026', 'policies are dated 1 November 2026')
-  check(P.refundWindowDays === 7, 'refund window is 7 days')
+  check(P.updated === '2 November 2026', 'policies are dated 2 November 2026')
+  check(P.refundWindowWorkingDays === 7, 'refund window is 7 working days')
   check(P.lightUsePercent === 10, 'light-use threshold is 10 percent')
-  check(P.renewalRefundHours === 48, 'renewal refund window is 48 hours')
-  check(P.supportReplyBusinessDays === 2, 'support replies within 2 business days')
+  check(P.repeatRefundHours === 48, 'a repeat purchase can be refunded within 48 hours')
+  check(P.refundCreditWorkingDays === 7, 'an approved refund normally reaches the payer within 7 working days')
+  check(P.supportReplyWorkingDays === 2, 'support replies within 2 working days')
   check(P.grievanceAckHours === 24, 'grievance acknowledged within 24 hours')
   check(P.grievanceResolveDays === 15, 'grievance resolved within 15 days')
-  check(P.refundProcessBusinessDays === 5, 'refunds started within 5 business days')
-  check(P.bankShowBusinessDays === '5 to 10', 'banks show a refund in 5 to 10 business days')
+  check(typeof P.workingDays === 'string' && /Monday to Friday/.test(P.workingDays) && /public holidays/.test(P.workingDays), 'a working day is defined as Monday to Friday, excluding public holidays')
+  for (const gone of ['refundWindowDays', 'renewalRefundHours', 'supportReplyBusinessDays', 'refundProcessBusinessDays', 'bankShowBusinessDays']) check(!(gone in P), `the old key ${gone} is gone from business.js (it was replaced by a working-day key)`)
   check(P.governingLaw === 'India' && /Bengaluru, Karnataka/.test(P.courts || ''), 'governing law India, courts at Bengaluru, Karnataka')
   check(Number.isInteger(P.privacyRequestReplyDays) && Number.isInteger(P.activationCheckMinutes) && Number.isInteger(P.liabilityCapMonths), 'privacy-reply days, activation minutes and liability months are numbers')
   check(typeof P.supportHours === 'string' && /09:00/.test(P.supportHours) && /19:00/.test(P.supportHours) && /IST/.test(P.supportHours), 'support hours are 09:00 to 19:00 IST')
@@ -178,7 +182,6 @@ if (ready) {
   for (const [code, paise] of Object.entries(APPROVED)) check(planOf(code)?.price_paise === paise, `catalog price of ${code} is the approved ${paise / 100} rupees`, `got ${planOf(code)?.price_paise}`)
   check(catalog.VOICE_PACK?.price_paise === 9900 && catalog.VOICE_PACK?.credits === 1, 'extra voice interview pack is 99 rupees for 1 credit')
   check(planOf('trial_pass')?.duration_days === 7 && planOf('trial_pass')?.renewable === false, 'Trial Pass lasts 7 days and does not renew')
-  check(planOf('trial_pass')?.duration_days === P.refundWindowDays, 'Trial Pass length and the refund window are both 7 days (the text uses them for different things)')
   for (const code of ['basic_monthly', 'premium_monthly', 'basic_yearly', 'premium_yearly']) check(planOf(code)?.renewable === true, `${code} renews`)
   for (const p of plans) {
     for (const code of ['resume_builder', 'job_tracker', 'analytics_dashboard']) {
@@ -193,6 +196,14 @@ if (ready) {
   check(planOf('premium_yearly').price_paise < 12 * planOf('premium_monthly').price_paise, 'Premium Yearly costs less than twelve Premium Monthly payments')
   const fl = limits('free')
   check(fl.voiceInterviews === 0 && fl.careerCoach === false && fl.linkedinReview === false, 'Free has no voice interviews, coach or LinkedIn review')
+  check(fl.textInterviews === 0 && fl.pdfExports === 0, 'Free has no text interviews and no PDF export (the owner wants little to be free)')
+
+  // The pages follow the billing mode, so every check below that depends on it asks the same helper the pages ask.
+  const MODE = shared?.MODE
+  const PASSES = shared?.PASSES === true
+  check(MODE === 'passes' || MODE === 'subscriptions', `billing mode is passes or subscriptions (this run: ${MODE})`)
+  check(PASSES === (MODE === 'passes'), 'PASSES agrees with MODE')
+  console.log(`       (billing mode for this run: ${MODE})`)
 
   // -------------------------------------------------------------------------------------------------------------------
   section('markup helper — the only inline formatting the pages allow')
@@ -232,7 +243,8 @@ if (ready) {
   for (const pol of retentionMod.RETENTION_POLICIES) retentionDays.add(pol.maxAgeDays)
 
   const dayNumbersFor = (slug) => {
-    const base = new Set([P.refundWindowDays, planOf('trial_pass').duration_days, P.grievanceResolveDays, P.privacyRequestReplyDays])
+    // "N days": the length of a plan (7, 30; a year is written "a year"), the grievance and privacy-request promises.
+    const base = new Set([...plans.map((x) => x.duration_days).filter(Number.isFinite), P.grievanceResolveDays, P.privacyRequestReplyDays])
     if (slug === 'privacy') for (const d of retentionDays) base.add(d)
     return base
   }
@@ -313,15 +325,17 @@ if (ready) {
     // numbers followed by a unit must be one of the policy numbers
     const plain = markup.stripInline(texts.map((t) => t.text).join('\n'))
     const days = dayNumbersFor(slug)
-    for (const m of plain.matchAll(/(\d+)\s*-?\s*hours?\b/gi)) check([P.renewalRefundHours, P.grievanceAckHours].includes(Number(m[1])), `${slug}: "${m[0]}" is a policy number`)
-    for (const m of plain.matchAll(/(\d+)(?:\s+to\s+(\d+))?\s+business\s+days?\b/gi)) {
-      const val = m[2] ? `${m[1]} to ${m[2]}` : Number(m[1])
-      check([P.supportReplyBusinessDays, P.refundProcessBusinessDays, P.bankShowBusinessDays].includes(val), `${slug}: "${m[0]}" is a policy number`)
+    for (const m of plain.matchAll(/(\d+)\s*-?\s*hours?\b/gi)) check([P.repeatRefundHours, P.grievanceAckHours].includes(Number(m[1])), `${slug}: "${m[0]}" is a policy number`)
+    // "working days" are the one kind of day the pages use for support, refunds and credit; "business days" is not used any more.
+    for (const m of plain.matchAll(/(\d+)(?:\s+to\s+(\d+))?\s+working\s+days?\b/gi)) {
+      check([P.refundWindowWorkingDays, P.supportReplyWorkingDays, P.refundCreditWorkingDays].includes(Number(m[1])) && !m[2], `${slug}: "${m[0]}" is a policy number`)
     }
+    check(!/business\s+days?/i.test(plain), `${slug}: says "working days", never "business days" (one word for one thing)`)
     for (const m of plain.matchAll(/(\d+)\s*-?\s*days?\b/gi)) check(days.has(Number(m[1])), `${slug}: "${m[0]}" is a policy number`)
     for (const m of plain.matchAll(/(\d+)\s*minutes?\b/gi)) check(Number(m[1]) === P.activationCheckMinutes, `${slug}: "${m[0]}" is a policy number`)
     for (const m of plain.matchAll(/(\d+)\s*%/g)) check(Number(m[1]) === P.lightUsePercent, `${slug}: "${m[0]}" is a policy number`)
-    for (const m of plain.matchAll(/(\d+)\s*months?\b/gi)) check(Number(m[1]) === P.liabilityCapMonths, `${slug}: "${m[0]}" is a policy number`)
+    const aheadMonths = Math.round(catalog.MAX_PASS_AHEAD_DAYS / 30.4)
+    for (const m of plain.matchAll(/(\d+)\s*months?\b/gi)) check([P.liabilityCapMonths, aheadMonths].includes(Number(m[1])), `${slug}: "${m[0]}" is a policy number`)
     for (const m of plain.matchAll(/(\d+)\s*years?\b/gi)) check(Number(m[1]) === P.minAge, `${slug}: "${m[0]}" is a policy number`)
   }
 
@@ -358,7 +372,18 @@ if (ready) {
   has('terms', /AI interviewer/i, 'says the interviewer is AI')
   has('terms', /can be wrong/i, 'says AI output can be wrong')
   has('terms', /Razorpay/, 'names Razorpay as the payment processor')
-  has('terms', /renew automatically/i, 'says paid plans renew automatically')
+  if (PASSES) {
+    has('terms', /One payment, no renewal/, 'passes: says a paid plan is one payment and does not renew')
+    has('terms', /nothing to cancel/i, 'passes: says there is nothing to cancel')
+    has('terms', /does not renew/i, 'passes: says the plans do not renew')
+    has('terms', /Adding time, or changing plan/, 'passes: explains adding time and changing plan')
+    has('terms', /do not keep your card or UPI details/i, 'passes: says no card or UPI details are kept for charging again')
+    has('terms', /not from the day you pay/i, 'says allowances follow the calendar month, not the day of payment')
+    check(!/Cancel renewal|Renews automatically/i.test(plainOf(MODS.terms || { title: '', summary: '', sections: [] })), 'passes: the Terms never tell people to cancel a renewal that does not exist')
+  } else {
+    has('terms', /renew automatically/i, 'subscriptions: says paid plans renew automatically')
+    has('terms', /Renews automatically until you cancel/, 'subscriptions: the plans table says they renew until cancelled')
+  }
   has('terms', new RegExp(`${esc(fmt(planOf('trial_pass').price_paise))}`), 'quotes the Trial Pass price')
   has('terms', /one-time/i, 'says the Trial Pass is one-time')
   has('terms', /does not renew/i, 'says the Trial Pass does not renew')
@@ -367,7 +392,11 @@ if (ready) {
   has('terms', new RegExp(`${esc(fmt(catalog.VOICE_PACK.price_paise))}`), 'quotes the extra voice interview price')
   has('terms', /no cash value/i, 'says the voice credit has no cash value')
   has('terms', /transferred|not transferable/i, 'says the voice credit is not transferable')
-  has('terms', /Settings\s*→\s*Billing\s*→\s*"?Cancel renewal"?/, 'tells users where to cancel: Settings → Billing → Cancel renewal')
+  if (!PASSES) has('terms', /Settings\s*→\s*Billing\s*→\s*"?Cancel renewal"?/, 'subscriptions: tells users where to cancel: Settings → Billing → Cancel renewal')
+  has('terms', /electronic record/i, 'says the Terms are an electronic record (IT Act, 2000)')
+  has('terms', /Cookie Policy/, 'lists the Cookie Policy among the policies that are part of the Terms')
+  has('terms', /unused (part|days)[^.]*counted by the day|counted by the day/i, 'promises a refund of the unused part when we end access or take a feature away')
+  has('terms', /only to the extent that you caused them/i, 'limits the indemnity to what the user caused')
   has('terms', new RegExp(`${P.liabilityCapMonths} months`), 'caps liability at fees paid in the last 3 months')
   has('terms', /governed by the laws of India/i, 'is governed by Indian law')
   has('terms', /Bengaluru, Karnataka/, 'names the Bengaluru courts')
@@ -379,32 +408,51 @@ if (ready) {
     check(links.some((h) => h.startsWith('/privacy')), 'terms: links to the privacy policy')
     check(links.some((h) => h.startsWith('/pricing')), 'terms: links to the pricing page')
     check(links.some((h) => h.startsWith('/shipping')), 'terms: links to the delivery policy')
+    check(links.some((h) => h.startsWith('/cookies')), 'terms: links to the cookie policy')
   }
 
   section('refund — what it must say')
-  requireSections('refund', ['cancel', 'duplicate-or-wrong-charge', 'first-payment', 'renewal', 'trial-pass', 'voice-pack', 'technical-faults', 'failed-renewals', 'how-to-ask', 'chargebacks', 'contact'])
-  has('refund', /Settings\s*→\s*Billing\s*→\s*"?Cancel renewal"?/, 'tells users where to cancel')
-  has('refund', /end of (the|your) (paid )?(billing )?period/i, 'says cancelling takes effect at the end of the paid period')
+  requireSections('refund', ['cancel', 'duplicate-or-wrong-charge', 'first-payment', 'renewal', 'trial-pass', 'voice-pack', 'technical-faults', 'we-end-access', 'how-to-ask', 'disagree', 'chargebacks', 'contact'])
+  if (PASSES) {
+    requireSections('refund', ['cancel'])
+    has('refund', /Nothing renews/, 'passes: says nothing renews')
+    has('refund', /nothing to cancel/i, 'passes: says there is nothing to cancel')
+    has('refund', /ends by itself/i, 'passes: says a plan ends by itself on its end date')
+    has('refund', /Time you added/, 'passes: covers time added to a running plan')
+    has('refund', /bought again/i, 'passes: covers a plan bought again')
+    check(!MODS.refund?.sections.some((x) => x.id === 'failed-renewals'), 'passes: there is no "failed renewals" section when nothing renews')
+    check(!/Cancel renewal/.test(plainOf(MODS.refund || { title: '', summary: '', sections: [] })), 'passes: the refund policy never tells people to cancel a renewal that does not exist')
+  } else {
+    requireSections('refund', ['failed-renewals'])
+    has('refund', /Settings\s*→\s*Billing\s*→\s*"?Cancel renewal"?/, 'subscriptions: tells users where to cancel')
+    has('refund', /end of (the|your) (paid )?(billing )?period/i, 'subscriptions: says cancelling takes effect at the end of the paid period')
+    has('refund', /RBI/, 'subscriptions: mentions that recurring-payment notices follow RBI rules')
+    has('refund', /Razorpay/, 'subscriptions: mentions Razorpay for retries and notices')
+  }
+  has('refund', /A working day is Monday to Friday, excluding public holidays in India/, 'defines a working day')
+  has('refund', /day after you paid|counted from the next working day/i, 'says how working days are counted from the payment')
+  has('refund', /Reserve Bank of India/, 'refers to the Reserve Bank of India rules for failed payments that left the account')
+  has('refund', /Grievance Officer/, 'sends an unresolved refund complaint to the Grievance Officer')
+  has('refund', /consumer commission/i, 'keeps the right to approach a consumer commission')
   has('refund', /full refund/i, 'offers a full refund in the clear cases')
   has('refund', /twice|duplicate/i, 'covers duplicate charges')
   has('refund', /did not activate/i, 'covers a payment where the plan did not activate')
-  has('refund', new RegExp(`${P.refundWindowDays} days`), 'states the 7-day window')
+  has('refund', new RegExp(`${P.refundWindowWorkingDays} working days`), 'states the 7 working day window')
   has('refund', new RegExp(`${P.lightUsePercent}%`), 'states the 10% usage limit')
   has('refund', /text, voice or video interview/i, 'says starting an interview ends first-payment eligibility')
-  has('refund', new RegExp(`${P.renewalRefundHours} hours`), 'states the 48-hour renewal window')
+  has('refund', new RegExp(`${P.repeatRefundHours} hours`), 'states the 48-hour window for a repeat purchase')
   has('refund', new RegExp(esc(fmt(planOf('trial_pass').price_paise))), 'quotes the Trial Pass price')
   has('refund', /not refundable|non-refundable/i, 'says the Trial Pass is not refundable')
   has('refund', new RegExp(esc(fmt(catalog.VOICE_PACK.price_paise))), 'quotes the voice pack price')
   has('refund', /unused/i, 'says an unused voice pack can be refunded')
   has('refund', /restore/i, 'says a failed interview restores the credit')
   has('refund', /technical fault/i, 'names technical faults')
-  has('refund', /returns to the Free plan|back to the Free plan/i, 'says a failed renewal drops the account to Free')
-  has('refund', /data stays|keep your data|stays in your account/i, 'says data stays after a failed renewal')
-  has('refund', /Razorpay/, 'mentions Razorpay for retries and notices')
-  has('refund', /RBI/, 'mentions that recurring-payment notices follow RBI rules')
-  has('refund', new RegExp(`${P.supportReplyBusinessDays} business days`), 'replies within 2 business days')
-  has('refund', new RegExp(`${P.refundProcessBusinessDays} business days`), 'starts refunds within 5 business days')
-  has('refund', new RegExp(`${P.bankShowBusinessDays} business days`), 'says banks show it in 5 to 10 business days')
+  has('refund', /returns to the Free plan|back to the Free plan/i, 'says the account returns to Free when a plan ends')
+  has('refund', /data stays|keep your data|stays in your account/i, 'says data stays when a plan ends')
+  has('refund', /Razorpay/, 'mentions Razorpay')
+  has('refund', new RegExp(`${P.supportReplyWorkingDays} working days`), 'replies within 2 working days')
+  has('refund', new RegExp(`within ${P.refundCreditWorkingDays} working days of our approval`), 'says an approved refund normally reaches the payer within 7 working days')
+  has('refund', /full amount you paid/i, 'refunds the full amount paid')
   has('refund', /original payment method/i, 'refunds go to the original payment method')
   has('refund', new RegExp(esc(BUSINESS.emails.billing)), 'asks users to email billing')
   has('refund', /payment ID/i, 'asks for the payment ID')
@@ -418,6 +466,8 @@ if (ready) {
   has('shipping', new RegExp(`${P.activationCheckMinutes} minutes`), 'gives the 30-minute activation check')
   has('shipping', new RegExp(esc(BUSINESS.emails.billing)), 'asks users to email billing')
   has('shipping', /refund/i, 'offers a refund if it cannot be fixed')
+  has('shipping', new RegExp(`${P.supportReplyWorkingDays} working days`), 'replies within 2 working days')
+  if (PASSES) has('shipping', /Nothing renews/, 'passes: says a paid plan runs for the period bought and nothing renews')
 
   section('cookies — what it must say, and that it matches the code that loads the tools')
   requireSections('cookies', ['what-they-are', 'essential', 'analytics', 'marketing', 'payments', 'without-cookies', 'your-choices', 'contact'])
@@ -428,6 +478,7 @@ if (ready) {
   has('cookies', /anonymise/i, 'says Google Analytics anonymises IP addresses')
   has('cookies', /only if you accept|unless you accept/i, 'says analytics load only after consent')
   has('cookies', /Razorpay/, 'discloses the payment window')
+  has('cookies', /"Cookie settings" link at the bottom of every page/, 'tells people where to change their choice: the Cookie settings link in the footer')
   has('cookies', /Sentry/, 'discloses error monitoring')
   has('cookies', /whether or not you accept/i, 'is honest that visit records and error monitoring do not depend on the choice')
   has('cookies', /hash/i, 'says only a one-way hash of the IP address is kept')
@@ -446,6 +497,8 @@ if (ready) {
     const banner = read('packages/ui/consent/CookieConsent.jsx') || ''
     check(/const rejectAll[^\n]*analytics:\s*false/.test(banner) && /onClick=\{rejectAll\}\s+className="[^"]*"\s+aria-label="Dismiss"/.test(banner), 'cookies: closing the banner counts as Reject (CookieConsent.jsx)')
     check(/localStorage\.setItem\(LS_KEY/.test(banner), 'cookies: the choice is saved in local storage (CookieConsent.jsx)')
+    check(/export function openCookieSettings/.test(banner) && /ncj:open-cookie-settings/.test(banner), 'cookies: the banner file can be reopened from anywhere (openCookieSettings)')
+    check(/location\.reload\(\)/.test(banner), 'cookies: turning analytics off reloads the page so the tools really stop (CookieConsent.jsx)')
     const button = read('components/billing/razorpay-checkout-button.jsx') || ''
     check(/checkout\.razorpay\.com/.test(button) && /handleClick[\s\S]*await loadCheckoutScript\(\)/.test(button), 'cookies: the Razorpay script loads only when someone starts to pay (razorpay-checkout-button.jsx)')
     const app = read('app/cookies/page.jsx') || ''
@@ -455,6 +508,14 @@ if (ready) {
   section('privacy — what it must say')
   requireSections('privacy',['about', 'data-we-collect', 'how-we-use', 'service-providers', 'audio-video', 'retention', 'cookies', 'security', 'transfers', 'your-rights', 'children', 'changes', 'grievance-officer', 'contact'])
   has('privacy', /Digital Personal Data Protection Act, 2023/, 'refers to the DPDP Act 2023')
+  has('privacy', /"Cookie settings" link at the bottom of every page/, 'tells people where to change their analytics choice')
+  if (PASSES) {
+    has('privacy', /do not keep your card or UPI details for charging you again/i, 'passes: says no card or UPI details are kept for charging again')
+    check(!/subscription IDs?/i.test(plainOf(MODS.privacy || { title: '', summary: '', sections: [] })), 'passes: does not claim to hold subscription IDs')
+    has('privacy', /process refunds/i, 'passes: says Razorpay processes refunds (not renewals)')
+  } else {
+    has('privacy', /manage renewals and refunds/i, 'subscriptions: says Razorpay manages renewals and refunds')
+  }
   has('privacy', /Information Technology Act, 2000/, 'refers to the IT Act 2000')
   has('privacy', /do not (keep|store) the original/i, 'says the original resume file is not kept')
   has('privacy', /AES-256-GCM/, 'names the real encryption')
@@ -512,8 +573,9 @@ if (ready) {
       check(typeof c.label === 'string' && typeof c.who === 'string' && typeof c.reply === 'string' && c.reply.length > 5, `contact: card "${c.label}" has a label, a description and a reply time`)
     }
     check(plainOf(MODS.contact).includes(P.supportHours), 'contact: shows the support hours')
-    check(new RegExp(`${P.supportReplyBusinessDays} business days`).test(plainOf(MODS.contact)), 'contact: says replies come within 2 business days')
-    check(/no (phone|telephone)/i.test(plainOf(MODS.contact)), 'contact: is clear that there is no phone support')
+    check(new RegExp(`${P.supportReplyWorkingDays} working days`).test(plainOf(MODS.contact)), 'contact: says replies come within 2 working days')
+    if (BUSINESS.operator.phone) check(plainOf(MODS.contact).includes(BUSINESS.operator.phone), 'contact: shows the phone number once there is one')
+    else check(/no (phone|telephone)/i.test(plainOf(MODS.contact)), 'contact: is clear that there is no phone support while there is no phone number')
     const hasOperator = !!MODS.contact.sections.find((s) => s.id === 'operator-details')
     const opKnown = !!BUSINESS.operator.legalName
     check(hasOperator === opKnown, 'contact: the operator block appears exactly when the legal name is known', `block=${hasOperator} legalName=${opKnown}`)
@@ -523,7 +585,9 @@ if (ready) {
   }
 
   section('pricing FAQ — what it must say')
-  requireSections('pricing-faq', ['what-is-an-ai-action', 'at-the-limit', 'text-vs-voice', 'yearly-vs-monthly', 'renewals', 'refunds', 'taxes', 'payment-methods', 'free-plan'])
+  requireSections('pricing-faq', ['what-is-an-ai-action', 'at-the-limit', 'text-vs-voice', 'yearly-vs-monthly', 'renewals', 'refunds', 'taxes', 'payment-methods', 'free-plan', 'trial-pass', 'extra-voice'])
+  if (PASSES) requireSections('pricing-faq', ['adding-time'])
+  else check(!MODS['pricing-faq']?.sections.some((x) => x.id === 'adding-time'), 'subscriptions: there is no "adding time" question when plans renew')
   if (MODS['pricing-faq']) {
     const doc = MODS['pricing-faq']
     const whole = plainOf({ sections: doc.sections, title: '', summary: '' })
@@ -542,7 +606,7 @@ if (ready) {
       const line = tv.split('\n').find((x) => x.startsWith(p.name))
       check(!!line, `pricing FAQ: text-vs-voice has a line for ${p.name}`)
       if (line) {
-        check(hasNum(line, l.textInterviews), `pricing FAQ: ${p.name} line shows ${l.textInterviews} text interviews`, line)
+        check(l.textInterviews === 0 ? /no text/i.test(line) : hasNum(line, l.textInterviews), `pricing FAQ: ${p.name} line shows ${l.textInterviews} text interviews`, line)
         check(l.voiceInterviews === 0 ? /no voice/i.test(line) : hasNum(line, l.voiceInterviews), `pricing FAQ: ${p.name} line shows the voice allowance`, line)
       }
     }
@@ -551,20 +615,54 @@ if (ready) {
     check(/lower/i.test(yv) && /Premium Yearly/.test(yv), 'pricing FAQ: says Premium Yearly has lower limits, plainly')
     check(/less than (twelve|12) /i.test(yv), 'pricing FAQ: says the yearly plans cost less than twelve monthly payments')
     const r = sectionText(doc, 'renewals')
-    check(/renew automatically/i.test(r) && /Cancel renewal/.test(r) && /does not renew/i.test(r), 'pricing FAQ: explains renewals, cancelling and the Trial Pass')
+    if (PASSES) {
+      check(/^Do the plans renew automatically\?/.test(r) && /\bNo\./.test(r) && /nothing to cancel/i.test(r) && /one-time/i.test(r), 'pricing FAQ (passes): answers "No", says there is nothing to cancel and that the Trial Pass and voice interview are one-time')
+      const adding = sectionText(doc, 'adding-time')
+      check(/same plan again/i.test(adding) && /the day the running one ends/i.test(adding) && /about \d+ months/.test(adding), 'pricing FAQ (passes): explains adding time, when it starts and how far ahead')
+    } else {
+      check(/renew automatically/i.test(r) && /Cancel renewal/.test(r) && /does not renew/i.test(r), 'pricing FAQ (subscriptions): explains renewals, cancelling and the Trial Pass')
+    }
     check(textsOf(doc).some((t) => /\]\(\/refund/.test(t.text)), 'pricing FAQ: links to the refund policy')
     check(textsOf(doc).some((t) => /\]\(\/terms/.test(t.text)), 'pricing FAQ: links to the terms')
     const fp = sectionText(doc, 'free-plan')
-    check(fp.includes(String(fl.aiActions)) && fp.includes(String(fl.textInterviews)) && fp.includes(String(fl.jobSearches)) && fp.includes(String(fl.pdfExports)), 'pricing FAQ: Free plan limits match the catalog')
+    // Free is read from the catalog: the AI tools it has (each with its own small number), the job searches, and what it leaves out.
+    const freeCatalog = plans.find((p) => p.code === 'free')
+    check(hasNum(fp, fl.jobSearches), `pricing FAQ: the Free plan section states ${fl.jobSearches} job searches`, fp)
+    check(fl.textInterviews === 0 ? /does not include[^.]*text interviews/i.test(fp) : hasNum(fp, fl.textInterviews), 'pricing FAQ: the Free plan section matches the catalog on text interviews')
+    check(fl.voiceInterviews === 0 ? /does not include[^.]*voice and video interviews/i.test(fp) : hasNum(fp, fl.voiceInterviews), 'pricing FAQ: the Free plan section matches the catalog on voice interviews')
+    check(fl.pdfExports === 0 ? /does not include[^.]*PDF export/i.test(fp) : hasNum(fp, fl.pdfExports), 'pricing FAQ: the Free plan section matches the catalog on PDF export')
+    const leftOut = fp.includes('does not include') ? fp.slice(fp.indexOf('does not include')) : ''
+    const TOOL_WORDS = { resume_rewrite: /resume rewrite/i, cover_letter_generation: /cover letters/i, interview_preparation: /interview preparation/i, skill_gap_analysis: /skill-gap analysis/i, linkedin_analysis: /LinkedIn review/i, career_coach: /career coach/i }
+    for (const [code, word] of Object.entries(TOOL_WORDS)) {
+      const off = !freeCatalog.entitlements[code]?.enabled
+      check(word.test(leftOut) === off, `pricing FAQ: the Free plan section lists ${code} as not included exactly when the catalog says so`)
+    }
     // The Free plan's pool is larger than what its three capped tools can use. Anything that headlines the pool would make Free
     // look bigger than the paid Trial Pass, so the pages lead with the number of actions the plan really allows.
     const freePlan = plans.find((p) => p.code === 'free')
     const freeUsable = shared?.usableAiActions?.(freePlan)
-    check(Number.isFinite(freeUsable) && freeUsable > 0 && freeUsable < fl.aiActions, 'Free plan: usableAiActions() is below the pool (three capped tools cannot use the whole pool)')
-    check(hasNum(fp, freeUsable) && /pool/i.test(fp), 'pricing FAQ: the Free plan section states the usable number of AI actions and mentions the pool')
+    check(Number.isFinite(freeUsable) && freeUsable > 0 && freeUsable <= fl.aiActions, 'Free plan: usableAiActions() is a real number and never above the pool')
+    check(hasNum(fp, freeUsable), 'pricing FAQ: the Free plan section states the number of AI actions the plan really allows')
+    const freeCaps = shared?.cappedTools?.(freePlan) || []
+    check(freeCaps.length > 0 && freeCaps.every((c) => fp.includes(c)), `pricing FAQ: the Free plan section names its capped tools with their numbers (${freeCaps.join(', ')})`)
     for (const p of plans.filter((x) => x.price_paise > 0)) check(shared?.usableAiActions?.(p) === catalog.planLimits(p).aiActions, `${p.name}: usable AI actions equal its pool (every tool draws on the pool without its own cap)`)
     const faq = markup.faqFromSections(doc.sections)
     check(faq.length === doc.sections.length && faq.every((f) => f.q.endsWith('?') && f.a.length > 15), 'pricing FAQ: every entry is a question with an answer (usable as FAQ markup)')
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  section('billing mode — the pages describe what really happens')
+  {
+    const allText = LOADED.map((s) => plainOf(MODS[s])).join('\n')
+    if (PASSES) {
+      check(!/Renews automatically until you cancel|Cancel renewal|Paid every (month|year)/.test(allText), 'passes: no page says a plan renews or tells people to cancel a renewal')
+      check(/Nothing renews/.test(allText) && /does not renew/i.test(allText), 'passes: the pages say nothing renews')
+    } else {
+      check(/Renews automatically until you cancel/.test(allText) && /Cancel renewal/.test(allText), 'subscriptions: the pages say the plans renew, and where to cancel')
+      check(!/Nothing renews|nothing to cancel|One payment, no renewal/i.test(allText), 'subscriptions: no page claims that nothing renews')
+    }
+    // The wording must be the same whichever page a person reads: the 7 working day window appears on the refund page and in the FAQ.
+    check(MODS.refund && MODS['pricing-faq'] && /7 working days/.test(plainOf(MODS.refund)) && /7 working days/.test(plainOf(MODS['pricing-faq'])), 'the refund window is stated the same way on the refund page and in the pricing questions')
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -624,6 +722,7 @@ if (ready) {
   if (layout) {
     check(!/Founding/.test(layout), 'MarketingLayout.jsx has no Founding copy')
     check(/href: '\/pricing', +label: 'Pricing'/.test(layout), 'header nav says Pricing')
+    check(/Cookie settings/.test(layout) && /openCookieSettings/.test(layout) && /cookie-settings-link/.test(layout), 'footer has a "Cookie settings" button that reopens the cookie choices')
     check(/'\/refund'/.test(layout) && /'\/shipping'/.test(layout) && /'\/contact'/.test(layout) && /'\/terms'/.test(layout) && /'\/privacy'/.test(layout), 'footer links to terms, privacy, refund, delivery and contact')
   } else check(false, 'MarketingLayout.jsx can be read')
   const tax = read('services/seo/taxonomy.js')

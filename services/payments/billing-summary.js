@@ -4,7 +4,7 @@ import { repos } from '@/repositories'
 import { entitlementEngine, VOICE_FEATURE, TEXT_INTERVIEW_FEATURE } from '@/services/entitlements/entitlement.engine'
 import { AI_FAIR_USAGE_CODE } from '@/services/entitlements/feature.registry'
 import { getPlanByCode } from '@/services/entitlements/plan.registry'
-import { VOICE_PACK, formatInr } from '@/services/entitlements/plan.catalog'
+import { VOICE_PACK, formatInr, billingMode, periodLabel, planPriceLabel } from '@/services/entitlements/plan.catalog'
 import { paymentsEnabled } from './provider.factory.js'
 
 export const BILLING_EMAIL = 'billing@notcookedjobs.com'
@@ -20,16 +20,18 @@ function meter(key, label, q, extra = {}) {
   return { key, label, included: true, unlimited: false, used: q.used || 0, limit: q.limit, remaining: q.remaining, resets_at: q.resets_at || null, ...extra }
 }
 
-function priceLabel(plan) {
+// "₹400 for 30 days" when plans are sold as passes (what one payment buys); "₹400 a month" when they renew.
+function priceLabel(plan, mode) {
   if (!plan || !(plan.price_paise > 0)) return 'Free'
+  if (plan.trial || mode !== 'subscriptions') return planPriceLabel(plan)
   const p = formatInr(plan.price_paise)
-  if (plan.trial) return `${p} for ${plan.duration_days} days`
   if (plan.duration_days >= 300) return `${p} a year`
   if (plan.duration_days >= 25) return `${p} a month`
   return p
 }
 
 export async function getBillingSummary(userId) {
+  const mode = billingMode()
   const snap = await entitlementEngine.snapshot(userId)
   const f = snap.features || {}
   const sub = snap.subscription
@@ -60,7 +62,9 @@ export async function getBillingSummary(userId) {
   return {
     payments_enabled: paymentsEnabled(),
     support_email: BILLING_EMAIL,
-    plan: plan ? { code: plan.code, name: plan.name, price_paise: plan.price_paise, price_label: priceLabel(plan), renewable: !!plan.renewable, trial: !!plan.trial } : null,
+    billing_mode: mode, // "passes": a plan is one payment for its period and ends; "subscriptions": it renews until cancelled
+    plan: plan ? { code: plan.code, name: plan.name, price_paise: plan.price_paise, price_label: priceLabel(plan, mode), renewable: !!plan.renewable, trial: !!plan.trial } : null,
+    pass_period_label: plan && plan.price_paise > 0 ? periodLabel(plan) : null, // "30 days", "a year", "7 days": what one payment on this plan buys
     status,
     subscription: sub ? { status: sub.status, ends_at: sub.ends_at || null, renews_at: sub.renews_at || null, cancel_at_cycle_end: !!sub.cancel_at_cycle_end, can_cancel: canCancel } : null,
     usage,

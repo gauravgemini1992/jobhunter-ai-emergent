@@ -23,8 +23,9 @@ const PACK = { code: 'voice_pack_1', name: 'Extra voice interview', price_paise:
 const OPEN_SOON = 'Payments open soon. Write to billing@notcookedjobs.com and we will set you up.'
 
 const meter = (key, label, used, limit, extra = {}) => ({ key, label, included: true, unlimited: false, used, limit, remaining: limit - used, resets_at: FIRST_OF_NEXT_MONTH, ...extra })
+// A plan that RENEWS (billing mode "subscriptions", only used if the operator turns that mode on): "Cancel renewal" is its screen.
 const PAID = {
-  payments_enabled: true, support_email: 'billing@notcookedjobs.com',
+  payments_enabled: true, support_email: 'billing@notcookedjobs.com', billing_mode: 'subscriptions', pass_period_label: '30 days',
   plan: { code: 'basic_monthly', name: 'Basic', price_paise: 20000, price_label: '₹200 a month', renewable: true, trial: false },
   status: 'active',
   subscription: { status: 'active', ends_at: iso(23), renews_at: iso(23), cancel_at_cycle_end: false, can_cancel: true },
@@ -43,19 +44,44 @@ const PAID = {
   ],
 }
 const CANCELLING = { ...PAID, status: 'cancelling', subscription: { ...PAID.subscription, cancel_at_cycle_end: true, renews_at: null, can_cancel: false } }
+// The Free plan as the catalog now has it: 4 AI actions, 5 job searches, and no typed interviews, voice or video, or downloads.
+const NOT_INCLUDED = (key, label, extra = {}) => ({ key, label, included: false, unlimited: false, used: 0, limit: 0, remaining: 0, ...extra })
 const FREE = {
-  payments_enabled: false, support_email: 'billing@notcookedjobs.com',
+  payments_enabled: false, support_email: 'billing@notcookedjobs.com', billing_mode: 'passes', pass_period_label: null,
   plan: { code: 'free', name: 'Free', price_paise: 0, price_label: 'Free', renewable: false, trial: false },
   status: 'free', subscription: null,
   usage: [
-    meter('ai_actions', 'AI actions', 4, 30),
-    meter('text_interviews', 'Typed interviews', 1, 1),
-    { key: 'voice_interviews', label: 'Voice and video interviews', included: false, unlimited: false, used: 0, limit: 0, remaining: 0, credits: 0 },
+    meter('ai_actions', 'AI actions', 1, 4),
+    NOT_INCLUDED('text_interviews', 'Typed interviews'),
+    NOT_INCLUDED('voice_interviews', 'Voice and video interviews', { credits: 0 }),
     meter('job_search', 'Job searches', 1, 5),
-    meter('pdf_export', 'PDF exports', 0, 2),
+    NOT_INCLUDED('pdf_export', 'PDF exports'),
   ],
   voice_credits: { balance: 0 }, voice_pack: PACK, payments: [],
 }
+// A paid plan bought as a PASS (the default): one payment buys the period, it ends, nothing renews and there is nothing to cancel.
+const PASS = {
+  ...PAID, billing_mode: 'passes', pass_period_label: '30 days', status: 'pass',
+  plan: { code: 'basic_monthly', name: 'Basic Monthly', price_paise: 20000, price_label: '₹200 for 30 days', renewable: true, trial: false },
+  subscription: { status: 'active', ends_at: iso(23), renews_at: null, cancel_at_cycle_end: false, can_cancel: false },
+}
+const TRIAL_PASS = {
+  ...PASS, pass_period_label: '7 days',
+  plan: { code: 'trial_pass', name: 'Trial Pass', price_paise: 2000, price_label: '₹20 for 7 days', renewable: false, trial: true },
+  subscription: { status: 'active', ends_at: iso(5), renews_at: null, cancel_at_cycle_end: false, can_cancel: false },
+}
+
+// Stands in for https://checkout.razorpay.com/v1/checkout.js (the same stand-in as tests/e2e/pricing-checkout.spec.js): "pays" 50 ms after open().
+const FAKE_RAZORPAY = `
+  window.__rzp = { options: [] };
+  window.Razorpay = function (options) {
+    window.__rzp.options.push(options);
+    this.on = function () {};
+    this.open = function () {
+      setTimeout(function () { options.handler({ razorpay_payment_id: 'pay_E2E0002', razorpay_signature: 'sig_e2e', razorpay_order_id: options.order_id }); }, 50);
+    };
+  };
+`
 
 // The server, in miniature. `state.summary` is what the next GET returns; the posts record what the page sent.
 async function mockApi(page, state) {
@@ -149,7 +175,7 @@ for (const vp of [{ name: 'desktop', width: 1366, height: 900 }, { name: 'phone'
 
       await expect(page.getByTestId('credit-balance')).toHaveText('2')
       await expect(page.getByRole('button', { name: 'Buy extra voice interview, ₹99', exact: true })).toBeEnabled()
-      await expect(page.getByTestId('billing-credits')).toContainText('within 7 days')
+      await expect(page.getByTestId('billing-credits')).toContainText('within 7 working days of paying')
 
       if (phone) {
         await expect(page.getByTestId('history-list')).toBeVisible()
@@ -213,22 +239,120 @@ for (const vp of [{ name: 'desktop', width: 1366, height: 900 }, { name: 'phone'
       await expect(page.getByTestId('cancel-confirm')).toBeVisible()
     })
 
-    test('the Free plan: no cancel button, voice not included, payments opening soon, no history yet', async ({ page }) => {
+    test('the Free plan: no cancel button, no typed or voice interviews or downloads, payments opening soon, no history yet', async ({ page }) => {
       const state = { summary: FREE }
       await open(page, state)
       await expect(page.getByTestId('plan-name')).toHaveText('Free')
       await expect(page.getByTestId('plan-status')).toHaveText('Free')
+      await expect(page.getByTestId('plan-sentence')).toContainText('You are on the Free plan')
       await expect(page.getByRole('button', { name: 'Cancel renewal' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^Add another/ })).toHaveCount(0)
       await expect(page.getByRole('link', { name: 'See plans' })).toHaveAttribute('href', '/pricing')
-      await expect(page.getByTestId('meter-voice_interviews-value')).toHaveText('Not included')
-      await expect(page.getByTestId('meter-voice_interviews').getByRole('progressbar')).toHaveCount(0)
-      await expect(page.getByTestId('meter-text_interviews-value')).toHaveText('1 of 1 used')
+      await expect(page.getByTestId('meter-ai_actions-value')).toHaveText('1 of 4 used')
+      await expect(page.getByTestId('meter-job_search-value')).toHaveText('1 of 5 used')
+      for (const key of ['voice_interviews', 'text_interviews', 'pdf_export']) {
+        await expect(page.getByTestId(`meter-${key}-value`), `${key}: not part of Free`).toHaveText('Not included')
+        await expect(page.getByTestId(`meter-${key}`).getByRole('progressbar')).toHaveCount(0)
+      }
       await expect(page.getByTestId('credit-balance')).toHaveText('0')
       await expect(page.getByTestId('buy-disabled')).toBeDisabled()
       await expect(page.getByTestId('billing-credits')).toContainText('billing@notcookedjobs.com')
       await expect(page.getByTestId('history-empty')).toBeVisible()
       await shot(page, `billing-${vp.name}-free`)
       expect(await noSideScroll(page)).toBe(true)
+    })
+
+    test('a plan bought as a pass: says when it ends and that it does not renew, has nothing to cancel, and offers more time', async ({ page }) => {
+      const state = { summary: PASS }
+      await open(page, state)
+      const section = page.getByTestId('billing-section')
+
+      await expect(page.getByTestId('plan-name')).toHaveText('Basic Monthly')
+      await expect(page.getByTestId('plan-price')).toHaveText('₹200 for 30 days')
+      await expect(page.getByTestId('plan-status')).toHaveText('Active')
+      await expect(page.getByTestId('plan-sentence')).toHaveText(/^Your Basic Monthly plan runs until \d{1,2} \w+ \d{4}\. It does not renew, so nothing is charged again\.$/)
+      // Nothing renews, so there is nothing to cancel: no cancel button, and none of the renewal wording anywhere in the section.
+      await expect(section.getByRole('button', { name: /cancel/i })).toHaveCount(0)
+      await expect(page.getByTestId('cancel-renewal')).toHaveCount(0)
+      await expect(section).not.toContainText('Renews on')
+      await expect(section).not.toContainText('Renewal cancelled')
+      await expect(page.getByRole('link', { name: 'See plans' })).toHaveAttribute('href', '/pricing')
+
+      const more = section.getByRole('button', { name: 'Add another 30 days, ₹200', exact: true })
+      await expect(more).toBeEnabled()
+      await expect(page.getByTestId('extend-note')).toHaveText('The added time starts when your current time ends, so no day is lost. Nothing renews by itself.')
+      await expect(page.getByTestId('meter-ai_actions-value')).toHaveText('112 of 150 used')
+      await shot(page, `billing-${vp.name}-pass`)
+      expect(await noSideScroll(page), 'the page does not scroll sideways').toBe(true)
+      if (phone) {
+        const box = await more.boundingBox()
+        expect(box.x).toBeGreaterThanOrEqual(0)
+        expect(box.x + box.width, 'the add-time button fits the screen').toBeLessThanOrEqual(vp.width)
+      }
+
+      // With payments not open yet the click gets the same calm note as everywhere else, and asks for THIS plan.
+      await more.click()
+      await expect(page.getByTestId('checkout-notice')).toHaveText(OPEN_SOON)
+      await expect(page.getByTestId('checkout-error')).toHaveCount(0)
+      expect(JSON.parse(state.checkoutPosts[0])).toEqual({ planCode: 'basic_monthly' })
+      await expect(more).toBeEnabled()
+    })
+
+    test('the Trial Pass: says when it ends and that it does not renew; nothing to cancel and no "add another"', async ({ page }) => {
+      const state = { summary: TRIAL_PASS }
+      await open(page, state)
+      const section = page.getByTestId('billing-section')
+      await expect(page.getByTestId('plan-name')).toHaveText('Trial Pass')
+      await expect(page.getByTestId('plan-price')).toHaveText('₹20 for 7 days')
+      await expect(page.getByTestId('plan-status')).toHaveText('Trial Pass')
+      await expect(page.getByTestId('plan-sentence')).toHaveText(/^Your Trial Pass ends on \d{1,2} \w+ \d{4}\. It does not renew\.$/)
+      await expect(section.getByRole('button', { name: /cancel/i })).toHaveCount(0)
+      await expect(section.getByRole('button', { name: /^Add another/ })).toHaveCount(0)
+      await expect(page.getByTestId('extend-note')).toHaveCount(0)
+      await expect(page.getByRole('link', { name: 'See plans' })).toHaveAttribute('href', '/pricing')
+      await shot(page, `billing-${vp.name}-trial-pass`)
+      expect(await noSideScroll(page)).toBe(true)
+    })
+
+    test('a pass while payments are switched off offers no way to add time', async ({ page }) => {
+      const state = { summary: { ...PASS, payments_enabled: false } }
+      await open(page, state)
+      await expect(page.getByTestId('plan-sentence')).toContainText('It does not renew')
+      await expect(page.getByRole('button', { name: /^Add another/ })).toHaveCount(0)
+      await expect(page.getByTestId('extend-note')).toHaveCount(0)
+      await expect(page.getByTestId('buy-disabled')).toBeDisabled()
+    })
+
+    test('adding time: Razorpay opens at the server\'s amount, the proof goes back, and the page shows the later end date', async ({ page }) => {
+      const state = { summary: PASS }
+      await open(page, state)
+      const endsBefore = await page.getByTestId('plan-sentence').innerText()
+      // Test doubles on top of the page's own mocks (the last route registered wins): the checkout API makes an order, Razorpay's
+      // window "pays" at once, and the verify call is the moment the server would move the plan's end date.
+      await page.route('https://checkout.razorpay.com/**', (route) => route.fulfill({ contentType: 'application/javascript', body: FAKE_RAZORPAY }))
+      await page.route('**/api/payments/checkout', (route) => {
+        state.checkoutPosts = [...(state.checkoutPosts || []), route.request().postData()]
+        return route.fulfill({ json: { kind: 'order', order_id: 'order_E2E_MORE', amount: 20000, currency: 'INR', key_id: 'rzp_test_e2e', plan: { code: 'basic_monthly', name: 'Basic Monthly', currency: 'INR' } } })
+      })
+      await page.route('**/api/payments/verify', (route) => {
+        state.verifyPosts = [...(state.verifyPosts || []), route.request().postData()]
+        state.summary = { ...PASS, subscription: { ...PASS.subscription, ends_at: iso(53) } }
+        return route.fulfill({ json: { verified: true, status: 'complete', kind: 'pass' } })
+      })
+
+      await page.getByRole('button', { name: 'Add another 30 days, ₹200', exact: true }).click()
+      await expect(page.getByText('Time added to your plan.')).toBeVisible()
+      expect(JSON.parse(state.checkoutPosts[0])).toEqual({ planCode: 'basic_monthly' })
+      const options = await page.evaluate(() => window.__rzp.options[0])
+      expect([options.key, options.order_id, options.amount, options.currency, options.description]).toEqual(['rzp_test_e2e', 'order_E2E_MORE', 20000, 'INR', 'Basic Monthly'])
+      expect(JSON.parse(state.verifyPosts[0])).toEqual({ razorpay_payment_id: 'pay_E2E0002', razorpay_signature: 'sig_e2e', razorpay_order_id: 'order_E2E_MORE' })
+      // The page asked for the summary again and shows the later date (23 days -> 53 days from now).
+      await expect(async () => {
+        expect(await page.getByTestId('plan-sentence').innerText()).not.toBe(endsBefore)
+      }).toPass({ timeout: 15000 })
+      await expect(page.getByTestId('plan-sentence')).toHaveText(/^Your Basic Monthly plan runs until \d{1,2} \w+ \d{4}\. It does not renew, so nothing is charged again\.$/)
+      expect(state.summaryGets).toBeGreaterThanOrEqual(2)
+      await shot(page, `billing-${vp.name}-pass-extended`)
     })
 
     test('buying when the server says payments are not set up shows a calm note, not an error', async ({ page }) => {

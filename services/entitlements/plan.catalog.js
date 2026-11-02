@@ -3,10 +3,12 @@
 // Pure data and tiny pure helpers: NO imports, so the pricing page, the seeder, the checkout code and the tests
 // can all read it without pulling in the database layer.
 //
-// Approved on 1 Nov 2026 (prices unchanged since v3.1.1a; limits are new):
+// Approved on 1 Nov 2026 (prices unchanged since v3.1.1a; limits are new). Free was made lean on 2 Nov 2026 (catalog version 3)
+// because the owner does not want much to be free: it is a taste of the resume tools, and the Rs 20 Trial Pass is the way in to
+// everything else.
 //
 //   plan              price        AI actions   text interviews   voice interviews   (per month)
-//   Free              ₹0           30           1                 0
+//   Free              ₹0           4            0                 0                  (2 resume checks + 2 ATS matches)
 //   Trial Pass        ₹20 / 7 days 20           2                 0                  (for the 7 days)
 //   Basic monthly     ₹200         150          5                 1
 //   Premium monthly   ₹400         400          15                2
@@ -20,11 +22,28 @@
 // A text interview and a voice interview are separate allowances and do NOT use the pool.
 //
 // When anything in this file changes in a way that must reach plans already stored in the database, bump
-// PLAN_CATALOG_VERSION: seedPlans() then re-applies the catalog once to every stored plan that carries an older
-// version (it never touches razorpay_plan_id or the active/visible switches).
+// PLAN_CATALOG_VERSION and apply the catalog upgrade (services/entitlements/catalog-upgrade.js): the app never changes a stored
+// plan on its own, and a checkout of a plan whose stored copy is older than this version is refused until the upgrade is applied.
 
 export const UNLIMITED = -1 // sentinel — rendered as "Unlimited" everywhere
-export const PLAN_CATALOG_VERSION = 2
+export const PLAN_CATALOG_VERSION = 3
+
+// How the paid plans are SOLD (the plans themselves and their prices are the same either way).
+//   "passes" (the default)  One ordinary Razorpay payment buys the plan for its period (30 days, a year) and the plan then simply
+//                           ends. Nothing renews and no card or UPI mandate is kept. It needs only Razorpay's normal checkout, which
+//                           an individual account with no registered company can have.
+//   "subscriptions"         The four paid plans renew through Razorpay Subscriptions (a product Razorpay switches on per account).
+// Only the exact word "subscriptions" turns renewal on, so a typo in the setting can never start charging people again.
+// The Trial Pass and the extra voice interview are one payment in both modes.
+export function billingMode(env = process.env) {
+  const v = typeof env?.NCJ_BILLING_MODE === 'string' ? env.NCJ_BILLING_MODE.trim().toLowerCase() : ''
+  return v === 'subscriptions' ? 'subscriptions' : 'passes'
+}
+
+// In "passes" mode the same plan can be bought again while it runs, and the new period starts when the running one ends. This is how
+// far ahead that may go: a plan that already runs for this many days (or more) from today cannot be extended until it is closer to its
+// end. It keeps a mistake or a runaway script from stacking years of paid time, and it keeps the number the pages quote in one place.
+export const MAX_PASS_AHEAD_DAYS = 400
 
 function ent(enabled, quota, { priority = 'standard', fair_usage = false } = {}) {
   const unlimited = quota === UNLIMITED
@@ -39,14 +58,14 @@ const pooled = (opts = {}) => unl({ fair_usage: true, ...opts })
 
 export const SEED_PLANS = [
   {
-    code: 'free', name: 'Free', description: 'Get started with the core tools at no cost.',
+    code: 'free', name: 'Free', description: 'Check your resume and see how it matches a job, at no cost.',
     price_paise: 0, currency: 'INR', duration_days: null, trial: false, renewable: false,
     display_order: 1, visible: true, active: true, priority: 0,
-    fair_usage_monthly: 30,
+    fair_usage_monthly: 4, // = the two tools below (2 + 2), so the pool is never a second, hidden limit
     entitlements: {
-      resume_analysis:         on(3,  { fair_usage: true }),
-      ats_analysis:            on(3,  { fair_usage: true }),
-      resume_rewrite:          on(3,  { fair_usage: true }),
+      resume_analysis:         on(2,  { fair_usage: true }),
+      ats_analysis:            on(2,  { fair_usage: true }),
+      resume_rewrite:          off(),
       cover_letter_generation: off(),
       interview_preparation:   off(),
       linkedin_analysis:       off(),
@@ -55,10 +74,10 @@ export const SEED_PLANS = [
       job_search:              on(5),
       resume_builder:          unl(),
       job_tracker:             unl(),
-      pdf_export:              on(2),
+      pdf_export:              off(),
       analytics_dashboard:     unl(),
       future_ai_features:      off(),
-      text_interviews:         on(1),
+      text_interviews:         off(),
       voice_interviews:        off(),
     },
   },
@@ -228,4 +247,27 @@ export function catalogPlan(code) {
 export function formatInr(paise) {
   const rupees = Math.round(Number(paise) / 100)
   return '₹' + rupees.toLocaleString('en-IN')
+}
+
+// "7 days", "30 days", "a year": how long one payment on a plan lasts.
+export function periodLabel(plan) {
+  const d = Number(plan?.duration_days)
+  if (!Number.isFinite(d) || d <= 0) return ''
+  return d >= 360 ? 'a year' : `${d} days`
+}
+
+// "₹20 for 7 days", "₹200 for 30 days", "₹1,800 for a year", "Free". Worded by the length of one payment, so it is true
+// whether the person pays once for the period (a pass) or the plan renews.
+export function planPriceLabel(plan) {
+  if (!plan || !(plan.price_paise > 0)) return 'Free'
+  const period = periodLabel(plan)
+  return period ? `${formatInr(plan.price_paise)} for ${period}` : formatInr(plan.price_paise)
+}
+
+// The cheapest paid plan that includes a feature (a plan that lists it as enabled), or null when none does. Used for the
+// "it starts with ..." line of a refusal, so the message can never name a plan that does not have the feature.
+export function cheapestPlanIncluding(featureCode) {
+  const paid = SEED_PLANS.filter((p) => p.price_paise > 0 && p.entitlements?.[featureCode]?.enabled)
+  if (!paid.length) return null
+  return paid.reduce((a, b) => (b.price_paise < a.price_paise ? b : a))
 }

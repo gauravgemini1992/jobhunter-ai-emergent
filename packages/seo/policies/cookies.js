@@ -110,7 +110,7 @@ export const cookies = {
           type: 'ul',
           items: [
             'The cookie banner appears the first time you visit. "Accept all" allows analytics, "Reject" allows only the essential cookies, and "Manage preferences" lets you choose. Closing the banner counts as "Reject".',
-            'Your choice is saved in your browser. To change it later, clear this site\'s data in your browser settings. The banner then appears again and you can choose again.',
+            'To change your choice later, use the "Cookie settings" link at the bottom of every page. It opens the same choices with your saved answers. If you turn analytics off, the page reloads so that the tools stop at once. Clearing this site\'s data in your browser settings also shows the banner again.',
             'You can also block or delete cookies in your browser settings at any time. If you block the essential cookies, you will not be able to sign in.',
           ],
         },

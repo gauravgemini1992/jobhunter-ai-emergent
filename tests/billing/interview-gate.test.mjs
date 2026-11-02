@@ -35,17 +35,33 @@ await t.test('the switch is one variable, OFF unless it is explicitly turned on 
   t.eq(gate.interviewLimitsEnabled({}), false, 'unset')
 })
 
-await t.test('Free: the first typed interview starts and is charged to the session; the second is a 402 with the reset date', async () => {
+await t.test('Free: a typed interview is not included; the 402 says so and nothing is created or charged', async () => {
   const u = uid('free-text')
+  let called = false
+  const r = await gate.runInterviewStart({ userId: u, mode: 'text', via: 'test' }, async () => { called = true; return { id: sid() } })
+  t.eq([r.denied, r.status, r.body.code, r.body.feature, r.body.limit, r.body.used, r.body.remaining, r.body.limit_reached], [true, 402, 'TEXT_NOT_INCLUDED', 'text_interviews', 0, 0, 0, true])
+  t.eq(called, false, 'nothing is created')
+  t.eq([await count(u, 'text_interviews'), await charges.countDocuments({ userId: u })], [0, 0], 'nothing is charged')
+  t.eq([r.body.can_buy_voice_pack, r.body.upgrade_url], [false, '/pricing'], 'no voice pack on a typed interview')
+  t.ok(r.body.error.includes('Typed interviews are not part of your plan') && r.body.error.includes('₹20'), r.body.error)
+  const limit = parseLimitError(r.body, r.status)
+  t.eq([limit.kind, limit.code, limit.headline, limit.canBuyVoicePack], ['text', 'TEXT_NOT_INCLUDED', 'Typed interviews are not part of your plan', false])
+})
+
+await t.test('Trial Pass: two typed interviews start and are charged to their sessions; the third is a 402 with the reset date', async () => {
+  const u = uid('pass-text')
+  await giveSubscription(u, 'trial_pass', { daysLeft: 4, extra: { kind: 'one_time', provider_subscription_id: null } })
   const s = sid()
   const a = await gate.runInterviewStart({ userId: u, mode: 'text', via: 'test' }, make(s))
   t.eq([a.denied, a.result.id], [false, s])
   t.eq(await count(u, 'text_interviews'), 1)
   const row = await charges.findOne({ userId: u })
   t.eq([row.status, row.sessionId, row.feature, row.source], ['committed', s, 'text_interviews', 'plan'])
+  const second = await gate.runInterviewStart({ userId: u, mode: 'text' }, make())
+  t.eq(second.denied, false)
   let called = false
   const b = await gate.runInterviewStart({ userId: u, mode: 'text' }, async () => { called = true; return { id: sid() } })
-  t.eq([b.denied, b.status, b.body.code, b.body.feature, b.body.limit, b.body.used, b.body.remaining, b.body.limit_reached], [true, 402, 'QUOTA_EXCEEDED', 'text_interviews', 1, 1, 0, true])
+  t.eq([b.denied, b.status, b.body.code, b.body.feature, b.body.limit, b.body.used, b.body.remaining, b.body.limit_reached], [true, 402, 'QUOTA_EXCEEDED', 'text_interviews', 2, 2, 0, true])
   t.eq(called, false, 'nothing is created when the allowance is used up')
   t.ok(/^\d{4}-\d{2}-01T00:00:00\.000Z$/.test(b.body.resets_at), 'reset on the first of a month, UTC')
   t.eq(b.body.can_buy_voice_pack, false, 'no voice pack on a text limit')

@@ -30,7 +30,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test, expect } from '@playwright/test'
-import { SEED_PLANS, VOICE_PACK, formatInr, planLimits, UNLIMITED } from '../../services/entitlements/plan.catalog.js'
+import { SEED_PLANS, VOICE_PACK, formatInr, planLimits, UNLIMITED, billingMode } from '../../services/entitlements/plan.catalog.js'
 import { BUSINESS } from '../../packages/seo/business.js'
 
 test.describe.configure({ timeout: 240_000 }) // the first request to each page compiles it, which is slow in `next dev`
@@ -39,6 +39,8 @@ const SHOTS_DIR = process.env.POLICY_SHOTS_DIR || path.join(os.tmpdir(), 'ncj-po
 fs.mkdirSync(SHOTS_DIR, { recursive: true })
 
 const PAYMENTS_ON = Boolean((process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || '').trim())
+// How the paid plans are sold decides what the pages say about renewals: the spec reads the same variable the harness gave the server.
+const PASSES = billingMode() === 'passes'
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 900 },
@@ -177,6 +179,8 @@ async function checkCommon(page, spec, vp, response, problems) {
   for (const href of ['/terms', '/privacy', '/refund', '/shipping', '/contact', '/pricing']) {
     await expect.soft(page.locator(`footer a[href="${href}"]`).first(), `${where}: footer links to ${href}`).toBeAttached()
   }
+  // and the way back into the cookie choices, as easy to find as the banner that asked
+  await expect.soft(page.locator('footer').getByTestId('cookie-settings-link'), `${where}: the footer has a "Cookie settings" button`).toBeAttached()
 
   // the links in the body of the page answer (once per page; the same at every width)
   if (vp.name === 'desktop') {
@@ -276,7 +280,7 @@ test.describe('policy pages: content as drawn (desktop)', () => {
     await expect.soft(page.locator('#at-a-glance table'), 'refund: has the at-a-glance table').toHaveCount(1)
     await expect.soft(page.locator('#voice-pack'), 'refund: states the extra voice interview price').toContainText(formatInr(VOICE_PACK.price_paise))
     await expect.soft(page.locator('#trial-pass'), 'refund: covers the Trial Pass').toContainText(formatInr(SEED_PLANS.find((p) => p.code === 'trial_pass').price_paise))
-    await expect.soft(page.locator('#first-payment'), 'refund: states the refund window').toContainText(`${BUSINESS.policy.refundWindowDays} days`)
+    await expect.soft(page.locator('#first-payment'), 'refund: states the refund window').toContainText(`${BUSINESS.policy.refundWindowWorkingDays} working days`)
     await expect.soft(page.locator('#how-to-ask'), 'refund: tells people where to write').toContainText(BUSINESS.emails.billing)
   })
 
@@ -299,6 +303,50 @@ test.describe('policy pages: content as drawn (desktop)', () => {
     await expect.soft(page.locator('#faq h3'), 'contact: at least five FAQ questions').not.toHaveCount(0)
     expect.soft(await page.locator('#faq h3').count(), 'contact: at least five FAQ questions').toBeGreaterThanOrEqual(5)
     await expect.soft(page.getByText(BUSINESS.policy.supportHours).first(), 'contact: shows the support hours').toBeVisible()
+  })
+
+  test('the footer "Cookie settings" button reopens the choices, and a choice can be taken back', async ({ page }) => {
+    await open(page, '/refund')
+    const saved = () => page.evaluate(() => { try { return JSON.parse(localStorage.getItem('ncj_cookie_consent_v1') || 'null') } catch { return null } })
+    const settings = page.locator('footer').getByTestId('cookie-settings-link')
+    const dialog = page.getByRole('dialog', { name: 'Cookie preferences' })
+    const essential = dialog.getByRole('checkbox', { name: /^Essential/ })
+    const analytics = dialog.getByRole('checkbox', { name: /^Analytics/ })
+    const marketing = dialog.getByRole('checkbox', { name: /^Marketing/ })
+
+    // First visit: the banner asks. Accept everything, as a visitor who agrees would.
+    await page.getByRole('button', { name: /Accept all/ }).click()
+    await expect.poll(saved, { message: 'accepting everything is remembered' }).toMatchObject({ essential: true, analytics: true, marketing: true })
+
+    // The footer button shows the same choices again, with what was saved ticked. Essential cannot be switched off.
+    await settings.click()
+    await expect(dialog, 'the footer button opens "Cookie preferences"').toBeVisible()
+    await expect.soft(essential, 'essential is on').toBeChecked()
+    await expect.soft(essential, 'essential cannot be switched off').toBeDisabled()
+    await expect.soft(analytics, 'analytics shows what was saved').toBeChecked()
+    await expect.soft(marketing, 'marketing shows what was saved').toBeChecked()
+
+    // Cancel changes nothing, and opening the box again starts from what was saved, not from the cancelled change.
+    await analytics.uncheck()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toBeHidden()
+    expect((await saved()).analytics, 'Cancel keeps the saved choice').toBe(true)
+    await settings.click()
+    await expect(analytics, 'the box starts again from the saved choice').toBeChecked()
+
+    // Taking analytics back is saved at once, and the page starts again so that nothing already running keeps running.
+    await page.evaluate(() => { window.__before_reload = true })
+    await analytics.uncheck()
+    await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', { name: 'Save preferences' }).click()])
+    await page.locator('h1').first().waitFor({ state: 'visible', timeout: 60_000 })
+    expect(await page.evaluate(() => window.__before_reload === undefined), 'the page started again without analytics').toBe(true)
+    expect(await saved(), 'the new choice is saved, the other one is kept').toMatchObject({ essential: true, analytics: false, marketing: true })
+    await expect(page.getByRole('button', { name: 'Reject', exact: true }), 'a saved choice is not asked for again').toHaveCount(0)
+
+    // And it can be changed again whenever the visitor likes.
+    await settings.click()
+    await expect(analytics, 'analytics now shows as off').not.toBeChecked()
+    await expect(marketing, 'marketing is still on').toBeChecked()
   })
 })
 
@@ -410,7 +458,8 @@ test.describe('pricing page: what it says (desktop)', () => {
       say(l.textInterviews === 0 ? /^No text interviews/ : new RegExp(`^${l.textInterviews} text interviews?\\b`), `${l.textInterviews} text interviews`)
       say(l.voiceInterviews === 0 ? /^No voice interviews/ : new RegExp(`^${l.voiceInterviews} voice interviews?\\b`), `${l.voiceInterviews} voice interviews`)
       say(l.jobSearches === UNLIMITED ? /^Unlimited job searches/ : new RegExp(`^${l.jobSearches} job searches`), `${l.jobSearches} job searches`)
-      say(l.pdfExports === UNLIMITED ? /^Unlimited PDF exports/ : new RegExp(`^${l.pdfExports} PDF exports`), `${l.pdfExports} PDF exports`)
+      say(l.pdfExports === UNLIMITED ? /^Unlimited PDF exports/ : l.pdfExports === 0 ? /^No PDF exports/ : new RegExp(`^${l.pdfExports} PDF exports`), `${l.pdfExports} PDF exports`)
+      say(has(plan, 'resume_rewrite') ? /^Resume rewrite$/ : /^Resume rewrite not included$/, 'resume rewrite')
       say(has(plan, 'cover_letter_generation') ? /^Cover letters$/ : /^Cover letters not included$/, 'cover letters')
       say(has(plan, 'linkedin_analysis') ? /^LinkedIn profile review$/ : /^LinkedIn profile review not included$/, 'LinkedIn review')
       say(has(plan, 'career_coach') ? /^Career coach$/ : /^Career coach not included$/, 'career coach')
@@ -423,8 +472,12 @@ test.describe('pricing page: what it says (desktop)', () => {
 
       // how it is paid for
       if (!plan.price_paise) await expect.soft(card).toContainText('No payment needed')
-      else if (plan.trial) await expect.soft(card).toContainText(/Does not renew/)
-      else await expect.soft(card).toContainText('Renews automatically until you cancel')
+      else if (plan.trial || PASSES) await expect.soft(card, `${plan.name}: says it does not renew`).toContainText(/Does not renew/)
+      else await expect.soft(card, `${plan.name}: says it renews until cancelled`).toContainText('Renews automatically until you cancel')
+      if (plan.price_paise && !plan.trial) {
+        if (PASSES) await expect.soft(card, `${plan.name}: never says "/ month" or "/ year" when nothing renews`).not.toContainText(/\/ (month|year)/)
+        else await expect.soft(card, `${plan.name}: shows the billing period`).toContainText(plan.duration_days === 365 ? '/ year' : '/ month')
+      }
 
       // yearly plans: the monthly equivalent, the saving and the honest comparison with the monthly twin
       if (plan.duration_days === 365) {
@@ -466,7 +519,10 @@ test.describe('pricing page: what it says (desktop)', () => {
       const l = planLimits(plan)
       const cell = (label) => row(label).locator('td').nth(column(plan) - 1)
       await expect.soft(cell('AI actions'), `table: ${plan.name} AI actions`).toContainText(String(usableAiActions(plan)))
-      await expect.soft(cell('Text interviews'), `table: ${plan.name} text interviews`).toContainText(String(l.textInterviews))
+      if (l.textInterviews === 0) await expect.soft(cell('Text interviews'), `table: ${plan.name} has no text interviews`).toContainText('Not included')
+      else await expect.soft(cell('Text interviews'), `table: ${plan.name} text interviews`).toContainText(String(l.textInterviews))
+      if (l.pdfExports === 0) await expect.soft(cell('PDF exports'), `table: ${plan.name} has no PDF exports`).toContainText('Not included')
+      await expect.soft(cell('Resume rewrite'), `table: ${plan.name} resume rewrite`).toContainText(has(plan, 'resume_rewrite') ? 'Within AI actions' : 'Not included')
       if (l.voiceInterviews === 0) await expect.soft(cell('Voice interviews'), `table: ${plan.name} has no voice interviews`).toContainText('Not included')
       else await expect.soft(cell('Voice interviews'), `table: ${plan.name} voice interviews`).toContainText(String(l.voiceInterviews))
       await expect.soft(cell('Resume builder, job tracker and analytics dashboard'), `table: ${plan.name} builder, tracker, analytics`).toContainText('Unlimited')
@@ -508,7 +564,7 @@ test.describe('pricing page: what it says (desktop)', () => {
 
     const asked = []
     // Test doubles. The Razorpay script is an empty file and the checkout API answers "no gateway key", so the button shows
-    // its own error and never opens a payment window.
+    // its "Payments open soon" note and never opens a payment window.
     await page.route('https://checkout.razorpay.com/**', (route) => route.fulfill({ status: 200, contentType: 'application/javascript', body: '/* test double */' }))
     await page.route('**/api/payments/checkout', async (route) => {
       asked.push(route.request().postDataJSON())
@@ -521,12 +577,12 @@ test.describe('pricing page: what it says (desktop)', () => {
     for (const plan of SEED_PLANS.filter((p) => p.price_paise > 0)) {
       const card = page.locator(`article[data-plan="${plan.code}"]`)
       await card.getByRole('button', { name: `Choose ${plan.name}` }).click()
-      await expect.soft(card.getByText('Payment gateway is not configured yet'), `${plan.name}: the button reports the missing gateway`).toBeVisible()
+      await expect.soft(card.getByTestId('checkout-notice'), `${plan.name}: the button says payments are not open yet`).toContainText('Payments open soon')
       wanted.push(plan.code)
     }
     const voice = page.locator('#extra-voice-interview')
     await voice.getByRole('button', { name: `Buy for ${formatInr(VOICE_PACK.price_paise)}` }).click()
-    await expect.soft(voice.getByText('Payment gateway is not configured yet'), 'extra voice interview: the button reports the missing gateway').toBeVisible()
+    await expect.soft(voice.getByTestId('checkout-notice'), 'extra voice interview: the button says payments are not open yet').toContainText('Payments open soon')
     wanted.push(VOICE_PACK.code)
 
     expect(asked.map((body) => body.planCode), 'each click asked for exactly the plan it belongs to').toEqual(wanted)

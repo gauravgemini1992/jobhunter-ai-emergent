@@ -93,7 +93,7 @@ await t.test('a plan stored with a NEWER catalog version is never downgraded', a
   await plans.updateOne({ code: 'free' }, { $set: { catalog_version: V + 5, fair_usage_monthly: 31 } })
   await registry.seedPlans()
   t.eq((await byCode('free')).fair_usage_monthly, 31)
-  await plans.updateOne({ code: 'free' }, { $set: { catalog_version: V, fair_usage_monthly: 30 } })
+  await plans.updateOne({ code: 'free' }, { $set: { catalog_version: V, fair_usage_monthly: catalog.catalogPlan('free').fair_usage_monthly } })
 })
 
 await t.test('entitlement keys the catalog does not know are preserved on upgrade', async () => {

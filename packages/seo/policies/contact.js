@@ -6,7 +6,11 @@
 
 import { B, P, mail, operatorFacts, grievanceBlocks } from './_shared'
 
-const reply = `Reply within ${P.supportReplyBusinessDays} business days`
+const reply = `Reply within ${P.supportReplyWorkingDays} working days`
+
+// A phone number is printed only once business.js has one. Until then the page says plainly that everything goes through email.
+const phone = B.operator.phone
+const writeToo = 'For payments, refunds, privacy requests and complaints, please write as well, so that there is a record of what you asked and what we answered.'
 
 export const contact = {
   slug: 'contact',
@@ -87,7 +91,9 @@ export const contact = {
       blocks: [
         {
           type: 'p',
-          text: `We answer email ${P.supportHours}, except on public holidays. We reply to most messages within ${P.supportReplyBusinessDays} business days. There is no phone support and no live chat with our team: everything goes through email, so that nothing gets lost.`,
+          text: phone
+            ? `We answer email ${P.supportHours}, except on public holidays. We reply to most messages within ${P.supportReplyWorkingDays} working days. You can also call ${phone} during the same hours; there is no live chat. ${writeToo}`
+            : `We answer email ${P.supportHours}, except on public holidays. We reply to most messages within ${P.supportReplyWorkingDays} working days. There is no phone support and no live chat with our team: everything goes through email, so that nothing gets lost.`,
         },
       ],
     },
@@ -146,7 +152,7 @@ export const contact = {
       blocks: [
         {
           type: 'p',
-          text: `We reply to most messages within ${P.supportReplyBusinessDays} business days. A complaint to the Grievance Officer is acknowledged within ${P.grievanceAckHours} hours and resolved within ${P.grievanceResolveDays} days.`,
+          text: `We reply to most messages within ${P.supportReplyWorkingDays} working days. A complaint to the Grievance Officer is acknowledged within ${P.grievanceAckHours} hours and resolved within ${P.grievanceResolveDays} days.`,
         },
       ],
     },
@@ -156,7 +162,9 @@ export const contact = {
       blocks: [
         {
           type: 'p',
-          text: 'No. We do not offer phone support or live chat with our team. Every request goes through email, so that we have a written record of what you asked and what we answered.',
+          text: phone
+            ? `There is a phone number, ${phone}, answered ${P.supportHours}. There is no live chat. ${writeToo}`
+            : 'No. We do not offer phone support or live chat with our team. Every request goes through email, so that we have a written record of what you asked and what we answered.',
         },
       ],
     },

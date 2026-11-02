@@ -15,7 +15,7 @@ import { BreadcrumbJsonLd, FAQJsonLd } from '@/packages/seo/JsonLd'
 import { PolicyBlock, PolicyContactBox, PolicyLinks, policyMetadata } from '@/packages/seo/PolicyPage'
 import { faqFromSections, stripInline } from '@/packages/seo/policies/markup'
 import pricingFaq from '@/packages/seo/policies/pricing-faq'
-import { billingNote, countOf, joinNames, usableAiActions } from '@/packages/seo/policies/_shared'
+import { PASSES, billingNote, countOf, joinNames, usableAiActions, periodLabel } from '@/packages/seo/policies/_shared'
 import { SEED_PLANS, VOICE_PACK, formatInr, planLimits, UNLIMITED } from '@/services/entitlements/plan.catalog'
 import { PlanCta } from './PlanCta'
 import { PricingJsonLd } from './PricingJsonLd'
@@ -24,7 +24,11 @@ export const dynamic = 'force-dynamic'
 
 export const metadata = policyMetadata(
   { slug: 'pricing', title: 'Pricing' },
-  { description: 'Plans and prices for Not Cooked Jobs in Indian rupees: a Free plan, a one-time Trial Pass, and Basic and Premium plans billed monthly or yearly. See exactly what each plan includes.' },
+  {
+    description: PASSES
+      ? 'Plans and prices for Not Cooked Jobs in Indian rupees: a Free plan, a one-time Trial Pass, and Basic and Premium plans for a month or a year, paid once with nothing to renew. See exactly what each plan includes.'
+      : 'Plans and prices for Not Cooked Jobs in Indian rupees: a Free plan, a one-time Trial Pass, and Basic and Premium plans billed monthly or yearly. See exactly what each plan includes.',
+  },
 )
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -49,6 +53,7 @@ const TOOL_NAMES = { resume_analysis: 'resume check', ats_analysis: 'ATS match',
 
 // The features that are included or not, plan by plan, other than the numbers.
 const FEATURES = [
+  { label: 'Resume rewrite', codes: ['resume_rewrite'] },
   { label: 'Interview preparation and skill-gap analysis', codes: ['interview_preparation', 'skill_gap_analysis'] },
   { label: 'Cover letters', codes: ['cover_letter_generation'] },
   { label: 'LinkedIn profile review', codes: ['linkedin_analysis'] },
@@ -83,6 +88,7 @@ function quantity(plan, n, singular, plural) {
 function priceSuffix(plan) {
   if (!plan.price_paise) return 'no time limit'
   if (plan.trial) return `one time · ${plan.duration_days} days`
+  if (PASSES) return `one payment · ${periodLabel(plan)}` // a plan sold as a pass is paid once and simply ends: never "/ month"
   if (plan.duration_days === 365) return '/ year'
   if (plan.duration_days === 30) return '/ month'
   return `/ ${plan.duration_days} days`
@@ -135,7 +141,7 @@ function yearlyNotes(plan, plans) {
 
 const shortBilling = (plan) => {
   if (!plan.price_paise) return 'No payment'
-  if (plan.trial) return 'One payment, no renewal'
+  if (plan.trial || PASSES) return 'One payment, no renewal'
   return `Renews every ${plan.duration_days === 365 ? 'year' : 'month'}`
 }
 
@@ -153,9 +159,10 @@ const TABLE_ROWS = [
   { label: 'Job searches', cell: (plan) => numberCell(plan, planLimits(plan).jobSearches) },
   { label: 'PDF exports', cell: (plan) => numberCell(plan, planLimits(plan).pdfExports) },
   {
-    label: 'Resume check, ATS match and resume rewrite',
+    label: 'Resume check and ATS match',
     cell: (plan) => {
-      const tools = cappedTools(plan)
+      if (!includes(plan, ['resume_analysis', 'ats_analysis'])) return { on: false, text: 'Not included' }
+      const tools = cappedTools(plan).filter((t) => t.name === TOOL_NAMES.resume_analysis || t.name === TOOL_NAMES.ats_analysis)
       const quotas = new Set(tools.map((t) => t.quota))
       if (tools.length && quotas.size === 1) return { on: true, text: `${[...quotas][0]} each a month` }
       return { on: true, text: 'Within AI actions' }
@@ -197,7 +204,7 @@ function PlanCard({ plan, plans, paymentsEnabled }) {
           <span className="font-display text-4xl leading-none text-gold-gradient">{formatInr(plan.price_paise)}</span>
           <span className="text-[11px] uppercase tracking-[0.18em] text-muted-foreground">{priceSuffix(plan)}</span>
         </div>
-        {perMonth ? <p className="mt-1.5 text-[12px] text-muted-foreground">{perMonth}</p> : null}
+        {perMonth ? <p className="mt-1.5 text-[12px] text-muted-foreground">{PASSES ? `${perMonth}, paid once for the year` : perMonth}</p> : null}
         <p className="mt-3 text-[12.5px] leading-relaxed text-foreground/80">{billingNote(plan)}</p>
 
         <ul aria-label={`What ${plan.name} includes`} className="mt-5 space-y-2 border-t border-white/10 pt-5 text-[13px] leading-snug">
@@ -269,7 +276,7 @@ export default function PricingPage() {
               </p>
               <ul className="mt-8 flex flex-col items-center justify-center gap-3 text-[12.5px] text-muted-foreground sm:flex-row sm:flex-wrap sm:gap-x-8">
                 <li className="inline-flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" /> Payments are processed by Razorpay</li>
-                <li className="inline-flex items-center gap-2"><RefreshCw className="h-4 w-4 text-primary" aria-hidden="true" /> Cancel renewal at any time</li>
+                <li className="inline-flex items-center gap-2"><RefreshCw className="h-4 w-4 text-primary" aria-hidden="true" /> {PASSES ? 'Nothing renews: pay once per plan' : 'Cancel renewal at any time'}</li>
                 <li className="inline-flex items-center gap-2">
                   <FileText className="h-4 w-4 text-primary" aria-hidden="true" />
                   <Link href="/refund" className="underline underline-offset-4 transition hover:text-foreground">Refund and cancellation policy</Link>
@@ -294,7 +301,7 @@ export default function PricingPage() {
                 {plans.map((plan) => <PlanCard key={plan.code} plan={plan} plans={plans} paymentsEnabled={paymentsEnabled} />)}
               </ul>
               <p className="mx-auto mt-6 max-w-3xl text-center text-[12.5px] leading-relaxed text-muted-foreground">
-                Every plan includes the resume builder, the job tracker and the analytics dashboard without a limit. An AI action is one request to a language model, such as a resume check; <a href="#what-is-an-ai-action" className="underline underline-offset-4 hover:text-foreground">see what counts</a>. Allowances reset on the first day of each month.
+                Every plan includes the resume builder, the job tracker and the analytics dashboard without a limit. An AI action is one request to a language model, such as a resume check; <a href="#what-is-an-ai-action" className="underline underline-offset-4 hover:text-foreground">see what counts</a>. Allowances reset on the first day of each month.{PASSES ? ' A paid plan is one payment for its period. It ends by itself and nothing renews; you can add more time whenever you like.' : ''}
               </p>
             </section>
 

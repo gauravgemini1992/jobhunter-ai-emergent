@@ -1,6 +1,7 @@
 // Product and Offer structured data for /pricing, built from the plan catalog so it can never disagree with the page.
 // Server component: the JSON is in the first HTML the crawler gets.
 import { BUSINESS } from '@/packages/seo/business'
+import { billingMode } from '@/services/entitlements/plan.catalog'
 
 function Json({ data }) {
   // JSON.stringify output with "<" escaped cannot close the script tag, whatever the plan names contain.
@@ -9,9 +10,10 @@ function Json({ data }) {
 
 const rupees = (paise) => (Number(paise) / 100).toFixed(2)
 
-// ISO 8601 length of one billing period, for the plans that renew.
-function billingDuration(plan) {
-  if (!plan.renewable) return undefined
+// ISO 8601 length of one billing period, for the plans that renew. When the plans are sold as passes (one payment, nothing renews) no
+// plan has a billing period, and saying so would tell search engines and shoppers that the price repeats.
+function billingDuration(plan, mode = billingMode()) {
+  if (!plan.renewable || mode !== 'subscriptions') return undefined
   if (plan.duration_days === 365) return 'P1Y'
   if (plan.duration_days === 30) return 'P1M'
   return undefined
@@ -39,7 +41,7 @@ export function pricingGraph({ plans, voicePack, base = BUSINESS.siteUrl }) {
     name: `${BUSINESS.brand} ${plan.name}`,
     description: plan.description,
     brand,
-    category: 'Career tools subscription',
+    category: plan.renewable && billingMode() === 'subscriptions' ? 'Career tools subscription' : 'Career tools',
     offers: offerFor(plan, url),
   }))
   if (voicePack) {

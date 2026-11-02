@@ -6,17 +6,22 @@
 import { repos } from '@/repositories'
 import { getActivePlans } from '@/services/entitlements/plan.registry'
 import { RazorpayPaymentProvider } from './razorpay.provider.js'
+import { billingMode } from '@/services/entitlements/plan.catalog'
 import { isRecurring, periodForPlan, wantedRazorpayPlan, razorpayPlanIsCurrent, ensureRazorpayPlan } from './plan-ensure.js'
 
 // Re-exported for existing callers.
 export { isRecurring, periodForPlan, ensureRazorpayPlan }
+
+// Why a plan gets no Razorpay Plan: it never renews (Free, Trial Pass), or the paid plans are sold as passes right now (no Razorpay
+// Plan or Subscription is used, so none is made; switch the billing mode to "subscriptions" to sync them).
+const skipReason = (plan) => (isRecurring(plan, 'subscriptions') && billingMode() === 'passes' ? 'sold_as_pass' : 'not_recurring')
 
 // Detect drift between our current plan pricing and what's on Razorpay.
 export async function detectDrift({ provider = new RazorpayPaymentProvider() } = {}) {
   const plans = await getActivePlans()
   const report = []
   for (const plan of plans) {
-    if (!isRecurring(plan)) { report.push({ code: plan.code, kind: 'one_time', action: 'skip', reason: 'not_recurring' }); continue }
+    if (!isRecurring(plan)) { report.push({ code: plan.code, kind: 'one_time', action: 'skip', reason: skipReason(plan) }); continue }
     if (!plan.razorpay_plan_id) { report.push({ code: plan.code, kind: 'recurring', action: 'create', reason: 'no_razorpay_plan_id', period: periodForPlan(plan), amount_paise: plan.price_paise }); continue }
     try {
       const r = await provider.fetchPlan(plan.razorpay_plan_id)
@@ -35,7 +40,7 @@ export async function syncPlans({ dryRun = false, actor = 'system', provider = n
   const result = { dry_run: !!dryRun, created: [], skipped: [], failed: [], drifted: [], started_at: new Date().toISOString() }
 
   for (const plan of plans) {
-    if (!isRecurring(plan)) { result.skipped.push({ code: plan.code, reason: 'not_recurring' }); continue }
+    if (!isRecurring(plan)) { result.skipped.push({ code: plan.code, reason: skipReason(plan) }); continue }
     const want = wantedRazorpayPlan(plan)
     try {
       if (dryRun) {

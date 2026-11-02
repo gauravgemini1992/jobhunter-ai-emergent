@@ -3,12 +3,24 @@
 //
 // Plain JS with no React, so tests/policy/policy-content.test.mjs can load it under node.
 
-import { SEED_PLANS, VOICE_PACK, planLimits, formatInr, UNLIMITED } from '@/services/entitlements/plan.catalog'
+import { SEED_PLANS, VOICE_PACK, planLimits, formatInr, UNLIMITED, billingMode, periodLabel, MAX_PASS_AHEAD_DAYS } from '@/services/entitlements/plan.catalog'
 import { BUSINESS } from '../business'
 
-export { planLimits, UNLIMITED }
+export { planLimits, UNLIMITED, periodLabel }
 export const B = BUSINESS
 export const P = BUSINESS.policy
+
+// How the paid plans are sold (NCJ_BILLING_MODE, see plan.catalog.js). The pages say what really happens, so the wording follows the
+// mode: in "passes" nothing renews, in "subscriptions" the four paid plans renew until cancelled. These pages are built when the app is
+// built, so changing the setting on Render rebuilds them.
+export const MODE = billingMode()
+export const PASSES = MODE === 'passes'
+
+// "about 13 months": how far ahead a plan that is already running can be extended (MAX_PASS_AHEAD_DAYS in the catalog).
+export const AHEAD_LIMIT_TEXT = `about ${Math.round(MAX_PASS_AHEAD_DAYS / 30.4)} months`
+
+// The sentence that says what "working day" means. Every "N working days" in the public text points back to it.
+export const WORKING_DAY_NOTE = `A working day is ${P.workingDays}.`
 
 export function planByCode(code) {
   const plan = SEED_PLANS.find((p) => p.code === code)
@@ -36,8 +48,49 @@ export function usableAiActions(plan) {
 export function billingNote(plan) {
   if (!plan.price_paise) return 'No payment needed'
   if (plan.trial) return `One-time payment for ${plan.duration_days} days of access. Does not renew.`
+  if (PASSES) return `One payment for ${periodLabel(plan)} of access. Does not renew.`
   const every = plan.duration_days === 365 ? 'year' : 'month'
   return `Paid every ${every}. Renews automatically until you cancel.`
+}
+
+// ---- what a plan does and does not include, read from the catalog so the text cannot drift from the plans ----
+// Singular and plural names of the AI tools, as a person would say them ("2 resume checks").
+export const TOOL_NAMES = {
+  resume_analysis: ['resume check', 'resume checks'],
+  ats_analysis: ['ATS match', 'ATS matches'],
+  resume_rewrite: ['resume rewrite', 'resume rewrites'],
+  cover_letter_generation: ['cover letter', 'cover letters'],
+  interview_preparation: ['interview preparation step', 'interview preparation steps'],
+  linkedin_analysis: ['LinkedIn review', 'LinkedIn reviews'],
+  career_coach: ['career coach message', 'career coach messages'],
+  skill_gap_analysis: ['skill-gap analysis', 'skill-gap analyses'],
+}
+
+// What a plan does NOT include, by the name a person knows it by. (Order is the order a reader meets the tools in the app.)
+const NOT_INCLUDED_NAMES = {
+  resume_rewrite: 'the resume rewrite',
+  cover_letter_generation: 'cover letters',
+  interview_preparation: 'interview preparation',
+  skill_gap_analysis: 'skill-gap analysis',
+  linkedin_analysis: 'the LinkedIn review',
+  career_coach: 'the career coach',
+  pdf_export: 'PDF export',
+  text_interviews: 'text interviews',
+  voice_interviews: 'voice and video interviews',
+}
+export function notIncluded(plan) {
+  return Object.entries(NOT_INCLUDED_NAMES).filter(([code]) => !plan?.entitlements?.[code]?.enabled).map(([, name]) => name)
+}
+
+// "2 resume checks and 2 ATS matches": the AI tools a plan lets you use with a number of their own (a plan whose tools all share one
+// pool has none, and this returns an empty list). The pool itself is quoted with usableAiActions().
+export function cappedTools(plan) {
+  const out = []
+  for (const [code, [one, many]] of Object.entries(TOOL_NAMES)) {
+    const e = plan?.entitlements?.[code]
+    if (e?.enabled && e.fair_usage && !e.unlimited && Number.isFinite(e.quota)) out.push(countOf(e.quota, one, many))
+  }
+  return out
 }
 
 // "[support@notcookedjobs.com](mailto:support@notcookedjobs.com)" — the only way an email address gets into policy text.

@@ -1,12 +1,17 @@
 // Questions and answers shown on the Pricing page (and emitted as FAQ structured data). Plain data, no React.
 //
 // Every price and limit is read from the plan catalog, so this text cannot drift away from the plans. The heading of each
-// section is the question; the blocks are the answer.
+// section is the question; the blocks are the answer. What a plan includes and leaves out (the Free plan above all) is derived from
+// the catalog's entitlements, never typed here. How the paid plans are sold (one payment per period, or renewing) follows
+// NCJ_BILLING_MODE, see _shared.js.
 
 import { SEED_PLANS } from '@/services/entitlements/plan.catalog'
-import { P, VOICE_PRICE, TRIAL_DAYS, price, planByCode, planLimits, countOf, usableAiActions } from './_shared'
+import {
+  P, PASSES, AHEAD_LIMIT_TEXT, WORKING_DAY_NOTE, VOICE_PRICE, TRIAL_DAYS, price, planByCode, planLimits, countOf, joinNames, usableAiActions, cappedTools, notIncluded,
+} from './_shared'
 
 const limitsOf = (code) => planLimits(planByCode(code))
+const freePlan = planByCode('free')
 const free = limitsOf('free')
 const trial = limitsOf('trial_pass')
 const basicYearly = limitsOf('basic_yearly')
@@ -16,10 +21,11 @@ const premiumYearly = limitsOf('premium_yearly')
 const texts = (n) => countOf(n, 'text interview')
 const voices = (n) => countOf(n, 'voice interview')
 
-// The Free plan caps three AI tools one by one, inside the shared pool.
-const freeCaps = ['resume_analysis', 'ats_analysis', 'resume_rewrite'].map((code) => planByCode('free').entitlements[code].quota)
-const freeCapText = new Set(freeCaps).size === 1 ? `each up to ${freeCaps[0]} times a month` : `with monthly limits of ${freeCaps.join(', ')} respectively`
-const freeUsable = usableAiActions(planByCode('free'))
+// The Free plan, in words, from the catalog: the AI tools it allows (with their own small numbers), its job searches, what is unlimited
+// and what is left out.
+const freeTools = cappedTools(freePlan) // for example ["2 resume checks", "2 ATS matches"]
+const freeUsable = usableAiActions(freePlan)
+const freeLeftOut = notIncluded(freePlan)
 
 const interviewLines = SEED_PLANS.map((plan) => {
   const l = planLimits(plan)
@@ -30,7 +36,9 @@ const interviewLines = SEED_PLANS.map((plan) => {
 export const pricingFaq = {
   slug: 'pricing-faq',
   title: 'Pricing questions',
-  summary: 'Plain answers about AI actions, limits, interviews, yearly plans, renewals, refunds, tax and payment methods.',
+  summary: PASSES
+    ? 'Plain answers about AI actions, limits, interviews, yearly plans, how long a payment lasts, refunds, tax and payment methods.'
+    : 'Plain answers about AI actions, limits, interviews, yearly plans, renewals, refunds, tax and payment methods.',
   updated: P.updated,
   sections: [
     {
@@ -43,7 +51,7 @@ export const pricingFaq = {
         },
         {
           type: 'p',
-          text: 'Some things never use an AI action. The resume builder, the job tracker and the analytics dashboard are included on every plan without a limit. Job searches and PDF exports have their own monthly limits on each plan. Text interviews and voice interviews are counted separately from AI actions, with their own allowances.',
+          text: 'Some things never use an AI action. The resume builder, the job tracker and the analytics dashboard are included on every plan without a limit. Job searches and PDF exports have their own monthly limits on the plans that include them. Text interviews and voice interviews are counted separately from AI actions, with their own allowances.',
         },
         {
           type: 'p',
@@ -61,7 +69,7 @@ export const pricingFaq = {
         },
         {
           type: 'p',
-          text: `We never charge you extra for going over a limit, and nothing is billed automatically. If you need another voice interview before the reset, you can buy one extra voice interview for ${VOICE_PRICE} on any plan, or you can move to a plan with a higher allowance.`,
+          text: `We never charge you extra for going over a limit. If you need another voice interview before the reset, you can buy one extra voice interview for ${VOICE_PRICE} on any plan, or choose a plan with a higher allowance.`,
         },
       ],
     },
@@ -98,19 +106,20 @@ export const pricingFaq = {
       id: 'free-plan',
       heading: 'What does the Free plan include?',
       blocks: [
-        { type: 'p', text: 'The Free plan costs nothing and has no time limit. Each month it includes:' },
+        { type: 'p', text: 'The Free plan costs nothing and has no time limit. It is a taste of the resume tools. Each month it includes:' },
         {
           type: 'ul',
           items: [
-            `up to ${freeUsable} AI actions, for three tools only: the resume check, the ATS match and the resume rewrite, ${freeCapText}`,
-            `${texts(free.textInterviews)} and ${voices(free.voiceInterviews)}`,
-            `${free.jobSearches} job searches and ${free.pdfExports} PDF exports`,
+            freeTools.length
+              ? `${freeUsable} AI actions in all: ${joinNames(freeTools)}`
+              : `${freeUsable} AI actions`,
+            `${free.jobSearches} job searches`,
             'the resume builder, the job tracker and the analytics dashboard, without a limit',
           ],
         },
         {
           type: 'p',
-          text: `The shared pool of AI actions on the Free plan is ${free.aiActions}, but the limits on those three tools are reached first. Interview preparation, skill-gap analysis, cover letters, the LinkedIn review and the career coach are not part of the Free plan. You can buy an extra voice interview for ${VOICE_PRICE}.`,
+          text: `${freeLeftOut.length ? `It does not include ${joinNames(freeLeftOut)}. ` : ''}The Trial Pass (${price('trial_pass')} for ${TRIAL_DAYS} days) lets you try the paid features, and you can buy an extra voice interview for ${VOICE_PRICE}.`,
         },
       ],
     },
@@ -134,30 +143,66 @@ export const pricingFaq = {
         },
       ],
     },
-    {
-      id: 'renewals',
-      heading: 'Do the plans renew automatically, and how do I cancel?',
-      blocks: [
-        {
-          type: 'p',
-          text: 'Basic and Premium plans, monthly and yearly, renew automatically at the end of each paid period until you cancel. You can cancel at any time under Settings → Billing → "Cancel renewal", and you keep your plan until the end of the period you paid for.',
-        },
-        { type: 'p', text: 'The Trial Pass is a one-time payment and does not renew. An extra voice interview is also a one-time payment.' },
-        {
-          type: 'p',
-          text: 'The details are in the [Refund and Cancellation Policy](/refund) and in the [Terms of Service](/terms#plans-and-payments).',
-        },
-      ],
-    },
+    ...(PASSES
+      ? [
+          {
+            id: 'renewals',
+            heading: 'Do the plans renew automatically?',
+            blocks: [
+              {
+                type: 'p',
+                text: 'No. Each paid plan is one payment for its period, which is 30 days or a year. It ends by itself, there is nothing to cancel, and we keep no card or UPI details for charging you again. You can buy again whenever you like. Settings → Billing shows the date your plan ends.',
+              },
+              { type: 'p', text: 'The Trial Pass and the extra voice interview are one-time payments too.' },
+              {
+                type: 'p',
+                text: 'The details are in the [Refund and Cancellation Policy](/refund) and in the [Terms of Service](/terms#plans-and-payments).',
+              },
+            ],
+          },
+          {
+            id: 'adding-time',
+            heading: 'Can I add time to a plan that is still running?',
+            blocks: [
+              {
+                type: 'p',
+                text: `Yes. Buy the same plan again and the new period starts the day the running one ends, so you lose no day you paid for. A plan can be bought up to ${AHEAD_LIMIT_TEXT} ahead. A different paid plan can be bought once the running one ends; to switch sooner, write to us and we will help.`,
+              },
+              {
+                type: 'p',
+                text: 'Your monthly allowances are counted per calendar month (UTC), not from the day you pay, so they reset on the first day of each month while your plan runs.',
+              },
+            ],
+          },
+        ]
+      : [
+          {
+            id: 'renewals',
+            heading: 'Do the plans renew automatically, and how do I cancel?',
+            blocks: [
+              {
+                type: 'p',
+                text: 'Basic and Premium plans, monthly and yearly, renew automatically at the end of each paid period until you cancel. You can cancel at any time under Settings → Billing → "Cancel renewal", and you keep your plan until the end of the period you paid for.',
+              },
+              { type: 'p', text: 'The Trial Pass is a one-time payment and does not renew. An extra voice interview is also a one-time payment.' },
+              {
+                type: 'p',
+                text: 'The details are in the [Refund and Cancellation Policy](/refund) and in the [Terms of Service](/terms#plans-and-payments).',
+              },
+            ],
+          },
+        ]),
     {
       id: 'refunds',
       heading: 'Can I get a refund?',
       blocks: [
         {
           type: 'p',
-          text: `In these cases, yes. A duplicate or wrong charge, or a plan that did not activate, is refunded in full. A first payment for a paid plan is refunded in full if you ask within ${P.refundWindowDays} days and have barely used it. A renewal you report within ${P.renewalRefundHours} hours and have not used is refunded in full. An unused extra voice interview is refunded if you ask within ${P.refundWindowDays} days. The Trial Pass (${price('trial_pass')}) is not refundable unless it did not activate.`,
+          text: PASSES
+            ? `In these cases, yes. A duplicate or wrong charge, or a plan that did not activate, is refunded in full. The first time you buy a paid plan, you are refunded in full if you ask within ${P.refundWindowWorkingDays} working days and have barely used it. Time you added to a plan that has not started yet is refunded in full if you ask within ${P.refundWindowWorkingDays} working days, and a plan bought again is refunded in full if you ask within ${P.repeatRefundHours} hours and have not used it. An unused extra voice interview is refunded if you ask within ${P.refundWindowWorkingDays} working days. The Trial Pass (${price('trial_pass')}) is not refundable unless it did not activate.`
+            : `In these cases, yes. A duplicate or wrong charge, or a plan that did not activate, is refunded in full. The first time you buy a paid plan, you are refunded in full if you ask within ${P.refundWindowWorkingDays} working days and have barely used it. A renewal you report within ${P.repeatRefundHours} hours and have not used is refunded in full. An unused extra voice interview is refunded if you ask within ${P.refundWindowWorkingDays} working days. The Trial Pass (${price('trial_pass')}) is not refundable unless it did not activate.`,
         },
-        { type: 'p', text: 'The exact rules are in the [Refund and Cancellation Policy](/refund).' },
+        { type: 'p', text: `${WORKING_DAY_NOTE} The exact rules are in the [Refund and Cancellation Policy](/refund).` },
       ],
     },
     {

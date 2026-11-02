@@ -241,16 +241,21 @@ export default function AtsWorkspacePage() {
     } catch (e) { setLastAnalysisError(e.message); toast.error(e.message) } finally { setRunning(false) }
   }
 
+  // When the server refuses an export it says why ("PDF export is not part of the Free plan ..."). Show that sentence; a bare "failed" would
+  // make a plan limit look like a fault.
+  const exportRefusal = async (r, fallback) => {
+    try { const d = await r.json(); return d?.message || d?.error || fallback } catch { return fallback }
+  }
   const downloadPdf  = async () => {
     if (!report) return
     try {
       const r = await fetch(`/api/ats/${report.id}/pdf`)
-      if (!r.ok) throw new Error(`HTTP ${r.status}`)
+      if (!r.ok) { const e = new Error(await exportRefusal(r, 'PDF export failed. Please try again.')); e.refused = true; throw e }
       const blob = await r.blob()
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a'); a.href = url; a.download = `ATS_Report_${report.id}.pdf`
       document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url)
-    } catch (e) { toast.error('PDF export failed. Please try again.') }
+    } catch (e) { toast.error(e?.refused ? e.message : 'PDF export failed. Please try again.') }
   }
   // STEP D/§22 fix: download the CURRENT working draft (every accepted/edited
   // change applied so far), not always the untouched master. Falls back to
@@ -258,7 +263,7 @@ export default function AtsWorkspacePage() {
   const downloadDocx = async () => {
     if (!resume) return
     const r = await fetch('/api/resume/export/docx', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(workingDraftText ? { resume_text: workingDraftText } : { resume_text: resume.resume_text }) })
-    if (!r.ok) return toast.error('DOCX export failed')
+    if (!r.ok) return toast.error(await exportRefusal(r, 'DOCX export failed'))
     const blob = await r.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a'); a.href = url; a.download = workingDraftText ? 'resume_optimized.docx' : 'resume.docx'; a.click(); URL.revokeObjectURL(url)
@@ -269,7 +274,7 @@ export default function AtsWorkspacePage() {
   const downloadResumePdf = async () => {
     if (!resume) return
     const r = await fetch('/api/resume/export/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ resumeId: resume.id, resume_text: workingDraftText || resume.resume_text }) })
-    if (!r.ok) return toast.error('Resume PDF export failed')
+    if (!r.ok) return toast.error(await exportRefusal(r, 'Resume PDF export failed'))
     const blob = await r.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a'); a.href = url; a.download = workingDraftText ? 'resume_optimized.pdf' : 'resume.pdf'; a.click(); URL.revokeObjectURL(url)

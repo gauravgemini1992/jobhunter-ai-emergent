@@ -3,6 +3,7 @@
 // Stripe or Cashfree can call the same methods later.
 import { repos } from '@/repositories'
 import { getPlanByCode } from '@/services/entitlements/plan.registry'
+import { rechainPasses } from './pass-chain.js'
 import { log as logger } from '@/lib/logger'
 
 const FINAL_STATES = new Set(['completed', 'cancelled', 'expired', 'refunded', 'failed'])
@@ -232,7 +233,11 @@ export const subscriptionLifecycle = {
     }
     if (pass.status === 'active') {
       const res = await col.updateOne({ _id: pass._id, status: 'active' }, { $set: { status: 'refunded', ended_at: now, updated_at: now } })
-      if (res.matchedCount) await log(pass.id, pass.userId, 'refunded', 'active', 'refunded', meta)
+      if (res.matchedCount) {
+        await log(pass.id, pass.userId, 'refunded', 'active', 'refunded', meta)
+        // Later periods of the same plan that have not started move up, so no gap is left that someone could still be using.
+        await rechainPasses(pass.userId, pass.plan_code).catch((e) => logger.error('[billing] could not re-order the passes after a refund', { reason: String(e?.message || e).slice(0, 120) }))
+      }
     }
     return { ok: true, whole }
   },
@@ -259,6 +264,7 @@ export const subscriptionLifecycle = {
     const res = await col.updateOne({ _id: pass._id, status: 'refunded' }, { $set: { status: 'active', updated_at: now }, $unset: { ended_at: '' } })
     if (!res.matchedCount) return { ok: true, reversed: false }
     await log(pass.id, pass.userId, 'refund_reversed', 'refunded', 'active', { providerPaymentId })
+    await rechainPasses(pass.userId, pass.plan_code).catch((e) => logger.error('[billing] could not re-order the passes after a refund was undone', { reason: String(e?.message || e).slice(0, 120) }))
     return { ok: true, reversed: true }
   },
 }
