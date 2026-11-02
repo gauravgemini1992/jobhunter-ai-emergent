@@ -19,7 +19,7 @@ export default function Page() {
       <h2>Why cinematic</h2>
       <p>Careers are personal. A tool that touches this much of your life shouldn’t feel like a form. Every room in the OS has its own atmosphere, its own light, its own rhythm — because entering your Career OS should feel like something. Beauty is not decoration here. It’s a signal that the system respects the stakes.</p>
       <h2>Start free, pay only if it earns it</h2>
-      <p>Founding Members shape the roadmap. That’s not a marketing line — it’s the operating rule. You can start free, and paid plans are for people who want higher monthly limits. You can cancel any time.</p>
+      <p>Early Members shape the roadmap. That’s not a marketing line — it’s the operating rule. You can start free, and paid plans are for people who want the interviews, the extra tools and higher monthly limits. The <a href="/refund">Refund and Cancellation Policy</a> says exactly what we refund and when.</p>
       <p>Thank you for being here early. Let’s build the future of careers together.</p>
     </MarketingPageShell>
   )

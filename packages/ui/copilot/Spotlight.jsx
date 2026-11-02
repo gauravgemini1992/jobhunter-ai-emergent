@@ -33,7 +33,7 @@ const ROUTES = [
   { grp: 'Insights',    label: 'Milestones',          hint: 'Career-defining moments',            href: '/achievements', icon: Trophy,          keys: ['achievements','milestones','trophies'] },
   { grp: 'Account',     label: 'Settings',            hint: 'Preferences + AI provider',          href: '/settings',     icon: Settings,        keys: ['settings','preferences','account'] },
   { grp: 'Marketing',   label: 'Live Demo',           hint: 'Public product tour',                href: '/demo',         icon: Rocket,          keys: ['demo','tour','preview'] },
-  { grp: 'Marketing',   label: 'Founding Member',     hint: 'Pricing + Beta positioning',         href: '/pricing',      icon: Heart,           keys: ['pricing','beta','plans','founding'] },
+  { grp: 'Marketing',   label: 'Early Member',        hint: 'Plans and pricing',                  href: '/pricing',      icon: Heart,           keys: ['pricing','plans','early','member','founding','beta'] },
   { grp: 'Trust',       label: 'Help Center',         hint: 'Guides + FAQ',                       href: '/help',         icon: LifeBuoy,        keys: ['help','support','faq'] },
   { grp: 'Trust',       label: 'Trust Center',        hint: 'AI transparency, security, privacy', href: '/trust',        icon: Scale,           keys: ['trust','privacy','security','ai transparency','responsible ai','how ai works'] },
 ]

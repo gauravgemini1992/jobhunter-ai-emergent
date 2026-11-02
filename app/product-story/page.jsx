@@ -32,10 +32,10 @@ export default function Page() {
           <li><strong>Explainable everywhere.</strong> AI without a “why” is a black box, not a coach.</li>
           <li><strong>Deterministic where it matters.</strong> Scoring must be reproducible.</li>
         </ul>
-        <h2>Chapter 5 — The Beta</h2>
-        <p>We could have shipped freemium tiers on day one. We didn't. Founding Members get everything, free, in exchange for shaping the roadmap. That's the only fair trade for a system that will hold your career for years.</p>
+        <h2>Chapter 5 — The early days</h2>
+        <p>We kept the free plan small on purpose, a taste of the resume tools, and put our effort into the paid plans. Early Members who tell us what to build next shape the roadmap. That’s the fair trade for a system that will hold your career for years.</p>
         <h2>Chapter 6 — The next chapter</h2>
-        <p>Voice mock interviews. Video rehearsal. Long-term coaching. A recruiter marketplace. All on the <a href="/product-roadmap">Roadmap</a>. All shaped by Founding Member votes.</p>
+        <p>Voice mock interviews. Video rehearsal. Long-term coaching. A recruiter marketplace. All on the <a href="/product-roadmap">Roadmap</a>. All shaped by Early Member votes.</p>
         <h2>Read next</h2>
         <p><a href="/founder-story">Founder Story</a> · <a href="/mission">Our Mission</a> · <a href="/vision">Our Vision</a></p>
       </MarketingPageShell>

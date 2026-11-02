@@ -127,7 +127,7 @@ export function MobileNav({ isAdmin = false }) {
                   {user?.primaryEmailAddress?.emailAddress || ''}
                 </div>
                 <div className="mt-1 text-[9px] uppercase tracking-[0.24em] text-primary/70">
-                  Founding Member
+                  Early Member
                 </div>
               </div>
             </div>

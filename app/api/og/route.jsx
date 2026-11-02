@@ -36,7 +36,7 @@ export async function GET(request) {
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 40 }}>
           <div style={{ fontSize: 14, letterSpacing: 3, textTransform: 'uppercase', color: '#7B7B86' }}>www.notcookedjobs.com</div>
-          <div style={{ fontSize: 12, letterSpacing: 4, textTransform: 'uppercase', color: '#7B7B86' }}>Founding Member · Beta</div>
+          <div style={{ fontSize: 12, letterSpacing: 4, textTransform: 'uppercase', color: '#7B7B86' }}>Early Member</div>
         </div>
       </div>
     ),

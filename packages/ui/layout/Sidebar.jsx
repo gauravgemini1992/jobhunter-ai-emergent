@@ -92,7 +92,7 @@ export function Sidebar({ isAdmin = false }) {
           <div className="min-w-0 flex-1">
             <div className="text-[13px] font-medium truncate text-foreground/95">{titleCaseName(user?.fullName) || 'Signed in'}</div>
             <div className="text-[10px] text-muted-foreground truncate">{user?.primaryEmailAddress?.emailAddress || ''}</div>
-            <div className="mt-1 text-[9px] uppercase tracking-[0.24em] text-primary/70">Founding Member</div>
+            <div className="mt-1 text-[9px] uppercase tracking-[0.24em] text-primary/70">Early Member</div>
           </div>
         </div>
         <SignOutButton redirectUrl="/">

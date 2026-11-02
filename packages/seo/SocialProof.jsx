@@ -9,7 +9,7 @@ export function TrustLogoStrip({ logos, label = 'Trusted by teams at' }) {
         <div className="text-[10px] uppercase tracking-[0.32em] text-primary/80">{label}</div>
         <div className="mt-3 flex flex-wrap items-center gap-4 text-[13px] text-muted-foreground">
           <Building2 className="h-4 w-4" />
-          <span>Founding Cohort ships live at public launch.</span>
+          <span>The logos of our early members will appear here at public launch.</span>
         </div>
       </div>
     )
@@ -25,12 +25,12 @@ export function TestimonialPlaceholder({ quote, name, role, verified = false }) 
   return (
     <div className="not-prose glass rounded-3xl p-6">
       <Quote className="h-5 w-5 text-primary" />
-      <p className="mt-3 font-display text-xl leading-tight italic">“{quote || 'Founding Member testimonial arrives at public launch.'}”</p>
+      <p className="mt-3 font-display text-xl leading-tight italic">“{quote || 'Early Member testimonials arrive at public launch.'}”</p>
       <div className="mt-4 flex items-center gap-3">
         <div className="h-10 w-10 rounded-full bg-gradient-to-br from-primary/40 to-secondary/40" aria-hidden />
         <div>
-          <div className="text-[13px] font-medium">{name || 'Founding Member'}</div>
-          <div className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground">{role || 'Beta cohort'}</div>
+          <div className="text-[13px] font-medium">{name || 'Early Member'}</div>
+          <div className="text-[11px] uppercase tracking-[0.22em] text-muted-foreground">{role || 'Early cohort'}</div>
         </div>
         {verified && (<span className="ml-auto text-[10px] uppercase tracking-[0.28em] text-primary">Verified</span>)}
       </div>
@@ -40,8 +40,8 @@ export function TestimonialPlaceholder({ quote, name, role, verified = false }) 
 
 export function SocialProofStats({ items = [] }) {
   const DEFAULT = [
-    { icon: Users,       label: 'Founding Members',            value: 'Beta',      hint: 'Early users shaping the roadmap.' },
-    { icon: TrendingUp,  label: 'ATS score lift (median)',     value: '+18 pts',   hint: 'Deterministic scoring.' },
+    { icon: Users,       label: 'Early Members',               value: 'Open',      hint: 'Early users shaping the roadmap.' },
+    { icon: TrendingUp,  label: 'ATS score lift',              value: 'Soon',      hint: 'Shown once we have measured results.' },
     { icon: Trophy,      label: 'Interview readiness lift',    value: '↑',         hint: 'Rehearsal loops.' },
     { icon: Award,       label: 'Awards & press',              value: 'Coming',    hint: 'Placeholder until real.' },
   ]

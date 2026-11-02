@@ -102,7 +102,7 @@ export function FeedbackMessenger() {
                 className="mt-2 w-full rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-[13px] outline-none focus:border-primary/40 placeholder:text-muted-foreground/70" />
             </div>
             <div className="flex items-center justify-between gap-3 pt-1">
-              <span className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Founding Member · direct line</span>
+              <span className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Early Member · direct line</span>
               <button onClick={submit} disabled={sending}
                 className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-br from-[#FFE4A8] via-[#F5C97B] to-[#C9962F] text-[#1A1200] px-4 py-2 text-[12px] font-semibold shadow-[0_0_18px_rgba(245,201,123,0.35)] disabled:opacity-60">
                 {sending ? 'Sending…' : (<><Send className="h-3.5 w-3.5" />Send</>)}
