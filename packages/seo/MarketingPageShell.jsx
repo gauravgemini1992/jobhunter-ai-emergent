@@ -6,8 +6,9 @@ import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout
 import { Sparkles, ArrowLeft } from 'lucide-react'
 
 export function MarketingPageShell({ eyebrow, title, emphasis, tone = 'gold', updated, subtitle, children, backHref, backLabel }) {
+  // overflow-x-clip (not overflow-hidden) on the page box: a hidden overflow makes it a scroll container, and the sticky header would stop sticking.
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#050308] text-foreground">
+    <div className="relative min-h-screen overflow-x-clip bg-[#050308] text-foreground">
       <div className="pointer-events-none absolute inset-0">
         <div className="absolute inset-0"
              style={{ background: 'radial-gradient(45% 55% at 20% 10%, rgba(245,201,123,0.10) 0%, transparent 60%), radial-gradient(35% 45% at 85% 90%, rgba(168,139,250,0.10) 0%, transparent 60%)' }} />

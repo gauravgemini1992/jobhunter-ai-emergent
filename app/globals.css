@@ -164,6 +164,56 @@
     *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
   }
 
+  /* Page-load motion for the public pages (policies, pricing, footer). Pure CSS, so a visitor without JavaScript still gets the
+     finished page: every animation ends on the normal state, and the reduced-motion rule above makes them finish at once. */
+  .ncj-rise { animation: ncj-rise 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: var(--d, 0s); }
+  @keyframes ncj-rise { from { opacity: 0; transform: translate3d(0, 14px, 0); } to { opacity: 1; transform: none; } }
+  .ncj-spin-slow { animation: ncj-spin 60s linear infinite; }
+  .ncj-spin-slow-rev { animation: ncj-spin 90s linear infinite reverse; }
+  @keyframes ncj-spin { to { transform: rotate(360deg); } }
+  /* Rings made of dashes that slide along the circle (see PolicyHero): the box never turns, so it never grows past the screen edge. */
+  .ncj-dash-fwd { animation: ncj-dash-fwd 60s linear infinite; }
+  @keyframes ncj-dash-fwd { to { stroke-dashoffset: -308; } }
+  .ncj-dash-back { animation: ncj-dash-back 90s linear infinite; }
+  @keyframes ncj-dash-back { to { stroke-dashoffset: 250; } }
+  .ncj-float { animation: ncj-float 8s ease-in-out infinite; }
+  @keyframes ncj-float { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(0, -9px, 0); } }
+  .ncj-pulse-ring { animation: ncj-pulse-ring 3.6s ease-out infinite; }
+  @keyframes ncj-pulse-ring { 0% { transform: scale(0.72); opacity: 0.6; } 100% { transform: scale(1); opacity: 0; } }
+  .ncj-shimmer { background-size: 200% 100%; animation: ncj-shimmer 5s linear infinite; }
+  @keyframes ncj-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+  /* A soft gold light that follows the pointer over a card. <Spotlight> (packages/seo/PageChrome.jsx) writes --mx and --my; the
+     light only shows while the card is hovered or has focus inside it, and it never moves the card, so buttons stay put. */
+  .spot { position: relative; isolation: isolate; }
+  .spot::before {
+    content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0;
+    background: radial-gradient(340px circle at var(--mx, 50%) var(--my, 0%), hsl(40 87% 66% / 0.14), transparent 65%);
+    transition: opacity 0.35s ease;
+  }
+  .spot:hover::before, .spot:focus-within::before { opacity: 1; }
+
+  /* The turning arrow of an open question (FaqItem in packages/seo/PolicyPage.jsx). */
+  .faq-chevron { transition: transform 0.3s ease; }
+  details[open] > summary .faq-chevron { transform: rotate(180deg); }
+
+  /* The comparison table on /pricing: the column under the pointer (or the one chosen) is lit. <CompareRegion> sets data-hot. */
+  .cmp [data-col] { transition: background-color 0.2s ease; }
+  .cmp[data-hot="1"] [data-col="1"], .cmp[data-hot="2"] [data-col="2"], .cmp[data-hot="3"] [data-col="3"], .cmp[data-hot="4"] [data-col="4"],
+  .cmp[data-hot="5"] [data-col="5"], .cmp[data-hot="6"] [data-col="6"], .cmp[data-hot="7"] [data-col="7"], .cmp[data-hot="8"] [data-col="8"] {
+    background-color: hsl(40 87% 66% / 0.07);
+  }
+
+  /* The plan that the helper on /pricing suggests (PlanFinder.jsx sets data-pick on that plan's card): a ring and a small tag.
+     Only a shadow and a tag change, so nothing moves or changes size, and a plan that is not suggested is drawn as usual. */
+  article[data-plan] .pick-badge { display: none; }
+  article[data-pick="1"] { box-shadow: 0 0 0 2px hsl(40 87% 66% / 0.8), 0 0 56px -8px hsl(40 87% 66% / 0.42); }
+  article[data-pick="1"] .pick-badge { display: inline-flex; }
+
+  /* Sound bars on the "extra voice interview" card. Heights only, and always inside their own box. */
+  .ncj-eq > span { display: block; height: 100%; transform-origin: bottom; animation: ncj-eq 1.3s ease-in-out infinite; animation-delay: var(--d, 0s); }
+  @keyframes ncj-eq { 0%, 100% { transform: scaleY(0.22); } 50% { transform: scaleY(1); } }
+
   /* Rings for score dials */
   .ring-track { stroke: hsl(232 30% 22%); }
   .ring-progress { stroke: url(#gold-purple); filter: drop-shadow(0 0 8px hsl(40 87% 66% / 0.45)); }
