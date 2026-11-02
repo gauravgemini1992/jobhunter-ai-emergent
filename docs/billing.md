@@ -349,7 +349,8 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
    Everything else people see is unchanged until the next steps. One exception is the pages: the Pricing page, its FAQ and the
    policy pages are written from the catalog and the billing mode, so they change the moment the code is deployed. Until step 2
    they describe the lean Free plan while the stored Free plan still has its old, larger allowance, so nobody is refused
-   anything new in the meantime.
+   anything new in the meantime, with one exception: the ATS report PDF is now counted as a download like the resume and cover-letter
+   downloads, so a Free person who has already made the stored plan's monthly number of downloads (2 today) is refused the next one.
 2. Apply the catalog to the production database on purpose: run the upgrade script as a preview, read what it says (it lists
    every plan and what would change, including any Razorpay plan id it would clear), then apply (or use the admin route).
    Do this BEFORE step 3: until it is applied, checkout refuses to sell any plan whose stored row is older than the catalog
