@@ -18,8 +18,8 @@ export default function Page() {
       <p>That reframe changed everything. If a career is a system, it needs an operating system. Resume Intelligence · ATS · Career Roadmap · Interview Studio · Applications · Offers — six engines, one memory, one narrative. The AI stops being a chatbot and becomes a Copilot that sees your whole trajectory.</p>
       <h2>Why cinematic</h2>
       <p>Careers are personal. A tool that touches this much of your life shouldn’t feel like a form. Every room in the OS has its own atmosphere, its own light, its own rhythm — because entering your Career OS should feel like something. Beauty is not decoration here. It’s a signal that the system respects the stakes.</p>
-      <h2>Free during Beta</h2>
-      <p>Founding Members shape the roadmap. That’s not a marketing line — it’s the operating rule. Every feature vote counts 3× during Beta. Premium plans come only after the platform is battle-tested.</p>
+      <h2>Start free, pay only if it earns it</h2>
+      <p>Founding Members shape the roadmap. That’s not a marketing line — it’s the operating rule. You can start free, and paid plans are for people who want higher monthly limits. You can cancel any time.</p>
       <p>Thank you for being here early. Let’s build the future of careers together.</p>
     </MarketingPageShell>
   )

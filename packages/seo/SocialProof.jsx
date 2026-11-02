@@ -40,7 +40,7 @@ export function TestimonialPlaceholder({ quote, name, role, verified = false }) 
 
 export function SocialProofStats({ items = [] }) {
   const DEFAULT = [
-    { icon: Users,       label: 'Founding Members',            value: 'Beta',      hint: 'Uncapped access.' },
+    { icon: Users,       label: 'Founding Members',            value: 'Beta',      hint: 'Early users shaping the roadmap.' },
     { icon: TrendingUp,  label: 'ATS score lift (median)',     value: '+18 pts',   hint: 'Deterministic scoring.' },
     { icon: Trophy,      label: 'Interview readiness lift',    value: '↑',         hint: 'Rehearsal loops.' },
     { icon: Award,       label: 'Awards & press',              value: 'Coming',    hint: 'Placeholder until real.' },

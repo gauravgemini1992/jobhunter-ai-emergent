@@ -36,7 +36,7 @@ export default async function Page({ params }) {
         <h2>What the OS gives you</h2>
         <ul>{a.value.map((v) => (<li key={v}>{v}</li>))}</ul>
         <h2>Start now</h2>
-        <p>Try the <Link href="/demo">live demo</Link> — no signup, no card. If it fits, <Link href="/sign-up">claim Founding Access</Link>.</p>
+        <p>Try the <Link href="/demo">live demo</Link> — no signup, no card. If it fits, <Link href="/sign-up">start free</Link>.</p>
         <h2>Read next</h2>
         <p><Link href="/how-it-works">How the OS works</Link> · <Link href="/tools">Career Tools Hub</Link> · <Link href="/blog">Blog</Link></p>
       </MarketingPageShell>

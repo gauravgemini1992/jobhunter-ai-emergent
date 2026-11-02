@@ -106,7 +106,7 @@ export default function ResumePage() {
             <GlassCard className="p-8 flex items-center gap-4">
               <Loader2 className="w-6 h-6 animate-spin text-purple-400" />
               <div>
-                <div className="font-medium">Running JobHunter AI…</div>
+                <div className="font-medium">Analysing your resume…</div>
                 <div className="text-sm text-muted-foreground">Parsing PDF · extracting entities · scoring ATS · generating insights</div>
               </div>
             </GlassCard>

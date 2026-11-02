@@ -1,4 +1,5 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
+import { FROM_PRICE } from '@/packages/seo/pricing-copy'
 export const metadata = {
   title: 'Why Not Cooked Jobs · The Career OS',
   description: 'Six intelligence engines, one narrative. Explainable, deterministic where it matters, and cinematic on purpose.',
@@ -15,17 +16,17 @@ export default function Page() {
         <li><strong>Cinematic on purpose.</strong> The Career OS is where you’ll spend hours making career decisions. Beauty is a signal that the system respects the stakes.</li>
         <li><strong>Deterministic where it matters.</strong> Scoring engines are rules, not guesses.</li>
         <li><strong>Unified memory.</strong> The Copilot sees your resume, applications, interviews, offers — all of them, together.</li>
-        <li><strong>Free during Beta.</strong> Founding Members shape the roadmap.</li>
+        <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month. Founding Members shape the roadmap.</li>
       </ul>
       <h2>What it isn’t</h2>
       <ul>
         <li>Not a job board.</li>
-        <li>Not a freemium resume tool.</li>
+        <li>Not a one-trick resume checker.</li>
         <li>Not an autopilot that applies for you without permission.</li>
         <li>Not a black box — every AI response is explainable and editable.</li>
       </ul>
       <h2>How to try it</h2>
-      <p>Take the <a href="/demo">live demo</a> — no signup, no card. If it clicks, <a href="/sign-up">claim your Founding Access</a>.</p>
+      <p>Take the <a href="/demo">live demo</a> — no signup, no card. If it clicks, <a href="/sign-up">start free</a>.</p>
     </MarketingPageShell>
   )
 }

@@ -52,8 +52,6 @@ const RECENT_FIXES = [
 ]
 
 const COMING_SOON = [
-  { title: 'Voice mock interviews',   status: 'Q1 post-Beta' },
-  { title: 'Video interview rehearsal', status: 'Q2 post-Beta' },
   { title: 'Long-term career coaching agent', status: 'Q2–Q3 post-Beta' },
   { title: 'Recruiter marketplace (opt-in)', status: 'Q3 post-Beta' },
   { title: 'Team plans + Enterprise (SSO)',  status: 'Q3–Q4 post-Beta' },

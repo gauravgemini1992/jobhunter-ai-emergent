@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { FORMULAS } from '@/content/tools'
 
 // Config schema: { inputs: [...], formulaKey: 'ats' | 'roi' | ... }
-export function InteractiveCalculator({ config, ctaHref = '/sign-up', ctaLabel = 'Claim Founding Access', secondaryHref = '/demo', secondaryLabel = 'Try the live demo' }) {
+export function InteractiveCalculator({ config, ctaHref = '/sign-up', ctaLabel = 'Start free', secondaryHref = '/demo', secondaryLabel = 'Try the live demo' }) {
   const formula = FORMULAS[config.formulaKey]
   const [values, setValues] = useState(() => Object.fromEntries((config.inputs || []).map(i => [i.key, i.default ?? (i.type === 'boolean' ? false : i.type === 'select' ? i.options?.[0]?.value : (i.min ?? 0))])))
   const [computed, setComputed] = useState(null)

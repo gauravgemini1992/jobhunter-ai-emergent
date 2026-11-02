@@ -28,7 +28,7 @@ export default function Page() {
         ))}
       </div>
       <h2 className="mt-12">Subscribe</h2>
-      <p>Monthly digest of what shipped and what’s coming next. Email <a href="mailto:hello@notcookedjobs.dev">hello@notcookedjobs.dev</a> with subject “subscribe”.</p>
+      <p>Monthly digest of what shipped and what’s coming next. Email <a href="mailto:hello@notcookedjobs.com?subject=subscribe">hello@notcookedjobs.com</a> with subject “subscribe”.</p>
     </MarketingPageShell>
   )
 }

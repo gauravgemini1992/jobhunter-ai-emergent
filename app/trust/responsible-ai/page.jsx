@@ -14,7 +14,7 @@ export default function Page() {
       <p>Every AI response includes a <strong>why</strong> footer with the model used and the primary signals. Deterministic scoring engines expose full sub-scores. See our <a href="/trust/ai-transparency">AI Transparency</a> page for the full model list.</p>
 
       <h2>Human agency</h2>
-      <p>Every AI action is opt-in. Every generated artefact is editable. You can override any score, dismiss any recommendation, and export or erase all your data at any time from <a href="/settings">Settings</a>.</p>
+      <p>Every AI action is opt-in. Every generated artefact is editable. You can override any score, dismiss any recommendation, and ask us to export or erase your data by email; the <a href="/privacy#your-rights">Privacy Policy</a> explains how.</p>
 
       <h2>Safety</h2>
       <p>We layer content and safety filters on every generated response. If an output could reasonably harm you or a third party, the platform declines and offers a safer alternative.</p>

@@ -35,7 +35,7 @@ export default async function Page({ params }) {
         <h2>The steps</h2>
         <ol>{b.steps.map((s, i) => (<li key={i}>{s}</li>))}</ol>
         <h2>Start today</h2>
-        <p>Take the <Link href="/demo">live demo</Link>, then <Link href="/sign-up">claim Founding Access</Link>. The blueprint activates the moment you sign in.</p>
+        <p>Take the <Link href="/demo">live demo</Link>, then <Link href="/sign-up">start free</Link>. The blueprint activates the moment you sign in.</p>
       </MarketingPageShell>
     </>
   )

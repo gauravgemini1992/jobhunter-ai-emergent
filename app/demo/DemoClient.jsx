@@ -354,7 +354,7 @@ export function DemoClient() {
             </Link>
             <div className="flex items-center gap-3">
               <Link href="/sign-in" className="hidden sm:inline-flex text-[12px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">Sign in</Link>
-              <Link href="/sign-up"><GradientButton variant="gold" size="sm" icon={Crown}>Claim Founding Access</GradientButton></Link>
+              <Link href="/sign-up"><GradientButton variant="gold" size="sm" icon={Crown}>Start free</GradientButton></Link>
             </div>
           </div>
         </header>
@@ -427,7 +427,7 @@ export function DemoClient() {
                 <span className="italic text-purple-gradient">is yours.</span>
               </h3>
               <p className="mt-4 mx-auto max-w-xl text-[14px] leading-relaxed text-muted-foreground">
-                That was demo data. Sign up in 30 seconds and the same OS composes itself around <em>your</em> resume, <em>your</em> goals, and <em>your</em> applications. Free during Beta. Founding Members shape the roadmap.
+                That was demo data. Sign up in 30 seconds and the same OS composes itself around <em>your</em> resume, <em>your</em> goals, and <em>your</em> applications. Start free. Founding Members shape the roadmap.
               </p>
               <div className="mt-8 grid gap-3 md:grid-cols-3 max-w-2xl mx-auto text-left">
                 {[
@@ -443,13 +443,13 @@ export function DemoClient() {
                 ))}
               </div>
               <div className="mt-10 flex flex-wrap items-center justify-center gap-3">
-                <Link href="/sign-up"><GradientButton variant="gold" size="lg" icon={Crown}>Claim Founding Access</GradientButton></Link>
+                <Link href="/sign-up"><GradientButton variant="gold" size="lg" icon={Crown}>Start free</GradientButton></Link>
                 <Link href="/pricing" className="inline-flex items-center gap-2 text-[12px] uppercase tracking-[0.22em] text-muted-foreground hover:text-foreground transition">
                   What's included <ArrowRight className="h-3 w-3" />
                 </Link>
               </div>
               <div className="mt-6 text-[10px] uppercase tracking-[0.28em] text-muted-foreground/70">
-                No credit card · No spam · Delete your account anytime
+                No credit card · No spam · Ask us to delete your account anytime
               </div>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
+import { FROM_PRICE } from '@/packages/seo/pricing-copy'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -9,11 +10,11 @@ export const metadata = {
   alternates: { canonical: '/mission' },
   openGraph: {
     title: 'Our Mission · Not Cooked Jobs',
-    description: 'An AI Career Operating System for every ambitious professional. Free during Beta.',
+    description: 'An AI Career Operating System for every ambitious professional. Start free.',
     url: `${BASE}/mission`, siteName: 'Not Cooked Jobs', type: 'website',
     images: [{ url: `${BASE}/og/mission.png`, width: 1200, height: 630, alt: 'Not Cooked Jobs — Our Mission' }],
   },
-  twitter: { card: 'summary_large_image', title: 'Our Mission · Not Cooked Jobs', description: 'One OS. Every career decision. Explainable AI. Free during Beta.' },
+  twitter: { card: 'summary_large_image', title: 'Our Mission · Not Cooked Jobs', description: 'One OS. Every career decision. Explainable AI. Start free.' },
   keywords: ['ai career', 'career os', 'mission', 'notcookedjobs mission', 'career operating system'],
 }
 
@@ -34,7 +35,7 @@ export default function Page() {
           <li><strong>One shared memory.</strong> Your resume, applications, interviews, and offers all live in one intelligent context.</li>
           <li><strong>Explainable recommendations.</strong> Every AI suggestion includes a “why”. No black boxes.</li>
           <li><strong>Deterministic where it matters.</strong> ATS scoring is a rule set, not a guess.</li>
-          <li><strong>Free during Beta.</strong> Founding Members shape the roadmap.</li>
+          <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month. Founding Members shape the roadmap.</li>
         </ul>
         <h2>Who this is for</h2>
         <p>Engineers negotiating their fifth offer. Product managers pivoting into AI. New grads decoding the hidden rules of hiring. Career switchers who need a system, not a spreadsheet.</p>

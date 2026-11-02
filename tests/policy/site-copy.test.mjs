@@ -1,0 +1,138 @@
+// Keeps the public site honest now that there are paid plans. It reads the source of every page and component a visitor can see
+// and fails if one of them:
+//   - still promises what the plans no longer give ("free during Beta", "uncapped", "unlimited beta access", "claim Founding Access"),
+//   - describes an account page or button that does not exist ("Settings -> Account -> Delete Account", a self-serve data export),
+//   - links to an email address that nobody reads (a wrong domain, or a mailbox that is not forwarded),
+//   - shows the retired "JobHunter AI" name,
+//   - types a price into a marketing page instead of reading it from the plan catalog.
+// It also checks that the price lines in packages/seo/pricing-copy.js really are the catalog's prices.
+//
+// Run: node --import ./scripts/lib/register-at-alias.mjs tests/policy/site-copy.test.mjs   (npm run test:site-copy)
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+let passed = 0
+let failed = 0
+function check(cond, label, detail) {
+  if (cond) { passed++; return true }
+  failed++
+  console.error(`FAIL: ${label}${detail ? `\n      ${detail}` : ''}`)
+  return false
+}
+function section(name) { console.log(`\n== ${name}`) }
+
+const { BUSINESS } = await import('@/packages/seo/business')
+const catalog = await import('@/services/entitlements/plan.catalog')
+const copy = await import('@/packages/seo/pricing-copy')
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Every file a visitor can reach. Admin screens and the history page are left out on purpose: the admin area is not public, and
+// /updates is a dated log of what shipped, which is allowed to say what was true on that day.
+// ---------------------------------------------------------------------------------------------------------------------
+const DIRS = ['app', 'components', 'packages', 'content', 'lib', 'hooks']
+const SKIP_DIRS = new Set(['node_modules', '.next', 'api', 'admin'])
+const SKIP_FILES = new Set(['app/updates/page.jsx'])
+const files = []
+function walk(rel) {
+  const abs = path.join(ROOT, rel)
+  if (!fs.existsSync(abs)) return
+  for (const ent of fs.readdirSync(abs, { withFileTypes: true })) {
+    if (ent.isDirectory()) { if (!SKIP_DIRS.has(ent.name)) walk(path.join(rel, ent.name)) }
+    else if (/\.(jsx?|mjs)$/.test(ent.name)) {
+      const f = path.join(rel, ent.name).split(path.sep).join('/')
+      if (!SKIP_FILES.has(f)) files.push(f)
+    }
+  }
+}
+for (const d of DIRS) walk(d)
+
+// A line that is only a comment is not shown to anyone, so it may mention the old words (this file's own header does).
+function visibleLines(src) {
+  return src.split('\n').map((line, i) => ({ line, n: i + 1 })).filter(({ line }) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+}
+
+const SOURCES = files.map((f) => ({ f, lines: visibleLines(fs.readFileSync(path.join(ROOT, f), 'utf8')) }))
+check(SOURCES.length > 200, `scanned ${SOURCES.length} public source files`)
+
+const FORBIDDEN = [
+  [/Free during Beta/i, 'a "Free during Beta" promise'],
+  [/\buncapped\b/i, 'an "uncapped" promise'],
+  [/unlimited (beta )?access/i, 'an "unlimited access" promise'],
+  [/Founding Access/, 'the "Founding Access" offer'],
+  [/Free full access/i, 'a "free full access" promise'],
+  [/premium plans (are )?coming soon|when will premium plans launch/i, 'a "premium plans coming soon" line'],
+  [/Settings\s*(→|->|>)\s*Account/i, 'a "Settings, Account" path (there is no such page)'],
+  [/Delete Account/, 'a "Delete Account" button (there is none)'],
+  [/(export|erase|delete)[^.\n]{0,40}(all )?your data[^.\n]{0,30}(from|in) <a href="\/settings">/i, 'a self-serve export or delete in Settings (there is none)'],
+  [/JobHunter|Job Hunter/i, 'the retired "JobHunter AI" name'],
+]
+section('no stale promises, no missing features, no old brand')
+const seen = new Map()
+for (const { f, lines } of SOURCES) {
+  for (const { line, n } of lines) {
+    for (const [re, name] of FORBIDDEN) {
+      if (re.test(line)) {
+        const key = `${f}:${n}:${name}`
+        if (!seen.has(key)) { seen.set(key, true); check(false, `${f}:${n} contains ${name}`, line.trim().slice(0, 140)) }
+      }
+    }
+  }
+}
+check(seen.size === 0, 'no public file carries a stale promise, a missing feature or the old brand')
+
+// ---------------------------------------------------------------------------------------------------------------------
+section('every address on our domain is one that is forwarded')
+const OURS = new Set(Object.values(BUSINESS.emails))
+const ADDRESS = /[A-Za-z0-9._%+-]+@notcookedjobs\.[a-z]+/g
+let addressCount = 0
+for (const { f, lines } of SOURCES) {
+  for (const { line, n } of lines) {
+    for (const addr of line.match(ADDRESS) || []) {
+      addressCount++
+      check(OURS.has(addr), `${f}:${n} uses ${addr}, which is not one of our forwarded addresses`, `allowed: ${[...OURS].join(', ')}`)
+    }
+  }
+}
+check(addressCount > 20, `found and checked ${addressCount} addresses on our domain`)
+
+// ---------------------------------------------------------------------------------------------------------------------
+section('marketing pages read prices from the plan catalog')
+const NO_TYPED_PRICES = [
+  'app/faq/page.jsx', 'app/about/page.jsx', 'app/why/page.jsx', 'app/mission/page.jsx', 'app/media-kit/page.jsx',
+  'app/how-it-works/page.jsx', 'app/press/page.jsx', 'app/founder-story/page.jsx', 'app/beta/page.jsx', 'app/cookies/page.jsx',
+  'app/refer/ReferralClient.jsx', 'app/waitlist/WaitlistClient.jsx', 'content/comparisons.js',
+]
+for (const f of NO_TYPED_PRICES) {
+  const src = fs.existsSync(path.join(ROOT, f)) ? fs.readFileSync(path.join(ROOT, f), 'utf8') : null
+  check(src !== null, `${f} exists`)
+  if (src === null) continue
+  const typed = visibleLines(src).filter(({ line }) => /₹\s?\d/.test(line))
+  check(typed.length === 0, `${f} has no hard-coded rupee amount`, typed.map((t) => `${t.n}: ${t.line.trim().slice(0, 100)}`).join(' | '))
+}
+for (const f of ['app/faq/page.jsx', 'app/about/page.jsx', 'app/how-it-works/page.jsx', 'content/comparisons.js', 'app/media-kit/page.jsx']) {
+  const src = fs.readFileSync(path.join(ROOT, f), 'utf8')
+  check(/packages\/seo\/pricing-copy/.test(src) && /FROM_PRICE/.test(src), `${f} takes the "from" price from pricing-copy.js`)
+}
+
+section('pricing-copy.js matches the catalog')
+const monthly = catalog.SEED_PLANS.filter((p) => p.renewable && p.duration_days === 30 && p.price_paise > 0)
+const cheapest = Math.min(...monthly.map((p) => p.price_paise))
+check(copy.FROM_PRICE === catalog.formatInr(cheapest), `FROM_PRICE is the cheapest monthly plan (${catalog.formatInr(cheapest)})`, `got ${copy.FROM_PRICE}`)
+check(copy.FROM_PRICE === '₹200', 'FROM_PRICE is ₹200 for the approved catalog', `got ${copy.FROM_PRICE}`)
+check(copy.VOICE_PACK_PRICE === catalog.formatInr(catalog.VOICE_PACK.price_paise), 'VOICE_PACK_PRICE is the catalog voice pack price')
+check(copy.PRICING_LINE.includes(copy.FROM_PRICE) && /free/i.test(copy.PRICING_LINE), 'PRICING_LINE says "free" and quotes the from price')
+check(copy.PRICING_FRAGMENT.includes(copy.FROM_PRICE), 'PRICING_FRAGMENT quotes the from price')
+check(!/[Bb]eta|uncapped|unlimited/i.test(`${copy.PRICING_LINE} ${copy.PRICING_FRAGMENT} ${copy.NO_CARD_LINE}`), 'the shared price lines make no Beta / uncapped / unlimited promise')
+
+// ---------------------------------------------------------------------------------------------------------------------
+section('the FAQ says only what the app does')
+const faqSrc = fs.readFileSync(path.join(ROOT, 'app/faq/page.jsx'), 'utf8')
+check(/emails\.privacy/.test(faqSrc) && /privacyRequestReplyDays/.test(faqSrc), 'FAQ sends data requests to the privacy address and quotes the reply time from business.js')
+check(!/post-Beta/i.test(faqSrc), 'FAQ does not push voice interviews into a post-Beta roadmap')
+check(/voice and video interviews/i.test(faqSrc), 'FAQ says voice and video interviews exist')
+check(/Cancel renewal/.test(faqSrc), 'FAQ tells people where to cancel (Settings, Billing, Cancel renewal)')
+
+console.log(`\nsite-copy: ${passed} passed, ${failed} failed`)
+process.exit(failed ? 1 : 0)

@@ -34,7 +34,7 @@ export default function Page() {
         <h3>3 — The Negotiation (offer-focused case study)</h3>
         <p>Multiple offers or a single high-stakes offer. How the OS compared, prepared, and rehearsed the negotiation. What the delta was.</p>
         <h2>Preview: the Founding Cohort</h2>
-        <p>We're onboarding Founding Members throughout Beta. If you'd like to be one of the first case studies, <a href="/sign-up">claim Founding Access</a> and mention it during onboarding. Founding case studies get a permanent “Founding Member” recognition on their public profile and full editorial control over the published version.</p>
+        <p>We're onboarding Founding Members throughout Beta. If you'd like to be one of the first case studies, <a href="/sign-up">sign up</a> and mention it during onboarding. Founding case studies get a permanent “Founding Member” recognition on their public profile and full editorial control over the published version.</p>
         <h2>Read more</h2>
         <p><a href="/testimonials">Testimonials</a> · <a href="/founder-story">Founder Story</a> · <a href="/how-it-works">How It Works</a></p>
       </MarketingPageShell>

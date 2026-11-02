@@ -148,6 +148,7 @@ const POLICY_LINKS = [
   ['Privacy Policy', '/privacy'],
   ['Refund and Cancellation', '/refund'],
   ['Shipping and Delivery', '/shipping'],
+  ['Cookie Policy', '/cookies'],
   ['Pricing', '/pricing'],
   ['Contact', '/contact'],
 ]

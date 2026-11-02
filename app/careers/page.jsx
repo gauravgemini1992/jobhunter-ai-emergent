@@ -11,7 +11,7 @@ export default function Page() {
         <li><strong>Founding Product Designer.</strong> Cinematic sensibility. Systems thinker. Prototypes fast.</li>
       </ul>
       <h2>How to reach us</h2>
-      <p>Send a note plus your best work to <a href="mailto:hello@notcookedjobs.dev">hello@notcookedjobs.dev</a>. Two lines is enough.</p>
+      <p>Send a note plus your best work to <a href="mailto:hello@notcookedjobs.com">hello@notcookedjobs.com</a>. Two lines is enough.</p>
       <h2>What it’s like</h2>
       <ul>
         <li>Remote-first. Async by default. Deep-work friendly.</li>

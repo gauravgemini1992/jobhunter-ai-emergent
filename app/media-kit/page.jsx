@@ -1,4 +1,5 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
+import { FROM_PRICE } from '@/packages/seo/pricing-copy'
 import Link from 'next/link'
 import { Download, Palette, Image as ImageIcon, FileText } from 'lucide-react'
 export const metadata = { title: 'Media Kit · Not Cooked Jobs' }
@@ -9,7 +10,7 @@ export default function Page() {
       subtitle="Everything a journalist, blogger, or Product Hunt curator needs.">
       <h2>Boilerplate</h2>
       <blockquote className="not-prose glass rounded-2xl p-5 text-[14px] leading-relaxed text-foreground/90 border-l-2 border-primary/40">
-        Not Cooked Jobs is the world’s first AI Career Operating System. It unifies resume intelligence, ATS scoring, career roadmapping, interview coaching, application tracking and offer negotiation into one cinematic, personalised platform. Free during Beta.
+        Not Cooked Jobs is the world’s first AI Career Operating System. It unifies resume intelligence, ATS scoring, career roadmapping, interview coaching, application tracking and offer negotiation into one cinematic, personalised platform. Free to start.
       </blockquote>
 
       <h2>Fast facts</h2>
@@ -17,7 +18,7 @@ export default function Page() {
         <li>Category: AI Career Operating System</li>
         <li>Founded: 2025</li>
         <li>Status: Public Beta (Founding Member program)</li>
-        <li>Pricing: Free during Beta · Premium plans coming soon</li>
+        <li>Pricing: a Free plan, and paid plans from {FROM_PRICE} a month (see <Link href="/pricing">Pricing</Link>)</li>
         <li>Tech: Next.js 15 · React 19 · MongoDB · Clerk · provider-agnostic AI adapters</li>
       </ul>
 
@@ -34,13 +35,13 @@ export default function Page() {
               <div className="grid h-10 w-10 place-items-center rounded-2xl border border-primary/25 bg-primary/10"><a.icon className="h-4 w-4 text-primary" /></div>
               <div><div className="font-medium">{a.l}</div><div className="text-[11px] text-muted-foreground">{a.hint}</div></div>
             </div>
-            <Link href="mailto:hello@notcookedjobs.dev?subject=Media%20kit%20request" className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.22em] text-primary"><Download className="h-3 w-3" /> Request</Link>
+            <Link href="mailto:press@notcookedjobs.com?subject=Media%20kit%20request" className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.22em] text-primary"><Download className="h-3 w-3" /> Request</Link>
           </div>
         ))}
       </div>
 
       <h2>Press contact</h2>
-      <p><a href="mailto:press@notcookedjobs.dev">press@notcookedjobs.dev</a></p>
+      <p><a href="mailto:press@notcookedjobs.com">press@notcookedjobs.com</a></p>
     </MarketingPageShell>
   )
 }

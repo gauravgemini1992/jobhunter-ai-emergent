@@ -270,7 +270,7 @@ export default function SettingsPage() {
           {tab === 'appearance' && (
             <div>
               <h3 className="font-semibold mb-4">Appearance</h3>
-              <p className="text-sm text-muted-foreground mb-4">Choose how JobHunter AI looks.</p>
+              <p className="text-sm text-muted-foreground mb-4">Choose how Not Cooked Jobs looks.</p>
               <div className="flex gap-3">
                 {[{ v: 'dark', icon: Moon, label: 'Dark' }, { v: 'light', icon: Sun, label: 'Light' }].map(o => { const Icon = o.icon; return (
                   <button key={o.v} onClick={() => setTheme(o.v)} className={cn('flex-1 md:flex-none p-4 rounded-2xl border-2 flex items-center gap-3 min-w-[140px]', theme === o.v ? 'border-purple-500 bg-purple-500/10' : 'border-border/60 bg-background/40 hover:border-border')}>

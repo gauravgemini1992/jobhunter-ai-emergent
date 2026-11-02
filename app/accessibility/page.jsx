@@ -45,7 +45,7 @@ export default function Page() {
         </ul>
 
         <h2>How to report an issue</h2>
-        <p>If any part of the Career OS is not working for you, please email <a href="mailto:a11y@notcookedjobs.com">a11y@notcookedjobs.com</a> with:</p>
+        <p>If any part of the Career OS is not working for you, please email <a href="mailto:support@notcookedjobs.com?subject=Accessibility">support@notcookedjobs.com</a> with:</p>
         <ol>
           <li>The URL and, if you can, a screenshot.</li>
           <li>Your assistive technology (e.g., VoiceOver on macOS 14.5, NVDA 2024.1 on Windows).</li>

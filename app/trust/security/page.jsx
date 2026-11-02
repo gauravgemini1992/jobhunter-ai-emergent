@@ -17,7 +17,7 @@ export default function Page() {
       <h2>Incident response</h2>
       <p>We follow a documented incident response playbook. Any material incident is disclosed to affected users within 72 hours.</p>
       <h2>Reporting a vulnerability</h2>
-      <p>Please email <a href="mailto:security@notcookedjobs.dev">security@notcookedjobs.dev</a>. We do not currently have a public bug-bounty program during Beta, but we recognise reporters in the Release Notes.</p>
+      <p>Please email <a href="mailto:security@notcookedjobs.com">security@notcookedjobs.com</a>. We do not currently run a public bug-bounty program, but we recognise reporters in the Release Notes.</p>
     </TrustPageShell>
   )
 }

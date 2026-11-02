@@ -86,16 +86,15 @@ export function getVisibleNavGroups({ isAdmin = false } = {}) {
 
 // Brand hierarchy:
 //   Company / Platform: Not Cooked Jobs
-//   AI Engine:          JobHunter AI
 //   Product concept:    Career OS
-// The company name is what people see in nav; the AI engine is the machinery
-// under the hood; Career OS is the product metaphor for the whole experience.
+// The old "JobHunter AI" engine name is retired: nothing a visitor sees may use it.
+// The company name is what people see in nav; Career OS is the product metaphor for the whole experience.
 export const BRAND = {
   company:  'Not Cooked Jobs',
-  engine:   'JobHunter AI',
+  engine:   'Not Cooked Jobs',
   product:  'Career OS',
   tagline:  'Your career, un-cooked.',
-  long_tagline: 'The Career Operating System, powered by JobHunter AI.',
+  long_tagline: 'The Career Operating System.',
   version:  '2.3.0',
   // Kept for backward compat with any code still reading BRAND.name
   name:     'Not Cooked Jobs',

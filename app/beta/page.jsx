@@ -6,9 +6,9 @@ import { Sparkles, Rocket, Users, Shield } from 'lucide-react'
 
 export const metadata = {
   title: 'Join the Public Beta — Not Cooked Jobs',
-  description: 'Get invited to try the AI Career OS. Free full access during beta. No credit card required.',
+  description: 'Get invited to try the AI Career OS. Start free. No credit card required.',
   alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/beta` },
-  openGraph: { title: 'Join the Not Cooked Jobs Public Beta', description: 'Free full access. No credit card.', type: 'website' },
+  openGraph: { title: 'Join the Not Cooked Jobs Public Beta', description: 'Start free. No credit card.', type: 'website' },
 }
 
 export default function BetaPage() {
@@ -21,12 +21,12 @@ export default function BetaPage() {
           <div>
             <div className="flex items-center gap-2 mb-3"><Rocket className="w-5 h-5 text-purple-400" /><span className="text-xs uppercase tracking-widest text-purple-300">Public Beta · v3.0</span></div>
             <h1 className="text-4xl md:text-5xl font-semibold tracking-tight leading-tight">The AI Career OS you wish you had 6 months ago.</h1>
-            <p className="text-muted-foreground mt-4 leading-relaxed">Get personalised match scores for 90+ companies, 14-dimension ATS analysis, STAR-format interview prep, salary insights and daily career briefs — all free during beta.</p>
+            <p className="text-muted-foreground mt-4 leading-relaxed">Get personalised match scores for 90+ companies, 14-dimension ATS analysis, STAR-format interview prep, salary insights and daily career briefs. Start free and move to a paid plan when you need more.</p>
             <div className="mt-6 space-y-3">
               {[
-                { icon: Sparkles, title: 'Free full access', body: 'Every paid feature unlocked. No card required.' },
+                { icon: Sparkles, title: 'Start free', body: 'The Free plan needs no card. Paid plans add higher monthly limits.' },
                 { icon: Users, title: 'First 500 members', body: 'Small cohort. Direct feedback loop with the team.' },
-                { icon: Shield, title: 'Your data is yours', body: 'AES-256 encrypted resumes. Cancel and delete any time.' },
+                { icon: Shield, title: 'Your data is yours', body: 'AES-256 encrypted resumes. Cancel any time and ask us to delete your data.' },
               ].map((f, i) => {
                 const Icon = f.icon
                 return (

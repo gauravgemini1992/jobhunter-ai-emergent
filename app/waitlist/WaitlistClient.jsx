@@ -46,7 +46,7 @@ export function WaitlistClient() {
                 <span className="italic text-purple-gradient">founding cohort.</span>
               </h1>
               <p className="mt-6 mx-auto max-w-md text-[14px] leading-relaxed text-muted-foreground">
-                We’re opening seats slowly to keep quality high. Founding Members get unlimited access, early features, and permanent recognition. No card required, ever, during Beta.
+                We’re opening seats slowly to keep quality high. Founding Members get early features and permanent recognition. No card is needed to start.
               </p>
             </div>
 

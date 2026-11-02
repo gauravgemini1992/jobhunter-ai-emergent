@@ -90,7 +90,7 @@ export default function Page() {
         <p>Track what’s shipping next at <Link href="/product-roadmap">/product-roadmap</Link>. Recently released: <Link href="/changelog">/changelog</Link>.</p>
 
         <h2>Subscribe to status updates</h2>
-        <p>Email <a href="mailto:status@notcookedjobs.com?subject=Status%20Subscribe">status@notcookedjobs.com</a> to subscribe. Notifications only for major incidents.</p>
+        <p>Email <a href="mailto:support@notcookedjobs.com?subject=Status%20Subscribe">support@notcookedjobs.com</a> to subscribe. Notifications only for major incidents.</p>
       </MarketingPageShell>
     </>
   )

@@ -41,7 +41,7 @@ export default function RazorpayCheckoutButton({ planCode, children = 'Upgrade',
       // 2. Build Razorpay options depending on kind.
       const base = {
         key: checkout.key_id,
-        name: 'JobHunter AI',
+        name: 'Not Cooked Jobs',
         description: checkout.plan?.name || planCode,
         currency: checkout.plan?.currency || 'INR',
         theme: { color: '#0f172a' },

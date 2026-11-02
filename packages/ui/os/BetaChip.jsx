@@ -28,7 +28,7 @@ export function BetaBanner() {
     <div className="relative z-40 border-b border-primary/20 bg-gradient-to-r from-primary/[0.08] via-transparent to-secondary/[0.08] backdrop-blur-md">
       <div className="container mx-auto px-6 flex items-center justify-center gap-3 py-1.5 text-[11px]">
         <Sparkles className="h-3 w-3 text-primary flex-shrink-0" />
-        <span className="text-foreground/90">You’re a <span className="font-semibold text-primary">Founding Member</span>. Unlimited beta access · help shape the product.</span>
+        <span className="text-foreground/90">You’re a <span className="font-semibold text-primary">Founding Member</span>. Thank you for being early · help shape the product.</span>
         <Link href="/pricing" className="hidden sm:inline-flex text-primary hover:opacity-80 uppercase tracking-[0.22em] text-[10px] font-medium">Learn more →</Link>
       </div>
     </div>

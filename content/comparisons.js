@@ -1,4 +1,9 @@
 // v4.0.0 — Comparison pages. Factual, balanced, no bad-faith framing.
+import { FROM_PRICE } from '@/packages/seo/pricing-copy'
+
+// Our own pricing cell, worked out from the plan catalog so it matches the Pricing page.
+const OUR_PRICING = `Free plan, paid plans from ${FROM_PRICE} a month`
+
 export const COMPARISONS = [
   {
     slug: 'linkedin', them: 'LinkedIn',
@@ -9,7 +14,7 @@ export const COMPARISONS = [
       ['ATS scoring',           'Not offered',                             'Deterministic rule-set scoring per JD'],
       ['Interview prep',        'Not offered',                             'Structured mock interviews + scoring rubrics'],
       ['Offer intelligence',    'Not offered',                             'Side-by-side comparison + negotiation scripts'],
-      ['Free during Beta',      'Free (with paid tiers)',                  'Yes — uncapped for Founding Members'],
+      ['Pricing',               'Free (with paid tiers)',                  OUR_PRICING],
       ['Data usage',            'Ads + recruiter data',                    'Never used to train models, never sold'],
     ],
     verdict: 'Use LinkedIn for network reach and inbound. Use Not Cooked Jobs for the actual career decisions — resume, ATS, interviews, offers.',
@@ -36,7 +41,7 @@ export const COMPARISONS = [
       ['Interview prep',        'Course marketplace',                      'Structured rehearsal + scoring rubrics'],
       ['Salary intelligence',   'Aggregated ranges',                       'Role + geography + level total-comp modelling'],
       ['Career roadmap',        'Not offered',                             'AI roadmap tuned to your target'],
-      ['Free during Beta',      'Freemium',                                'Yes — uncapped for Founding Members'],
+      ['Pricing',               'Freemium',                                OUR_PRICING],
     ],
     verdict: 'Use Naukri for reach in India. Use Not Cooked Jobs for career decisions inside and outside India.',
   },
@@ -49,7 +54,7 @@ export const COMPARISONS = [
       ['ATS scoring',           'Basic checker',                           'Deterministic rule set, traceable'],
       ['Interview prep',        'Not offered',                             'Structured rehearsal'],
       ['Offer intelligence',    'Not offered',                             'Compare, negotiate, decide'],
-      ['Free during Beta',      'Freemium + subscription',                 'Yes — uncapped for Founding Members'],
+      ['Pricing',               'Freemium + subscription',                 OUR_PRICING],
     ],
     verdict: 'Resume.io is a template store. Not Cooked Jobs is a system that stays with you after the resume ships.',
   },
@@ -62,7 +67,7 @@ export const COMPARISONS = [
       ['ATS scoring',           'Basic checker',                           'Deterministic rule set'],
       ['Interview prep',        'Not offered',                             'Structured rehearsal + scoring rubrics'],
       ['Offer intelligence',    'Not offered',                             'Compare, negotiate, decide'],
-      ['Free during Beta',      'Freemium + subscription',                 'Yes — uncapped for Founding Members'],
+      ['Pricing',               'Freemium + subscription',                 OUR_PRICING],
     ],
     verdict: 'Kickresume is a builder. Not Cooked Jobs is the OS your career runs on.',
   },

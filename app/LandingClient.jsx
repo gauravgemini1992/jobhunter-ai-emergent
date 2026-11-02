@@ -25,7 +25,7 @@ export function LandingClient() {
           </div>
           <div>
             <div className="font-semibold text-sm tracking-tight">Not Cooked Jobs</div>
-            <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Career OS · JobHunter AI</div>
+            <div className="text-[10px] text-muted-foreground uppercase tracking-wider">Career OS</div>
           </div>
         </div>
         <div className="flex items-center gap-3">
@@ -41,11 +41,11 @@ export function LandingClient() {
 
       <section className="px-6 md:px-10 py-20 max-w-7xl mx-auto text-center">
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
-          <Badge className="bg-purple-500/15 text-purple-300 border-purple-500/30 mb-6 gap-1.5"><Sparkles className="w-3 h-3" /> Career OS · powered by JobHunter AI</Badge>
+          <Badge className="bg-purple-500/15 text-purple-300 border-purple-500/30 mb-6 gap-1.5"><Sparkles className="w-3 h-3" /> Career OS</Badge>
           <h1 className="text-4xl md:text-6xl font-semibold tracking-tight max-w-3xl mx-auto leading-tight">
             Your career, <span className="gradient-text">un-cooked</span>.
           </h1>
-          <p className="mt-5 text-lg text-muted-foreground max-w-2xl mx-auto">Not Cooked Jobs is a Career Operating System — resume, ATS, job search, applications, interview prep and coaching, all in sync. Powered by JobHunter AI.</p>
+          <p className="mt-5 text-lg text-muted-foreground max-w-2xl mx-auto">Not Cooked Jobs is a Career Operating System — resume, ATS, job search, applications, interview prep and coaching, all in sync.</p>
           <div className="mt-8 flex items-center justify-center gap-3">
             <SignedOut>
               <Link href="/sign-up"><Button size="lg" className="bg-purple-500 hover:bg-purple-600 rounded-2xl h-12 px-8 gap-2 purple-glow">Start free <ArrowRight className="w-4 h-4" /></Button></Link>
@@ -72,7 +72,7 @@ export function LandingClient() {
       </section>
 
       <footer className="border-t border-border/40 py-6 text-center text-xs text-muted-foreground">
-        Not Cooked Jobs · Career OS powered by JobHunter AI · v2.3
+        Not Cooked Jobs · Career OS
       </footer>
     </div>
   )

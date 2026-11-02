@@ -12,15 +12,15 @@ const instrument = Instrument_Serif({ subsets: ['latin'], weight: ['400'], style
 
 export const metadata = {
   title: {
-    default: 'Not Cooked Jobs — Your AI Career OS, powered by JobHunter AI',
+    default: 'Not Cooked Jobs — Your AI Career OS',
     template: '%s · Not Cooked Jobs',
   },
-  description: 'Not Cooked Jobs is a Career Operating System powered by JobHunter AI. One dashboard for resumes, ATS, job search, applications, interview prep, roadmaps and coaching.',
+  description: 'Not Cooked Jobs is a Career Operating System. One dashboard for resumes, ATS, job search, applications, interview prep, roadmaps and coaching.',
   applicationName: 'Not Cooked Jobs',
-  keywords: ['careers', 'jobs', 'ATS', 'resume', 'AI career coach', 'JobHunter AI', 'Career OS', 'Not Cooked Jobs'],
+  keywords: ['careers', 'jobs', 'ATS', 'resume', 'AI career coach', 'Career OS', 'Not Cooked Jobs'],
   authors: [{ name: 'Not Cooked Jobs' }],
   openGraph: {
-    title: 'Not Cooked Jobs — Career OS powered by JobHunter AI',
+    title: 'Not Cooked Jobs — Your AI Career OS',
     description: 'The Career Operating System that keeps your resume, ATS, applications, interviews and roadmap in sync.',
     siteName: 'Not Cooked Jobs',
     type: 'website',
@@ -28,7 +28,7 @@ export const metadata = {
   twitter: {
     card: 'summary_large_image',
     title: 'Not Cooked Jobs — Career OS',
-    description: 'Career Operating System powered by JobHunter AI.',
+    description: 'The Career Operating System for resumes, ATS, jobs, interviews and offers.',
   },
   // ROUND 6 SEO FIX: this `verification.google` field used to duplicate the
   // hardcoded <meta name="google-site-verification"> tag below in <head> —

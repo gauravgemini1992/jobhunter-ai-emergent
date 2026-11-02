@@ -9,10 +9,10 @@ export function ReferralClient({ referralCode = 'FOUNDING100' }) {
   const [invited, setInvited] = useState(0)
   const link = `${base}/refer?code=${referralCode}`
   const copy = async () => { try { await navigator.clipboard.writeText(link); toast.success('Referral link copied.') } catch { toast.error('Copy failed — select and copy manually.') } }
-  const shareEmail = `mailto:?subject=Join%20me%20on%20Not%20Cooked%20Jobs%20—%20AI%20Career%20OS&body=I'm%20using%20Not%20Cooked%20Jobs%20—%20the%20AI%20Career%20Operating%20System.%20Free%20during%20Beta.%20Founding%20Members%20get%20uncapped%20access.%20Join%20me%3A%20${encodeURIComponent(link)}`
+  const shareEmail = `mailto:?subject=Join%20me%20on%20Not%20Cooked%20Jobs%20—%20AI%20Career%20OS&body=I'm%20using%20Not%20Cooked%20Jobs%20—%20the%20AI%20Career%20Operating%20System.%20Free%20to%20start.%20Join%20me%3A%20${encodeURIComponent(link)}`
   const shareLI = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(link)}`
-  const shareX = `https://twitter.com/intent/tweet?text=${encodeURIComponent('I\'m using @notcookedjobs — the AI Career OS. Free during Beta. Join me:')}&url=${encodeURIComponent(link)}`
-  const shareWA = `https://api.whatsapp.com/send?text=${encodeURIComponent(`Try Not Cooked Jobs — AI Career OS. Free during Beta: ${link}`)}`
+  const shareX = `https://twitter.com/intent/tweet?text=${encodeURIComponent('I\'m using @notcookedjobs — the AI Career OS. Free to start. Join me:')}&url=${encodeURIComponent(link)}`
+  const shareWA = `https://api.whatsapp.com/send?text=${encodeURIComponent(`Try Not Cooked Jobs — AI Career OS. Free to start: ${link}`)}`
 
   const REWARDS = [
     { n: 3, title: 'Skip the queue',       desc: 'You jump to the front of the Founding Member waitlist.',   icon: Sparkles, unlocked: invited >= 3 },

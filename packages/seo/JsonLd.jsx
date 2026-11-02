@@ -17,7 +17,7 @@ export function OrganizationJsonLd() {
       '@context': 'https://schema.org',
       '@type': 'Organization',
       name: 'Not Cooked Jobs',
-      alternateName: ['JobHunter AI', 'Career OS'],
+      alternateName: ['Career OS'],
       url: base,
       // ROUND 7 FIX: no icon.png has ever existed in this repo (only
       // app/icon.svg, which Next.js's app-router icon convention already

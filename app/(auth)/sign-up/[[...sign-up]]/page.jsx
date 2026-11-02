@@ -11,7 +11,7 @@ const PROMISES = [
   'Personalised 5-year roadmap built by AI, refined by you',
   'Voice-mock interviews scored across 9 rubrics',
   'Applications, offers, salary intelligence — in one OS',
-  'Free during Beta — no card required',
+  'Start free — no card required',
 ]
 
 export default function Page() {
@@ -69,7 +69,7 @@ export default function Page() {
               <GoldMandalaLogo size={44} animated={false} />
               <div className="text-center">
                 <div className="font-display text-2xl">Create your <span className="italic text-gold-gradient">OS</span></div>
-                <div className="mt-1 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">Free during Beta</div>
+                <div className="mt-1 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">Start free</div>
               </div>
             </div>
             <div className="w-full glass rounded-3xl p-1">

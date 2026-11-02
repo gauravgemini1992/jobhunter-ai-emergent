@@ -36,7 +36,7 @@ export default function Page() {
         <h2>Who we're looking for</h2>
         <p>Founding Members who care about product craft, career equity, and building in public. Domain doesn't matter — engineering, product, design, marketing, ops, research. Attitude does.</p>
         <h2>How to apply</h2>
-        <p>Sign up as a <a href="/pricing">Founding Member</a>, use the OS for at least 14 days, then email <a href="mailto:ambassadors@notcookedjobs.com">ambassadors@notcookedjobs.com</a> with a short note on what you'd change first.</p>
+        <p>Sign up as a <a href="/pricing">Founding Member</a>, use the OS for at least 14 days, then email <a href="mailto:partners@notcookedjobs.com?subject=Ambassador%20application">partners@notcookedjobs.com</a> with a short note on what you'd change first.</p>
         <h2>Selection</h2>
         <p>Ten seats per quarter. Applications close on the 20th of the last month of each quarter. Selections are announced on the first of the following quarter.</p>
       </MarketingPageShell>

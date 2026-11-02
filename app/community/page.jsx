@@ -20,7 +20,7 @@ export default function Page() {
       <MarketingPageShell eyebrow="Community" title="Careers move faster" emphasis="in good company." tone="purple"
         subtitle="The Not Cooked Jobs community is a small, high-signal group of Founding Members, Ambassadors, and career-minded builders shaping the OS in public.">
         <h2>Founding Members</h2>
-        <p>The first cohort. Uncapped access. Permanent recognition. 3× voting weight on the public roadmap. <a href="/pricing">Claim Founding Access</a>.</p>
+        <p>The first cohort. Early access to new features. Permanent recognition. 3× voting weight on the public roadmap. <a href="/pricing">See the plans</a>.</p>
         <h2>Ambassadors</h2>
         <p>Ten Founding Members become Ambassadors each quarter. Ambassadors get early access to unreleased engines, a direct Slack channel with the founders, and a co-branded profile. <a href="/ambassadors">Apply here</a>.</p>
         <h2>Roadmap voting</h2>

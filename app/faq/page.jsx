@@ -1,18 +1,25 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
+import { BUSINESS } from '@/packages/seo/business'
+import { FROM_PRICE, VOICE_PACK_PRICE } from '@/packages/seo/pricing-copy'
 import { QA } from './QA'
 export const metadata = { title: 'FAQ · Not Cooked Jobs' }
 
+// Prices come from the plan catalog (pricing-copy.js) and the email address and reply times from business.js, so this page cannot
+// drift away from the Pricing page and the policies. Say nothing here that the app does not do: there is no delete or export button yet.
+const { emails, policy } = BUSINESS
+
 const FAQ = [
-  { q: 'Is Not Cooked Jobs really free during Beta?',                a: 'Yes. Every Founding Member gets uncapped access to every AI engine at no cost until we exit Beta. No credit card required.' },
-  { q: 'What data do you collect?',                                  a: 'Your resume, applications, offers, interview sessions and career profile. See our Privacy Policy and Data Retention page. You can export or delete everything from Settings.' },
-  { q: 'Do you train third-party AI models on my data?',             a: 'No. Your data is not used to train third-party foundation models.' },
+  { q: 'Is Not Cooked Jobs free?',                                   a: `You can start free, with no card needed. The Free plan covers the core tools with small monthly limits. Paid plans start at ${FROM_PRICE} a month and raise those limits. The Pricing page lists exactly what each plan includes.` },
+  { q: 'What do the paid plans cost?',                               a: `Paid plans start at ${FROM_PRICE} a month, with a lower monthly cost when you pay for a year. The Pricing page shows every plan, what it includes and how to cancel.` },
+  { q: 'What data do you collect?',                                  a: `Your resume, applications, offers, interview sessions and career profile. See our Privacy Policy and Data Retention page. To get a copy of your data or have it deleted, email ${emails.privacy} from the address on your account. We reply within ${policy.privacyRequestReplyDays} days.` },
+  { q: 'Do you train third-party AI models on my data?',             a: 'No. We do not use your resume, job descriptions or interview answers to train or fine-tune AI models.' },
   { q: 'Which AI models do you use?',                                a: 'We route to leading commercial models depending on task and cost — see Trust Center → How the AI Works.' },
   { q: 'How does the ATS score work?',                               a: 'Fully deterministic. Given your resume + a target job description, our rule engine emits a 0–100 score with explainable sub-scores.' },
-  { q: 'Can I use my own AI provider or key?',                       a: 'Yes, from Settings you can configure a custom AI provider for supported engines.' },
-  { q: 'Do you support voice interviews?',                           a: 'Voice interviews are in the post-Beta roadmap. We’re preparing provider-agnostic architecture now.' },
-  { q: 'What is Founding Member Beta?',                              a: 'A permanent recognition for early users, unlimited beta access, early feature access, and direct influence on the roadmap.' },
-  { q: 'When will premium plans launch?',                            a: 'After the Beta period completes. Founding Members get preferential pricing at launch.' },
-  { q: 'How do I delete my account?',                                a: 'Settings → Account → Delete Account. Deletion propagates within 24h and is irreversible.' },
+  { q: 'Can I use my own AI provider or key?',                       a: 'You can choose your default AI provider under Settings → AI Provider. Using your own API key is not supported.' },
+  { q: 'Do you support voice and video interviews?',                 a: `Yes. You can practise with an AI interviewer by typing, by voice or on a video call. Typed interviews are in every plan. Voice and video interviews come with the Basic and Premium plans each month, and on any plan you can buy one extra interview for ${VOICE_PACK_PRICE}. The Pricing page has the numbers.` },
+  { q: 'What is a Founding Member?',                                 a: 'A permanent recognition for early users, with early access to new features and a direct say in the roadmap.' },
+  { q: 'How do I cancel a paid plan?',                               a: 'Open Settings → Billing and choose Cancel renewal. You keep your plan until the end of the period you paid for. Our Refund and Cancellation Policy has the details.' },
+  { q: 'How do I delete my account?',                                a: `Email ${emails.privacy} from the address on your account and ask us to delete it. We reply within ${policy.privacyRequestReplyDays} days. Deleting your account removes your data and cannot be undone, apart from payment records the law requires us to keep.` },
 ]
 
 export default function Page() {

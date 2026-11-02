@@ -48,7 +48,7 @@ const catalog = await load('@/services/entitlements/plan.catalog')
 const retentionMod = await load('@/services/maintenance/retention.policy')
 const shared = await load('@/packages/seo/policies/_shared')
 
-const SLUGS = ['terms', 'privacy', 'refund', 'shipping', 'contact', 'pricing-faq']
+const SLUGS = ['terms', 'privacy', 'refund', 'shipping', 'cookies', 'contact', 'pricing-faq']
 const MODS = {}
 for (const slug of SLUGS) {
   const m = await load(`@/packages/seo/policies/${slug}`)
@@ -419,8 +419,41 @@ if (ready) {
   has('shipping', new RegExp(esc(BUSINESS.emails.billing)), 'asks users to email billing')
   has('shipping', /refund/i, 'offers a refund if it cannot be fixed')
 
+  section('cookies — what it must say, and that it matches the code that loads the tools')
+  requireSections('cookies', ['what-they-are', 'essential', 'analytics', 'marketing', 'payments', 'without-cookies', 'your-choices', 'contact'])
+  has('cookies', /Clerk/, 'names Clerk for sign-in cookies')
+  has('cookies', /local storage/i, 'says the cookie choice is kept in local storage')
+  has('cookies', /Google Analytics 4/, 'names Google Analytics 4')
+  has('cookies', /Microsoft Clarity/, 'names Microsoft Clarity')
+  has('cookies', /anonymise/i, 'says Google Analytics anonymises IP addresses')
+  has('cookies', /only if you accept|unless you accept/i, 'says analytics load only after consent')
+  has('cookies', /Razorpay/, 'discloses the payment window')
+  has('cookies', /Sentry/, 'discloses error monitoring')
+  has('cookies', /whether or not you accept/i, 'is honest that visit records and error monitoring do not depend on the choice')
+  has('cookies', /hash/i, 'says only a one-way hash of the IP address is kept')
+  has('cookies', /We do not use marketing or advertising cookies/i, 'says there are no marketing cookies')
+  has('cookies', new RegExp(esc(BUSINESS.emails.privacy)), 'gives the privacy email')
+  if (MODS.cookies) {
+    const NOT_USED = /Plausible|PostHog|Mixpanel|Hotjar|Facebook|Meta Pixel|LinkedIn Insight|Segment|Amplitude/i
+    const m = plainOf(MODS.cookies).match(NOT_USED)
+    check(!m, 'cookies: names no tracking tool we do not load', m ? `found "${m[0]}"` : '')
+    check(!/shield icon|Settings\s*(→|->)/i.test(plainOf(MODS.cookies)), 'cookies: does not point to a control that does not exist (a shield icon, a Settings switch)')
+    // The page says analytics wait for consent and Sentry does not: check the loader really works that way.
+    const loader = read('packages/ui/analytics/AnalyticsProviders.jsx') || ''
+    check(/allowAnalytics\s*&&\s*gaId/.test(loader), 'cookies: Google Analytics loads only when analytics are allowed (AnalyticsProviders.jsx)')
+    check(/allowAnalytics\s*&&\s*clarityId/.test(loader), 'cookies: Microsoft Clarity loads only when analytics are allowed (AnalyticsProviders.jsx)')
+    check(/sentryDsn\s*&&/.test(loader) && !/allowAnalytics[^\n]*sentry/i.test(loader), 'cookies: Sentry does not wait for the analytics choice (AnalyticsProviders.jsx)')
+    const banner = read('packages/ui/consent/CookieConsent.jsx') || ''
+    check(/const rejectAll[^\n]*analytics:\s*false/.test(banner) && /onClick=\{rejectAll\}\s+className="[^"]*"\s+aria-label="Dismiss"/.test(banner), 'cookies: closing the banner counts as Reject (CookieConsent.jsx)')
+    check(/localStorage\.setItem\(LS_KEY/.test(banner), 'cookies: the choice is saved in local storage (CookieConsent.jsx)')
+    const button = read('components/billing/razorpay-checkout-button.jsx') || ''
+    check(/checkout\.razorpay\.com/.test(button) && /handleClick[\s\S]*await loadCheckoutScript\(\)/.test(button), 'cookies: the Razorpay script loads only when someone starts to pay (razorpay-checkout-button.jsx)')
+    const app = read('app/cookies/page.jsx') || ''
+    check(/PolicyPage/.test(app) && /policies\/cookies/.test(app), 'cookies: the page draws the policy module')
+  }
+
   section('privacy — what it must say')
-  requireSections('privacy', ['about', 'data-we-collect', 'how-we-use', 'service-providers', 'audio-video', 'retention', 'cookies', 'security', 'transfers', 'your-rights', 'children', 'changes', 'grievance-officer', 'contact'])
+  requireSections('privacy',['about', 'data-we-collect', 'how-we-use', 'service-providers', 'audio-video', 'retention', 'cookies', 'security', 'transfers', 'your-rights', 'children', 'changes', 'grievance-officer', 'contact'])
   has('privacy', /Digital Personal Data Protection Act, 2023/, 'refers to the DPDP Act 2023')
   has('privacy', /Information Technology Act, 2000/, 'refers to the IT Act 2000')
   has('privacy', /do not (keep|store) the original/i, 'says the original resume file is not kept')
