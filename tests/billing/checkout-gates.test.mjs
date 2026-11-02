@@ -2,7 +2,7 @@
 //   1. a plan whose stored copy has not had the catalog upgrade (the page shows today's price, the database still holds an older
 //      one): selling it would charge a price the person was never shown;
 //   2. a Trial Pass bought by someone whose month of AI actions is already used up (the pass's pool is smaller than what they have
-//      used, so the pass would give them nothing for their Rs 20).
+//      used, so the pass would give them nothing for what they paid).
 //   node --import ./scripts/lib/register-at-alias.mjs tests/billing/checkout-gates.test.mjs
 import { suite, dbSetup, uid, fakeRazorpay } from './_helpers.mjs'
 
@@ -15,7 +15,9 @@ const { usageService } = await import('@/services/usage/usage.service')
 const { AI_FAIR_USAGE_CODE } = await import('@/services/entitlements/feature.registry')
 const { nextResetIso } = await import('@/services/entitlements/atomic-usage')
 const { formatResetDate } = await import('@/lib/billing/limit-error')
+const { catalogPlan } = await import('@/services/entitlements/plan.catalog')
 await seedPlans()
+const price = (code) => catalogPlan(code).price_paise // what the catalog charges today
 
 const plans = db.collection('pricing_plans')
 const client = fakeRazorpay()
@@ -67,9 +69,9 @@ await t.test('once the upgrade has been applied the same checkout goes through',
   await plans.updateOne({ code: 'basic_monthly' }, { $set: { catalog_version: PLAN_CATALOG_VERSION } })
   await plans.updateOne({ code: 'trial_pass' }, { $set: { catalog_version: PLAN_CATALOG_VERSION } })
   const sub = await startCheckout(uid('gate-ok'), { planCode: 'basic_monthly' }, opts)
-  t.eq([sub.kind, sub.plan.code, sub.plan.price_paise], ['subscription', 'basic_monthly', 20000])
+  t.eq([sub.kind, sub.plan.code, sub.plan.price_paise], ['subscription', 'basic_monthly', price('basic_monthly')])
   const order = await startCheckout(uid('gate-ok2'), { planCode: 'trial_pass' }, opts)
-  t.eq([order.kind, order.amount], ['order', 2000])
+  t.eq([order.kind, order.amount], ['order', price('trial_pass')])
 })
 
 await t.test('the extra voice interview is not a stored plan, so it is never held back by this', async () => {
@@ -102,7 +104,7 @@ await t.test('more than the pass allows is refused too, and one action short of 
   t.eq((await code(() => startCheckout(over, { planCode: 'trial_pass' }, opts)))?.code, 'TRIAL_POOL_USED')
   const near = uid('trial-near'); await useAi(near, 19)
   const o = await startCheckout(near, { planCode: 'trial_pass' }, opts)
-  t.eq([o.kind, o.amount], ['order', 2000])
+  t.eq([o.kind, o.amount], ['order', price('trial_pass')])
 })
 
 await t.test('the same person can still buy the plans and the voice interview: only the Trial Pass is held back', async () => {
@@ -113,7 +115,7 @@ await t.test('the same person can still buy the plans and the voice interview: o
 
 await t.test('someone who has used nothing buys the pass as before', async () => {
   const o = await startCheckout(uid('trial-fresh'), { planCode: 'trial_pass' }, opts)
-  t.eq([o.kind, o.plan.code, o.amount], ['order', 'trial_pass', 2000])
+  t.eq([o.kind, o.plan.code, o.amount], ['order', 'trial_pass', price('trial_pass')])
 })
 
 await t.done()

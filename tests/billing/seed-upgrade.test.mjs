@@ -71,7 +71,7 @@ await t.test('a changed price clears razorpay_plan_id (Razorpay plans are immuta
   const r = await registry.seedPlans()
   t.eq(r.razorpay_ids_cleared, 1)
   const d = await byCode('basic_monthly')
-  t.eq(d.price_paise, 20000)
+  t.eq(d.price_paise, catalog.catalogPlan('basic_monthly').price_paise)
   t.eq(d.razorpay_plan_id ?? null, null, 'a stale id must never be able to charge the old amount')
   t.eq(d.previous_razorpay_plan_ids, ['plan_OLD_199'])
 })

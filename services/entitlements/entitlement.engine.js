@@ -8,12 +8,14 @@ import { getPlanByCode, planFeatureLimit, planIsPremium, UNLIMITED } from './pla
 import { isKnownFeature, AI_FAIR_USAGE_CODE, featureResetPeriod, featureCategory, FEATURE_BY_CODE } from './feature.registry.js'
 import { usageService } from '@/services/usage/usage.service'
 import { repos } from '@/repositories'
-import { ERR, INTERVIEW_QUOTA_MESSAGES, notIncludedMessage } from './errors.js'
+import { ERR, INTERVIEW_QUOTA_MESSAGES, notIncludedMessage, freeWindowQuotaMessage } from './errors.js'
 import { eventBus } from '@/services/events/event.bus'
 import { voiceCredits } from './voice-credits.service.js'
 import { incrementWithin, decrementSlot, nextResetIso } from './atomic-usage.js'
 import { VOICE_PACK, formatInr } from './plan.catalog.js'
+import { freeWindowRule, freeWindowState, planInWindow, windowSummary, accountOpenedAt, KEEPS_AFTER_WINDOW } from './free-window.js'
 
+// `voice_interviews` is the one counter for BOTH video and voice-only interviews (the name is kept so stored plans, counters and credits stay valid).
 export const VOICE_FEATURE = 'voice_interviews'
 export const TEXT_INTERVIEW_FEATURE = 'text_interviews'
 // Features taken one-at-a-time with a hard, atomic limit instead of the check-then-count used for AI actions.
@@ -51,9 +53,18 @@ async function _getActiveSubscription(userId) {
 async function _getEffectivePlan(userId) {
   const sub = await _getActiveSubscription(userId)
   const code = sub?.plan_code || 'free'
-  const plan = await getPlanByCode(code) || await getPlanByCode('free')
+  let plan = await getPlanByCode(code) || await getPlanByCode('free')
+  // Free is two days of the tools from sign-up, then the tools lock (free-window.js). It applies only when the stored Free plan carries
+  // the rule, i.e. once the catalog upgrade has switched it on; until then Free behaves exactly as it did.
+  if (plan?.code === 'free' && freeWindowRule(plan)) plan = planInWindow(plan, freeWindowState(plan, await accountOpenedAt(userId)))
   return { plan, subscription: sub }
 }
+
+// The counters of a person on Free during (or after) their window live in a bucket of their own; everybody else counts per calendar month.
+const resetFor = (plan, featureCode) => plan?.window?.bucket || featureResetPeriod(featureCode)
+const poolReset = (plan) => plan?.window?.bucket || 'monthly'
+// While a Free account's two days are running, "used up" is not "this month's allowance": nothing starts again, so the message says so.
+const windowQuotaMessage = (plan, label) => (plan?.window?.open ? freeWindowQuotaMessage(label, plan.window.days) : null)
 
 function buildDecision({ ok, code, message, status, extra = {}, plan, correlationId }) {
   return { ok, code, message, status, plan: plan?.code || null, correlation_id: correlationId, upgrade_url: '/pricing', ...extra }
@@ -98,7 +109,7 @@ export const entitlementEngine = {
   async getRemainingQuota(userId, featureCode, ctx) {
     const plan = ctx?.plan || (await _getEffectivePlan(userId)).plan
     const limit = planFeatureLimit(plan, featureCode)
-    const reset = featureResetPeriod(featureCode)
+    const reset = resetFor(plan, featureCode)
     const resets_at = nextResetIso(reset)
     let base
     if (limit === UNLIMITED) base = { remaining: UNLIMITED, limit: UNLIMITED, used: 0, unlimited: true, reset, resets_at }
@@ -126,8 +137,8 @@ export const entitlementEngine = {
     for (const c of codes) out[c] = await this.getRemainingQuota(userId, c, { plan, credits })
     // Also expose fair-usage counter for transparency.
     if (plan.fair_usage_monthly) {
-      const used = await usageService.getCount(userId, AI_FAIR_USAGE_CODE, 'monthly')
-      out[AI_FAIR_USAGE_CODE] = { used, limit: plan.fair_usage_monthly, remaining: Math.max(0, plan.fair_usage_monthly - used), unlimited: false, reset: 'monthly', resets_at: nextResetIso('monthly') }
+      const used = await usageService.getCount(userId, AI_FAIR_USAGE_CODE, poolReset(plan))
+      out[AI_FAIR_USAGE_CODE] = { used, limit: plan.fair_usage_monthly, remaining: Math.max(0, plan.fair_usage_monthly - used), unlimited: false, reset: plan.window ? 'window' : 'monthly', resets_at: nextResetIso(poolReset(plan)) }
     }
     return out
   },
@@ -147,9 +158,17 @@ export const entitlementEngine = {
 
     const isVoice = featureCode === VOICE_FEATURE
     const credits = isVoice ? await creditBalance(userId) : 0
-    const reset = featureResetPeriod(featureCode)
+    const reset = resetFor(plan, featureCode)
     const resets_at = nextResetIso(reset)
     const limit = planFeatureLimit(plan, featureCode)
+
+    // Free, after its window: every tool is locked. An extra video interview the person paid for still works.
+    if (plan.window?.locked && !KEEPS_AFTER_WINDOW.includes(featureCode)) {
+      if (isVoice && credits > 0) return buildDecision({ ok: true, code: 'ALLOWED', status: 200, message: 'ok', plan, correlationId: correlation_id, extra: { source: 'credit', credits, remaining: 0, limit: 0, used: 0, resets_at } })
+      const extra = { feature: featureCode, free_window: windowSummary(plan.window), remaining: 0, limit: 0, used: 0 }
+      if (isVoice) Object.assign(extra, { credits: 0, can_buy_voice_pack: true, voice_pack: voicePackInfo() })
+      return buildDecision({ ok: false, ...ERR.FREE_WINDOW_ENDED, plan, correlationId: correlation_id, extra })
+    }
 
     if (limit === 0) {
       if (isVoice) {
@@ -166,8 +185,8 @@ export const entitlementEngine = {
     // Fair-usage for AI-category features (both unlimited and quota'd). Interviews are not AI actions and never touch the pool.
     const isAi = featureCategory(featureCode) === 'ai'
     if (isAi && plan.fair_usage_monthly) {
-      const used = await usageService.getCount(userId, AI_FAIR_USAGE_CODE, 'monthly')
-      if (used >= plan.fair_usage_monthly) return buildDecision({ ok: false, ...ERR.FAIR_USAGE_EXCEEDED, plan, correlationId: correlation_id, extra: { fair_usage: { used, limit: plan.fair_usage_monthly }, resets_at: nextResetIso('monthly') } })
+      const used = await usageService.getCount(userId, AI_FAIR_USAGE_CODE, poolReset(plan))
+      if (used >= plan.fair_usage_monthly) return buildDecision({ ok: false, ...ERR.FAIR_USAGE_EXCEEDED, message: windowQuotaMessage(plan, 'AI actions') || ERR.FAIR_USAGE_EXCEEDED.message, plan, correlationId: correlation_id, extra: { fair_usage: { used, limit: plan.fair_usage_monthly }, resets_at: nextResetIso(poolReset(plan)) } })
     }
 
     if (limit === UNLIMITED) {
@@ -181,7 +200,7 @@ export const entitlementEngine = {
       }
       const extra = { feature: featureCode, remaining: 0, limit, used, resets_at }
       if (isVoice) Object.assign(extra, { credits: 0, can_buy_voice_pack: true, voice_pack: voicePackInfo() })
-      const message = INTERVIEW_QUOTA_MESSAGES[featureCode] || ERR.QUOTA_EXCEEDED.message
+      const message = windowQuotaMessage(plan, FEATURE_BY_CODE[featureCode]?.label) || INTERVIEW_QUOTA_MESSAGES[featureCode] || ERR.QUOTA_EXCEEDED.message
       return buildDecision({ ok: false, ...ERR.QUOTA_EXCEEDED, message, plan, correlationId: correlation_id, extra })
     }
 
@@ -200,7 +219,7 @@ export const entitlementEngine = {
     const id = chargeId || newChargeId()
     const { plan } = await _getEffectivePlan(userId)
     const limit = planFeatureLimit(plan, featureCode)
-    const reset = featureResetPeriod(featureCode)
+    const reset = resetFor(plan, featureCode)
 
     if (limit === UNLIMITED) {
       const count = await usageService.increment(userId, featureCode, { reset, meta: { ...meta, charge_id: id } })
@@ -248,11 +267,12 @@ export const entitlementEngine = {
       eventBus.emit('quota.consumed', { userId, feature: featureCode, count: r.count, meta: { ...meta, source: r.source } }).catch(() => {})
       return { ok: true, count: r.count, source: r.source, chargeId: r.chargeId, bucket: r.bucket, creditKey: r.creditKey }
     }
-    const reset = featureResetPeriod(featureCode)
+    const { plan } = await _getEffectivePlan(userId)
+    const reset = resetFor(plan, featureCode)
     const count = await usageService.increment(userId, featureCode, { reset, meta })
     // Bump AI fair-usage for every AI-category call except the fair-usage sentinel itself.
     if (featureCategory(featureCode) === 'ai' && featureCode !== AI_FAIR_USAGE_CODE) {
-      await usageService.increment(userId, AI_FAIR_USAGE_CODE, { reset: 'monthly', meta: { via: featureCode, ...meta } })
+      await usageService.increment(userId, AI_FAIR_USAGE_CODE, { reset: poolReset(plan), meta: { via: featureCode, ...meta } })
     }
     // Fire-and-forget audit record
     eventBus.emit('quota.consumed', { userId, feature: featureCode, count, meta }).catch(() => {})
@@ -278,6 +298,8 @@ export const entitlementEngine = {
         renews_at: plan?.renewable && !cancelAtCycleEnd && subscription.kind !== 'one_time' ? endsAt : null,
       } : null,
       is_premium: planIsPremium(plan),
+      // Free only, and only once the plan update has switched the 2-day window on: when the tools stop (or stopped) working.
+      free_window: windowSummary(plan?.window),
       voice_credits: { balance: balance.balance, open_flags: (balance.flags || []).filter((f) => !f.resolved).length },
       features: usage,
     }

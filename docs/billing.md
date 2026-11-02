@@ -1,13 +1,14 @@
-# Billing, usage limits and the extra voice interview
+# Billing, usage limits and the extra video interview
 
 How Not Cooked Jobs charges, limits and refunds, written for the person who runs the product. Nothing here charges anyone yet. On
-2 Nov 2026 the billing code is deployed but switched off (no Razorpay keys, interview limits off); the passes, the leaner Free
-plan and the policy changes described below come with the next push. Each step of "Putting it live" (section 11) needs the
-owner's fresh yes.
+2 Nov 2026 the billing code is deployed but switched off (no Razorpay keys, interview limits off); the passes, the new prices and
+the two-day Free plan (catalog version 4), the video-first Pricing page and the policy changes described below come with the
+next push. Each step of "Putting it live" (section 11) needs the owner's fresh yes.
 
-The short version. Every plan has a monthly allowance of AI actions, typed interviews and voice-or-video interviews. When an
-allowance runs out the person sees a plain 402 message with two ways forward: buy one extra voice interview for Rs 99, or look at
-the plans. Payments go through Razorpay; our server decides every price and every plan, never the browser.
+The short version. Every paid plan has a monthly allowance of AI actions, typed interviews and video interviews (the video
+interview is the headline feature of the product). The Free plan is a two-day taste: 2 days from sign-up, then the tools lock.
+When an allowance runs out the person sees a plain 402 message with two ways forward: buy one extra video interview for Rs 99, or
+look at the plans. Payments go through Razorpay; our server decides every price and every plan, never the browser.
 
 How the paid plans are sold (changed 2 Nov 2026, because the company is not registered yet). By default every paid plan is a PASS:
 one ordinary Razorpay payment buys the plan for its period (30 days, or a year) and the plan then simply ends. Nothing renews, no
@@ -19,7 +20,7 @@ full; the other sections say "pass" or "renewing plan" where the two differ.
 ## 1. What was built
 
 DONE+TESTED means a test fails if the behaviour breaks. Counts and commands are in section 10. Items 11 to 14 came out of an
-independent review of the first version and are the parts that matter most when money is real. Items 15 to 20 were added on
+independent review of the first version and are the parts that matter most when money is real. Items 15 to 24 were added on
 2 Nov 2026.
 
 | # | Item | State | Where the proof is |
@@ -31,7 +32,7 @@ independent review of the first version and are the parts that matter most when 
 | 5 | Interview start gates; one charge per start; give-back on failure (once per charge, and the charge is closed only after the allowance really went back); kill switch; 402 body; `lib/billing/limit-error.js`; `components/billing/LimitReachedNotice.jsx`, shown on both interview pages | DONE+TESTED | `interview-gate`, `limit-notice` tests; `billing-api` browser-less HTTP spec |
 | 6 | Payments: voice pack in checkout, verify, webhook and refund; "Cancel renewal" always ends at the end of the paid cycle; old `/subscription/checkout` answers 410; clean 503 `PAYMENTS_NOT_CONFIGURED` | DONE+TESTED | `checkout`, `fulfilment`, `webhook`, `billing-summary`, `plan-sync` tests; `billing-api` spec |
 | 7 | Brand strings: "JobHunter AI" is now "Not Cooked Jobs" in the Razorpay window and plan texts | DONE+TESTED | `plan-sync` test; `pricing-checkout` spec checks the window name |
-| 8 | Settings, then Billing: plan, "Cancel renewal" with a confirm step, usage meters, extra voice interview balance and "Buy extra voice interview, Rs 99", payment history; phone friendly | DONE+TESTED (printable receipt is NOT DONE, see section 2) | `billing-section` spec: 13 browser tests at desktop and phone width |
+| 8 | Settings, then Billing: plan, "Cancel renewal" with a confirm step, usage meters, extra video interview balance and "Buy extra video interview, Rs 99", payment history; phone friendly | DONE+TESTED (printable receipt is NOT DONE, see section 2) | `billing-section` spec: 13 browser tests at desktop and phone width |
 | 9 | `/pricing` buttons wired to the real checkout; lands on Settings, then Billing afterwards; calm "payments open soon" state | DONE+TESTED | `pricing-checkout` spec: 6 browser tests |
 | 10 | Margin model as a test, reading the real catalog | DONE+TESTED | `margin-model` test |
 | 11 | Subscription safety: a first payment (`authenticated`) switches nothing on, only Razorpay's `active` with a paid period does; every change carries the time on Razorpay's message, so a late or repeated message cannot undo something newer; one renewing plan per person (a second checkout is refused, and a second that still goes live is marked for a person); cancel by id; stale checkout attempts do not block a new one; a message that arrives again under another event id is recognised by its content | DONE+TESTED | `subscription-events`, `duplicate-subscription`, `webhook`, `checkout` tests |
@@ -40,11 +41,15 @@ independent review of the first version and are the parts that matter most when 
 | 14 | `GET /api/admin/billing/attention`: one list of everything marked for a person, open chargebacks by deadline first, with no email or phone | DONE+TESTED | `admin-billing` test |
 | 15 | Passes (the default billing mode): every paid plan is one Razorpay order; the pass is written once under `subot_<order id>`; no Razorpay Plan or Subscription is made; `NCJ_BILLING_MODE=subscriptions` brings renewing plans back | DONE+TESTED | `passes`, `checkout`, `fulfilment`, `plan-sync`, `billing-summary` tests |
 | 16 | Adding time: the same plan bought again starts when the running one ends; a different paid plan is refused until the running one ends; a Trial Pass can be followed by a paid plan at once; no more than 400 days ahead; a pass paid back in whole is withdrawn and the later ones move forward | DONE+TESTED | `passes` test; `services/subscriptions/pass-chain.js` |
-| 17 | A leaner Free plan (catalog version 3): 4 AI actions a month, 5 job searches, no typed or voice interviews, no downloads, no rewrite | DONE+TESTED | `catalog`, `engine`, `margin-model`, `seed-upgrade`, `interview-gate` tests |
+| 17 | A lean, short Free plan (catalog versions 3 and 4): 2 days of access from sign-up with 2 resume checks, 2 ATS matches and 5 job searches, no typed or video interviews, no downloads, no rewrite; after the 2 days the tools lock (item 22) | DONE+TESTED | `catalog`, `engine`, `margin-model`, `seed-upgrade`, `interview-gate`, `free-window` tests |
 | 18 | Every download of a resume (Word or PDF), a cover letter (Word) or an ATS report (PDF) needs a plan with PDF export and counts against its monthly limit; the ATS report PDF used to be open to everyone | DONE+TESTED | `export-gate` test |
 | 19 | One place for the refund and support numbers (`packages/seo/business.js`): 7 working days for a first purchase, 48 hours for a plan bought again; the public policy pages and the pricing page follow the billing mode | DONE+TESTED | `tests/policy/policy-content.test.mjs` (run once in each mode), `tests/policy/site-copy.test.mjs`, `policy-pages` spec |
 | 20 | "Founding Member · Beta" is now "Early Member" in the app and in the picture shown when a link is shared; the site footer has a "Cookie settings" button that reopens the cookie choices, and the home page, which has no site chrome, ends with a small footer linking to Pricing, Terms, Privacy, Refunds, Delivery, Contact and Cookies | DONE+TESTED | `policy-content` test, `policy-pages` spec |
-| 21 | This document | DONE | |
+| 21 | New prices (catalog version 4): Trial Pass Rs 199 for 7 days, now with 1 video interview included; Basic Rs 499 a month or Rs 2,500 a year; Premium Rs 600 a month or Rs 3,500 a year; the extra video interview stays Rs 99 (code `voice_pack_1`; renamed in every sentence a person reads); the allowances of Basic and Premium did not change | DONE+TESTED | `catalog`, `margin-model`, `seed-upgrade`, `catalog-upgrade`, `plan-sync` tests |
+| 22 | The Free window (`services/entitlements/free-window.js`): a person's two days start at the LATER of the day the account was opened and the day the plan update was applied (so people who already have an account also get 2 days, from the day the switch is turned on); the Free allowances are counted over those two days, not by calendar month; afterwards every tool is off except the analytics dashboard and nothing saved is deleted (402 `FREE_WINDOW_ENDED`); an extra video interview can still be bought and used; the rule is switched on only by the explicit plan update | DONE+TESTED (the resume builder and the job tracker are not yet gated by a route, section 2) | `free-window` test (15 checks), `engine`, `interview-gate` tests |
+| 23 | A video-first Pricing page: the video interview with a live AI interviewer leads the page and every paid plan card, the Trial Pass card says that 1 video interview is included, the page has a section of its own for it (`#video-interview`) and a "Video interviews" row in the compare table, and the extra pack is called "Extra video interview" everywhere a person reads | DONE+TESTED | `policy-content`, `site-copy` tests; `policy-pages` spec |
+| 24 | Quick answers inside each plan card: two or three questions a card ("What does the Free plan include?", "What is the Trial Pass?", "Does this plan renew automatically?", "Can I get a refund?") that open and close with a slide, a turning arrow and a sweep of light, one open at a time per card; each answer is in the page without JavaScript and links to the longer answer lower on the page; the words come from the catalog (`app/pricing/tile-questions.js`), so a card cannot disagree with its plan | DONE+TESTED | `policy-content` test; `policy-pages` spec (10 browser tests of the dropdowns) |
+| 25 | This document | DONE | |
 
 ## 2. NOT DONE, and things to know before relying on it
 
@@ -56,17 +61,35 @@ independent review of the first version and are the parts that matter most when 
   sooner. The same plan can be bought again (it starts when the running one ends), and a Trial Pass can be followed by a paid
   plan at once. A Trial Pass is refused while a paid plan is running. With renewing plans (`NCJ_BILLING_MODE=subscriptions`),
   starting another recurring checkout gets the same 409, which says to cancel the renewal in Settings, then Billing, and choose
-  the new plan when the paid period ends. The extra voice interview can be bought at any time.
+  the new plan when the paid period ends. The extra video interview can be bought at any time.
 * A Trial Pass is not sold to someone it would not help. Its 20 AI actions are the same monthly pool a plan uses, so a person who
   has already used 20 or more this month (for example a lapsed Basic subscriber) gets a 409 `TRIAL_POOL_USED` that names the day
   their allowance starts again, and nothing is charged. Someone who has used, say, 15 can still buy it and gets what is left of
   the pool (5 more actions); that is accepted rather than changing the approved price or pool.
-* The Free plan is a taste, not a product (catalog version 3, 2 Nov 2026, because the owner does not want much to be free). It
-  has 4 AI actions a month, which is 2 resume checks and 2 ATS matches, and the pool figure is also 4, so the pool is never a
-  second, hidden limit. It has 5 job searches a month, and the resume builder, job tracker and analytics dashboard without a
-  limit. It has no typed or voice interviews, no Word or PDF download, and no resume rewrite, cover letter, LinkedIn review,
-  coach, interview preparation or skill-gap analysis. `/pricing` and its FAQ say all of this, worded from the catalog. To give
-  Free more, raise those caps or switch on more features in `plan.catalog.js`. Interviews never draw from the pool.
+* The Free plan is a two-day taste, not a product (catalog version 4, because the owner does not want much to be free). For 2
+  days from sign-up a person has 4 AI actions, which is 2 resume checks and 2 ATS matches (the pool figure is also 4, so the pool
+  is never a second, hidden limit), and 5 job searches, with the resume builder, job tracker and analytics dashboard without a
+  limit. There are no typed or video interviews, no Word or PDF download, and no resume rewrite, cover letter, LinkedIn review,
+  coach, interview preparation or skill-gap analysis. After the 2 days the tools lock: the person can still sign in and see what
+  they saved (the analytics dashboard stays open), the Trial Pass or a paid plan opens the tools again, and an extra video
+  interview can still be bought. The 402 that says so carries the code `FREE_WINDOW_ENDED`. The two days are counted per person
+  and start at the LATER of the day the account was opened and the day the plan update (section 11, step 2) was applied, so
+  people who already have an account get 2 days from the day the switch is turned on; the deploy by itself locks nobody out. The
+  rule exists only while the stored Free plan carries `access_days` and `access_window_from`, which only that explicit update
+  writes; the app never stamps them by itself. `/pricing` and its FAQ say all of this, worded from the catalog. To give Free
+  more, raise those caps or the number of days, or switch on more features in `plan.catalog.js`. Interviews never draw from the
+  pool.
+* Known gaps in what the plans enforce, found by an independent read of the routes on 2 Nov 2026 and NOT fixed in this release (they
+  are the first item of the launch-readiness work). Until they are closed, the plan update (section 11, step 2) should not be
+  applied, because "after 2 days the tools lock" would not be true of these tools:
+  1. The resume check (`POST /api/resume/upload`, feature `resume_analysis`) and job search (`GET /api/jobs/search`, feature
+     `job_search`) have no allowance gate. The 2 resume checks and 5 job searches that the Pricing page quotes for Free are not
+     counted, and neither tool locks after the 2 days. The gates that do exist cover ATS matches, resume rewrite, cover letters,
+     LinkedIn review, skill-gap analysis, coach, interview preparation and the PDF exports.
+  2. The catalog lists the resume builder and the job tracker as locked after the 2 days, but no route checks that.
+  3. Interview allowances (typed, video) are enforced only while `NCJ_INTERVIEW_LIMITS=on` (section 11, step 5).
+  Closing 1 and 2 changes what accounts that exist today can do (a Free account would meet the 5 job searches and 2 resume checks
+  it is told about), so it ships behind a switch and needs the owner's yes, like the interview limits.
 * `POST /api/voice/interview/start` answers 503 `VOICE_DISABLED` before it reaches the allowance gate when the realtime voice
   service is not configured on the server. Nothing can start in that state, so there is nothing to charge.
 * A paid video-interview connection (the Simli avatar) can only be opened for a video interview that is running: not for a typed
@@ -78,9 +101,10 @@ independent review of the first version and are the parts that matter most when 
   referral page ("Founding+" and the `FOUNDING100` code) and the waitlist, plus short mentions such as "Founding Members shape
   the roadmap" on the mission, why, about, vision and testimonials pages. Whether to rename those too is a product decision.
   Internal planning notes in `ops/` and `marketing/` still say "Free during Beta"; they are not shown to anyone.
-* Allowances are counted in calendar months, not from the day of payment. A 30-day pass bought in the middle of a month sees two
-  allowance months, and in the worst case that costs more than the plan earns at 40 percent. The figures, and what could be done,
-  are under "Allowances and passes" in section 13.
+* Allowances are counted in calendar months, not from the day of payment (the Free plan's two days are the exception). A 30-day
+  pass bought in the middle of a month sees two allowance months, and in the worst case that pulls the margin below the 40
+  percent rule: Premium Monthly falls to 31.3 percent, and no plan loses money. The figures, and what could be done, are under
+  "Allowances and passes" in section 13.
 * Pre-existing, not touched: the Settings page wrapper (`Room`) is about 8 px wider than a 390 px phone, and
   `app/(dashboard)/settings/page.jsx` has 3 `react/no-unescaped-entities` lint errors that are identical at the last commit.
 
@@ -94,7 +118,8 @@ independent review of the first version and are the parts that matter most when 
 | Feature registry | `services/entitlements/feature.registry.js` | Every gated capability. `text_interviews` and `voice_interviews` are features of their own, never part of the AI pool. |
 | Entitlement engine | `services/entitlements/entitlement.engine.js` | `canUseFeature`, `reserveUsage` and `releaseUsage` (atomic, for interviews), `consumeUsage`, `getRemainingQuota`, `snapshot`. Best plan wins when a person holds two. |
 | Atomic counters | `services/entitlements/atomic-usage.js` | "Take one if there is room", in one database operation. |
-| Voice credits | `services/entitlements/voice-credits.service.js` | The balance of extra voice interviews, with an append-only ledger. |
+| Free window | `services/entitlements/free-window.js` | Works out each person's two Free days: when they start (the later of the day the account was opened, looked up once from Clerk and kept in `account_opened`, and the day the plan update was applied), counts the Free allowances for those days, and says what stays open afterwards. |
+| Voice credits | `services/entitlements/voice-credits.service.js` | The balance of extra video interviews, with an append-only ledger. |
 | Interview gate | `services/entitlements/interview-limits.js` | One charge per interview start; gives it back on failure or technical fault; the kill switch. |
 | Indexes | `services/entitlements/billing-indexes.js` | Unique keys that make every money operation safe to repeat. |
 | Checkout and verify | `services/payments/checkout.service.js` | Makes the Razorpay order or subscription from a plan code; checks the "payment done" proof. |
@@ -107,38 +132,45 @@ independent review of the first version and are the parts that matter most when 
 | Operator routes | `services/payments/admin-billing.js` | The admin tools in section 7. |
 | Page parts | `components/billing/BillingSection.jsx`, `LimitReachedNotice.jsx`, `razorpay-checkout-button.jsx`, `app/pricing/PlanCta.jsx`, `lib/billing/limit-error.js` | What people see. |
 
-## 4. Allowances (approved 1 Nov 2026; Free made leaner on 2 Nov 2026)
+## 4. Allowances (approved 1 Nov 2026; Free, prices and the Free window changed on 2 Nov 2026)
 
-| Plan | Price | AI actions / month | Typed interviews | Voice and video interviews | Job searches | Word and PDF downloads |
+| Plan | Price | AI actions / month | Typed interviews | Video interviews | Job searches | Word and PDF downloads |
 | --- | --- | --- | --- | --- | --- | --- |
-| Free | free | 4 (2 resume checks, 2 ATS matches) | 0 | 0 | 5 | 0 |
-| Trial Pass (7 days, one payment) | Rs 20 | 20 | 2 | 0 | 20 | 5 |
-| Basic monthly (30 days) | Rs 200 | 150 | 5 | 1 | 200 | 50 |
-| Premium monthly (30 days) | Rs 400 | 400 | 15 | 2 | unlimited | unlimited |
-| Basic yearly | Rs 1,800 | 150 | 5 | 1 | 200 | 50 |
-| Premium yearly | Rs 2,500 | 250 | 8 | 1 | unlimited | unlimited |
+| Free (2 days from sign-up) | free | 4 in the 2 days (2 resume checks, 2 ATS matches) | 0 | 0 | 5 in the 2 days | 0 |
+| Trial Pass (7 days, one payment) | Rs 199 | 20 | 2 | 1 | 20 | 5 |
+| Basic monthly (30 days) | Rs 499 | 150 | 5 | 1 | 200 | 50 |
+| Premium monthly (30 days) | Rs 600 | 400 | 15 | 2 | unlimited | unlimited |
+| Basic yearly | Rs 2,500 | 150 | 5 | 1 | 200 | 50 |
+| Premium yearly | Rs 3,500 | 250 | 8 | 1 | unlimited | unlimited |
 
-Extra voice interview: Rs 99, one credit, never expires, no cash value. Audio and video interviews both count as voice
-interviews. Allowances start again on the first day of each calendar month (UTC), also for yearly plans and for a pass bought in
-the middle of a month (section 13 says what that does to the margin). The shared "AI actions" pool is for AI features only
-(resume and ATS analysis, rewrite, cover letter, coach, LinkedIn, skill gap, mock-interview preparation, future AI features);
-interviews are counted on their own. The Free plan's 4 AI actions are the 2 resume checks and 2 ATS matches it allows, and
-nothing else. A "download" is any resume (Word or PDF), cover letter (Word) or ATS report (PDF) the person saves to their device.
+Extra video interview: Rs 99, one credit, never expires, no cash value (the code is still `voice_pack_1` and the feature key
+`voice_interviews`). Audio-only and video interviews both count as video interviews. The allowances of the paid plans start again
+on the first day of each calendar month (UTC), also for yearly plans and for a pass bought in the middle of a month (section 13
+says what that does to the margin). The Free plan is different: its allowances are counted over its two days (item 22 in
+section 1), not by calendar month. The shared "AI actions" pool is for AI features only (resume and ATS analysis, rewrite, cover
+letter, coach, LinkedIn, skill gap, mock-interview preparation, future AI features); interviews are counted on their own. The
+Free plan's 4 AI actions are the 2 resume checks and 2 ATS matches it allows, and nothing else. A "download" is any resume (Word
+or PDF), cover letter (Word) or ATS report (PDF) the person saves to their device.
 
-Margins at these prices are checked by `tests/billing/margin-model.test.mjs`: every paid plan and the extra voice interview earn at
-least 40 percent after GST, Razorpay fees and the cost of the whole allowance used (a middle voice cost of about Rs 30 an
-interview). At the top of the voice cost range (about Rs 46.5) Basic Yearly drops to 36.8 percent; the test prints that as a
-labelled warning, not a failure, because it says "look at this price again if the real voice bill comes in that high". Its
-one-month figures use the fee for a renewing plan (3.528 percent), the cautious case; a pass is an ordinary order that pays 2.36
-percent, so a pass earns a little more. The Free plan has no cost line to protect: its 4 AI actions are the price of letting
-people try the tool.
+Margins at these prices are checked by `tests/billing/margin-model.test.mjs`: every paid plan and the extra video interview earn
+at least 40 percent after GST, Razorpay fees and the cost of the whole allowance used (a middle cost of about Rs 44 for each
+video interview, speech and the Simli face together, at Rs 95.09 to the dollar). At the middle cost the margins are: Trial Pass
+67.3 percent, Basic Monthly 78.6, Premium Monthly 62.9, Basic Yearly 54.6, Premium Yearly 59.0 and the extra video interview
+44.5. At the top of the cost range (about Rs 61 an interview) they are 57.4, 74.7, 56.3, 45.2, 52.2 and 24.7. The test prints
+the extra video interview's top-range figure as a labelled warning, not a failure, because it says "look at the price or
+allowance again if the real bill comes in that high" (the price that gives exactly 40 percent is Rs 91.2 at the middle cost and
+Rs 125.4 at the top, against the Rs 99 pack). Its one-month figures use the fee for a renewing plan (3.528 percent), the cautious
+case; a pass is an ordinary order that pays 2.36 percent, so a pass earns a little more. Simli, the video service, costs a flat
+Rs 951 a month on its Hobby plan (about 10 dollars) on top of that: three sales of the paid plan that leaves the least cover it,
+one sale of the one that leaves the most. The Free plan has no cost line to protect: its whole allowance of 4 AI actions costs
+under one rupee, and it has no interviews.
 
 ## 5. How an interview is charged
 
 1. The plan's monthly allowance is used first.
-2. Then one extra-voice-interview credit (voice and video only).
-3. Then a 402: `QUOTA_EXCEEDED`, or `VOICE_NOT_INCLUDED` on a plan with no voice at all. The body carries what the page needs to
-   offer "Buy extra voice interview, Rs 99" and "See plans" (`limit_reached`, `feature`, `used`, `limit`, `resets_at`,
+2. Then one extra-video-interview credit (for video and audio-only interviews).
+3. Then a 402: `QUOTA_EXCEEDED`, or `VOICE_NOT_INCLUDED` on a plan with no video interviews at all. The body carries what the page needs to
+   offer "Buy extra video interview, Rs 99" and "See plans" (`limit_reached`, `feature`, `used`, `limit`, `resets_at`,
    `can_buy_voice_pack`, `voice_pack`, `upgrade_url`; read by `lib/billing/limit-error.js`).
 
 One charge per START, never per answer, and never when a session is resumed or read back. It is taken before the expensive work,
@@ -235,7 +267,7 @@ admin's signed-in session.
 | `NEXT_PUBLIC_RAZORPAY_KEY_ID` | unset | Same value as `RAZORPAY_KEY_ID`; the pricing page only shows buy buttons when it is set. It is baked in at build time, so a change needs a new deploy. |
 | `RAZORPAY_MODE` | `test` | `live` or `test`. A key that starts with `rzp_live_` or `rzp_test_` decides by itself; this is only the fallback. |
 | `PAYMENT_PROVIDER` | unset | Which provider checkout uses. Leave it unset: Razorpay is used as soon as its keys are present, and the do-nothing mock provider (payments off) otherwise. |
-| `NCJ_BILLING_MODE` | passes | How the four paid plans (Basic and Premium, monthly and yearly) are sold. Unset, empty or any other word: `passes`, one payment per period, nothing renews. Exactly `subscriptions` (any case): they renew through Razorpay Subscriptions, which needs that product switched on in the Razorpay account. The Trial Pass and the extra voice interview are one payment in both modes. The Pricing page and Settings, then Billing follow it when the server restarts. The public policy pages are built when the app is built, so after changing it the app needs a full rebuild and deploy ("Save, rebuild, and deploy" on Render), not only a restart. |
+| `NCJ_BILLING_MODE` | passes | How the four paid plans (Basic and Premium, monthly and yearly) are sold. Unset, empty or any other word: `passes`, one payment per period, nothing renews. Exactly `subscriptions` (any case): they renew through Razorpay Subscriptions, which needs that product switched on in the Razorpay account. The Trial Pass and the extra video interview are one payment in both modes. The Pricing page and Settings, then Billing follow it when the server restarts. The public policy pages are built when the app is built, so after changing it the app needs a full rebuild and deploy ("Save, rebuild, and deploy" on Render), not only a restart. |
 | `NCJ_INTERVIEW_LIMITS` | off | `on` (also `1`, `true`, `yes`, `enabled`) starts the interview limits at `/interview/start` and `/voice/interview/start`. Unset or anything else leaves them off: nothing is checked and nothing is charged for interviews. Putting this code on the server does still do the small things listed in section 11, step 1, so read that before deploying. Set it back to `off` to stop the limits in a hurry. |
 | `ENTITLEMENTS_AUTO_SEED` | `1` | `0` stops the app from seeding at start at all. With `1` (the default) the app, on its first start, INSERTS plans and features that are missing, fills in fields a stored plan does not have yet, and switches the old plan codes off. It never rewrites the prices or allowances of a stored plan (section 11 has the exact list). |
 | `NCJ_APPLY_CATALOG_AT_BOOT` | off | `on` makes the app apply a new catalog version to stored plans at start (the old behaviour). Leave it off: use the script or the admin route, which preview first. |
@@ -281,7 +313,7 @@ First time, in Razorpay TEST mode (nothing real is charged):
 5. Try each purchase with Razorpay's test card or UPI and look at Settings, then Billing: the Trial Pass shows as the plan for 7
    days; a Basic or Premium pass shows "runs until <date>. It does not renew, so nothing is charged again" and an "Add another
    30 days" button; buying the same plan again moves the end date out by a whole period; buying the other paid plan is refused
-   and the message names the end date; the extra voice interview adds 1 to the balance exactly once. Refund a test payment from
+   and the message names the end date; the extra video interview adds 1 to the balance exactly once. Refund a test payment from
    the Razorpay dashboard and see the pass or the credit taken back. (Only with renewing plans: "Cancel renewal" shows "Renewal
    cancelled" and the plan stays until the date shown.)
 6. Going live later, once Razorpay has approved the account, means swapping in the live keys and the live webhook secret, and
@@ -292,11 +324,11 @@ Day to day:
 * Look at `GET /api/admin/billing/attention` once a day, and whenever the Render log shows a `[billing]` line at error level. It
   is the one list of everything the code has marked for a person to decide (section 12).
 * Refund a payment: do it in the Razorpay dashboard. Our code never moves money. The refund events then act on the TOTAL that has
-  come back on that payment (it can be refunded in parts; section 12). Once that is the whole price, an unspent extra voice
+  come back on that payment (it can be refunded in parts; section 12). Once that is the whole price, an unspent extra video
   interview is taken back and a Trial Pass or a Basic or Premium pass ends (the passes of the same plan that had not started yet
   move forward, section 13); a charge on a renewing plan is marked for you, and the plan is NOT cancelled for you. If the credit
   was already used, a flag appears in `GET /api/admin/voice-credits?user_id=`. The public promises are in section 13 ("Refunds
-  and passes"); for example, an unused extra voice interview is refunded if asked for within 7 working days of paying.
+  and passes"); for example, an unused extra video interview is refunded if asked for within 7 working days of paying.
 * A customer holds one paid plan and writes to billing@ to switch to the other one: checkout refuses it until the running pass
   ends (section 13). If they are inside the refund window, or you agree, refund the running pass in the Razorpay dashboard (it
   ends at once) and they can buy the other plan; otherwise ask them to wait for the end date. There is no pro-rata credit.
@@ -324,15 +356,15 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
 
 | Command | What it covers | Result at hand-over |
 | --- | --- | --- |
-| `npm run test:billing` | the 20 files in `tests/billing/` (280 tests): catalog, engine, checkout, passes (stacking, refunds, re-chaining), webhook, refunds and disputes, voice credits, interview gate, export gate, limit notice, admin tools, plan sync, seed and upgrade, margin model | all pass |
-| `npm run test:policy-content` | the five policy pages, the pricing page and its FAQ against the catalog and `packages/seo/business.js`, run twice: passes mode, then `NCJ_BILLING_MODE=subscriptions` | 1,278 and 1,251 pass |
-| `npm run test:site-copy` | the public pages promise nothing the plans no longer give ("free during Beta", "unlimited", "Founding Access"), describe no page or button that does not exist, link only to mailboxes that are read, show no retired name, and take every price from the catalog | 83 pass |
-| `npm run test:e2e:billing` | Settings, then Billing in a browser, desktop and phone width: a renewing plan, a one-time pass, the Trial Pass, the Free plan, adding time end to end, cancel flow, errors | 21 pass |
+| `npm run test:billing` | the 21 files in `tests/billing/` (300 tests): catalog, engine, checkout, passes (stacking, refunds, re-chaining), webhook, refunds and disputes, voice credits, interview gate, export gate, limit notice, admin tools, plan sync, seed and upgrade, the two-day Free window, margin model | all pass |
+| `npm run test:policy-content` | the five policy pages, the pricing page, its plan cards with their quick-answer dropdowns, its plan finder and its FAQ against the catalog and `packages/seo/business.js`, run twice: passes mode, then `NCJ_BILLING_MODE=subscriptions` | 1,980 and 1,934 pass |
+| `npm run test:site-copy` | the public pages promise nothing the plans no longer give ("free during Beta", "unlimited", "Founding Access"), describe no page or button that does not exist, link only to mailboxes that are read, show no retired name, take every price from the catalog, and leave no visitor without JavaScript stuck on the loading screen | 89 pass |
+| `npm run test:e2e:billing` | Settings, then Billing in a browser, desktop and phone width: a renewing plan, a one-time pass, the Trial Pass, the Free plan during its two days and after them, adding time end to end, cancel flow, errors | 25 pass |
 | `npm run test:e2e:pricing-checkout` | `/pricing` to checkout to Billing, with a stand-in for Razorpay's window | 6 pass |
 | `npm run test:e2e:billing-api` (needs the throwaway MongoDB above) | the real API route on a real dev server and database: summary, 410, 503, 402s, signed webhook once, failed start gives the allowance back, admin routes refuse non-admins. Run in passes mode and with `NCJ_BILLING_MODE=subscriptions` | 7 pass, both modes |
-| `npm run test:e2e:policy-pages` | the five policy pages and `/pricing` at desktop, tablet and phone width, the footer "Cookie settings" button, the small footer at the end of the home page (policy links and the cookie button, at desktop and phone width), and what a paid plan's button asks the checkout API for. Run without the public key, with it, and with it in subscriptions mode | 29 pass and 1 skips without the key; all 30 pass with it |
+| `npm run test:e2e:policy-pages` | the five policy pages, the site footer and `/pricing` at desktop, tablet and phone width: the footer "Cookie settings" button, the small footer at the end of the home page, the plan cards with their quick-answer dropdowns (open, close, one at a time, keyboard, reduced motion, no JavaScript), the plan finder, the compare table, the section bar (one row that scrolls sideways on a phone) and what a paid plan's button asks the checkout API for. Run without the public key, with it, and with it in subscriptions mode | 61 pass and 1 skips without the key; all 62 pass with it, in both modes |
 | `npm run test:e2e:interview-limit-notice` | the "limit reached" notice on the interview page | 3 pass |
-| `node --import ./scripts/lib/register-at-alias.mjs tests/billing/margin-model.test.mjs` | the 40 percent margin rule on the real catalog, including the worst case of a pass bought mid-month (section 13) | 7 pass |
+| `node --import ./scripts/lib/register-at-alias.mjs tests/billing/margin-model.test.mjs` | the 40 percent margin rule on the real catalog, including the worst case of a pass bought mid-month (section 13) | 8 pass |
 
 ## 11. Putting it live (in this order, each step needs the owner's fresh yes)
 
@@ -348,19 +380,24 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
      changes for it.
    Everything else people see is unchanged until the next steps. One exception is the pages: the Pricing page, its FAQ and the
    policy pages are written from the catalog and the billing mode, so they change the moment the code is deployed. Until step 2
-   they describe the lean Free plan while the stored Free plan still has its old, larger allowance, so nobody is refused
-   anything new in the meantime, with one exception: the ATS report PDF is now counted as a download like the resume and cover-letter
-   downloads, so a Free person who has already made the stored plan's monthly number of downloads (2 today) is refused the next one.
+   they show the new prices and describe the two-day Free plan while the stored plans still hold the old prices and the old,
+   larger Free allowance, so nobody is refused anything new in the meantime, with one exception: the ATS report PDF is now
+   counted as a download like the resume and cover-letter downloads, so a Free person who has already made the stored plan's
+   monthly number of downloads (2 today) is refused the next one. Checkout refuses to sell until step 2 is done, so nobody can
+   pay an old price while the page shows a new one.
 2. Apply the catalog to the production database on purpose: run the upgrade script as a preview, read what it says (it lists
    every plan and what would change, including any Razorpay plan id it would clear), then apply (or use the admin route).
    Do this BEFORE step 3: until it is applied, checkout refuses to sell any plan whose stored row is older than the catalog
    (503 `CHECKOUT_UNAVAILABLE`, with an error line in the log naming the plan and saying what to run), so nobody can be charged
-   an old price. Plans that did not exist before are inserted at the current version and are not held back. Applying version 3
-   is also what takes the Free plan down to its lean allowance (section 4): from that moment Free people lose the Word and PDF
-   downloads, the resume rewrite and the other tools Free no longer includes (see "What could hurt existing users" below).
+   an old price. Plans that did not exist before are inserted at the current version and are not held back. Applying version 4
+   sets the new prices and the Trial Pass's included video interview, and it is also what switches the Free window on (section
+   4): it stamps `access_window_from` on the stored Free plan with the day it is applied. From that moment Free people lose the
+   Word and PDF downloads, the resume rewrite and the other tools Free no longer includes, and everyone who already has an account
+   gets two days from that day (see "What could hurt existing users" below). Close the gaps listed in section 2 (resume check, job
+   search, resume builder and job tracker have no gate yet) BEFORE this step, or those tools stay open after the two days.
 3. Put the Razorpay TEST keys and the webhook secret in the environment, add the webhook in Razorpay with the events in
    section 9 and payment capture on Automatic, redeploy (the public key id is built into the page). Try a Trial Pass, a Basic
-   pass, adding time to it, buying the other paid plan (it must be refused), a voice pack and a refund in test mode, and look at
+   pass, adding time to it, buying the other paid plan (it must be refused), an extra video interview and a refund in test mode, and look at
    Settings, then Billing after each. (With renewing plans, try a renewing plan and "Cancel renewal" instead.)
 4. The "Founding Member · Beta" label is now "Early Member" (section 2). The interview pages already show the limit notice.
 5. Set `NCJ_INTERVIEW_LIMITS=on` to start the limits. Switching it back to `off` is the way to stop them in
@@ -369,13 +406,14 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
    small real payment on yourself, refund it from the Razorpay dashboard, and check that the credit or pass was taken back.
    Then keep an eye on `GET /api/admin/billing/attention` for the first weeks.
 
-What could hurt existing users when this goes out. Once the catalog is applied (step 2), a Free person has 4 AI actions a month
-(2 resume checks, 2 ATS matches) and 5 job searches, and no resume rewrite, cover letter, LinkedIn review, coach, interview
-preparation, skill-gap analysis, or Word or PDF download. From the moment the interview limits are on (step 5), a Free person
-has no typed interview and no voice or video interview, where today every signed-in person can start typed interviews without a
-limit. People who were using more than that for nothing will see a 402 whose way forward is the Rs 20 Trial Pass or a plan.
-That is why steps 1 to 4 come first and why the switches exist. Their saved data is untouched; the pages only refuse the next
-action.
+What could hurt existing users when this goes out. Once the catalog is applied (step 2), every Free person has 2 days from that
+day, with 4 AI actions (2 resume checks, 2 ATS matches) and 5 job searches, and no resume rewrite, cover letter, LinkedIn review,
+coach, interview preparation, skill-gap analysis, or Word or PDF download; after the 2 days every tool is locked (402
+`FREE_WINDOW_ENDED`). Anyone who has been using the site for nothing will meet that, so it is worth telling them before step 2.
+From the moment the interview limits are on (step 5), a Free person has no typed interview and no video interview, where today
+every signed-in person can start typed interviews without a limit. People who were using more than that for nothing will see a
+402 whose way forward is the Rs 199 Trial Pass or a plan. That is why steps 1 to 4 come first and why the switches exist. Their
+saved data is untouched; the pages only refuse the next action.
 
 ## 12. Refunds, chargebacks and what needs a person
 
@@ -397,8 +435,8 @@ What follows from the total, per kind of payment:
 
 | Payment | Part of the price back | The whole price back (refunds and lost chargebacks added up) | A refund fails, or a chargeback is won |
 | --- | --- | --- | --- |
-| Extra voice interview (Rs 99) | The credit stays; a `partial_refund` flag is raised for a person (it is not closed by itself) | The credit is taken back if unspent; if it was spent, a `refund_after_spend` flag is raised and nothing is deducted | The credit comes back, even if it was another refund that completed the total |
-| Trial Pass (Rs 20) | The pass stays: a part refund is a goodwill adjustment | The pass ends | The pass is active again with its old end date (if that date has passed, it is simply over) |
+| Extra video interview (Rs 99) | The credit stays; a `partial_refund` flag is raised for a person (it is not closed by itself) | The credit is taken back if unspent; if it was spent, a `refund_after_spend` flag is raised and nothing is deducted | The credit comes back, even if it was another refund that completed the total |
+| Trial Pass (Rs 199) | The pass stays: a part refund is a goodwill adjustment | The pass ends | The pass is active again with its old end date (if that date has passed, it is simply over) |
 | Basic or Premium pass (passes mode) | The pass stays, the same goodwill adjustment | The pass ends, and the passes of that plan that had not started yet move forward so no gap is left | The pass is active again with its old dates and the later passes are put in order again |
 | Renewing plan charge | Nothing | The subscription is marked `payment_refunded` (or `payment_disputed`) with the payment id, and an error is logged. It is NOT cancelled: a person decides | The mark is removed |
 
@@ -410,7 +448,7 @@ What is marked, and where `GET /api/admin/billing/attention` reads it:
 | A payment | `dispute_lost` | The bank took the money; the refund accounting above has run; look at the payment |
 | A subscription | `payment_refunded`, `payment_disputed` | One of its charges was paid back in full; decide whether to cancel it (renewing plans only: a pass that is paid back simply ends) |
 | A subscription | `duplicate_subscription` | The person holds two renewing plans; settle it (section 9) |
-| A voice-credit account | `partial_refund`, `refund_after_spend` | A voice interview was part-refunded, or refunded after it was used |
+| A voice-credit account | `partial_refund`, `refund_after_spend` | A video interview was part-refunded, or refunded after it was used |
 
 Not built: automatic cancelling of a renewing plan after a refund or a lost chargeback, an automatic reply to a chargeback (the
 evidence is always uploaded by a person in Razorpay's dashboard), and a screen for the attention list (it is an API route for
@@ -434,7 +472,7 @@ back with no code change (see the end of this section).
 * A pass counts while its end date is in the future. The entitlement engine reads the date each time, so no job has to end a
   plan. When a person holds more than one, the better plan counts, and between two of the same plan the later end counts.
 * No card or UPI mandate is stored, nothing is charged later, and there is nothing to cancel. Settings, then Billing says the
-  plan "runs until <date>. It does not renew, so nothing is charged again" and offers "Add another 30 days, Rs 200" (or "a
+  plan "runs until <date>. It does not renew, so nothing is charged again" and offers "Add another 30 days, Rs 499" (or "a
   year").
 
 ### Buying again, and other plans
@@ -447,7 +485,7 @@ back with no code change (see the end of this section).
 | A paid plan is running and the OTHER paid plan is bought | Refused with 409 `ALREADY_SUBSCRIBED`. The message names the plan and the day it ends and says to write to billing@ to switch sooner. Nothing is charged. |
 | The same plan already runs 400 days (`MAX_PASS_AHEAD_DAYS`) or more ahead | Refused, with the end date. A slip of the finger cannot park years of a plan. |
 | A Trial Pass is bought while any plan is running | Refused: it would add nothing. |
-| An extra voice interview | Always allowed. |
+| An extra video interview | Always allowed. |
 
 ### Refunds and passes
 
@@ -461,7 +499,7 @@ back with no code change (see the end of this section).
     than 10 percent of the plan's AI actions and has not started an interview;
   * a plan bought again after the earlier one ended: a full refund within 48 hours if not used since;
   * time added to a plan that is still running: a full refund within 7 working days, before the added time starts;
-  * an unused extra voice interview: a refund within 7 working days;
+  * an unused extra video interview: a refund within 7 working days;
   * a duplicate or wrong charge, or a plan that did not activate: a full refund, whatever the usage;
   * the Trial Pass: not refundable, except for the case just above.
   A working day is Monday to Friday excluding public holidays in India, counted from the day after the payment. The numbers say
@@ -479,13 +517,14 @@ months of allowances for one price.
 
 | Plan | Allowance months in one pass (worst case) | Margin if every allowance is used in full in each of them | Margin when one month's allowance is used |
 | --- | --- | --- | --- |
-| Basic Monthly | 2 | 28.2% | 61.3% |
-| Premium Monthly | 2 | 15.2% | 54.8% |
-| Basic Yearly | 13 instead of 12 | 47.4% | 49.8% |
-| Premium Yearly | 13 instead of 12 | 50.0% | 52.3% |
+| Basic Monthly | 2 | 62.8% | 78.6% |
+| Premium Monthly | 2 | 31.3% | 62.9% |
+| Basic Yearly | 13 instead of 12 | 52.6% | 54.6% |
+| Premium Yearly | 13 instead of 12 | 57.3% | 59.0% |
 
-(From `tests/billing/margin-model.test.mjs`, at the middle voice cost, after GST and Razorpay's fee. No plan loses money even in
-the worst case, but the 40 percent rule holds when an allowance is used once, not twice.) Options if this matters once real usage
+(From `tests/billing/margin-model.test.mjs`, at the middle video interview cost, after GST and Razorpay's fee. No plan loses
+money even in the worst case, but the 40 percent rule holds when an allowance is used once, not twice; only Premium Monthly, at
+31.3 percent, falls below it.) Options if this matters once real usage
 is known: (1) leave it, since it needs a customer who buys in the middle of a month and also uses every allowance to its limit
 in both months; (2) count each allowance from the day the pass starts instead of the calendar month, which removes the double
 month but gives every customer a different reset date and needs different wording on every page, and is not built; (3) lower the
@@ -495,7 +534,7 @@ Premium Monthly allowances or raise its price.
 
 The Terms, Refund, Shipping, Privacy, Contact and Cookie pages, the Pricing page with its FAQ, and the structured data on Pricing
 are written from the catalog, `packages/seo/business.js` and the billing mode. With passes they say "Nothing renews", show "Rs
-200 for 30 days" instead of "Rs 200 / month", and leave out "Cancel renewal" and the failed-renewals section. With
+499 for 30 days" instead of "Rs 499 / month", and leave out "Cancel renewal" and the failed-renewals section. With
 `subscriptions` they say what they said before. `tests/policy/policy-content.test.mjs` runs in both modes (`npm run
 test:policy-content` runs it twice). The policy pages are built when the app is built, so a change of `NCJ_BILLING_MODE` reaches
 them only through a full rebuild and deploy; Pricing and Billing read it when the server starts.

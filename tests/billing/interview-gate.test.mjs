@@ -12,6 +12,7 @@ const { voiceCredits } = await import('@/services/entitlements/voice-credits.ser
 const { usageService } = await import('@/services/usage/usage.service')
 const { parseLimitError } = await import('@/lib/billing/limit-error')
 const { normalizeInterviewMode } = await import('@/services/interview/video-session-model')
+const { catalogPlan, planPriceLabel } = await import('@/services/entitlements/plan.catalog')
 await seedPlans(); await seedFeatureRegistry()
 
 const charges = db.collection('interview_charges')
@@ -43,7 +44,7 @@ await t.test('Free: a typed interview is not included; the 402 says so and nothi
   t.eq(called, false, 'nothing is created')
   t.eq([await count(u, 'text_interviews'), await charges.countDocuments({ userId: u })], [0, 0], 'nothing is charged')
   t.eq([r.body.can_buy_voice_pack, r.body.upgrade_url], [false, '/pricing'], 'no voice pack on a typed interview')
-  t.ok(r.body.error.includes('Typed interviews are not part of your plan') && r.body.error.includes('₹20'), r.body.error)
+  t.ok(r.body.error.includes('Typed interviews are not part of your plan') && r.body.error.includes(planPriceLabel(catalogPlan('trial_pass'))), r.body.error)
   const limit = parseLimitError(r.body, r.status)
   t.eq([limit.kind, limit.code, limit.headline, limit.canBuyVoicePack], ['text', 'TEXT_NOT_INCLUDED', 'Typed interviews are not part of your plan', false])
 })

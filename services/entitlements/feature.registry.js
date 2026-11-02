@@ -24,15 +24,15 @@ export const FEATURES = [
   { code: 'analytics_dashboard',    label: 'Analytics Dashboard',        description: 'Momentum, readiness and engagement analytics.',                       category: 'insights',  reset: 'lifetime', quotaEnabled: false, unlimitedAllowed: true,  adminEditable: true, visible: true, enabled: true, displayOrder: 13, futureExpansion: false },
   { code: 'future_ai_features',     label: 'Future AI Features',         description: 'Reserved bucket for upcoming AI features (fair-usage capped).',       category: 'ai',        reset: 'monthly',  quotaEnabled: true,  unlimitedAllowed: true,  adminEditable: true, visible: true, enabled: true, displayOrder: 14, futureExpansion: true  },
   // v5 billing — interviews have their OWN monthly allowances. They are not "AI actions": they never draw from the shared pool.
-  // Audio and video interviews both count as voice interviews (the expensive ones); typed interviews are text interviews.
+  // Video and voice-only interviews both count against this one counter (the expensive ones; the code keeps the name `voice_interviews`); typed interviews are text interviews.
   // A voice interview can also be paid for with an extra-voice-interview credit (see voice-credits.service.js).
   { code: 'text_interviews',        label: 'Text Interviews',            description: 'Practice interviews where you type your answers.',                    category: 'interview', reset: 'monthly',  quotaEnabled: true,  unlimitedAllowed: false, adminEditable: true, visible: true, enabled: true, displayOrder: 15, futureExpansion: false },
-  { code: 'voice_interviews',       label: 'Voice and Video Interviews', description: 'Practice interviews you speak, with audio or with a live video interviewer.', category: 'voice', reset: 'monthly', quotaEnabled: true, unlimitedAllowed: false, adminEditable: true, visible: true, enabled: true, displayOrder: 16, futureExpansion: false },
+  { code: 'voice_interviews',       label: 'Video Interviews', description: 'Practice interviews you speak, face to face with a live video interviewer (or voice only if you prefer).', category: 'voice', reset: 'monthly', quotaEnabled: true, unlimitedAllowed: false, adminEditable: true, visible: true, enabled: true, displayOrder: 16, futureExpansion: false },
 ]
 
 // Bump when a registered feature changes in a way stored feature_registry rows must pick up (category, new rows).
 // seedFeatureRegistry() re-applies the code's definition once to any row that carries an older number.
-export const FEATURE_REGISTRY_VERSION = 2
+export const FEATURE_REGISTRY_VERSION = 3
 
 // Internal fair-usage meter — not user-visible; shared across all AI features.
 export const AI_FAIR_USAGE_CODE = 'ai_fair_usage'

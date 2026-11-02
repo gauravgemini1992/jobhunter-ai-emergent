@@ -18,7 +18,11 @@ export { UNLIMITED, SEED_PLANS, DEPRECATED_PLAN_CODES, PLAN_CATALOG_VERSION }
 
 // The top-level fields the catalog owns. A catalog upgrade rewrites these; it never touches anything else on the stored
 // plan (razorpay_* ids, active, visible, createdAt, coupons, notes an admin added, ...).
-const CATALOG_FIELDS = ['name', 'description', 'price_paise', 'currency', 'duration_days', 'trial', 'renewable', 'display_order', 'priority', 'fair_usage_monthly']
+const CATALOG_FIELDS = ['name', 'description', 'price_paise', 'currency', 'duration_days', 'access_days', 'trial', 'renewable', 'display_order', 'priority', 'fair_usage_monthly']
+
+// Written only by an explicit upgrade (or when a plan is first inserted), never backfilled when the app starts: they switch the Free
+// plan's two-day window on (see free-window.js), and that must be a deliberate step.
+const NEVER_BACKFILLED = new Set(['access_days', 'access_window_from'])
 
 // Razorpay plans are immutable: an id made for 19,900 paise can never charge 20,000. So when the price, currency or period of
 // a plan changes, the stored razorpay_plan_id is stale and must go. A new Razorpay plan is then made lazily, on the first
@@ -34,6 +38,10 @@ function razorpayShapeChanged(existing, wanted) {
 export function applyCatalogToStored(existing, wanted, nowIso) {
   const doc = { ...existing }
   for (const k of CATALOG_FIELDS) doc[k] = wanted[k]
+  // The Free plan's window (free-window.js): `access_days` comes from the catalog; the window is stamped to start the moment it is first
+  // switched on, and keeps that date through every later upgrade (a re-applied catalog must not give everybody a new two days).
+  doc.access_days = wanted.access_days ?? null
+  doc.access_window_from = doc.access_days > 0 ? (existing.access_window_from || nowIso) : null
   // Catalog features overwrite; features the catalog does not know (added by an admin) are kept.
   doc.entitlements = { ...(existing.entitlements || {}), ...wanted.entitlements }
   if (doc.active === undefined) doc.active = wanted.active
@@ -68,7 +76,7 @@ export async function seedPlans({ force = false, insertOnly = false } = {}) {
   for (const p of SEED_PLANS) {
     const existing = await repos.pricing.findByCode(p.code)
     if (!existing) {
-      await repos.pricing.upsert({ ...p, seeded: true, seeded_at: now, catalog_version: PLAN_CATALOG_VERSION, catalog_applied_at: now })
+      await repos.pricing.upsert({ ...p, access_days: p.access_days ?? null, access_window_from: p.access_days > 0 ? now : null, seeded: true, seeded_at: now, catalog_version: PLAN_CATALOG_VERSION, catalog_applied_at: now })
       inserted++
     } else if (force || (!insertOnly && (existing.catalog_version || 0) < PLAN_CATALOG_VERSION)) {
       const { doc, razorpayCleared } = applyCatalogToStored(existing, p, now)
@@ -81,7 +89,7 @@ export async function seedPlans({ force = false, insertOnly = false } = {}) {
     } else {
       // Preserve admin edits — only backfill missing top-level fields and missing entitlements.
       const patch = {}
-      for (const k of Object.keys(p)) if (existing[k] === undefined) patch[k] = p[k]
+      for (const k of Object.keys(p)) if (existing[k] === undefined && !NEVER_BACKFILLED.has(k)) patch[k] = p[k]
       // Backfill any entitlement rows the admin hasn't customised yet.
       if (existing.entitlements && p.entitlements) {
         const mergedEnt = { ...p.entitlements, ...existing.entitlements }

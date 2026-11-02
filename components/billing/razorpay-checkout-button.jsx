@@ -2,7 +2,7 @@
 // The one button that takes a payment: the pricing page, Settings -> Billing and the "limit reached" notice all use it.
 //
 //   <RazorpayCheckoutButton planCode="basic_monthly" onSuccess={(razorpayResponse, result) => ...}>Choose Basic</RazorpayCheckoutButton>
-//   <RazorpayCheckoutButton planCode="voice_pack_1">Buy extra voice interview, ₹99</RazorpayCheckoutButton>
+//   <RazorpayCheckoutButton planCode="voice_pack_1">Buy extra video interview, ₹99</RazorpayCheckoutButton>
 //
 // What happens on a click:
 //   1. Ask OUR server for an order or a subscription (/api/payments/checkout). The browser sends a plan code and nothing else that

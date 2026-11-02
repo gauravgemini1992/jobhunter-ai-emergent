@@ -1,4 +1,5 @@
-// The plan catalog, the feature registry and the plan registry must agree, and must say what Gaurav approved on 1 Nov 2026.
+// The plan catalog, the feature registry and the plan registry must agree, and must say what Gaurav approved: the allowances on 1 Nov 2026,
+// and the prices, the 2-day Free window and the video interview in the Trial Pass on 2 Nov 2026 (catalog version 4).
 // No database needed.
 //   node --import ./scripts/lib/register-at-alias.mjs tests/billing/catalog.test.mjs
 import { suite } from './_helpers.mjs'
@@ -12,9 +13,9 @@ const quota = (p, f) => { const e = p.entitlements[f]; return !e.enabled ? 0 : e
 
 await t.test('approved prices, periods and renewal flags', () => {
   const want = {
-    free: [0, null, false, false], trial_pass: [2000, 7, true, false],
-    basic_monthly: [20000, 30, false, true], premium_monthly: [40000, 30, false, true],
-    basic_yearly: [180000, 365, false, true], premium_yearly: [250000, 365, false, true],
+    free: [0, null, false, false], trial_pass: [19900, 7, true, false],
+    basic_monthly: [49900, 30, false, true], premium_monthly: [60000, 30, false, true],
+    basic_yearly: [250000, 365, false, true], premium_yearly: [350000, 365, false, true],
   }
   t.eq(catalog.SEED_PLANS.map((p) => p.code), Object.keys(want), 'plan codes and order')
   for (const [code, [paise, days, trial, renewable]] of Object.entries(want)) {
@@ -26,15 +27,18 @@ await t.test('approved prices, periods and renewal flags', () => {
 
 await t.test('approved monthly allowances: AI actions / text interviews / voice interviews', () => {
   // Free was made lean on 2 Nov 2026 ("i dont want much features to be free"): a taste of the resume tools and no interviews.
-  const want = { free: [4, 0, 0], trial_pass: [20, 2, 0], basic_monthly: [150, 5, 1], premium_monthly: [400, 15, 2], basic_yearly: [150, 5, 1], premium_yearly: [250, 8, 1] }
+  // The Trial Pass now includes one video interview (2 Nov 2026); the other allowances are as approved on 1 Nov.
+  const want = { free: [4, 0, 0], trial_pass: [20, 2, 1], basic_monthly: [150, 5, 1], premium_monthly: [400, 15, 2], basic_yearly: [150, 5, 1], premium_yearly: [250, 8, 1] }
   for (const [code, [ai, text, voice]] of Object.entries(want)) {
     const p = plan(code)
     t.eq([p.fair_usage_monthly, quota(p, 'text_interviews'), quota(p, 'voice_interviews')], [ai, text, voice], code)
   }
 })
 
-await t.test('catalog version 3: Free is a taste of the resume tools and nothing that costs real money per use', () => {
-  t.eq(catalog.PLAN_CATALOG_VERSION, 3, 'the Free change is a new catalog version, so it reaches stored plans only through the explicit upgrade')
+await t.test('catalog version 4: Free is two days of the resume tools and nothing that costs real money per use', () => {
+  t.eq(catalog.PLAN_CATALOG_VERSION, 4, 'the price and Free changes are a new catalog version, so they reach stored plans only through the explicit upgrade')
+  t.eq([plan('free').access_days, catalog.accessDays(plan('free'))], [2, 2], 'Free works for 2 days from sign-up')
+  for (const p of catalog.SEED_PLANS.filter((x) => x.code !== 'free')) t.eq(catalog.accessDays(p), null, `${p.code} has no access window`)
   const free = plan('free')
   const included = Object.fromEntries(Object.entries(free.entitlements).filter(([, e]) => e.enabled).map(([f, e]) => [f, e.unlimited ? -1 : e.quota]))
   t.eq(included, { resume_analysis: 2, ats_analysis: 2, job_search: 5, resume_builder: -1, job_tracker: -1, analytics_dashboard: -1 })
@@ -46,7 +50,7 @@ await t.test('catalog version 3: Free is a taste of the resume tools and nothing
   t.eq(catalog.planLimits(free), { aiActions: 4, textInterviews: 0, voiceInterviews: 0, jobSearches: 5, pdfExports: 0, careerCoach: false, linkedinReview: false, coverLetters: false })
 })
 
-await t.test('Free never gives more than the Trial Pass in any row: the pass is what the Rs 20 buys', () => {
+await t.test('Free never gives more than the Trial Pass in any row: the pass is what the Rs 199 buys', () => {
   const rank = (e) => (!e.enabled ? 0 : e.unlimited ? Infinity : e.quota)
   const free = plan('free'), pass = plan('trial_pass')
   for (const f of Object.keys(free.entitlements)) {
@@ -55,8 +59,9 @@ await t.test('Free never gives more than the Trial Pass in any row: the pass is 
   t.ok(free.fair_usage_monthly < pass.fair_usage_monthly)
 })
 
-await t.test('the extra voice interview is one credit for Rs 99', () => {
+await t.test('the extra video interview is one credit for Rs 99, under the code the stored payments already use', () => {
   t.eq([catalog.VOICE_PACK.code, catalog.VOICE_PACK.price_paise, catalog.VOICE_PACK.credits, catalog.VOICE_PACK.currency], ['voice_pack_1', 9900, 1, 'INR'])
+  t.eq(catalog.VOICE_PACK.name, 'Extra video interview')
 })
 
 await t.test('every plan carries exactly the registered features, each in the full entitlement shape', () => {
@@ -105,7 +110,7 @@ await t.test('the plan registry reads the catalog (one source of truth)', () => 
   t.ok(registry.SEED_PLANS === catalog.SEED_PLANS, 'SEED_PLANS is the catalog array')
   t.eq(registry.UNLIMITED, catalog.UNLIMITED)
   t.eq(registry.DEPRECATED_PLAN_CODES, catalog.DEPRECATED_PLAN_CODES)
-  t.ok(registry.PLAN_CATALOG_VERSION === catalog.PLAN_CATALOG_VERSION && catalog.PLAN_CATALOG_VERSION >= 3)
+  t.ok(registry.PLAN_CATALOG_VERSION === catalog.PLAN_CATALOG_VERSION && catalog.PLAN_CATALOG_VERSION >= 4)
 })
 
 await t.test('feature codes are unique and the two new ones exist', () => {

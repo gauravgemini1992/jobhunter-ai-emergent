@@ -13,16 +13,19 @@
 import { v4 as uuidv4 } from 'uuid'
 import { getDb } from '@/repositories/mongo/mongo.client.js'
 
-// Same bucket names as usage.service.js: 'YYYY-MM' (UTC) for monthly counters, 'YYYY-MM-DD' for daily, 'lifetime'.
+// Same bucket names as usage.service.js: 'YYYY-MM' (UTC) for monthly counters, 'YYYY-MM-DD' for daily, 'lifetime', and a bucket the
+// caller names itself ('window:<start>': the Free plan's two days, see free-window.js).
+const isWindow = (reset) => typeof reset === 'string' && reset.startsWith('window:')
 export function usageBucket(reset = 'monthly', date = new Date()) {
   if (reset === 'lifetime') return 'lifetime'
+  if (isWindow(reset)) return reset
   if (reset === 'daily') return date.toISOString().slice(0, 10)
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`
 }
 
-// When the counter starts again: the first moment of the next UTC month (null for lifetime counters).
+// When the counter starts again: the first moment of the next UTC month (null for lifetime and window counters, which never start again).
 export function nextResetIso(reset = 'monthly', date = new Date()) {
-  if (reset === 'lifetime') return null
+  if (reset === 'lifetime' || isWindow(reset)) return null
   if (reset === 'daily') return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1)).toISOString()
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)).toISOString()
 }

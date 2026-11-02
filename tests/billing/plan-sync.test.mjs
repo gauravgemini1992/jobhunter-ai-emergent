@@ -9,7 +9,9 @@ const { seedPlans } = await import('@/services/entitlements/plan.registry')
 const { RazorpayPaymentProvider } = await import('@/services/payments/providers/razorpay/razorpay.provider')
 const { ensureRazorpayPlan } = await import('@/services/payments/providers/razorpay/plan-ensure')
 const { syncPlans } = await import('@/services/payments/providers/razorpay/sync-plans')
+const { catalogPlan } = await import('@/services/entitlements/plan.catalog')
 await seedPlans()
+const price = (code) => catalogPlan(code).price_paise // what the catalog charges today; these tests are about when a Razorpay plan is made, not what it costs
 const plans = db.collection('pricing_plans')
 const stored = async (code) => { const d = await plans.findOne({ code }); if (d) delete d._id; return d }
 
@@ -36,11 +38,11 @@ await t.test('the first checkout of a plan creates its Razorpay plan with the ca
   const r = await ensureRazorpayPlan('basic_monthly', { provider: p })
   t.eq([r.created, r.razorpay_plan_id], [true, 'plan_NEW1'])
   const body = c.calls.plansCreate[0]
-  t.eq([body.period, body.interval, body.item.amount, body.item.currency, body.item.name], ['monthly', 1, 20000, 'INR', 'Basic Monthly'])
+  t.eq([body.period, body.interval, body.item.amount, body.item.currency, body.item.name], ['monthly', 1, price('basic_monthly'), 'INR', 'Basic Monthly'])
   t.ok(/^Not Cooked Jobs/.test(body.item.description), body.item.description)
   t.ok(!/JobHunter/i.test(JSON.stringify(body)), 'old brand name is gone')
   const d = await stored('basic_monthly')
-  t.eq([d.razorpay_plan_id, d.razorpay_plan_amount_paise, d.razorpay_plan_period, d.razorpay_plan_currency], ['plan_NEW1', 20000, 'monthly', 'INR'])
+  t.eq([d.razorpay_plan_id, d.razorpay_plan_amount_paise, d.razorpay_plan_period, d.razorpay_plan_currency], ['plan_NEW1', price('basic_monthly'), 'monthly', 'INR'])
   const again = await ensureRazorpayPlan('basic_monthly', { provider: p })
   t.eq([again.created, again.razorpay_plan_id, c.calls.plansCreate.length, c.calls.plansFetch.length], [false, 'plan_NEW1', 1, 0], 'second checkout: no call to Razorpay at all')
 })
@@ -48,7 +50,7 @@ await t.test('the first checkout of a plan creates its Razorpay plan with the ca
 await t.test('yearly plans are made with period yearly and their own price', async () => {
   const c = fakeClient(); const p = providerFor(c)
   await ensureRazorpayPlan('premium_yearly', { provider: p })
-  t.eq([c.calls.plansCreate[0].period, c.calls.plansCreate[0].item.amount], ['yearly', 250000])
+  t.eq([c.calls.plansCreate[0].period, c.calls.plansCreate[0].item.amount], ['yearly', price('premium_yearly')])
 })
 
 await t.test('five checkouts at once create exactly one Razorpay plan', async () => {
@@ -64,26 +66,26 @@ await t.test('a price change makes a NEW plan; the old id is remembered and neve
   await plans.updateOne({ code: 'basic_yearly' }, { $set: { razorpay_plan_id: 'plan_OLD_YEARLY', razorpay_plan_amount_paise: 150000, razorpay_plan_period: 'yearly', razorpay_plan_currency: 'INR' } })
   const r = await ensureRazorpayPlan('basic_yearly', { provider: p })
   t.eq([r.created, r.razorpay_plan_id === 'plan_OLD_YEARLY', r.replaced], [true, false, 'plan_OLD_YEARLY'])
-  t.eq(c.calls.plansCreate[0].item.amount, 180000)
+  t.eq(c.calls.plansCreate[0].item.amount, price('basic_yearly'))
   const d = await stored('basic_yearly')
-  t.eq([d.razorpay_plan_amount_paise, d.previous_razorpay_plan_ids], [180000, ['plan_OLD_YEARLY']])
+  t.eq([d.razorpay_plan_amount_paise, d.previous_razorpay_plan_ids], [price('basic_yearly'), ['plan_OLD_YEARLY']])
 })
 
 await t.test('an id the old sync made (price never recorded) is checked against Razorpay once, then trusted', async () => {
-  const c = fakeClient({ remotePlans: { plan_LEGACY_OK: { item: { amount: 40000, currency: 'INR' }, period: 'monthly', interval: 1 } } }); const p = providerFor(c)
+  const c = fakeClient({ remotePlans: { plan_LEGACY_OK: { item: { amount: price('premium_monthly'), currency: 'INR' }, period: 'monthly', interval: 1 } } }); const p = providerFor(c)
   await plans.updateOne({ code: 'premium_monthly' }, { $set: { razorpay_plan_id: 'plan_LEGACY_OK' }, $unset: { razorpay_plan_amount_paise: '', razorpay_plan_period: '', razorpay_plan_currency: '' } })
   const r = await ensureRazorpayPlan('premium_monthly', { provider: p })
   t.eq([r.created, r.razorpay_plan_id, r.verified, c.calls.plansCreate.length], [false, 'plan_LEGACY_OK', true, 0])
   await ensureRazorpayPlan('premium_monthly', { provider: p })
   t.eq(c.calls.plansFetch.length, 1, 'verified once, recorded')
-  t.eq((await stored('premium_monthly')).razorpay_plan_amount_paise, 40000)
+  t.eq((await stored('premium_monthly')).razorpay_plan_amount_paise, price('premium_monthly'))
 })
 
 await t.test('an old id that charges a different amount is replaced, not used', async () => {
   const c = fakeClient({ remotePlans: { plan_LEGACY_BAD: { item: { amount: 19900, currency: 'INR' }, period: 'monthly', interval: 1 } } }); const p = providerFor(c)
   await plans.updateOne({ code: 'basic_monthly' }, { $set: { razorpay_plan_id: 'plan_LEGACY_BAD' }, $unset: { razorpay_plan_amount_paise: '', razorpay_plan_period: '', razorpay_plan_currency: '' } })
   const r = await ensureRazorpayPlan('basic_monthly', { provider: p })
-  t.eq([r.created, r.razorpay_plan_id !== 'plan_LEGACY_BAD', c.calls.plansCreate[0].item.amount], [true, true, 20000])
+  t.eq([r.created, r.razorpay_plan_id !== 'plan_LEGACY_BAD', c.calls.plansCreate[0].item.amount], [true, true, price('basic_monthly')])
   t.eq((await stored('basic_monthly')).previous_razorpay_plan_ids, ['plan_LEGACY_BAD'])
 })
 
@@ -120,7 +122,7 @@ await t.test('a plan someone else is making: wait for them and use their plan, o
   const c = fakeClient()
   let slept = 0
   const sleep = async () => {
-    if (++slept === 2) await plans.updateOne({ code: 'basic_monthly' }, { $set: { razorpay_plan_id: 'plan_BY_OTHER', razorpay_plan_amount_paise: 20000, razorpay_plan_period: 'monthly', razorpay_plan_currency: 'INR', razorpay_plan_lock_until: null, razorpay_plan_lock_token: null } })
+    if (++slept === 2) await plans.updateOne({ code: 'basic_monthly' }, { $set: { razorpay_plan_id: 'plan_BY_OTHER', razorpay_plan_amount_paise: price('basic_monthly'), razorpay_plan_period: 'monthly', razorpay_plan_currency: 'INR', razorpay_plan_lock_until: null, razorpay_plan_lock_token: null } })
   }
   const r = await ensureRazorpayPlan('basic_monthly', { provider: providerFor(c), sleep })
   t.eq([r.razorpay_plan_id, r.created, c.calls.plansCreate.length], ['plan_BY_OTHER', false, 0])

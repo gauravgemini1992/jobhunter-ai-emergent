@@ -1,5 +1,5 @@
 'use client'
-// Settings -> Billing: the person's plan, what they have used this month, their extra voice interviews and their own payments.
+// Settings -> Billing: the person's plan, what they have used this month, their extra video interviews and their own payments.
 // One read (GET /api/billing/summary, see services/payments/billing-summary.js) feeds the whole page; the only thing it changes is
 // "Cancel renewal" (POST /api/payments/subscription/cancel), which always lets the plan run to the end of the period already paid for.
 //
@@ -49,6 +49,9 @@ function planSentence(summary) {
   if (status === 'cancelling') return ends ? `Renewal cancelled. Your ${plan?.name || 'plan'} plan stays until ${ends}. Nothing is taken after that.` : 'Renewal cancelled. Your plan stays until the end of the period you paid for.'
   if (status === 'pass' && plan?.trial) return ends ? `Your Trial Pass ends on ${ends}. It does not renew.` : 'Your Trial Pass does not renew.'
   if (status === 'pass') return ends ? `Your ${plan?.name || 'plan'} plan runs until ${ends}. It does not renew, so nothing is charged again.` : `Your ${plan?.name || 'plan'} plan does not renew.`
+  const w = summary.free_window
+  if (status === 'free' && w?.locked) return `Your ${w.days} free days are over, so the tools are locked. You can still sign in and see everything you saved. The Trial Pass or a plan opens them again.`
+  if (status === 'free' && w?.open) return `Your ${w.days} free days run until ${fmtDate(w.ends_at)}. After that the tools lock; you can still sign in and see everything you saved. The Trial Pass or a plan keeps them open.`
   return 'You are on the Free plan. Plans with more interviews and AI actions are on the pricing page.'
 }
 
@@ -166,12 +169,12 @@ function Meter({ m }) {
   )
 }
 
-function UsageCard({ usage }) {
+function UsageCard({ usage, windowed = false }) {
   const resets = usage.find((m) => m.included && m.resets_at)?.resets_at
   const when = formatResetDate(resets)
   return (
     <div className={CARD} data-testid="billing-usage">
-      <div className={EYEBROW}>Used this month</div>
+      <div className={EYEBROW}>{windowed ? 'Used in your free days' : 'Used this month'}</div>
       <ul className="mt-3 space-y-4">
         {usage.map((m) => <Meter key={m.key} m={m} />)}
       </ul>
@@ -180,11 +183,11 @@ function UsageCard({ usage }) {
   )
 }
 
-// ------------------------------------------------------------------ extra voice interviews
+// ------------------------------------------------------------------ extra video interviews
 
 function VoiceCreditsCard({ summary, onPurchased }) {
   const { voice_credits: credits, voice_pack: pack, payments_enabled: enabled, support_email: email } = summary
-  const label = `Buy extra voice interview, ${pack.price_label}`
+  const label = `Buy extra video interview, ${pack.price_label}`
   return (
     <div className={CARD} data-testid="billing-credits">
       <div className="flex items-start gap-3">
@@ -192,13 +195,13 @@ function VoiceCreditsCard({ summary, onPurchased }) {
           <Mic className="h-4 w-4" aria-hidden="true" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className={EYEBROW}>Extra voice interviews</div>
+          <div className={EYEBROW}>Extra video interviews</div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-2xl font-semibold tabular-nums" data-testid="credit-balance">{credits.balance}</span>
             <span className="text-sm text-muted-foreground">in your account</span>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            An extra voice interview is one voice or video interview on top of whatever your plan includes. It is used after your
+            An extra video interview is one video interview (or a voice-only one, if you prefer) on top of whatever your plan includes. It is used after your
             plan&apos;s monthly ones, and it never expires. If you have not used it, write to {email} within {BUSINESS.policy.refundWindowWorkingDays} working days of paying and we will refund it.
           </p>
           <div className="mt-3">
@@ -232,7 +235,7 @@ function HistoryCard({ payments }) {
     <div className={CARD} data-testid="billing-history">
       <div className={EYEBROW}>Payment history</div>
       {payments.length === 0 ? (
-        <p className="mt-3 text-sm text-muted-foreground" data-testid="history-empty">No payments yet. When you pay for a plan or an extra voice interview, it shows up here.</p>
+        <p className="mt-3 text-sm text-muted-foreground" data-testid="history-empty">No payments yet. When you pay for a plan or an extra video interview, it shows up here.</p>
       ) : (
         <>
           <table className="mt-3 hidden w-full text-sm md:table" data-testid="history-table">
@@ -306,9 +309,9 @@ export default function BillingSection() {
     return () => { alive.current = false }
   }, [load])
 
-  // A paid extra voice interview is added by the webhook if Razorpay was slow; look again a couple of times.
+  // A paid extra video interview is added by the webhook if Razorpay was slow; look again a couple of times.
   const afterPurchase = useCallback(async (result) => {
-    toast.success(result?.status === 'pending' ? 'Payment received. Your extra voice interview will show here in a moment.' : 'Your extra voice interview has been added.')
+    toast.success(result?.status === 'pending' ? 'Payment received. Your extra video interview will show here in a moment.' : 'Your extra video interview has been added.')
     await load()
     if (result?.status === 'pending') { setTimeout(load, 5000); setTimeout(load, 15000) }
   }, [load])
@@ -323,7 +326,7 @@ export default function BillingSection() {
   return (
     <section data-testid="billing-section" aria-labelledby="billing-title">
       <h3 id="billing-title" className="font-semibold mb-1">Billing</h3>
-      <p className="text-sm text-muted-foreground mb-5">Your plan, what you have used this month, your extra voice interviews and your payments.</p>
+      <p className="text-sm text-muted-foreground mb-5">Your plan, what you have used this month, your extra video interviews and your payments.</p>
 
       {loading && !summary ? (
         <div className="space-y-4" role="status" aria-label="Loading your billing details" data-testid="billing-loading">
@@ -341,7 +344,7 @@ export default function BillingSection() {
       {summary ? (
         <div className="space-y-4">
           <PlanCard summary={summary} onChanged={load} onExtended={afterExtend} />
-          <UsageCard usage={summary.usage} />
+          <UsageCard usage={summary.usage} windowed={!!summary.free_window} />
           <VoiceCreditsCard summary={summary} onPurchased={afterPurchase} />
           <HistoryCard payments={summary.payments || []} />
           <p className="text-xs text-muted-foreground">

@@ -11,7 +11,9 @@ const { startCheckout, verifyCheckout } = await import('@/services/payments/chec
 const { cancelOwnSubscription, adminCancelSubscription } = await import('@/services/payments/subscription-cancel')
 const { voiceCredits } = await import('@/services/entitlements/voice-credits.service')
 const { entitlementEngine } = await import('@/services/entitlements/entitlement.engine')
+const { catalogPlan } = await import('@/services/entitlements/plan.catalog')
 await seedPlans()
+const price = (code) => catalogPlan(code).price_paise // what the catalog charges today; these tests are about the flow, not the price
 
 const payments = db.collection('payments')
 const subs = db.collection('subscriptions')
@@ -41,18 +43,18 @@ await t.test('the extra voice interview is a Rs 99 order, priced by the server w
   t.ok(!JSON.stringify(client.calls.orders.at(-1)).includes('"ip"'), 'no IP address leaves for Razorpay')
 })
 
-await t.test('the Trial Pass is a Rs 20 order; a subscription plan is a Razorpay subscription on a plan made at the catalog price', async () => {
+await t.test('the Trial Pass is a one-time order at the catalog price; a subscription plan is a Razorpay subscription on a plan made at the catalog price', async () => {
   const u = uid('co-trial')
   const tr = await startCheckout(u, { planCode: 'trial_pass' }, opts)
-  t.eq([tr.kind, tr.amount, tr.plan.code], ['order', 2000, 'trial_pass'])
+  t.eq([tr.kind, tr.amount, tr.plan.code], ['order', price('trial_pass'), 'trial_pass'])
   const b = uid('co-basic')
   const plansBefore = client.calls.plansCreate.length
   const s = await startCheckout(b, { planCode: 'basic_monthly', amount: 1 }, opts)
-  t.eq([s.kind, s.plan.code, s.plan.price_paise, s.status], ['subscription', 'basic_monthly', 20000, 'created'])
+  t.eq([s.kind, s.plan.code, s.plan.price_paise, s.status], ['subscription', 'basic_monthly', price('basic_monthly'), 'created'])
   t.ok(s.subscription_id && s.key_id)
   const made = client.calls.plansCreate.slice(plansBefore)
   t.eq(made.length, 1, 'the Razorpay plan was made on this first checkout')
-  t.eq([made[0].item.amount, made[0].period], [20000, 'monthly'])
+  t.eq([made[0].item.amount, made[0].period], [price('basic_monthly'), 'monthly'])
   await startCheckout(uid('co-basic-2'), { planCode: 'basic_monthly' }, opts)
   t.eq(client.calls.plansCreate.length, plansBefore + 1, 'the next checkout reuses it')
   const row = await subs.findOne({ provider_subscription_id: s.subscription_id })
@@ -202,7 +204,7 @@ await t.test('verify: Razorpay\'s own record decides the amount; a payment that 
 await t.test('verify: a paid Trial Pass starts at once, and the webhook after it does not stretch it', async () => {
   const u = uid('vf-trial')
   const o = await startCheckout(u, { planCode: 'trial_pass' }, opts)
-  const pay = paymentEntity({ order_id: o.order_id, amount: 2000 })
+  const pay = paymentEntity({ order_id: o.order_id, amount: price('trial_pass') })
   client.state.payments[pay.id] = pay
   const r = await verifyCheckout(u, { razorpay_order_id: o.order_id, razorpay_payment_id: pay.id, razorpay_signature: sign(o.order_id, pay.id) }, opts)
   t.eq([r.status, r.kind, r.activated], ['complete', 'trial_pass', true])
@@ -217,7 +219,7 @@ await t.test('verify: a paid Trial Pass starts at once, and the webhook after it
 await t.test('verify: a paid subscription becomes active at once when Razorpay says so (the signature is payment|subscription)', async () => {
   const u = uid('vf-sub')
   const s = await startCheckout(u, { planCode: 'basic_monthly' }, opts)
-  const pay = paymentEntity({ order_id: 'order_INVOICE_V1', invoice_id: 'inv_v1', amount: 20000 })
+  const pay = paymentEntity({ order_id: 'order_INVOICE_V1', invoice_id: 'inv_v1', amount: price('basic_monthly') })
   client.state.payments[pay.id] = pay
   client.state.subscriptions[s.subscription_id] = { id: s.subscription_id, status: 'active', current_start: epochIn(0), current_end: epochIn(30) }
   const body = { razorpay_subscription_id: s.subscription_id, razorpay_payment_id: pay.id, razorpay_signature: subSig(pay.id, s.subscription_id) }
@@ -227,7 +229,7 @@ await t.test('verify: a paid subscription becomes active at once when Razorpay s
   t.eq([row.status, row.userId, !!row.current_end], ['active', u, true])
   t.eq((await entitlementEngine.snapshot(u)).plan.code, 'basic_monthly')
   const pr = await payments.findOne({ provider_payment_id: pay.id })
-  t.eq([pr.userId, pr.plan_code, pr.provider_subscription_id, pr.amount_paise], [u, 'basic_monthly', s.subscription_id, 20000])
+  t.eq([pr.userId, pr.plan_code, pr.provider_subscription_id, pr.amount_paise], [u, 'basic_monthly', s.subscription_id, price('basic_monthly')])
   const again = await verifyCheckout(u, body, opts)
   t.eq(again.status, 'complete')
 })
@@ -235,7 +237,7 @@ await t.test('verify: a paid subscription becomes active at once when Razorpay s
 await t.test('verify: a subscription Razorpay has not activated yet stays pending; someone else\'s subscription cannot be confirmed', async () => {
   const u = uid('vf-sub-pending')
   const s = await startCheckout(u, { planCode: 'premium_monthly' }, opts)
-  const pay = paymentEntity({ order_id: 'order_INVOICE_V2', amount: 40000 })
+  const pay = paymentEntity({ order_id: 'order_INVOICE_V2', amount: price('premium_monthly') })
   client.state.payments[pay.id] = pay
   client.state.subscriptions[s.subscription_id] = { id: s.subscription_id, status: 'authenticated', current_start: null, current_end: null }
   const body = { razorpay_subscription_id: s.subscription_id, razorpay_payment_id: pay.id, razorpay_signature: subSig(pay.id, s.subscription_id) }
@@ -251,7 +253,7 @@ await t.test('verify: a subscription that has already ended is not brought back 
   const u = uid('vf-sub-ended')
   const s = await startCheckout(u, { planCode: 'basic_monthly' }, opts)
   await subs.updateOne({ provider_subscription_id: s.subscription_id }, { $set: { status: 'cancelled' } })
-  const pay = paymentEntity({ order_id: 'order_INVOICE_V3', amount: 20000 })
+  const pay = paymentEntity({ order_id: 'order_INVOICE_V3', amount: price('basic_monthly') })
   client.state.payments[pay.id] = pay
   client.state.subscriptions[s.subscription_id] = { id: s.subscription_id, status: 'active', current_start: epochIn(0), current_end: epochIn(30) }
   await verifyCheckout(u, { razorpay_subscription_id: s.subscription_id, razorpay_payment_id: pay.id, razorpay_signature: subSig(pay.id, s.subscription_id) }, opts)

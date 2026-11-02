@@ -16,7 +16,7 @@ import {
 } from './plan.registry.js'
 import { FEATURES, FEATURE_REGISTRY_VERSION, seedFeatureRegistry } from './feature.registry.js'
 
-const FIELDS = ['name', 'description', 'price_paise', 'currency', 'duration_days', 'trial', 'renewable', 'display_order', 'priority', 'fair_usage_monthly']
+const FIELDS = ['name', 'description', 'price_paise', 'currency', 'duration_days', 'access_days', 'access_window_from', 'trial', 'renewable', 'display_order', 'priority', 'fair_usage_monthly']
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 export async function previewCatalogUpgrade({ force = false } = {}) {

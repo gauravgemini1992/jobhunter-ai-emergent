@@ -11,6 +11,7 @@ const catalog = await import('@/services/entitlements/plan.catalog')
 const plans = db.collection('pricing_plans')
 const features = db.collection('feature_registry')
 const V = catalog.PLAN_CATALOG_VERSION
+const BASIC = catalog.catalogPlan('basic_monthly').price_paise // whatever the catalog charges today; the stored price in these tests is an OLD one (19900)
 const byCode = async (code) => { const d = await plans.findOne({ code }); if (d) delete d._id; return d }
 const asOld = async (code, patch = {}) => {
   const p = catalog.catalogPlan(code)
@@ -37,7 +38,7 @@ await t.test('the preview says what an upgrade changes, and which Razorpay plan 
   const p = await previewCatalogUpgrade()
   const basic = p.plans.find((x) => x.code === 'basic_monthly')
   const premium = p.plans.find((x) => x.code === 'premium_monthly')
-  t.eq([basic.action, basic.razorpay_plan_id_dropped, basic.price_paise], ['upgrade', true, { from: 19900, to: 20000 }])
+  t.eq([basic.action, basic.razorpay_plan_id_dropped, basic.price_paise], ['upgrade', true, { from: 19900, to: BASIC }])
   t.eq([premium.action, premium.razorpay_plan_id_dropped], ['upgrade', false])
   t.ok(basic.changes.includes('price_paise'), 'lists the changed field')
   t.eq(p.plans.filter((x) => x.action === 'insert').length, 4, 'the rest are not stored yet')
@@ -50,7 +51,7 @@ await t.test('apply upgrades once, drops only the stale Razorpay id, keeps the r
   t.eq([r.applied, r.plans.inserted, r.plans.upgraded, r.plans.razorpay_ids_cleared], [true, 4, 2, 1])
   const basic = await byCode('basic_monthly')
   const premium = await byCode('premium_monthly')
-  t.eq([basic.price_paise, basic.razorpay_plan_id, basic.catalog_version], [20000, null, V])
+  t.eq([basic.price_paise, basic.razorpay_plan_id, basic.catalog_version], [BASIC, null, V])
   t.eq(basic.previous_razorpay_plan_ids, ['plan_OLD_BASIC'])
   t.eq([premium.razorpay_plan_id, premium.visible, premium.catalog_version], ['plan_KEEP_PREMIUM', false, V])
   const again = await upgradeCatalog({ dryRun: false, actor: 'admin_1' })
@@ -60,12 +61,12 @@ await t.test('apply upgrades once, drops only the stale Razorpay id, keeps the r
 })
 
 await t.test('an admin edit made after the upgrade survives later runs; "force" is the only way to re-apply', async () => {
-  await plans.updateOne({ code: 'basic_monthly' }, { $set: { price_paise: 21000 } })
+  await plans.updateOne({ code: 'basic_monthly' }, { $set: { price_paise: BASIC + 1000 } })
   await upgradeCatalog({ dryRun: false })
-  t.eq((await byCode('basic_monthly')).price_paise, 21000)
+  t.eq((await byCode('basic_monthly')).price_paise, BASIC + 1000)
   const f = await upgradeCatalog({ dryRun: false, force: true })
   t.eq(f.plans.upgraded, 6)
-  t.eq((await byCode('basic_monthly')).price_paise, 20000)
+  t.eq((await byCode('basic_monthly')).price_paise, BASIC)
 })
 
 await t.test('legacy plan codes are switched off, never deleted', async () => {

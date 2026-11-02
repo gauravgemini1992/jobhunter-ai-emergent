@@ -7,6 +7,8 @@ import { v4 as uuidv4 } from 'uuid'
 function currentBucket(reset = 'monthly') {
   const d = new Date()
   if (reset === 'lifetime') return 'lifetime'
+  // A bucket of its own, named by the caller ("window:<start>": the Free plan's two days; see entitlements/free-window.js).
+  if (typeof reset === 'string' && reset.startsWith('window:')) return reset
   if (reset === 'daily') return d.toISOString().slice(0, 10)
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
 }

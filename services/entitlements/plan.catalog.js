@@ -3,30 +3,32 @@
 // Pure data and tiny pure helpers: NO imports, so the pricing page, the seeder, the checkout code and the tests
 // can all read it without pulling in the database layer.
 //
-// Approved on 1 Nov 2026 (prices unchanged since v3.1.1a; limits are new). Free was made lean on 2 Nov 2026 (catalog version 3)
-// because the owner does not want much to be free: it is a taste of the resume tools, and the Rs 20 Trial Pass is the way in to
-// everything else.
+// Allowances approved on 1 Nov 2026. Free was made lean on 2 Nov 2026 (catalog version 3) because the owner does not want much to
+// be free. Prices, the 2-day Free window and the video interview in the Trial Pass were revised on 2 Nov 2026 (catalog version 4):
+// Free is two days of the resume tools from sign-up and then the tools lock (sign-in and saved results stay), and the Trial Pass is
+// the way in to everything else, now with one video interview.
 //
-//   plan              price        AI actions   text interviews   voice interviews   (per month)
-//   Free              ₹0           4            0                 0                  (2 resume checks + 2 ATS matches)
-//   Trial Pass        ₹20 / 7 days 20           2                 0                  (for the 7 days)
-//   Basic monthly     ₹200         150          5                 1
-//   Premium monthly   ₹400         400          15                2
-//   Basic yearly      ₹1,800       150          5                 1
-//   Premium yearly    ₹2,500       250          8                 1
-//   Extra voice interview pack  ₹99 = 1 voice interview, bought one at a time on any plan.
+//   plan              price             AI actions   text interviews   video / voice interviews   (per month)
+//   Free              ₹0, 2 days        4            0                 0                          (2 resume checks + 2 ATS matches, 5 job searches)
+//   Trial Pass        ₹199 / 7 days     20           2                 1                          (for the 7 days)
+//   Basic monthly     ₹499              150          5                 1
+//   Premium monthly   ₹600              400          15                2
+//   Basic yearly      ₹2,500            150          5                 1
+//   Premium yearly    ₹3,500            250          8                 1
+//   Extra video interview pack  ₹99 = 1 video (or voice-only) interview, bought one at a time on any plan.
 //
 // "AI actions" = every call that costs a language-model request: resume check, ATS match, rewrite, cover letter,
 // LinkedIn review, skill-gap analysis, coach message, interview-preparation step. They all draw from ONE monthly
 // pool (`fair_usage_monthly`); per-feature caps on paid plans are therefore "unlimited, within the pool".
-// A text interview and a voice interview are separate allowances and do NOT use the pool.
+// A text interview and a video or voice interview are separate allowances and do NOT use the pool. ONE counter
+// (`voice_interviews`, kept under that name so stored data and credits stay valid) covers video AND voice-only interviews.
 //
 // When anything in this file changes in a way that must reach plans already stored in the database, bump
 // PLAN_CATALOG_VERSION and apply the catalog upgrade (services/entitlements/catalog-upgrade.js): the app never changes a stored
 // plan on its own, and a checkout of a plan whose stored copy is older than this version is refused until the upgrade is applied.
 
 export const UNLIMITED = -1 // sentinel — rendered as "Unlimited" everywhere
-export const PLAN_CATALOG_VERSION = 3
+export const PLAN_CATALOG_VERSION = 4
 
 // How the paid plans are SOLD (the plans themselves and their prices are the same either way).
 //   "passes" (the default)  One ordinary Razorpay payment buys the plan for its period (30 days, a year) and the plan then simply
@@ -58,8 +60,11 @@ const pooled = (opts = {}) => unl({ fair_usage: true, ...opts })
 
 export const SEED_PLANS = [
   {
-    code: 'free', name: 'Free', description: 'Check your resume and see how it matches a job, at no cost.',
-    price_paise: 0, currency: 'INR', duration_days: null, trial: false, renewable: false,
+    code: 'free', name: 'Free', description: 'Two days to check your resume and see how it matches a job, at no cost.',
+    // `access_days`: the Free tools work for this many days from sign-up, then they lock (sign-in and saved results stay). The rule only
+    // switches on for a stored plan once the catalog upgrade has stamped `access_window_from` on it (see free-window.js), so putting
+    // this code on the server never locks anyone by itself.
+    price_paise: 0, currency: 'INR', duration_days: null, access_days: 2, trial: false, renewable: false,
     display_order: 1, visible: true, active: true, priority: 0,
     fair_usage_monthly: 4, // = the two tools below (2 + 2), so the pool is never a second, hidden limit
     entitlements: {
@@ -82,8 +87,8 @@ export const SEED_PLANS = [
     },
   },
   {
-    code: 'trial_pass', name: 'Trial Pass', description: '7 days of paid-plan access to try the platform.',
-    price_paise: 2000, currency: 'INR', duration_days: 7, trial: true, renewable: false,
+    code: 'trial_pass', name: 'Trial Pass', description: '7 days of paid-plan access, with one video interview.',
+    price_paise: 19900, currency: 'INR', duration_days: 7, trial: true, renewable: false,
     display_order: 2, visible: true, active: true, priority: 1,
     fair_usage_monthly: 20,
     entitlements: {
@@ -102,12 +107,12 @@ export const SEED_PLANS = [
       analytics_dashboard:     unl(),
       future_ai_features:      off(),
       text_interviews:         on(2),
-      voice_interviews:        off(),
+      voice_interviews:        on(1),
     },
   },
   {
     code: 'basic_monthly', name: 'Basic Monthly', description: 'Everyday tools for active job seekers.',
-    price_paise: 20000, currency: 'INR', duration_days: 30, trial: false, renewable: true,
+    price_paise: 49900, currency: 'INR', duration_days: 30, trial: false, renewable: true,
     display_order: 3, visible: true, active: true, priority: 2,
     fair_usage_monthly: 150,
     entitlements: {
@@ -131,7 +136,7 @@ export const SEED_PLANS = [
   },
   {
     code: 'premium_monthly', name: 'Premium Monthly', description: 'Every feature, with generous monthly limits.',
-    price_paise: 40000, currency: 'INR', duration_days: 30, trial: false, renewable: true,
+    price_paise: 60000, currency: 'INR', duration_days: 30, trial: false, renewable: true,
     display_order: 4, visible: true, active: true, priority: 3,
     fair_usage_monthly: 400,
     entitlements: {
@@ -155,7 +160,7 @@ export const SEED_PLANS = [
   },
   {
     code: 'basic_yearly', name: 'Basic Yearly', description: 'Basic, billed once a year.',
-    price_paise: 180000, currency: 'INR', duration_days: 365, trial: false, renewable: true,
+    price_paise: 250000, currency: 'INR', duration_days: 365, trial: false, renewable: true,
     display_order: 5, visible: true, active: true, priority: 2,
     fair_usage_monthly: 150,
     entitlements: {
@@ -179,7 +184,7 @@ export const SEED_PLANS = [
   },
   {
     code: 'premium_yearly', name: 'Premium Yearly', description: 'Every feature, billed once a year at the lowest monthly cost.',
-    price_paise: 250000, currency: 'INR', duration_days: 365, trial: false, renewable: true,
+    price_paise: 350000, currency: 'INR', duration_days: 365, trial: false, renewable: true,
     display_order: 6, visible: true, active: true, priority: 3,
     fair_usage_monthly: 250,
     entitlements: {
@@ -203,13 +208,14 @@ export const SEED_PLANS = [
   },
 ]
 
-// One extra voice (or video) mock interview, bought one at a time on any plan, including Free.
-// The price clears 40% profit at the middle voice cost (see tests/billing/margin-model.test.mjs).
+// One extra video (or voice-only) mock interview, bought one at a time on any plan, including Free.
+// The price clears 40% profit at the middle video cost (see tests/billing/margin-model.test.mjs).
+// The code `voice_pack_1` and the kind `voice_pack` keep their names: they are stored on payments and credits that already exist.
 export const VOICE_PACK = Object.freeze({
   code: 'voice_pack_1',
   kind: 'voice_pack',
-  name: 'Extra voice interview',
-  description: 'One more voice or video mock interview. It stays in your account until you use it.',
+  name: 'Extra video interview',
+  description: 'One more video mock interview, or a voice-only one if you prefer. It stays in your account until you use it.',
   price_paise: 9900,
   currency: 'INR',
   credits: 1,
@@ -243,7 +249,13 @@ export function catalogPlan(code) {
   return SEED_PLANS.find((p) => p.code === code) || null
 }
 
-// "₹200", "₹1,800", "₹99" — whole rupees only (every catalog price is a whole number of rupees).
+// How many days the tools of a plan work from sign-up, for a plan that has such a window (Free); null for every other plan.
+export function accessDays(plan) {
+  const d = Number(plan?.access_days)
+  return Number.isFinite(d) && d > 0 ? Math.floor(d) : null
+}
+
+// "₹499", "₹2,500", "₹99" — whole rupees only (every catalog price is a whole number of rupees).
 export function formatInr(paise) {
   const rupees = Math.round(Number(paise) / 100)
   return '₹' + rupees.toLocaleString('en-IN')
@@ -256,7 +268,7 @@ export function periodLabel(plan) {
   return d >= 360 ? 'a year' : `${d} days`
 }
 
-// "₹20 for 7 days", "₹200 for 30 days", "₹1,800 for a year", "Free". Worded by the length of one payment, so it is true
+// "₹199 for 7 days", "₹499 for 30 days", "₹2,500 for a year", "Free". Worded by the length of one payment, so it is true
 // whether the person pays once for the period (a pass) or the plan renews.
 export function planPriceLabel(plan) {
   if (!plan || !(plan.price_paise > 0)) return 'Free'

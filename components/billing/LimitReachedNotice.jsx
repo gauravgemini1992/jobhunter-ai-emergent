@@ -1,5 +1,5 @@
 'use client'
-// What a person sees when starting an interview was refused because an allowance is used up (or voice is not part of their plan).
+// What a person sees when starting an interview was refused because an allowance is used up (or video is not part of their plan).
 //
 //   const res = await fetch('/api/interview/start', { method: 'POST', body })
 //   const data = await res.json().catch(() => null)
@@ -8,11 +8,11 @@
 //   ...
 //   {limit ? <LimitReachedNotice limit={limit} onPurchased={() => { setLimit(null); startInterview() }} onDismiss={() => setLimit(null)} /> : null}
 //
-// It names the limit in plain words, says when the allowance starts again, and (for voice and video) offers the extra voice
+// It names the limit in plain words, says when the allowance starts again, and (for video and voice) offers the extra video
 // interview for the price the server sent, next to a link to the plans. Nothing here is charged by the notice itself: the button is
 // the same checkout button the rest of the site uses.
 //
-// `onPurchased(result)` runs once the extra voice interview is paid for and confirmed (result.status is "complete", or "pending"
+// `onPurchased(result)` runs once the extra video interview is paid for and confirmed (result.status is "complete", or "pending"
 // when Razorpay is still finishing; the credit then lands within a minute, and starting again before that can show this notice once more).
 import Link from 'next/link'
 import { Mic, MessageSquare } from 'lucide-react'
@@ -50,7 +50,7 @@ export default function LimitReachedNotice({ limit, onPurchased, onDismiss, clas
                 className="rounded-2xl"
                 onSuccess={(_response, result) => onPurchased?.(result)}
               >
-                Buy extra voice interview, {pack.priceLabel}
+                Buy extra video interview, {pack.priceLabel}
               </RazorpayCheckoutButton>
             ) : null}
             <Button asChild variant="outline" className="rounded-2xl">

@@ -28,6 +28,7 @@ const DAY = 86400e3
 const code = async (fn) => { try { await fn(); return null } catch (e) { return { code: e.code, status: e.status, message: e.message, extra: e.extra } } }
 const handle = (event, parts) => razorpayEventHandler.handle(event, webhookEvent(event, parts))
 const iso = (ms) => new Date(ms).toISOString()
+const price = (code) => catalog.catalogPlan(code).price_paise // what the catalog charges today; these tests are about how passes behave, not what they cost
 
 // Start a checkout for `planCode`, pay it (the stand-in Razorpay knows the payment), and confirm it the way the browser does.
 async function buy(userId, planCode, { via = 'verify' } = {}) {
@@ -58,15 +59,15 @@ await t.test('no plan is recurring in passes mode (no Razorpay Plan or Subscript
   t.eq(recurring, ['basic_monthly', 'premium_monthly', 'basic_yearly', 'premium_yearly'])
 })
 
-await t.test('buying Basic Monthly is a Rs 200 ORDER at the catalog price: no Razorpay plan, no subscription, nothing to cancel later', async () => {
+await t.test('buying Basic Monthly is an ORDER at the catalog price: no Razorpay plan, no subscription, nothing to cancel later', async () => {
   const u = uid('ps-start')
   const before = [client.calls.subsCreate.length, client.calls.plansCreate.length, client.calls.orders.length]
   const r = await startCheckout(u, { planCode: 'basic_monthly', amount: 1, price_paise: 1 }, opts)
-  t.eq([r.kind, r.amount, r.currency, r.plan.code, r.plan.price_paise, r.plan.duration_days], ['order', 20000, 'INR', 'basic_monthly', 20000, 30])
+  t.eq([r.kind, r.amount, r.currency, r.plan.code, r.plan.price_paise, r.plan.duration_days], ['order', price('basic_monthly'), 'INR', 'basic_monthly', price('basic_monthly'), 30])
   t.ok(r.order_id && r.key_id, 'order id and the public key id')
   t.eq([client.calls.subsCreate.length, client.calls.plansCreate.length, client.calls.orders.length], [before[0], before[1], before[2] + 1])
   const row = await payments.findOne({ provider_order_id: r.order_id })
-  t.eq([row.userId, row.plan_code, row.amount_paise, row.kind], [u, 'basic_monthly', 20000, 'order'])
+  t.eq([row.userId, row.plan_code, row.amount_paise, row.kind], [u, 'basic_monthly', price('basic_monthly'), 'order'])
 })
 
 await t.test('a paid and verified Basic Monthly order starts a 30-day pass at once; verifying again and the webhook add nothing', async () => {
@@ -76,7 +77,7 @@ await t.test('a paid and verified Basic Monthly order starts a 30-day pass at on
   const snap = await entitlementEngine.snapshot(u)
   t.eq([snap.plan.code, snap.subscription.plan_code], ['basic_monthly', 'basic_monthly'])
   const [row] = await passRows(u)
-  t.eq([row.id, row.kind, row.status, row.provider_subscription_id, row.provider_payment_id, row.amount_paise], [`subot_${o.order_id}`, 'one_time', 'active', null, pay.id, 20000])
+  t.eq([row.id, row.kind, row.status, row.provider_subscription_id, row.provider_payment_id, row.amount_paise], [`subot_${o.order_id}`, 'one_time', 'active', null, pay.id, price('basic_monthly')])
   const days = (Date.parse(row.current_end) - Date.parse(row.current_start)) / DAY
   t.eq(days, 30)
   t.near(Date.parse(row.current_start), Date.now(), 60e3, 'starts now')
@@ -179,11 +180,11 @@ await t.test('a paid pass paid back in whole is withdrawn (the person is on Free
   const u = uid('ps-refund')
   const a = await buy(u, 'basic_monthly')
   const b = await buy(u, 'basic_monthly')
-  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_ps_b', payment_id: b.pay.id, amount: 20000 }) })
+  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_ps_b', payment_id: b.pay.id, amount: price('basic_monthly') }) })
   const rows = await passRows(u)
   t.eq(rows.map((x) => x.status), ['active', 'refunded'])
   t.eq((await entitlementEngine.snapshot(u)).subscription.ends_at, rows[0].current_end, 'back to the first period\'s end')
-  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_ps_a', payment_id: a.pay.id, amount: 20000 }) })
+  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_ps_a', payment_id: a.pay.id, amount: price('basic_monthly') }) })
   t.eq((await passRows(u)).map((x) => x.status), ['refunded', 'refunded'])
   t.eq((await entitlementEngine.snapshot(u)).plan.code, 'free')
   const part = uid('ps-part')
@@ -198,7 +199,7 @@ await t.test('a first period paid back in whole pulls a later extension up to no
   const b = await buy(u, 'basic_monthly')
   const before = await subs.findOne({ provider_payment_id: b.pay.id })
   t.ok(Date.parse(before.current_start) > Date.now() + 29 * DAY, 'the second period was waiting for the first to end')
-  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_pull_a', payment_id: a.pay.id, amount: 20000 }) })
+  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_pull_a', payment_id: a.pay.id, amount: price('basic_monthly') }) })
   const rowA = await subs.findOne({ provider_payment_id: a.pay.id })
   const rowB = await subs.findOne({ provider_payment_id: b.pay.id })
   t.eq([rowA.status, rowB.status], ['refunded', 'active'])
@@ -213,7 +214,7 @@ await t.test('a first period paid back in whole pulls a later extension up to no
   const dBefore = await subs.findOne({ provider_payment_id: d.pay.id })
   await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_pull_c_part', payment_id: c.pay.id, amount: 5000 }) })
   t.eq((await subs.findOne({ provider_payment_id: d.pay.id })).current_start, dBefore.current_start, 'a part refund moves nothing')
-  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_pull_d', payment_id: d.pay.id, amount: 40000 }) })
+  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_pull_d', payment_id: d.pay.id, amount: price('premium_monthly') }) })
   const cRow = await subs.findOne({ provider_payment_id: c.pay.id })
   t.eq(cRow.status, 'active', 'the running period is left as it is')
 })
@@ -223,7 +224,7 @@ await t.test('three periods in a row: paying back the first moves the other two 
   const a = await buy(u, 'basic_monthly')
   const b = await buy(u, 'basic_monthly')
   const c = await buy(u, 'basic_monthly')
-  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_pull3_a', payment_id: a.pay.id, amount: 20000 }) })
+  await handle('refund.processed', { refund: refundEntity({ id: 'rfnd_pull3_a', payment_id: a.pay.id, amount: price('basic_monthly') }) })
   const rowB = await subs.findOne({ provider_payment_id: b.pay.id })
   const rowC = await subs.findOne({ provider_payment_id: c.pay.id })
   t.near(Date.parse(rowB.current_start), Date.now(), 60e3)
@@ -235,14 +236,14 @@ await t.test('Settings -> Billing: a paid pass is shown as a pass that ends on a
   const u = uid('ps-summary')
   await buy(u, 'premium_monthly')
   const s = await getBillingSummary(u)
-  t.eq([s.plan.code, s.plan.price_label, s.status, s.plan.trial, s.plan.renewable], ['premium_monthly', '₹400 for 30 days', 'pass', false, true])
+  t.eq([s.plan.code, s.plan.price_label, s.status, s.plan.trial, s.plan.renewable], ['premium_monthly', catalog.planPriceLabel(catalog.catalogPlan('premium_monthly')), 'pass', false, true])
   t.eq([s.subscription.can_cancel, s.subscription.renews_at, !!s.subscription.ends_at], [false, null, true])
   t.eq(s.billing_mode, 'passes')
   t.eq(s.pass_period_label, '30 days')
   const trial = uid('ps-summary-trial')
   await buy(trial, 'trial_pass')
   const ts = await getBillingSummary(trial)
-  t.eq([ts.status, ts.plan.price_label, ts.plan.trial], ['pass', '₹20 for 7 days', true])
+  t.eq([ts.status, ts.plan.price_label, ts.plan.trial], ['pass', catalog.planPriceLabel(catalog.catalogPlan('trial_pass')), true])
   const free = await getBillingSummary(uid('ps-summary-free'))
   t.eq([free.status, free.billing_mode], ['free', 'passes'])
 })

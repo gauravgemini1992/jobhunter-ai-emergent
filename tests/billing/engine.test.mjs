@@ -8,14 +8,17 @@ const t = suite('engine')
 const db = await dbSetup()
 const { seedPlans } = await import('@/services/entitlements/plan.registry')
 const { seedFeatureRegistry, FEATURES } = await import('@/services/entitlements/feature.registry')
-const { SEED_PLANS } = await import('@/services/entitlements/plan.catalog')
+const { SEED_PLANS, planPriceLabel } = await import('@/services/entitlements/plan.catalog')
+// What a refusal quotes for a plan, read from the catalog ("₹199 for 7 days"), so a price change does not need this file changed.
+const priceOf = (code) => planPriceLabel(SEED_PLANS.find((p) => p.code === code))
 const { entitlementEngine: engine } = await import('@/services/entitlements/entitlement.engine')
 const { voiceCredits } = await import('@/services/entitlements/voice-credits.service')
 const { usageService } = await import('@/services/usage/usage.service')
 await seedPlans(); await seedFeatureRegistry()
 
 const bucketNow = () => { const d = new Date(); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}` }
-const poolCount = async (u) => (await db.collection('feature_usage').findOne({ userId: u, feature: 'ai_fair_usage', bucket: bucketNow() }))?.count || 0
+// The AI pool counter of a person, whichever bucket it is in (a calendar month, or the window of the Free plan).
+const poolCount = async (u) => (await db.collection('feature_usage').find({ userId: u, feature: 'ai_fair_usage' }).toArray()).reduce((n, r) => n + (r.count || 0), 0)
 const setCount = (u, feature, count, bucket = bucketNow()) => db.collection('feature_usage').updateOne({ userId: u, feature, bucket }, { $set: { count, id: 'x' } }, { upsert: true })
 let n = 0
 const charge = () => `chg_${++n}_${Math.random().toString(36).slice(2, 7)}`
@@ -24,7 +27,7 @@ await t.test('Free: no typed, voice or video interview; each refusal says what i
   const u = uid('free')
   const text = await engine.canUseFeature(u, 'text_interviews')
   t.eq([text.ok, text.code, text.status, text.plan, text.feature, text.limit, text.remaining], [false, 'TEXT_NOT_INCLUDED', 402, 'free', 'text_interviews', 0, 0])
-  t.ok(text.message.includes('Typed interviews are not part of your plan') && text.message.includes('Trial Pass') && text.message.includes('₹20'), text.message)
+  t.ok(text.message.includes('Typed interviews are not part of your plan') && text.message.includes('Trial Pass') && text.message.includes(priceOf('trial_pass')), text.message)
   t.eq([text.can_buy_voice_pack, text.upgrade_url], [undefined, '/pricing'], 'no voice pack on a typed interview')
   const voice = await engine.canUseFeature(u, 'voice_interviews')
   t.eq([voice.ok, voice.code, voice.status, voice.can_buy_voice_pack], [false, 'VOICE_NOT_INCLUDED', 402, true])
@@ -37,13 +40,13 @@ await t.test('Free: the paid-only tools say they are part of a pass or plan (a 4
   for (const [f, label] of [['resume_rewrite', 'Resume Rewrite'], ['pdf_export', 'PDF Export'], ['cover_letter_generation', 'Cover Letter']]) {
     const d = await engine.canUseFeature(u, f)
     t.eq([d.ok, d.code, d.status], [false, 'PLAN_REQUIRED', 402], f)
-    t.ok(d.message.startsWith(`${label}`) && d.message.includes('is not part of your plan') && d.message.includes('the Trial Pass (₹20 for 7 days)'), `${f}: ${d.message}`)
+    t.ok(d.message.startsWith(`${label}`) && d.message.includes('is not part of your plan') && d.message.includes(`the Trial Pass (${priceOf('trial_pass')})`), `${f}: ${d.message}`)
     t.eq(d.feature, f)
   }
   // ... and Premium Monthly for the career coach, which the Trial Pass and Basic do not include.
   const coach = await engine.canUseFeature(u, 'career_coach')
   t.eq([coach.ok, coach.code, coach.status], [false, 'PLAN_REQUIRED', 402])
-  t.ok(coach.message.includes('Premium Monthly (₹400 for 30 days)') && !coach.message.includes('Trial Pass'), coach.message)
+  t.ok(coach.message.includes(`Premium Monthly (${priceOf('premium_monthly')})`) && !coach.message.includes('Trial Pass'), coach.message)
   const ok = await engine.canUseFeature(u, 'resume_analysis')
   t.eq([ok.ok, ok.limit, ok.remaining], [true, 2, 2], 'the two Free tools still work')
 })

@@ -68,6 +68,8 @@ export function limitErrorBody(decision, { feature, mode } = {}) {
     remaining: decision.remaining ?? 0,
     resets_at: decision.resets_at || null,
     credits: decision.credits ?? 0,
+    // FREE_WINDOW_ENDED only: the two free days and when they ended (the page reads it from lib/billing/limit-error.js)
+    ...(decision.free_window ? { free_window: decision.free_window } : {}),
     can_buy_voice_pack: decision.can_buy_voice_pack === true,
     ...(decision.voice_pack ? { voice_pack: decision.voice_pack } : {}),
     upgrade_url: decision.upgrade_url || '/pricing',

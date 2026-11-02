@@ -1,4 +1,4 @@
-// Everything Settings -> Billing shows, in one read: the plan, whether it renews or ends, the usage meters, the extra voice interview
+// Everything Settings -> Billing shows, in one read: the plan, whether it renews or ends, the usage meters, the extra video interview
 // balance and the person's own payment history. Read-only, and only ever about the signed-in person.
 import { repos } from '@/repositories'
 import { entitlementEngine, VOICE_FEATURE, TEXT_INTERVIEW_FEATURE } from '@/services/entitlements/entitlement.engine'
@@ -20,7 +20,7 @@ function meter(key, label, q, extra = {}) {
   return { key, label, included: true, unlimited: false, used: q.used || 0, limit: q.limit, remaining: q.remaining, resets_at: q.resets_at || null, ...extra }
 }
 
-// "₹400 for 30 days" when plans are sold as passes (what one payment buys); "₹400 a month" when they renew.
+// "₹499 for 30 days" when plans are sold as passes (what one payment buys); "₹499 a month" when they renew.
 function priceLabel(plan, mode) {
   if (!plan || !(plan.price_paise > 0)) return 'Free'
   if (plan.trial || mode !== 'subscriptions') return planPriceLabel(plan)
@@ -54,7 +54,7 @@ export async function getBillingSummary(userId) {
   const usage = [
     meter('ai_actions', 'AI actions', f[AI_FAIR_USAGE_CODE]),
     meter('text_interviews', 'Typed interviews', f[TEXT_INTERVIEW_FEATURE]),
-    meter('voice_interviews', 'Voice and video interviews', voice, { credits: voice?.credits || 0 }),
+    meter('voice_interviews', 'Video interviews', voice, { credits: voice?.credits || 0 }),
     meter('job_search', 'Job searches', f.job_search),
     meter('pdf_export', 'PDF exports', f.pdf_export),
   ]
@@ -66,6 +66,8 @@ export async function getBillingSummary(userId) {
     plan: plan ? { code: plan.code, name: plan.name, price_paise: plan.price_paise, price_label: priceLabel(plan, mode), renewable: !!plan.renewable, trial: !!plan.trial } : null,
     pass_period_label: plan && plan.price_paise > 0 ? periodLabel(plan) : null, // "30 days", "a year", "7 days": what one payment on this plan buys
     status,
+    // Free only, once the plan update has switched the 2-day window on: { days, starts_at, ends_at, open, locked }.
+    free_window: snap.free_window || null,
     subscription: sub ? { status: sub.status, ends_at: sub.ends_at || null, renews_at: sub.renews_at || null, cancel_at_cycle_end: !!sub.cancel_at_cycle_end, can_cancel: canCancel } : null,
     usage,
     voice_credits: { balance: snap.voice_credits?.balance || 0 },
