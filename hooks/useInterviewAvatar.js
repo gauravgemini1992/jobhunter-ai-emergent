@@ -143,6 +143,9 @@ function newStats() {
     connectStartedAt: 0, firstFrameAt: 0, firstSpeechAt: 0,
     chunksSent: 0, partsPlayed: 0, acksPlayed: 0, speakingEvents: 0, silentEvents: 0,
     speakingSeen: false, audioBlocked: false,
+    // How often the picture service spoke up before its first picture was drawn, and which kind of line the interviewer said first:
+    // the two numbers that tell, from the server's log, whether a candidate was greeted (see the handlers in connect()).
+    earlyEvents: 0, firstKind: '',
   }
 }
 
@@ -276,6 +279,8 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
         speaking_seen: s.speakingSeen, audio_blocked: s.audioBlocked,
         tab_visible: typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true,
       }
+      health.early_events = s.earlyEvents
+      if (s.firstKind) health.first_kind = s.firstKind
       if (s.firstFrameAt && s.connectStartedAt) health.connect_ms = s.firstFrameAt - s.connectStartedAt
       if (s.firstSpeechAt && s.firstFrameAt) health.first_speech_ms = s.firstSpeechAt - s.firstFrameAt
       if (v) {
@@ -474,7 +479,16 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
         LogLevel.ERROR,
         'p2p',
       )
+      // Only the connection this hook holds right now is listened to. An older one finishing late (its first picture, a "silent") must not
+      // make the new one look ready: `readyRef` is shared by the two, and sound sent towards a face that is not up is thrown away.
+      const isCurrent = () => clientRef.current === client
+      // The FIRST PICTURE is what makes the interviewer ready, not anything the service says before it. The service announces itself
+      // over its control channel ("silent": nothing to say yet) a moment before its first picture is drawn, and its client emits 'start' only
+      // when that picture is on the screen. This hook used to turn the early "silent" into "ready"; the page, seeing "ready", asked for the
+      // greeting and the first question while no sound could be sent, the request was dropped quietly, and the candidate got an interviewer
+      // who just sat there (the first live interviews, 1 Nov 2026). Counted, so the server's log shows whether it still happens.
       client.on('start', () => {
+        if (!isCurrent()) return
         clearConnectTimer()
         statsRef.current.firstFrameAt = clockNow()
         readyRef.current = true
@@ -482,6 +496,8 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
         startMedia()
       })
       client.on('speaking', () => {
+        if (!isCurrent()) return
+        if (!readyRef.current) { statsRef.current.earlyEvents += 1; return }
         statsRef.current.speakingEvents += 1; statsRef.current.speakingSeen = true
         speakingRef.current = true
         // (while a line is still going out the runner arms the guard when it ends; a "speaking" with nothing going out needs it now)
@@ -489,6 +505,8 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
         setStatus((s) => (s === 'error' ? s : 'speaking'))
       })
       client.on('silent', () => {
+        if (!isCurrent()) return
+        if (!readyRef.current) { statsRef.current.earlyEvents += 1; return }
         statsRef.current.silentEvents += 1
         speakingRef.current = false
         clearSpeakingGuard()
@@ -651,7 +669,7 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
         client.sendAudioData(chunk)
         const s = statsRef.current
         s.chunksSent += 1
-        if (!s.firstSpeechAt) s.firstSpeechAt = clockNow()
+        if (!s.firstSpeechAt) { s.firstSpeechAt = clockNow(); s.firstKind = currentRef.current?.kind || '' }
       },
       sleep: sleepWith(pacerWakersRef.current),
       isStale: stale,
@@ -779,12 +797,24 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
   }, [pump, startHead, clearSpeakingGuard])
 
   const canSpeak = useCallback(() => !!sessionId && !!clientRef.current && readyRef.current, [sessionId])
+  // The connection is on its way but its first picture has not been drawn yet.
+  const comingUp = useCallback(() => !!sessionId && !readyRef.current && (connectingRef.current || !!clientRef.current), [sessionId])
 
   // The current question (the first one comes with the interviewer's greeting). `repeat: true` says it again without the
   // greeting and cuts off whatever is being said. `qid` is the id the server gave the question: it lets the server refuse a
   // line that has been overtaken. Anything else in the argument (a click event passed by mistake, say) is ignored.
   const speakActiveQuestion = useCallback((options) => {
-    if (!canSpeak()) return Promise.resolve(false)
+    if (!canSpeak()) {
+      // Asked before the face is up: the sound cannot be sent yet. (The interview page waits for the first picture before it asks, so this
+      // is not meant to happen; but a question dropped quietly is the worst thing this call can do, an interviewer who just sits there.)
+      // So it is not quiet: the page is told the question was not spoken (it shows it as text), and the server's log gets a line.
+      if (comingUp() && options?.repeat !== true) {
+        const e = Object.assign(new Error('The interviewer was asked to speak before the picture was up.'), { code: 'not-ready' })
+        report('speech', e)
+        setSpeechProblem({ qid: cleanQid(options?.qid) ?? null, kind: 'question', partial: false })
+      }
+      return Promise.resolve(false)
+    }
     const repeat = options?.repeat === true
     const qid = cleanQid(options?.qid)
     setSpeechProblem(null)
@@ -798,7 +828,7 @@ export function useInterviewAvatar({ sessionId, avatarMeta, connectTimeoutMs = A
       if (queueRef.current.some((item) => item.kind === 'question')) stopSpeech()
     }
     return enqueue({ kind: 'question', qid, repeat })
-  }, [canSpeak, stopSpeech, enqueue])
+  }, [canSpeak, comingUp, report, stopSpeech, enqueue])
 
   // Says the current question again when the candidate has not heard it to the end: it was cut off (the call was paused, the
   // interviewer muted, something interrupted it), it could not be spoken, or it was spoken while the browser kept the sound

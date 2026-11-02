@@ -94,10 +94,10 @@ t.ok(/else \{ log\.warn\('\[avatar\] reported by the page', avatarProblemFields\
 
 // =========================================================================================================
 t.section('4. the page\'s health report: only known numbers and yes/no answers survive')
-const KNOWN_NUMBERS = ['connect_ms', 'first_speech_ms', 'video_w', 'video_h', 'video_ready_state', 'audio_ready_state', 'video_tracks', 'audio_tracks', 'chunks_sent', 'parts_played', 'acks_played', 'speaking_events', 'silent_events']
+const KNOWN_NUMBERS = ['connect_ms', 'first_speech_ms', 'video_w', 'video_h', 'video_ready_state', 'audio_ready_state', 'video_tracks', 'audio_tracks', 'chunks_sent', 'parts_played', 'acks_played', 'speaking_events', 'silent_events', 'early_events']
 const KNOWN_FLAGS = ['video_playing', 'audio_paused', 'audio_muted', 'audio_blocked', 'speaking_seen', 'wide_picture', 'tab_visible']
 {
-  const full = Object.fromEntries([...KNOWN_NUMBERS.map((k, i) => [k, i + 1]), ...KNOWN_FLAGS.map((k, i) => [k, i % 2 === 0])])
+  const full = Object.fromEntries([...KNOWN_NUMBERS.map((k, i) => [k, i + 1]), ...KNOWN_FLAGS.map((k, i) => [k, i % 2 === 0]), ['first_kind', 'question']])
   const out = avatarHealthFields({ interviewId: '9273b113-53da-430f-a655-6747fbb1cc09', health: { ...full, moment: 'first_speech' } })
   t.eq(out, { interview: '9273b113-53da-430f-a655-6747fbb1cc09', ...full, moment: 'first_speech' }, 'a complete, honest report is kept as it is, with its interview and moment')
   t.ok(!('session' in out), 'the interview id is never in a field called "session" (the logger would blank it)')
@@ -105,6 +105,12 @@ const KNOWN_FLAGS = ['video_playing', 'audio_paused', 'audio_muted', 'audio_bloc
 t.eq(avatarHealthFields({ interviewId: 'i1', health: { video_w: 1366, video_h: 768, wide_picture: true } }), { interview: 'i1', video_w: 1366, video_h: 768, wide_picture: true, moment: 'later' }, 'a partial report keeps what it has, and the moment defaults to "later"')
 t.eq(avatarHealthFields({ interviewId: 'i1', health: { moment: 'first_speech' } }).moment, 'first_speech', 'the moment "first_speech" is kept')
 for (const bad of ['hack', '', undefined, null, 5, {}, 'FIRST_SPEECH', 'first_speech ']) t.eq(avatarHealthFields({ interviewId: 'i1', health: { moment: bad } }).moment, 'later', `moment ${JSON.stringify(bad)} becomes "later"`)
+
+// what the interviewer said first: one of three fixed words (a missing greeting shows up here as "ack" or nothing at all)
+for (const kind of ['question', 'ack', 'closing']) t.eq(avatarHealthFields({ interviewId: 'i1', health: { first_kind: kind } }).first_kind, kind, `first_kind "${kind}" is kept`)
+for (const bad of ['bridge', 'Question', 'question ', '', 'hello, I am Amara and I will ask you about your salary', undefined, null, 5, {}, [], true]) {
+  t.ok(!('first_kind' in avatarHealthFields({ interviewId: 'i1', health: { first_kind: bad } })), `first_kind ${JSON.stringify(bad) ?? String(bad)} is dropped: only the three fixed words can get through, so no text can ride on it`)
+}
 
 // numbers: clamped, rounded, never negative, never anything but a finite number
 t.eq(avatarHealthFields({ health: { connect_ms: 1234.6 } }).connect_ms, 1235, 'a decimal is rounded')

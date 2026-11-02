@@ -132,6 +132,14 @@ try {
   // far more clearly with small pieces on a tight clock, so those tests run with these.
   const SMALL_PIECES = { chunkBytes: 640, leadMs: 120, maxBehindMs: 400 }
   const fresh = async (meta = SIMLI, props = {}) => { resetApi(); registry.reset(); const m = mount({ avatarMeta: meta, pacerSettings: SMALL_PIECES, ...props }); await m.render(); return m }
+  // A connection that is fully up: the picture service has said its first picture is on the screen.
+  const startedClient = async (meta = SIMLI, props = {}) => {
+    const m = await fresh(meta, props)
+    await run(() => ctx.api.connect())
+    const c = registry.instances[0]
+    await emit(c, 'start')
+    return { m, c }
+  }
 
   // -------------------------------------------------------------------------------------------------------
   t.section('1. nothing happens without a photoreal avatar')
@@ -206,6 +214,86 @@ try {
     const c = registry.instances[0]
     await settle()
     t.eq([statusOf(), ctx.api.error?.message, c.stopCalls], ['error', 'ICE negotiation failed', 1], 'status "error", the reason kept, and the half-open client is stopped')
+    await m.unmount()
+  }
+
+  // -------------------------------------------------------------------------------------------------------
+  t.section('2b. the service may speak up before its first picture; only the picture means the face is up')
+  {
+    // The picture service announces itself over its control channel ("silent": nothing to say yet) a moment BEFORE the first picture is
+    // drawn (its client emits 'start' only when the first frame is on the screen). The page took that "silent" for "the interviewer is
+    // here", asked for the greeting and the first question while no sound could be sent yet, the request was dropped without a trace,
+    // and the candidate got an interviewer who sat there and watched (the first live interviews, 1 Nov 2026).
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]
+    await emit(c, 'silent')
+    t.eq([statusOf(), ctx.api.speaking], ['connecting', false], 'a "silent" before the first picture does not make the interviewer ready: there is no face to speak with yet')
+    await emit(c, 'speaking')
+    t.eq([statusOf(), ctx.api.speaking], ['connecting', false], 'nor does a "speaking"')
+    await emit(c, 'silent')
+    t.eq(statusOf(), 'connecting', 'nor a second "silent"')
+    api.calls.length = 0
+    t.eq(await run(() => ctx.api.speakActiveQuestion({ qid: 'q1' })), false, 'a question asked now cannot be spoken')
+    t.eq(speechCalls().length, 0, 'and no sound is prepared for a face that cannot use it')
+    t.eq(ctx.api.speechProblem, { qid: 'q1', kind: 'question', partial: false }, 'but it is not dropped quietly: the page is told the question was not spoken, so it shows the question as text')
+    t.eq(problemBodies().map(b => [b.stage, b.code]), [['speech', 'not-ready']], 'and the server\'s log gets a line saying the interviewer was asked before the face was up')
+    await emit(c, 'start')
+    t.eq(statusOf(), 'ready', 'the first picture is what makes it ready')
+    api.speech = [sound(100, 5)]
+    t.eq(await run(() => ctx.api.speakActiveQuestion({ qid: 'q1' })), true, 'and now the same question is spoken')
+    t.eq(ctx.api.speechProblem, null, '(the notice is gone)')
+    await act(async () => { await sleep(200) })
+    await m.unmount()
+  }
+  {
+    // after the picture is up, "silent" and "speaking" mean what they say, as before
+    const { m, c } = await startedClient()
+    await emit(c, 'speaking'); t.eq([statusOf(), ctx.api.speaking], ['speaking', true], 'once the picture is up, "speaking" is speaking')
+    await emit(c, 'silent'); t.eq([statusOf(), ctx.api.speaking], ['ready', false], 'and "silent" is ready again')
+    await m.unmount()
+  }
+  {
+    // an older connection's late first picture must not make the NEW connection look ready (the flag is shared by the two)
+    const m = await fresh()
+    registry.stopEmitsStop = false
+    await run(() => ctx.api.connect()); const first = registry.instances[0]
+    await act(async () => { ctx.api.disconnect() })
+    await run(() => ctx.api.connect()); const second = registry.instances[1]
+    await emit(first, 'start')
+    t.eq(statusOf(), 'connecting', 'the old connection\'s late first picture does not make the new one ready')
+    await emit(first, 'silent'); await emit(first, 'speaking')
+    t.eq([statusOf(), ctx.api.speaking], ['connecting', false], 'nor do its late "silent" and "speaking"')
+    api.calls.length = 0
+    t.eq(await run(() => ctx.api.speakAck()), false, 'and nothing is sent towards a face that is not up')
+    t.eq(speechCalls().length, 0, '(no request)')
+    await emit(second, 'start')
+    t.eq(statusOf(), 'ready', 'the new connection\'s own picture does')
+    await m.unmount()
+  }
+  {
+    // the numbers the page reports: how often the service spoke up early, and what the interviewer said first
+    const m = await fresh()
+    await run(() => ctx.api.connect()); const c = registry.instances[0]
+    await emit(c, 'silent'); await emit(c, 'speaking'); await emit(c, 'silent')
+    await emit(c, 'start')
+    api.speech = [sound(100, 1)]
+    await run(() => ctx.api.speakActiveQuestion({ qid: 'q1' }))
+    await act(async () => { await sleep(300) })
+    const h = healthBodies()[0]?.health || {}
+    t.eq(h.early_events, 3, 'the report says how many times the service spoke up before the first picture')
+    t.eq([h.speaking_events, h.silent_events, h.speaking_seen], [0, 0, false], 'and those are not counted as the mouth moving')
+    t.eq(h.first_kind, 'question', 'and what the interviewer said first: the question (with the greeting)')
+    t.ok(Object.keys(h).every(k => k in avatarHealthFields({ interviewId: 's1', health: h })), 'every one of those is a field the server keeps', JSON.stringify(Object.keys(h).filter(k => !(k in avatarHealthFields({ interviewId: 's1', health: h })))))
+    await m.unmount()
+  }
+  {
+    // if something else came first (a quick reply), the report says so: that is how a missing greeting would show in the log
+    const { m } = await startedClient()
+    api.speech = [sound(100, 1)]
+    await run(() => ctx.api.speakAck())
+    await act(async () => { await sleep(300) })
+    t.eq(healthBodies()[0]?.health?.first_kind, 'ack', 'when the first thing said is the quick reply, the report says "ack"')
+    t.eq(healthBodies()[0]?.health?.early_events, 0, '(and nobody spoke up early)')
     await m.unmount()
   }
 
@@ -326,13 +414,6 @@ try {
 
   // -------------------------------------------------------------------------------------------------------
   t.section('5. speaking the question: asked in parts, handed over at speaking pace')
-  const startedClient = async (meta = SIMLI, props = {}) => {
-    const m = await fresh(meta, props)
-    await run(() => ctx.api.connect())
-    const c = registry.instances[0]
-    await emit(c, 'start')
-    return { m, c }
-  }
   const fills = (c) => c.sent.map(b => b[0])
   const runLength = (list) => list.reduce((out, x) => { const last = out[out.length - 1]; if (last && last[0] === x) last[1] += 1; else out.push([x, 1]); return out }, [])
   {
@@ -429,10 +510,11 @@ try {
   {
     const m = await fresh()
     t.eq(await run(() => ctx.api.speakActiveQuestion()), false, 'speaking before connecting is a quiet no-op')
+    t.eq([ctx.api.speechProblem, problemBodies().length], [null, 0], '(nothing was asked of a face that was never started: nothing to report)')
     await run(() => ctx.api.connect())
-    t.eq(await run(() => ctx.api.speakActiveQuestion()), false, 'and so is speaking while the face is still connecting')
-    t.eq(await run(() => ctx.api.speakAck()), false, '...a quick reply too')
-    t.eq(speechCalls().length, 0, 'with no request')
+    t.eq(await run(() => ctx.api.speakAck()), false, 'a quick reply is not attempted while the face is still connecting (it is only worth saying at once)')
+    t.eq(await run(() => ctx.api.speakActiveQuestion({ qid: 'q1' })), false, 'and a question asked while the face is still connecting cannot be spoken yet (see 2b for what the page is told)')
+    t.eq(speechCalls().length, 0, 'with no request for sound that nothing can play')
     await m.unmount()
   }
 
@@ -1008,7 +1090,8 @@ try {
     t.ok(typeof h.connect_ms === 'number' && h.connect_ms >= 0 && typeof h.first_speech_ms === 'number' && h.first_speech_ms >= 0, 'and how long the picture took to come up and how soon the first words followed')
     const cleaned = avatarHealthFields({ interviewId: 's1', health: h })
     t.ok(Object.keys(h).every(k => k in cleaned), 'every field the page sends is one the server keeps (nothing is silently dropped)', JSON.stringify(Object.keys(h).filter(k => !(k in cleaned))))
-    t.ok(!JSON.stringify(health).match(/question|answer|text|word/i), 'and there is no text of any kind in it')
+    t.ok(Object.entries(h).every(([k, v]) => typeof v === 'number' || typeof v === 'boolean' || ((k === 'moment' || k === 'first_kind') && ['first_speech', 'later', 'question', 'ack', 'closing'].includes(v))), 'and there is no free text of any kind in it: every value is a number, a yes/no, or one of a few fixed words', JSON.stringify(h))
+    t.eq(h.first_kind, 'question', 'the first thing said was the question (with the greeting)')
     await m.unmount()
   }
   {

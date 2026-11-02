@@ -3,7 +3,7 @@
 import fs from 'node:fs'
 import { createSuite } from './internal-avatar-test-kit.mjs'
 import {
-  ROLE_LABEL, ACK_BEAT_MIN_MS, ACK_BEAT_MAX_MS, interviewerIdentity, presenceMark, mayAcknowledge, ackBeatMs, candidateStillSpeaking,
+  ROLE_LABEL, ACK_BEAT_MIN_MS, ACK_BEAT_MAX_MS, OPENING_SETTLE_MS, interviewerIdentity, presenceMark, mayAcknowledge, ackBeatMs, candidateStillSpeaking, openingSettleMs,
 } from '../../lib/interview/presence.js'
 import { conversationStatus } from '../../lib/interview/conversation-turns.js'
 
@@ -74,5 +74,12 @@ t.ok(!/gaze|glance|look(?:s|ing)? away|nod\b|blink|head ?turn|fidget/i.test(code
 t.ok(!/give me a moment|one moment|please wait|hold on|let me think/i.test(source.replace(/"give me a moment" is what made it feel like a queue/, '')), 'and no waiting words')
 t.ok(!/senior|recruiter|manager|director|head of|hr\b/i.test(ROLE_LABEL), 'and the role label invents no human job title')
 t.ok(/told to the candidate before the call starts/.test(source), 'the module says where the candidate is told the interview is AI-led (before the call), so the label is not mistaken for the disclosure')
+
+t.section('the beat before the greeting')
+t.eq(OPENING_SETTLE_MS, 700, 'the interviewer is on the screen for 700 ms before the hello (a person who has just joined a call looks up first)')
+t.eq(openingSettleMs({ firstQuestion: true }), OPENING_SETTLE_MS, 'the first question of an interview (it carries the greeting) waits that beat')
+t.eq(openingSettleMs({ firstQuestion: false }), 0, 'every later question follows at once')
+for (const junk of [undefined, null, {}, 'true', 1, [], { firstQuestion: 'yes' }, { firstQuestion: 1 }]) t.eq(openingSettleMs(junk), 0, `${JSON.stringify(junk) ?? 'undefined'} -> no beat: only a plain "yes, the first question" waits`)
+t.ok(OPENING_SETTLE_MS >= 400 && OPENING_SETTLE_MS < 1500, 'long enough to be a beat, far too short to be dead air (the 3.5 s fallback for an interviewer that never speaks is not reached)')
 
 t.finish()

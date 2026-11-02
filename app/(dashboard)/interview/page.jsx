@@ -88,7 +88,7 @@ import { waitForGoodbye } from '@/lib/interview/goodbye'
 // Which short acknowledgement the interviewer says when an answer ends (by the answer's shape only), when it may say it, how long the
 // beat after it is, and the clock of a turn that becomes the `[turn-latency] page` log line.
 import { ackKindFor } from '@/lib/interview/ack-kind'
-import { mayAcknowledge, ackBeatMs, candidateStillSpeaking } from '@/lib/interview/presence'
+import { mayAcknowledge, ackBeatMs, candidateStillSpeaking, openingSettleMs } from '@/lib/interview/presence'
 import { startTurnMarks, noteSpeechStart, noteFetched, turnReport, turnMarksExpired } from '@/lib/interview/turn-report'
 
 const TYPES = [
@@ -522,15 +522,26 @@ export default function InterviewPage() {
   // Reuses the SAME "Mute Nova" toggle as browser TTS (voice.isMuted) so
   // that control has one consistent meaning regardless of which pipeline is
   // actually speaking.
+  //
+  // 'ready' here means the interviewer's FIRST PICTURE is on the screen (the hook no longer takes the picture service's early "silent"
+  // for it), so the sound can be sent. The first question carries the greeting; it follows the picture by a beat (a person who has just
+  // joined a call looks up before they say hello, lib/interview/presence.js) instead of the very instant the picture appears, and
+  // every later question follows at once.
   const avatarSpokenForQidRef = useRef(null)
   useEffect(() => {
     // (A question that arrives while the call is paused waits for the candidate to come back; this effect runs again then.)
     if (phase !== 'live' || !activeQid || !videoMode || !avatar.available || voice.isMuted || paused) return
     if (avatar.status !== 'ready' && avatar.status !== 'speaking') return
     if (avatarSpokenForQidRef.current === activeQid) return
-    avatarSpokenForQidRef.current = activeQid
-    // (the id lets the server refuse a question that has been overtaken)
-    avatar.speakActiveQuestion({ qid: activeQid })
+    const ask = () => {
+      avatarSpokenForQidRef.current = activeQid
+      // (the id lets the server refuse a question that has been overtaken)
+      avatar.speakActiveQuestion({ qid: activeQid })
+    }
+    const beat = openingSettleMs({ firstQuestion: avatarSpokenForQidRef.current === null })
+    if (beat <= 0) { ask(); return }
+    const timer = setTimeout(ask, beat)
+    return () => clearTimeout(timer)
   }, [phase, activeQid, videoMode, avatar.available, avatar.status, avatar.speakActiveQuestion, voice.isMuted, paused])
 
   // Pausing the call or muting the interviewer cuts off whatever is being said right now. (While it is muted the question is

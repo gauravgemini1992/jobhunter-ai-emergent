@@ -34,8 +34,10 @@ Findings from those lines:
    then a spoken "bridge" at t = 3.5 s (1.25 to 1.75 s of audio) whose wording asks the candidate to wait, then silence. The
    bridge lines, the closing lines ("give me a moment") and a few labels in the call UI are where the "please wait" feeling
    comes from (section 2).
-4. **Avatar session:** `connect_ms` 5.3 s, `first_speech_ms` 9.4 s (greeting). Video 1366x768, 1 audio and 1 video track,
-   no blocked or muted audio, `speaking_events` and `silent_events` paired. The WebRTC side is healthy.
+4. **Avatar session:** `connect_ms` 5.3 s, `first_speech_ms` 9.4 s. (An earlier version of this note called that the greeting. It
+   was not: it was the quick "mm-hm" after the candidate's first answer. The greeting and the first question were never asked
+   for in that session, see section 14.) Video 1366x768, 1 audio and 1 video track, no blocked or muted audio,
+   `speaking_events` and `silent_events` paired. The WebRTC side is healthy.
 5. **Speech preparation:** question parts take 1.27 to 1.42 s to synthesise when they were not yet warm (first part), the
    acknowledgement is 1 ms when cached and 2.3 s the first time. Question audio is long: first part 3.5 to 5.5 s, second part
    11 to 16 s.
@@ -258,11 +260,11 @@ All run on the sandbox working copy; none touches production, a real model or th
 
 | Command | Result |
 |---|---|
-| `npm run test:photoreal-avatar` (13 suites: simli-photoreal, avatar-problem, speech-parts, speech-cache, speech-pacer, pcm-audio, ack-kind, presence, turn-report, speech-style, no-waiting-words, conversation-turns, simli-photoreal-client) | 2806 passed, 0 failed |
+| `npm run test:photoreal-avatar` (13 suites: simli-photoreal, avatar-problem, speech-parts, speech-cache, speech-pacer, pcm-audio, ack-kind, presence, turn-report, speech-style, no-waiting-words, conversation-turns, simli-photoreal-client) | 2857 passed, 0 failed (after section 14's fix; was 2806) |
 | `npm run test:internal-avatar` | 1237 passed, 0 failed |
 | `npm run test:interview-engine` (includes interviewer-opening 1107, question-generation-v2 210, interview-service-v2 244, the orchestrator, service and full-simulation smoke tests) | 7951 passed, 0 failed, exit 0. On some runs 7950: `interview-service-v2` asserts once per spoken part, and the random greeting is sometimes said in two parts and sometimes in three (it was like this before this change) |
 | `npm run test:answer-flow` | 89 passed, 0 failed |
-| `E2E_FAKE_SIMLI=1 ... interview-live-call.spec.js` (real browser, stand-in picture service) | 31 passed |
+| `E2E_FAKE_SIMLI=1 ... interview-live-call.spec.js` (real browser, stand-in picture service; 32 tests, one of them new: the picture service speaks up before its first picture) | 31 passed in the full run on the final code. The 32nd ("a quick answer", which checks the next question starts within 600 ms of the reply) failed once at 763 ms while the 2-core machine was busy with other work, and passed 4 of 4 repeats on a quiet machine. The two "mid-question" tests that used to fail about 1 run in 6, on the code before this change as well, were lengthened and passed 10 of 10 |
 | `... interview-video-conversation.spec.js` | 17 passed |
 | `... interview-avatar-fallback.spec.js` | 2 passed |
 | `... interview-answer-submit.spec.js` (the plain voice and text interview, unchanged except its busy hint) | 9 passed |
@@ -352,3 +354,49 @@ does with it.
   before the call starts; add it to the call as well if wanted.
 * **Looking elsewhere is not delivered.** The picture service exposes no gaze or head control for the faces in use, so nothing here
   pretends to glance away (section 5 and the camera-orbit idea in section 12).
+
+## 14. The interviewer who never greeted (found and fixed 2 Nov 2026)
+
+**Report.** "The interviewer never asks the first question at all. They don't introduce themselves, they just sit and watch us."
+
+**Evidence.** In both production sessions read from the Render log, no request for the greeting and the first question was made
+before the candidate's own first answer. The first `[avatar] speech` line of each interview was the quick "mm-hm" (kind `ack`),
+and the microphone opened by itself 3.5 seconds after the picture came up, which is the fallback for an interviewer that never
+speaks. The `first_speech_ms` of 9.4 s in section 1 is that acknowledgement.
+
+**Cause.** The picture service's client (simli-client 3.0.1) emits `start` when the first picture has been drawn
+(`requestVideoFrameCallback`), but its control channel (`BaseTransport.handleMessage`) emits `silent` and `speaking` as soon as the
+service sends them, which can be before that first picture. `hooks/useInterviewAvatar.js` turned an early `silent` into the status
+`ready`. The interview page asks for the greeting and the first question exactly once, the moment the status is `ready`; the hook
+only sends sound after `start`, so it declined the request, and it did so without saying anything; and the page had already marked
+that question as asked. Nothing ever asked again for the first question. The answer to the first reply, and every later question,
+worked, which is why only the opening was missing. The fakes in our tests never emitted anything before `start`, which is why 2,800
+assertions passed on a page that lost the opening.
+
+**What changed.**
+
+* The status is true. `ready` and `speaking` now mean the first picture is on the screen. A `silent` or `speaking` from the service
+  before that is counted (`early_events`) and does nothing else. Events from a connection the hook has let go of are ignored too: its
+  late first picture used to make the next connection look ready, because the flag is shared by the two.
+* A question asked before the picture is up is no longer dropped quietly. The call reports `speechProblem` (so the page writes the
+  question on the screen, as it does for any question that could not be spoken) and a `[avatar] reported by the page` line with the
+  code `not-ready` reaches the server's log. The page does not do this any more, because it waits for the picture; it is the alarm
+  for the next bug of this kind.
+* The greeting follows the picture by 700 ms (`OPENING_SETTLE_MS` in `lib/interview/presence.js`, first question only): the
+  interviewer is on the screen for a beat before the hello, the way a person who has just joined a call looks up first. Every
+  later question follows at once.
+* The health report says what was said first (`first_kind`: `question`, `ack` or `closing`) and how often the service spoke up
+  early (`early_events`). A call whose `first_kind` is `ack` or missing is a call that was not greeted.
+
+**Tests.** `tests/interview/simli-photoreal-client.mjs` section 2b (the early `silent`/`speaking`, an older connection's late
+first picture, the dropped-question alarm, the two new report fields); `tests/interview/avatar-problem.mjs` (the server keeps
+exactly those two fields and nothing else); `tests/interview/presence.mjs` (the beat); and in a real browser
+`interview-live-call.spec.js` "the picture service speaks up before its first picture": the stand-in picture service now has a
+switch (`announceBeforeStart`) that makes it speak up early the way the real one does. That test failed on the old code (the stage
+sat at `data-status="ready" data-speaking="false"` for the full 15 seconds) and passes now.
+
+**What to look for on the next live call.** In the Render log, the `[avatar] health` line after the first spoken line should read
+`first_kind=question`. `early_events` of 1 or more confirms in production that the service does speak up before its picture.
+`first_speech_ms` should be about 700 ms plus the time to fetch the speech (the greeting is made ahead of time when the interview
+starts, so that is normally a fraction of a second). A `[avatar] reported by the page` line with code `not-ready` means the bug has
+come back in another shape.

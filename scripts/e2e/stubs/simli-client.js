@@ -21,6 +21,10 @@
 //   failStart      true: start() throws, as a connection that cannot be made
 //   blockAudio     true: the <audio> element's play() is refused (NotAllowedError) until the test sets it back to false
 //   endAfterMs     the service ends the stream by itself this long after it started
+//   announceBeforeStart  true: the service speaks up over its control channel BEFORE its first picture is drawn, as the real one does:
+//                  a "silent" early on, then a "speaking" and a "silent" just before 'start' (the real client emits 'start' only when
+//                  the first frame is on the screen). A page that takes those for "the interviewer is here" asks for the greeting too
+//                  early and loses it (the first live interviews, 1 Nov 2026). Use it with a startDelayMs of 600 or more.
 export const LogLevel = Object.freeze({ DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 })
 
 const W = 1366
@@ -156,7 +160,12 @@ export class SimliClient {
     tick()
     this.frameTimer = setInterval(tick, 66)
     const stream = canvas.captureStream(15)
-    await new Promise((r) => setTimeout(r, Number.isFinite(cfg.startDelayMs) ? cfg.startDelayMs : 150))
+    const startDelay = Number.isFinite(cfg.startDelayMs) ? cfg.startDelayMs : 150
+    if (cfg.announceBeforeStart) {
+      setTimeout(() => this.emit('silent'), Math.round(startDelay * 0.3))
+      setTimeout(() => { this.emit('speaking'); this.emit('silent') }, Math.round(startDelay * 0.7))
+    }
+    await new Promise((r) => setTimeout(r, startDelay))
     // (a picture that is coming up shows the photo from its first frame, so a screenshot never catches the plain silhouette)
     for (let waited = 0; photo.state === 'loading' && waited < 2000; waited += 25) await new Promise((r) => setTimeout(r, 25))
     if (this.video) {
@@ -164,6 +173,7 @@ export class SimliClient {
       try { await this.video.play() } catch { /* a muted video is allowed to start; if not, the frame is still drawn */ }
     }
     registry().starts += 1
+    registry().startedAt = performance.now()   // (when the first picture came up: a test measures the beat before the greeting from it)
     this.emit('start')
     if (Number.isFinite(cfg.endAfterMs)) this.endTimer = setTimeout(() => { this.halt(); this.emit('stop') }, cfg.endAfterMs)
   }

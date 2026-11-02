@@ -50,6 +50,7 @@ const HEALTH_NUMBERS = new Set([
   'video_tracks', 'audio_tracks',
   'chunks_sent', 'parts_played', 'acks_played',
   'speaking_events', 'silent_events',
+  'early_events',      // how often the picture service spoke up BEFORE its first picture was drawn (it did on the first live calls)
 ])
 const HEALTH_FLAGS = new Set([
   'video_playing',     // the picture element is playing, not paused
@@ -61,6 +62,9 @@ const HEALTH_FLAGS = new Set([
   'tab_visible',
 ])
 const HEALTH_MOMENTS = new Set(['first_speech', 'later'])
+// What the interviewer said first, as one of three fixed words (never a line of text). A call whose first line is "ack" or that has none
+// is a call where the greeting and the first question were not spoken.
+const HEALTH_KINDS = new Set(['question', 'ack', 'closing'])
 
 /**
  * The known fields of one health report, cleaned. Anything unknown, of the wrong type or out of range is dropped.
@@ -77,6 +81,7 @@ export function avatarHealthFields(p = {}) {
   for (const key of HEALTH_FLAGS) {
     if (typeof h[key] === 'boolean') out[key] = h[key]
   }
+  if (typeof h.first_kind === 'string' && HEALTH_KINDS.has(h.first_kind)) out.first_kind = h.first_kind
   out.moment = typeof h.moment === 'string' && HEALTH_MOMENTS.has(h.moment) ? h.moment : 'later'
   return out
 }

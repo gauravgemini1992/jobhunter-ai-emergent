@@ -267,7 +267,7 @@ async function speakAnswer(page, text = ANSWER) {
 // What the page has sent to the picture service so far.
 const fake = (page) => page.evaluate(() => {
   const r = window.__fakeSimli || { instances: [], pieces: [], clears: 0, stops: 0, starts: 0, speakingEvents: 0, silentEvents: 0 }
-  return { pieces: r.pieces.map((p) => ({ at: p.at, wall: p.wall, ms: p.ms, tag: p.tag, bytes: p.bytes })), clears: r.clears, stops: r.stops, starts: r.starts, speakingEvents: r.speakingEvents }
+  return { pieces: r.pieces.map((p) => ({ at: p.at, wall: p.wall, ms: p.ms, tag: p.tag, bytes: p.bytes })), clears: r.clears, stops: r.stops, starts: r.starts, speakingEvents: r.speakingEvents, startedAt: r.startedAt || 0 }
 })
 // The pieces, grouped into the lines they belong to (consecutive pieces with the same marker).
 function linesOf(pieces) {
@@ -388,6 +388,46 @@ test.describe('the video interview is a call', () => {
     // It is now the candidate's turn: nothing is written on the screen about it.
     await expect(page.getByTestId('call-status')).toHaveAttribute('data-phase', 'your_turn')
     await expect(page.getByTestId('call-status')).toHaveAttribute('data-visible', 'false')
+  })
+
+  test('the picture service speaks up before its first picture, as the real one does: the interviewer still greets and asks the first question, and the microphone waits for all of it', async ({ page }) => {
+    // "The interviewer never asks the first question at all, they don't introduce themselves, they just sit and watch us." The real
+    // picture service announces itself ("silent") over its control channel a moment BEFORE the first picture is drawn. The page took
+    // that for "the interviewer is here", asked for the greeting while no sound could be sent yet, the request was dropped, and the
+    // microphone opened by itself 3.5 seconds later on the fallback for an interviewer that never speaks.
+    const errors = watchErrors(page)
+    const server = makeServer()
+    const startedAt = Date.now()
+    await startCall(page, server, { simli: { startDelayMs: 1200, announceBeforeStart: true } })
+    // Nothing is asked of the interviewer, or said, before the picture is up...
+    expect((await fake(page)).pieces.length, 'nothing is said to a face that is not on the screen yet').toBe(0)
+    // ...and then the greeting and the first question are spoken, out loud, in order.
+    const stage = page.getByTestId('interviewer-stage')
+    await expect(stage, 'the interviewer starts to speak once the picture is up').toHaveAttribute('data-speaking', 'true', { timeout: 15000 })
+    const spokeAt = Date.now()
+    expect(await runningRecs(page), 'the microphone stays closed while the interviewer talks').toBe(0)
+    await waitForMic(page)
+    const micAt = Date.now()
+    const { pieces, starts, startedAt: pictureUpAt } = await fake(page)
+    expect(starts, 'one connection').toBe(1)
+    expect(lineNames(pieces), 'the first thing the interviewer says is the question (with the greeting), in its two parts, in order').toEqual(['question0', 'question1'])
+    // The interviewer is on the screen for a beat before the hello (700 ms), not greeting at the very instant the picture appears, and
+    // the hello is not left waiting either.
+    expect(pictureUpAt, 'the stand-in noted when its first picture came up').toBeGreaterThan(0)
+    expect(pieces[0].at - pictureUpAt, 'the greeting follows the first picture by a beat').toBeGreaterThan(650)
+    expect(pieces[0].at - pictureUpAt, 'and no more than a beat and the time to fetch it').toBeLessThan(2500)
+    const asked = server.state.speech.filter((s) => (s.kind || 'question') === 'question' && s.part === 0)
+    expect(asked[0]?.qid, 'it was asked for by the question\'s id').toBe('q1')
+    expect(server.state.speech.some((s) => s.kind === 'ack'), 'no "mm-hm" before anyone has answered').toBe(false)
+    expect(micAt - spokeAt, 'the microphone opened after the interviewer had said all of it (2.4 s of sound), not on the fallback timer').toBeGreaterThan(2000)
+    await expect(page.getByTestId('call-notice'), 'nothing went wrong, so nothing is said about it').toHaveCount(0)
+    await expect(page.getByTestId('tap-to-hear')).toHaveCount(0)
+    // The numbers the page sends for the server's log say what happened: the service spoke up early, and the first thing said was the question.
+    await expect.poll(() => server.state.reports.find((r) => r.stage === 'health')?.health?.first_kind, { timeout: 10000, message: 'the health report names what was said first' }).toBe('question')
+    const health = server.state.reports.find((r) => r.stage === 'health').health
+    expect(health.early_events, 'and how often the service spoke up before its picture').toBe(3)
+    expect(errors, 'no uncaught page errors').toEqual([])
+    test.info().annotations.push({ type: 'opening', description: JSON.stringify({ call_to_first_sound_ms: spokeAt - startedAt, first_sound_to_mic_ms: micAt - spokeAt }) })
   })
 
   test('a quick answer: sent after the quick pause, "mm-hm" at once, then the next question with no dead air; nothing written about it', async ({ page }) => {
@@ -588,7 +628,11 @@ test.describe('the video interview is a call', () => {
 
   test('muting the interviewer in the middle of the question and unmuting: it is asked again from the start, Repeat waits while muted, and the microphone stays closed while it is asked', async ({ page }) => {
     test.setTimeout(150000)
-    const server = makeServer({ lineMs: { question0: 3000, question1: 3000 } })
+    // (A 16-second question, here and in the pause test below: with 6 seconds, the poll that waits for "more than 25 pieces" checks only
+    // once a second after its first few tries and could be late enough to cut in after the last word had already gone out, when
+    // there is nothing to cut off and nothing to say again. The pause test failed about one run in five that way, on the code before
+    // the greeting fix as well as after it.)
+    const server = makeServer({ lineMs: { question0: 8000, question1: 8000 } })
     await startCall(page, server)
     await expect(page.getByTestId('interviewer-stage')).toHaveAttribute('data-speaking', 'true', { timeout: 15000 })
     await expect.poll(async () => (await fake(page)).pieces.length, { timeout: 10000, message: 'the interviewer has started on the question' }).toBeGreaterThan(25)
@@ -611,7 +655,7 @@ test.describe('the video interview is a call', () => {
     await waitForMic(page, 30000)
     const after = (await fake(page)).pieces.slice(mark)
     expect(lineNames(after), 'said again in its two parts').toEqual(['question0', 'question1'])
-    expect(after.reduce((sum, p) => sum + p.ms, 0), 'and said in full this time').toBe(6000)
+    expect(after.reduce((sum, p) => sum + p.ms, 0), 'and said in full this time').toBe(16000)
   })
 
   test('a question that could not be spoken is shown as text, so the candidate is never left without it', async ({ page }) => {
@@ -750,7 +794,7 @@ test.describe('the video interview is a call', () => {
 
   test('pausing in the middle of the question: nothing is said while paused, and on resume it is asked again from the start before the microphone opens', async ({ page }) => {
     test.setTimeout(150000)
-    const server = makeServer({ lineMs: { question0: 3000, question1: 3000 } })
+    const server = makeServer({ lineMs: { question0: 8000, question1: 8000 } })
     await startCall(page, server)
     await expect(page.getByTestId('interviewer-stage')).toHaveAttribute('data-speaking', 'true', { timeout: 15000 })
     await expect.poll(async () => (await fake(page)).pieces.length, { timeout: 10000, message: 'the interviewer has started on the question' }).toBeGreaterThan(25)
@@ -773,7 +817,7 @@ test.describe('the video interview is a call', () => {
     await waitForMic(page, 30000)
     const after = (await fake(page)).pieces.slice(mark)
     expect(lineNames(after), 'asked again in its two parts').toEqual(['question0', 'question1'])
-    expect(after.reduce((sum, p) => sum + p.ms, 0), 'and said in full this time').toBe(6000)
+    expect(after.reduce((sum, p) => sum + p.ms, 0), 'and said in full this time').toBe(16000)
     await expect(page.getByTestId('call-status')).toHaveAttribute('data-phase', 'your_turn')
   })
 
