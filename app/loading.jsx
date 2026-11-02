@@ -3,7 +3,7 @@ import { GoldMandalaLogo } from '@/components/ds'
 
 export default function GlobalLoading() {
   return (
-    <div className="relative min-h-screen overflow-hidden bg-[#050308] flex items-center justify-center">
+    <div data-ncj-loading="" className="relative min-h-screen overflow-hidden bg-[#050308] flex items-center justify-center">
       <div className="pointer-events-none absolute inset-0">
         <div className="absolute inset-0"
              style={{ background: 'radial-gradient(45% 55% at 50% 50%, rgba(245,201,123,0.10) 0%, transparent 60%)' }} />

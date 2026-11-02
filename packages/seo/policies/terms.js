@@ -4,7 +4,7 @@
 // Inline markup is limited to **bold** and [label](href); see markup.js.
 
 import { SEED_PLANS, planPriceLabel } from '@/services/entitlements/plan.catalog'
-import { B, P, PASSES, AHEAD_LIMIT_TEXT, TRIAL_DAYS, VOICE_PRICE, price, mail, billingNote, operatorSentence, operatorFacts, grievanceBlocks } from './_shared'
+import { B, P, PASSES, AHEAD_LIMIT_TEXT, FREE_DAYS_TEXT, TRIAL_DAYS, VOICE_PRICE, price, mail, billingNote, operatorSentence, operatorFacts, grievanceBlocks } from './_shared'
 
 // The price AND how long one payment lasts ("Free", or a price "for 7 days", "for 30 days", "for a year"), whichever way it is billed.
 const planRows = SEED_PLANS.map((plan) => [plan.name, planPriceLabel(plan), billingNote(plan)])
@@ -167,15 +167,21 @@ export const terms = {
             ]),
         {
           type: 'p',
-          text: `**Trial Pass.** The Trial Pass is a one-time payment of ${price('trial_pass')} for ${TRIAL_DAYS} days of paid-plan features, with the allowances shown on the Pricing page. It does not renew. When the ${TRIAL_DAYS} days end, your account goes back to the Free plan.`,
+          text: FREE_DAYS_TEXT
+            ? `**Free plan.** The Free plan lets you use its tools for ${FREE_DAYS_TEXT}, counted from the day you sign up, with small limits of its own and no payment. When the ${FREE_DAYS_TEXT} are over the tools lock. You can still sign in and see everything you saved. The Trial Pass or a paid plan opens the tools again. If your account already existed when this rule began, your ${FREE_DAYS_TEXT} count from the day it began.`
+            : '**Free plan.** The Free plan has small limits of its own and does not include every feature.',
         },
         {
           type: 'p',
-          text: '**Monthly allowances.** Each plan includes monthly allowances for AI actions, text interviews and voice interviews, and limits on some other features. Allowances are counted per calendar month (UTC), not from the day you pay. They reset on the first day of each month, and allowances you do not use do not roll over to the next month. The Free plan has small limits of its own and does not include every feature; the [Pricing](/pricing) page shows what each plan includes.',
+          text: `**Trial Pass.** The Trial Pass is a one-time payment of ${price('trial_pass')} for ${TRIAL_DAYS} days of paid-plan features, including one video interview, with the allowances shown on the Pricing page. It does not renew. When the ${TRIAL_DAYS} days end, your account goes back to the Free plan, whose tools stay locked if your free days are already over.`,
         },
         {
           type: 'p',
-          text: `**Extra voice interview.** On any plan, including Free, you can buy one extra voice or video interview for ${VOICE_PRICE}. It stays in your account until you use it. It has no cash value, and it cannot be transferred to another person or account.`,
+          text: '**Monthly allowances.** Each paid plan includes monthly allowances for AI actions, text interviews and video interviews (one allowance covers a video interview and a voice-only one), and limits on some other features. Allowances are counted per calendar month (UTC), not from the day you pay. They reset on the first day of each month, and allowances you do not use do not roll over to the next month. The Free plan has small limits of its own, counted over its free days, and does not include every feature; the [Pricing](/pricing) page shows what each plan includes.',
+        },
+        {
+          type: 'p',
+          text: `**Extra video interview.** On any plan, including Free, you can buy one extra video interview, or a voice-only one if you prefer, for ${VOICE_PRICE}. It stays in your account until you use it. It has no cash value, and it cannot be transferred to another person or account.`,
         },
         {
           type: 'p',

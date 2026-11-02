@@ -56,8 +56,9 @@ export function Inline({ text }) {
   })
 }
 
-// The look of the text inside a section or an answer.
-export const PROSE = 'text-[14px] leading-relaxed text-foreground/85 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:space-y-1.5 [&_li]:leading-relaxed [&_strong]:text-primary [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 hover:[&_a]:opacity-80'
+// The look of the text inside a section or an answer. Paragraphs and lists stop at 76 characters wide (ch) however wide the card is,
+// because the page container is up to 1400px and a line of 120 characters is tiring to read. Tables are not capped: they need the room.
+export const PROSE = 'text-[14px] leading-relaxed text-foreground/85 [&_p]:max-w-[76ch] [&_ul]:max-w-[76ch] [&_ol]:max-w-[76ch] [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:space-y-1.5 [&_li]:leading-relaxed [&_strong]:text-primary [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 hover:[&_a]:opacity-80'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Blocks

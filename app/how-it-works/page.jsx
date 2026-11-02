@@ -1,6 +1,6 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd, FAQJsonLd } from '@/packages/seo/JsonLd'
-import { FROM_PRICE } from '@/packages/seo/pricing-copy'
+import { FREE_DAYS_TEXT, FROM_PRICE } from '@/packages/seo/pricing-copy'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -8,7 +8,7 @@ const FAQ = [
   { q: 'Do I need to upload my resume to try Not Cooked Jobs?', a: 'No. The live demo requires no signup and no upload. Once you sign in, you can upload a resume or start from a template.' },
   { q: 'Is my data used to train AI models?', a: 'No. Your data is never used to train third-party models. See our AI Transparency page for full details.' },
   { q: 'How is ATS scoring calculated?', a: 'ATS scoring is deterministic — a rule set, not an AI guess. Every point traces to a specific rule so you always know why.' },
-  { q: 'Is Not Cooked Jobs free?', a: `You can start free, with no card needed. Paid plans start at ${FROM_PRICE} a month and raise the monthly limits. The Pricing page lists what each plan includes.` },
+  { q: 'Is Not Cooked Jobs free?', a: `You can start free, with no card needed${FREE_DAYS_TEXT ? `: the Free plan gives you ${FREE_DAYS_TEXT} to try the tools` : ''}. Paid plans start at ${FROM_PRICE} a month and raise the limits. The Pricing page lists what each plan includes.` },
 ]
 
 export const metadata = {
@@ -35,7 +35,7 @@ export default function Page() {
         <h2>3. Career Intelligence</h2>
         <p>Set a target role and horizon. The engine builds a roadmap of skills, projects, and milestones. It learns your context from your resume and interviews — no cold starts.</p>
         <h2>4. Interview Studio</h2>
-        <p>Practise mock interviews by typing, by voice or on a video call with an AI interviewer, tailored to your role, company, and stack. Get scoring on structure, specificity, and clarity. Voice and video interviews come with the paid plans.</p>
+        <p>Practise mock interviews on a live video call with an AI interviewer, tailored to your role, company, and stack, or by voice or typing if you prefer. Get scoring on structure, specificity, and clarity. Video interviews come with the Trial Pass and the paid plans.</p>
         <h2>5. Application Intelligence</h2>
         <p>Every application you track becomes context. Stages, reminders, notes, documents. Timeline analytics show where you stall and why.</p>
         <h2>6. Offer Intelligence</h2>

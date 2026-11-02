@@ -285,6 +285,7 @@ export function ScrollSpyToc({ items, label = 'On this page' }) {
 // The same idea as a row of pills, for the Pricing page: [{ id, label }].
 export function ScrollSpyPills({ items, label = 'Sections on this page' }) {
   const [active, setActive] = useState('')
+  const rowRef = useRef(null)
   useOnScroll(() => {
     const line = window.innerHeight * 0.35
     let current = ''
@@ -294,8 +295,23 @@ export function ScrollSpyPills({ items, label = 'Sections on this page' }) {
     }
     setActive(current)
   }, [items])
+  // On a phone the pills are ONE row that scrolls sideways (two rows would take a fifth of the screen while the bar is stuck to the top).
+  // Keep the lit pill in view by moving that row only, never the page.
+  useEffect(() => {
+    const row = rowRef.current
+    if (!row || !active || row.scrollWidth <= row.clientWidth + 1) return
+    const lit = row.querySelector('[aria-current="location"]')
+    if (!lit) return
+    const left = lit.offsetLeft - (row.clientWidth - lit.offsetWidth) / 2
+    row.scrollTo({ left: Math.max(0, left), behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+  }, [active])
   return (
-    <nav aria-label={label} className="mx-auto flex max-w-full flex-wrap items-center justify-center gap-2">
+    <nav
+      ref={rowRef}
+      data-scroll-row=""
+      aria-label={label}
+      className="relative mx-auto flex max-w-full flex-nowrap items-center gap-2 overflow-x-auto sm:flex-wrap sm:justify-center sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
       {items.map((item) => {
         const lit = item.id === active
         return (
@@ -304,7 +320,7 @@ export function ScrollSpyPills({ items, label = 'Sections on this page' }) {
             href={`#${item.id}`}
             onClick={(event) => { if (document.getElementById(item.id)) { event.preventDefault(); scrollToId(item.id); setActive(item.id) } }}
             aria-current={lit ? 'location' : undefined}
-            className={`rounded-full border px-3.5 py-1.5 text-[10.5px] font-medium uppercase tracking-[0.18em] !no-underline transition duration-200 ${lit ? 'border-primary/60 bg-primary/15 !text-primary' : 'border-white/12 bg-white/[0.03] !text-muted-foreground hover:border-primary/40 hover:!text-foreground'}`}
+            className={`shrink-0 whitespace-nowrap rounded-full border px-3.5 py-1.5 text-[10.5px] font-medium uppercase tracking-[0.18em] !no-underline transition duration-200 ${lit ? 'border-primary/60 bg-primary/15 !text-primary' : 'border-white/12 bg-white/[0.03] !text-muted-foreground hover:border-primary/40 hover:!text-foreground'}`}
           >
             {item.label}
           </a>
@@ -334,10 +350,19 @@ export function FaqControls({ scope = 'faq', className = '' }) {
         window.setTimeout(() => el.scrollIntoView({ behavior: 'auto', block: 'start' }), 30)
       }
     }
-    // A link to a question that is already named in the address changes nothing in the address, so no "hashchange" follows: open it on the click.
+    // The question a link points at: "#refunds", or "/pricing#refunds" while this page is /pricing ("" for any other link).
+    const questionOf = (href) => {
+      const at = href.indexOf('#')
+      if (at === -1) return ''
+      const path = href.slice(0, at)
+      if (path && path !== window.location.pathname) return ''
+      return decode(href.slice(at + 1))
+    }
+    // A link to a question that is already named in the address changes nothing in the address, so no "hashchange" follows: open it on the
+    // click. (A link written "/pricing#refunds" moves the page without a "hashchange" either, so it is opened here too.)
     const openFromClick = (event) => {
-      const link = event.target && event.target.closest ? event.target.closest('a[href^="#"]') : null
-      const el = link ? detailsFor(decode((link.getAttribute('href') || '').slice(1))) : null
+      const link = event.target && event.target.closest ? event.target.closest('a[href*="#"]') : null
+      const el = link ? detailsFor(questionOf(link.getAttribute('href') || '')) : null
       if (el) el.open = true
     }
     openFromAddress()
@@ -356,6 +381,85 @@ export function FaqControls({ scope = 'faq', className = '' }) {
       <button type="button" onClick={() => all(false)} className={btn}>Close all</button>
     </div>
   )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The quick questions inside the plan cards: a slide, and one open question per card
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The questions are <details class="tq"> elements drawn by the server (app/pricing/TileQuestions.jsx), so they already open and close
+// without JavaScript, with their answers in the page. This only adds the motion: the answer's panel slides open and shut, and opening one
+// question closes the other questions of the same card (they share data-group). A click that arrives while a question is still moving
+// turns it round from where it is. It draws nothing, and with "reduce motion" on it changes nothing but the state.
+export function TileMotion() {
+  useEffect(() => {
+    const running = new WeakMap() // question -> the animation that is moving its panel
+
+    const settle = (el, open) => {
+      el.open = open
+      if (open) el.dataset.state = 'open'
+      else delete el.dataset.state
+    }
+
+    // After a question opens near the bottom of the screen, bring its answer into view (never so far that its top goes under the header).
+    const keepInView = (el) => {
+      const box = el.getBoundingClientRect()
+      const over = box.bottom - (window.innerHeight - 16)
+      const room = box.top - 112
+      if (over > 0 && room > 0) window.scrollBy({ top: Math.min(over, room), behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+    }
+
+    const move = (el, open) => {
+      const panel = el.querySelector(':scope > .tq-panel')
+      if (!panel || typeof panel.animate !== 'function' || prefersReducedMotion()) {
+        const old = running.get(el)
+        if (old) { running.delete(el); old.cancel() }
+        settle(el, open)
+        return
+      }
+      const old = running.get(el)
+      const from = el.open ? panel.getBoundingClientRect().height : 0
+      const fromOpacity = old ? Number(window.getComputedStyle(panel).opacity) : open ? 0 : 1
+      if (old) { running.delete(el); old.cancel() }
+      if (open) el.open = true // the answer has to be drawn before it can be measured
+      const to = open ? panel.scrollHeight : 0
+      if (Math.abs(to - from) < 1) { settle(el, open); return }
+      el.dataset.state = open ? 'opening' : 'closing'
+      const animation = panel.animate(
+        [{ height: `${from}px`, opacity: fromOpacity }, { height: `${to}px`, opacity: open ? 1 : 0 }],
+        { duration: open ? 460 : 280, easing: open ? 'cubic-bezier(0.22, 1, 0.36, 1)' : 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' },
+      )
+      running.set(el, animation)
+      animation.onfinish = () => {
+        if (running.get(el) !== animation) return
+        running.delete(el)
+        settle(el, open)
+        animation.cancel() // let go of the held end state: the panel is back to its natural height
+        if (open) keepInView(el)
+      }
+    }
+
+    const onClick = (event) => {
+      const summary = event.target && event.target.closest ? event.target.closest('details.tq > summary') : null
+      if (!summary) return
+      const el = summary.parentElement
+      event.preventDefault() // the browser would flip it at once; it is opened and closed here, with the slide
+      const opening = !el.open || el.dataset.state === 'closing'
+      if (opening) {
+        const group = el.getAttribute('data-group')
+        if (group) {
+          document.querySelectorAll('details.tq[data-group]').forEach((other) => {
+            if (other !== el && other.getAttribute('data-group') === group && other.open && other.dataset.state !== 'closing') move(other, false)
+          })
+        }
+      }
+      move(el, opening)
+    }
+
+    document.addEventListener('click', onClick)
+    return () => document.removeEventListener('click', onClick)
+  }, [])
+  return null
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

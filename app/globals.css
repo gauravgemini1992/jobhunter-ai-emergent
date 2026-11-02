@@ -197,6 +197,50 @@
   .faq-chevron { transition: transform 0.3s ease; }
   details[open] > summary .faq-chevron { transform: rotate(180deg); }
 
+  /* The quick questions inside each plan card on /pricing (app/pricing/TileQuestions.jsx). Every question is a <details>, so it opens
+     and closes without JavaScript and the effects below run from the [open] state. <TileMotion> (packages/seo/PageChrome.jsx) adds the
+     slide: it animates the height and opacity of .tq-panel, keeps one question open per card and sets data-state (opening, closing)
+     so the gold can start to fade the moment a question is closed. Only colour, shadow, opacity and transform change, so a closed
+     question never moves anything, and the text is always in the page (a closed <details> still holds it for search engines). */
+  .tq { position: relative; border-radius: 0.95rem; border: 1px solid hsl(0 0% 100% / 0.1); background: hsl(0 0% 100% / 0.025); transition: border-color 0.3s ease, background-color 0.3s ease, box-shadow 0.45s ease; }
+  .tq:hover { border-color: hsl(40 87% 66% / 0.32); }
+  .tq[open], .tq[data-state="opening"] { border-color: hsl(40 87% 66% / 0.5); background: hsl(40 87% 66% / 0.05); box-shadow: 0 12px 38px -18px hsl(40 87% 66% / 0.5); }
+  .tq[data-state="closing"] { border-color: hsl(0 0% 100% / 0.1); background: hsl(0 0% 100% / 0.025); box-shadow: none; }
+  /* a gold bar that grows down the left edge of the open question */
+  .tq::before { content: ""; position: absolute; left: -1px; top: 11px; bottom: 11px; width: 3px; border-radius: 3px; pointer-events: none; transform: scaleY(0); transform-origin: top; transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1); background: linear-gradient(180deg, #FFE4A8, #F5C97B 55%, #A88BFA); }
+  .tq[open]::before { transform: scaleY(1); }
+  .tq[data-state="closing"]::before { transform: scaleY(0); transition-duration: 0.25s; }
+
+  .tq-summary { position: relative; display: flex; align-items: center; gap: 0.7rem; padding: 0.7rem 0.8rem; cursor: pointer; list-style: none; overflow: hidden; border-radius: inherit; -webkit-tap-highlight-color: transparent; }
+  .tq-summary::-webkit-details-marker { display: none; }
+  /* a band of light that sweeps across the question under the pointer */
+  .tq-sheen { position: absolute; inset: 0; pointer-events: none; background: linear-gradient(105deg, transparent 35%, hsl(40 87% 66% / 0.14) 50%, transparent 65%); transform: translateX(-115%); }
+  .tq:hover .tq-sheen { transform: translateX(115%); transition: transform 0.9s ease; }
+  .tq-mark { position: relative; flex: none; display: grid; place-items: center; width: 1.65rem; height: 1.65rem; border-radius: 9999px; color: hsl(40 87% 66%); background: hsl(40 87% 66% / 0.12); transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s ease; }
+  .tq[open] .tq-mark { transform: rotate(-14deg) scale(1.08); background: hsl(40 87% 66% / 0.22); }
+  .tq[data-state="closing"] .tq-mark { transform: none; background: hsl(40 87% 66% / 0.12); }
+  .tq-summary:active .tq-mark { transform: scale(0.9); }
+  .tq-text { position: relative; flex: 1 1 auto; min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.35; color: hsl(0 0% 100% / 0.92); }
+  .tq-chev { position: relative; flex: none; display: grid; place-items: center; width: 1.65rem; height: 1.65rem; border-radius: 9999px; border: 1px solid hsl(0 0% 100% / 0.14); color: hsl(40 87% 66%); transition: transform 0.5s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.3s ease, color 0.3s ease, border-color 0.3s ease, box-shadow 0.45s ease; }
+  .tq:hover .tq-chev { border-color: hsl(40 87% 66% / 0.55); }
+  .tq[open] .tq-chev { transform: rotate(180deg); background: hsl(40 87% 66%); color: #1b1305; border-color: transparent; box-shadow: 0 0 18px hsl(40 87% 66% / 0.55); }
+  .tq[data-state="closing"] .tq-chev { transform: none; background: transparent; color: hsl(40 87% 66%); border-color: hsl(0 0% 100% / 0.14); box-shadow: none; }
+
+  /* the answer: the panel slides (animated by TileMotion), and its lines rise in one after the other */
+  .tq-panel { overflow: hidden; }
+  .tq-answer { padding: 0 0.9rem 0.9rem 3.15rem; font-size: 12.5px; line-height: 1.6; color: hsl(0 0% 100% / 0.8); }
+  .tq-answer > * + * { margin-top: 0.6rem; }
+  .tq-answer strong, .tq-answer a { color: hsl(40 87% 66%); }
+  .tq-answer a { text-decoration: underline; text-underline-offset: 3px; }
+  .tq-answer ul { list-style: disc; padding-left: 1.1rem; }
+  .tq-answer > :nth-child(2) { --i: 1; }
+  .tq-answer > :nth-child(3) { --i: 2; }
+  .tq-answer > :nth-child(4) { --i: 3; }
+  .tq[open] .tq-answer > * { animation: tq-line 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: calc(var(--i, 0) * 110ms + 80ms); }
+  .tq[data-state="closing"] .tq-answer > * { animation: none; }
+  @keyframes tq-line { from { opacity: 0; transform: translate3d(0, 9px, 0); } to { opacity: 1; transform: none; } }
+  @media (max-width: 480px) { .tq-answer { padding-left: 0.9rem; } }
+
   /* The comparison table on /pricing: the column under the pointer (or the one chosen) is lit. <CompareRegion> sets data-hot. */
   .cmp [data-col] { transition: background-color 0.2s ease; }
   .cmp[data-hot="1"] [data-col="1"], .cmp[data-hot="2"] [data-col="2"], .cmp[data-hot="3"] [data-col="3"], .cmp[data-hot="4"] [data-col="4"],

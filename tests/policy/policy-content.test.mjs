@@ -179,9 +179,10 @@ if (ready) {
 
   // -------------------------------------------------------------------------------------------------------------------
   section('plan catalog — the numbers the pages depend on')
-  const APPROVED = { free: 0, trial_pass: 2000, basic_monthly: 20000, premium_monthly: 40000, basic_yearly: 180000, premium_yearly: 250000 }
+  const APPROVED = { free: 0, trial_pass: 19900, basic_monthly: 49900, premium_monthly: 60000, basic_yearly: 250000, premium_yearly: 350000 }
   for (const [code, paise] of Object.entries(APPROVED)) check(planOf(code)?.price_paise === paise, `catalog price of ${code} is the approved ${paise / 100} rupees`, `got ${planOf(code)?.price_paise}`)
-  check(catalog.VOICE_PACK?.price_paise === 9900 && catalog.VOICE_PACK?.credits === 1, 'extra voice interview pack is 99 rupees for 1 credit')
+  check(catalog.VOICE_PACK?.price_paise === 9900 && catalog.VOICE_PACK?.credits === 1, 'extra video interview pack is 99 rupees for 1 credit')
+  check(/video interview/i.test(catalog.VOICE_PACK?.name || '') && /video/i.test(catalog.VOICE_PACK?.description || ''), 'the extra interview is called an extra video interview, and its description says video')
   check(planOf('trial_pass')?.duration_days === 7 && planOf('trial_pass')?.renewable === false, 'Trial Pass lasts 7 days and does not renew')
   for (const code of ['basic_monthly', 'premium_monthly', 'basic_yearly', 'premium_yearly']) check(planOf(code)?.renewable === true, `${code} renews`)
   for (const p of plans) {
@@ -196,8 +197,13 @@ if (ready) {
   check(planOf('basic_yearly').price_paise < 12 * planOf('basic_monthly').price_paise, 'Basic Yearly costs less than twelve Basic Monthly payments')
   check(planOf('premium_yearly').price_paise < 12 * planOf('premium_monthly').price_paise, 'Premium Yearly costs less than twelve Premium Monthly payments')
   const fl = limits('free')
-  check(fl.voiceInterviews === 0 && fl.careerCoach === false && fl.linkedinReview === false, 'Free has no voice interviews, coach or LinkedIn review')
+  check(fl.voiceInterviews === 0 && fl.careerCoach === false && fl.linkedinReview === false, 'Free has no video interviews, coach or LinkedIn review')
   check(fl.textInterviews === 0 && fl.pdfExports === 0, 'Free has no text interviews and no PDF export (the owner wants little to be free)')
+  // The Free plan is a few days from sign-up, then the tools lock (the owner asked for 2 days); no other plan has such a window.
+  check(catalog.accessDays(planOf('free')) === 2, 'the Free plan works for 2 days from sign-up')
+  for (const p of plans.filter((x) => x.code !== 'free')) check(!catalog.accessDays(p), `${p.code} has no access window (only the Free plan is a few days)`)
+  check(catalog.planLimits(planOf('trial_pass')).voiceInterviews === 1, 'the Trial Pass includes one video interview')
+  check(plans.filter((x) => x.price_paise > 0).every((x) => catalog.planLimits(x).voiceInterviews >= 1), 'every paid plan includes at least one video interview (the pages say video interviews lead every paid plan)')
 
   // The pages follow the billing mode, so every check below that depends on it asks the same helper the pages ask.
   const MODE = shared?.MODE
@@ -245,7 +251,7 @@ if (ready) {
 
   const dayNumbersFor = (slug) => {
     // "N days": the length of a plan (7, 30; a year is written "a year"), the grievance and privacy-request promises.
-    const base = new Set([...plans.map((x) => x.duration_days).filter(Number.isFinite), P.grievanceResolveDays, P.privacyRequestReplyDays])
+    const base = new Set([...plans.map((x) => x.duration_days).filter(Number.isFinite), ...plans.map((x) => catalog.accessDays(x)).filter(Number.isFinite), P.grievanceResolveDays, P.privacyRequestReplyDays])
     if (slug === 'privacy') for (const d of retentionDays) base.add(d)
     return base
   }
@@ -308,7 +314,7 @@ if (ready) {
           check(routeExists(clean), `${slug}: link ${href} points to a page that exists`, where)
           if (frag) {
             const target = MODS[clean.replace(/^\//, '')]
-            if (clean === '/pricing') check(['plans', 'extra-voice-interview', 'compare', 'faq'].includes(frag), `${slug}: ${href} uses a known pricing anchor`, where)
+            if (clean === '/pricing') check(['plans', 'video-interview', 'extra-voice-interview', 'compare', 'faq'].includes(frag), `${slug}: ${href} uses a known pricing anchor`, where)
             else if (target) check(sectionIds(target).includes(frag), `${slug}: ${href} points to a real section`, where)
             else check(false, `${slug}: ${href} has an anchor on a page without known sections`, where)
           }
@@ -611,10 +617,10 @@ if (ready) {
     for (const w of ['UPI', 'cards', 'netbanking', 'wallets', 'Razorpay']) check(whole.includes(w), `pricing FAQ: payment methods mention ${w}`)
     check(/language model/i.test(sectionText(doc, 'what-is-an-ai-action')), 'pricing FAQ: explains an AI action as a language-model request')
     for (const w of ['resume', 'cover letter', 'LinkedIn', 'coach']) check(new RegExp(w, 'i').test(sectionText(doc, 'what-is-an-ai-action')), `pricing FAQ: AI action list mentions ${w}`)
-    check(/text interviews? and voice interviews? are (counted|separate)|separate (monthly )?allowance/i.test(sectionText(doc, 'what-is-an-ai-action') + sectionText(doc, 'text-vs-voice')), 'pricing FAQ: says text and voice interviews have separate allowances')
+    check(/text interviews? and video interviews? are (counted|separate)|separate (monthly )?allowance/i.test(sectionText(doc, 'what-is-an-ai-action') + sectionText(doc, 'text-vs-voice')), 'pricing FAQ: says text and video interviews have separate allowances')
     check(/first day of (the )?next month|resets? on the first day/i.test(sectionText(doc, 'at-the-limit')), 'pricing FAQ: says allowances reset on the first day of the month')
     check(/never charge|not charge|no extra charge/i.test(sectionText(doc, 'at-the-limit')), 'pricing FAQ: says going over a limit costs nothing extra')
-    check(sectionText(doc, 'at-the-limit').includes(fmt(catalog.VOICE_PACK.price_paise)), 'pricing FAQ: mentions the extra voice interview price at the limit')
+    check(sectionText(doc, 'at-the-limit').includes(fmt(catalog.VOICE_PACK.price_paise)), 'pricing FAQ: mentions the extra video interview price at the limit')
     // per-plan interview allowances must match the catalog exactly
     const tv = sectionText(doc, 'text-vs-voice')
     for (const p of plans) {
@@ -623,7 +629,7 @@ if (ready) {
       check(!!line, `pricing FAQ: text-vs-voice has a line for ${p.name}`)
       if (line) {
         check(l.textInterviews === 0 ? /no text/i.test(line) : hasNum(line, l.textInterviews), `pricing FAQ: ${p.name} line shows ${l.textInterviews} text interviews`, line)
-        check(l.voiceInterviews === 0 ? /no voice/i.test(line) : hasNum(line, l.voiceInterviews), `pricing FAQ: ${p.name} line shows the voice allowance`, line)
+        check(l.voiceInterviews === 0 ? /no video/i.test(line) : hasNum(line, l.voiceInterviews), `pricing FAQ: ${p.name} line shows the video allowance`, line)
       }
     }
     const yv = sectionText(doc, 'yearly-vs-monthly')
@@ -645,7 +651,7 @@ if (ready) {
     const freeCatalog = plans.find((p) => p.code === 'free')
     check(hasNum(fp, fl.jobSearches), `pricing FAQ: the Free plan section states ${fl.jobSearches} job searches`, fp)
     check(fl.textInterviews === 0 ? /does not include[^.]*text interviews/i.test(fp) : hasNum(fp, fl.textInterviews), 'pricing FAQ: the Free plan section matches the catalog on text interviews')
-    check(fl.voiceInterviews === 0 ? /does not include[^.]*voice and video interviews/i.test(fp) : hasNum(fp, fl.voiceInterviews), 'pricing FAQ: the Free plan section matches the catalog on voice interviews')
+    check(fl.voiceInterviews === 0 ? /does not include[^.]*video interviews/i.test(fp) : hasNum(fp, fl.voiceInterviews), 'pricing FAQ: the Free plan section matches the catalog on video interviews')
     check(fl.pdfExports === 0 ? /does not include[^.]*PDF export/i.test(fp) : hasNum(fp, fl.pdfExports), 'pricing FAQ: the Free plan section matches the catalog on PDF export')
     const leftOut = fp.includes('does not include') ? fp.slice(fp.indexOf('does not include')) : ''
     const TOOL_WORDS = { resume_rewrite: /resume rewrite/i, cover_letter_generation: /cover letters/i, interview_preparation: /interview preparation/i, skill_gap_analysis: /skill-gap analysis/i, linkedin_analysis: /LinkedIn review/i, career_coach: /career coach/i }
@@ -658,6 +664,17 @@ if (ready) {
     const freePlan = plans.find((p) => p.code === 'free')
     const freeUsable = shared?.usableAiActions?.(freePlan)
     check(Number.isFinite(freeUsable) && freeUsable > 0 && freeUsable <= fl.aiActions, 'Free plan: usableAiActions() is a real number and never above the pool')
+    // The Free plan is a few days, then the tools lock: the Free section says so, and says the same thing as the Terms.
+    if (catalog.accessDays(freePlan)) {
+      const days = shared.FREE_DAYS_TEXT
+      check(!!days && fp.includes(days), `pricing FAQ: the Free plan section says it works for ${days} after sign-up`, fp)
+      check(/lock/i.test(fp) && /still sign in|see everything you saved/i.test(fp), 'pricing FAQ: says the tools lock after the free days, and that signing in and saved work stay')
+      check(/never charge you/i.test(fp), 'pricing FAQ: says nothing is charged unless the person chooses to buy')
+      check(!/no time limit/i.test(fp), 'pricing FAQ: does not say the Free plan has no time limit')
+      check(/already existed/i.test(fp), 'pricing FAQ: says when the days count for an account that already existed')
+    }
+    const tp = sectionText(doc, 'trial-pass')
+    check(/video interview/i.test(tp) && !/does not include voice/i.test(tp), 'pricing FAQ: the Trial Pass section says it includes a video interview')
     check(hasNum(fp, freeUsable), 'pricing FAQ: the Free plan section states the number of AI actions the plan really allows')
     const freeCaps = shared?.cappedTools?.(freePlan) || []
     check(freeCaps.length > 0 && freeCaps.every((c) => fp.includes(c)), `pricing FAQ: the Free plan section names its capped tools with their numbers (${freeCaps.join(', ')})`)
@@ -704,15 +721,17 @@ if (ready) {
       const table = finderMod.buildFinder(shown)
       const { durations, needs, results } = table
       check(JSON.stringify(JSON.parse(JSON.stringify(table))) === JSON.stringify(table), 'finder: the whole table is plain data (it is handed to a client component)')
-      check(durations.length === 3 && needs.length === 5, 'finder: three lengths of time and five needs')
+      const hasWindow = plans.some((x) => !x.price_paise && catalog.accessDays(x))
+      check(durations.length === (hasWindow ? 4 : 3) && needs.length === 5, `finder: ${hasWindow ? 'a quick look and three lengths' : 'three lengths'} of time and five needs`, `got ${durations.length} and ${needs.length}`)
+      check(!hasWindow || durations[0].key === 'quick', 'finder: "just a quick look" is the first answer when the Free plan only lasts a few days')
       check(Object.keys(results).length === durations.length * needs.length, 'finder: one suggestion for every pair of answers')
-      check(new Set([...durations.map((d) => d.key), ...needs.map((n) => n.key)]).size === 8, 'finder: every answer has its own key')
+      check(new Set([...durations.map((d) => d.key), ...needs.map((n) => n.key)]).size === durations.length + needs.length, 'finder: every answer has its own key')
       for (const o of [...durations, ...needs]) check(typeof o.label === 'string' && o.label.length > 5 && typeof o.hint === 'string' && o.hint.length > 5, `finder: answer "${o.key}" has a label and a hint`)
 
       // What each need asks a plan to include. Written out here a second time on purpose: if finder.js and the catalog drift apart, this fails.
       const REQUIRED = { check: ['resume_analysis', 'ats_analysis'], improve: ['resume_rewrite', 'cover_letter_generation', 'pdf_export'], text: ['text_interviews'], voice: ['voice_interviews'], coach: ['career_coach', 'linkedin_analysis'] }
       const ORDER = ['check', 'improve', 'text', 'voice', 'coach']
-      const kind = (p) => (!p.price_paise ? 'free' : p.trial || p.duration_days <= 7 ? 'week' : p.duration_days >= 360 ? 'year' : 'month')
+      const kind = (p) => (!p.price_paise ? (catalog.accessDays(p) ? 'quick' : 'free') : p.trial || p.duration_days <= 7 ? 'week' : p.duration_days >= 360 ? 'year' : 'month')
       const pack = catalog.VOICE_PACK
       // The rupee amounts the suggestions may show: a plan, a plan plus one extra voice interview, or what a yearly plan saves.
       const allowedPriceSet = new Set([...plans.map((x) => fmt(x.price_paise)), fmt(pack.price_paise), ...plans.map((x) => fmt(x.price_paise + pack.price_paise))])
@@ -746,8 +765,11 @@ if (ready) {
           // the length asked for is respected whenever a plan of that length fits
           const wanted = shown.filter((x) => kind(x) === d.key && total(x, n.key) !== null)
           const free = shown.find((x) => x.price_paise === 0 && total(x, n.key) === 0)
-          if (free) check(p.code === free.code, `${tag}: a plan that costs nothing and has everything wins`)
+          // A Free plan with no time limit wins at any length; one that lasts a few days wins only for "just a quick look".
+          const freeWins = free && (kind(free) === 'free' || d.key === 'quick')
+          if (freeWins) check(p.code === free.code, `${tag}: a plan that costs nothing and has everything wins`)
           else if (wanted.length) check(kind(p) === d.key, `${tag}: a plan of the length asked for is suggested when one fits (got ${kind(p)})`)
+          if (d.key !== 'quick') check(kind(p) !== 'quick', `${tag}: a plan that only lasts a few days is never suggested for a longer need`)
           // the words
           check(Array.isArray(r.reasons) && r.reasons.length >= 2 && r.reasons.every((x) => typeof x === 'string' && x.trim().length > 3), `${tag}: has reasons`)
           check(new RegExp(`^${shared.usableAiActions(p)} AI actions`).test(r.reasons[0]), `${tag}: the first reason is the number of AI actions the plan really allows`, r.reasons[0])
@@ -765,16 +787,113 @@ if (ready) {
       // A few answers whose result a person can predict, so a wrong rule shows up as plainly as a wrong number.
       const free = planOf('free')
       const checkOnly = gap(free, 'check').length === 0
-      if (checkOnly) for (const d of durations) check(results[`${d.key}:check`]?.planCode === 'free', `finder: ${d.key} + check my resume suggests the Free plan`)
+      const freeWindow = !!catalog.accessDays(free)
+      if (checkOnly) {
+        for (const d of durations) {
+          const got = planOf(results[`${d.key}:check`]?.planCode)
+          if (!freeWindow || d.key === 'quick') check(got?.code === 'free', `finder: ${d.key} + check my resume suggests the Free plan`)
+          else check(!!got && kind(got) === d.key, `finder: ${d.key} + check my resume suggests a paid plan of that length (the Free plan only lasts ${shared.FREE_DAYS_TEXT})`, `got ${got?.code}`)
+        }
+      }
+      if (freeWindow) {
+        check(results['quick:improve']?.planCode === 'trial_pass' && /shortest/.test(results['quick:improve'].notes.join(' ')), 'finder: a quick look that needs the rewrite suggests the Trial Pass, the shortest plan that has it, and says so')
+        check(results['quick:check']?.notes.some((x) => /lock/.test(x)), 'finder: the Free suggestion says the tools lock after the free days')
+      }
       check(results['week:improve']?.planCode === 'trial_pass', 'finder: a week and a better resume suggests the Trial Pass')
       check(results['month:improve']?.planCode === 'basic_monthly', 'finder: a month or two and a better resume suggests Basic Monthly')
       check(results['year:improve']?.planCode === 'basic_yearly', 'finder: most of a year and a better resume suggests Basic Yearly')
-      check(results['week:voice']?.planCode === 'trial_pass' && results['week:voice']?.extraText !== '', 'finder: a week of voice interviews suggests the Trial Pass plus an extra voice interview')
+      check(results['week:voice']?.planCode === 'trial_pass' && results['week:voice']?.extraText === '' && results['week:voice'].reasons.some((x) => /video interview/.test(x)), 'finder: a week of video interviews suggests the Trial Pass, which already includes one (no extra is added)')
       check(results['month:voice']?.planCode === 'basic_monthly' && results['month:voice']?.extraText === '', 'finder: a month of voice interviews suggests Basic Monthly, which already has one')
       check(results['week:coach']?.planCode === 'premium_monthly' && /shortest/.test(results['week:coach'].notes.join(' ')), 'finder: no 7-day plan has the coach, so the shortest plan that does is suggested, and the page says so')
       check(results['year:coach']?.planCode === 'premium_yearly' && results['year:coach'].notes.some((x) => /Lower monthly limits/.test(x)), 'finder: Premium Yearly is suggested for the coach, with the lower monthly limits said plainly')
       check(results['year:improve'].notes.some((x) => /less than twelve/.test(x)), 'finder: a yearly suggestion says what it saves against twelve monthly payments')
-      if (free && checkOnly) check(results['month:check'].notes.some((x) => /cheapest way in/.test(x) && x.includes(fmt(planOf('trial_pass').price_paise))), 'finder: the Free suggestion points to the cheapest paid plan, from the catalog')
+      if (free && checkOnly) check(results[freeWindow ? 'quick:check' : 'month:check'].notes.some((x) => /cheapest way in/.test(x) && x.includes(fmt(planOf('trial_pass').price_paise))), 'finder: the Free suggestion points to the cheapest paid plan, from the catalog')
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  section('plan card questions: the dropdowns inside each plan')
+  {
+    const tq = await load('@/app/pricing/tile-questions')
+    const textMod = await load('@/app/pricing/plan-text')
+    if (tq && textMod) {
+      const shown = textMod.shownPlans()
+      const faqIds = new Set((MODS['pricing-faq']?.sections || []).map((x) => x.id))
+      const KNOWN_ANCHORS = new Set(['plans', 'video-interview', 'extra-voice-interview', 'compare', 'faq', ...faqIds])
+      const priceOk = new Set([...plans.map((x) => fmt(x.price_paise)), fmt(catalog.VOICE_PACK.price_paise)])
+      // a yearly answer also says what the year saves against twelve payments of its monthly twin (worked out from the catalog)
+      for (const x of plans.filter((q) => q.duration_days === 365)) {
+        const twin = planOf(x.code.replace(/_yearly$/, '_monthly'))
+        if (twin) priceOk.add(fmt(twin.price_paise * 12 - x.price_paise))
+      }
+      const windowDays = shared.FREE_DAYS_TEXT
+      for (const plan of shown) {
+        const items = tq.tileQuestions(plan, shown)
+        const tag = `card questions, ${plan.name}`
+        check(Array.isArray(items) && items.length >= 1 && items.length <= 3, `${tag}: one to three questions`, `got ${items?.length}`)
+        check(new Set(items.map((i) => i.key)).size === items.length, `${tag}: every question has its own key`)
+        const plainAll = items.map((i) => `${i.question}\n${i.blocks.map((b) => markup.stripInline(b.text)).join('\n')}`).join('\n')
+        check(!/undefined|NaN|\bnull\b|\[object|\{\{|\$\{/.test(plainAll), `${tag}: shows no broken value`)
+        check(!/Founding|Free during Beta|JobHunter|\bTBD\b/i.test(plainAll) && !/\p{Extended_Pictographic}/u.test(plainAll), `${tag}: no placeholder words or emoji`)
+        for (const item of items) {
+          const where = `${tag} / ${item.key}`
+          check(/^[a-z]+$/.test(item.key), `${where}: the key is one lower-case word`)
+          check(typeof item.question === 'string' && item.question.endsWith('?') && item.question.length >= 12 && item.question.length <= 60, `${where}: "${item.question}" is a short question`)
+          check(item.blocks.length >= 1 && item.blocks.length <= 3 && item.blocks.every((b) => b.type === 'p' && typeof b.text === 'string' && b.text.trim().length > 20), `${where}: one to three paragraphs`)
+          for (const b of item.blocks) {
+            const leftovers = markup.parseInline(b.text).filter((t) => t.type === 'text').map((t) => t.text).join('')
+            check(!/\*\*|\]\(|\[|\]|<|>/.test(leftovers), `${where}: the markup is well formed`, b.text.slice(0, 80))
+            for (const m of markup.stripInline(b.text).match(/₹\s?[\d,]+/g) || []) check(priceOk.has(m.replace(/\s/g, '')), `${where}: ${m} is a catalog price`)
+            for (const e of markup.stripInline(b.text).match(EMAIL_RE) || []) check(OWN_EMAILS.has(e), `${where}: email ${e} is one of ours`)
+            for (const { href } of markup.extractLinks(b.text)) {
+              const [pathPart, frag] = href.split('#')
+              check(href.startsWith('/') && routeExists(pathPart.split('?')[0] || '/'), `${where}: ${href} points to a page that exists`)
+              if (frag && pathPart === '/pricing') check(KNOWN_ANCHORS.has(frag), `${where}: ${href} points to a section of the Pricing page`)
+              else if (frag) check(sectionIds(MODS[pathPart.replace(/^\//, '')] || {}).includes(frag), `${where}: ${href} points to a real section`)
+            }
+          }
+        }
+
+        // what each plan's questions must say (all worked out from the catalog, so a changed catalog changes the words)
+        const say = (key) => { const q = items.find((i) => i.key === key); return q ? q.blocks.map((b) => markup.stripInline(b.text)).join('\n') : '' }
+        const l = catalog.planLimits(plan)
+        if (!plan.price_paise) {
+          const inc = say('includes')
+          check(items.some((i) => i.key === 'includes'), `${tag}: asks what the plan includes`)
+          check(shared.cappedTools(plan).every((c) => inc.includes(c)) && hasNum(inc, l.jobSearches), `${tag}: names the tools it allows with their numbers, and the job searches`)
+          check(shared.notIncluded(plan).every((n) => inc.includes(n)), `${tag}: lists everything the plan leaves out`)
+          check(catalog.accessDays(plan) ? inc.includes(windowDays) && /no card/i.test(inc) : /no time limit/i.test(inc), `${tag}: says how long the plan lasts`)
+          if (catalog.accessDays(plan)) {
+            const after = say('after')
+            check(items.some((i) => i.key === 'after') && /lock/i.test(after) && /still sign in/i.test(after) && /never charge/i.test(after), `${tag}: says what happens when the free days end`)
+            check(after.includes(fmt(planOf('trial_pass').price_paise)), `${tag}: points to the Trial Pass, with its catalog price`)
+          }
+        } else if (plan.trial) {
+          const what = say('what')
+          check(what.includes(fmt(plan.price_paise)) && what.includes(`${plan.duration_days} days`) && /1 video interview/.test(what), `${tag}: says what it costs, how long it lasts and that it includes a video interview`)
+          check(hasNum(what, l.aiActions) && hasNum(what, l.textInterviews) && hasNum(what, l.jobSearches) && hasNum(what, l.pdfExports), `${tag}: gives the numbers of the plan`)
+          const renew = say('renew')
+          check(/^No\./.test(renew) && /nothing to cancel/i.test(renew) && /not refundable/i.test(renew), `${tag}: says it does not renew, and that it is not refundable once it has started`)
+        } else {
+          const renew = say('renew')
+          const refund = say('refund')
+          check(PASSES ? /^No\./.test(renew) && /nothing to cancel/i.test(renew) && !/Cancel renewal/.test(renew) : /^Yes\./.test(renew) && /Cancel renewal/.test(renew) && !/nothing to cancel/i.test(renew), `${tag}: the renewal answer says what really happens (${MODE})`)
+          check(hasNum(refund, P.refundWindowWorkingDays) && /duplicate or wrong charge/i.test(refund) && /\(\/refund\)|refund policy/i.test(refund), `${tag}: the refund answer gives the refund window and the cases`)
+          if (plan.duration_days === 365) {
+            const yearly = say('yearly')
+            const twin = shown.find((x) => x.code === plan.code.replace(/_yearly$/, '_monthly'))
+            check(!!twin && yearly.includes(twin.name) && yearly.includes(fmt(twin.price_paise * 12 - plan.price_paise)) && /less than twelve/.test(yearly), `${tag}: the yearly answer says what it saves against twelve monthly payments`)
+          } else check(!items.some((i) => i.key === 'yearly'), `${tag}: a monthly plan has no yearly question`)
+        }
+      }
+      // every plan can be asked "does it renew?" except the Free plan, which has nothing to renew, and the answers agree across plans
+      const renewals = shown.filter((x) => x.price_paise > 0).map((x) => tq.tileQuestions(x, shown).find((i) => i.key === 'renew'))
+      check(renewals.every(Boolean), 'card questions: every paid plan answers whether it renews')
+      // the Trial Pass is a single payment in both modes; the four plans that can renew follow the billing mode
+      const renewable = shown.filter((x) => x.price_paise > 0 && !x.trial).flatMap((x) => tq.tileQuestions(x, shown)).flatMap((i) => i.blocks.map((b) => b.text)).join('\n')
+      const everything = shown.flatMap((x) => tq.tileQuestions(x, shown)).flatMap((i) => i.blocks.map((b) => b.text)).join('\n')
+      if (PASSES) check(!/Renews automatically until you cancel|Cancel renewal|Paid every (month|year)/.test(everything), 'passes: no plan card says a plan renews or tells people to cancel a renewal')
+      else check(!/is one payment for|Nothing renews|nothing to cancel/i.test(renewable), 'subscriptions: no card of a renewing plan says it is one payment that ends by itself')
     }
   }
 
@@ -805,7 +924,7 @@ if (ready) {
     check(/On this page/.test(pageSrc) && /Last updated|updated=/.test(pageSrc), 'PolicyPage.jsx has a table of contents and a last-updated line')
     check(/policies\/markup/.test(pageSrc), 'PolicyPage.jsx uses the shared markup parser')
   }
-  for (const f of ['packages/seo/business.js', ...SLUGS.map((s) => `packages/seo/policies/${s}.js`), 'packages/seo/policies/_shared.js', 'app/pricing/plan-text.js', 'app/pricing/finder.js']) {
+  for (const f of ['packages/seo/business.js', ...SLUGS.map((s) => `packages/seo/policies/${s}.js`), 'packages/seo/policies/_shared.js', 'app/pricing/plan-text.js', 'app/pricing/finder.js', 'app/pricing/tile-questions.js']) {
     const src = read(f)
     check(src !== null, `${f} exists`)
     if (src) check(!/₹\s?\d/.test(src), `${f} has no hard-coded rupee amount (prices come from the catalog)`)
@@ -866,6 +985,19 @@ if (ready) {
     check(new RegExp(`export (default )?function ${name}\\b`).test(policySrc), `PolicyPage.jsx exports ${name}`)
   }
   check(/<details/.test(policySrc) && /<summary/.test(policySrc), 'PolicyPage.jsx: a question is a <details> element, so it works without JavaScript')
+  // The questions inside the plan cards: a <details> each (so they work without JavaScript and their answers are in the page), no heading,
+  // no price typed in, and the slide is added by TileMotion, which respects the reduced-motion setting.
+  const tqSrc = read('app/pricing/TileQuestions.jsx') || ''
+  check(/<details/.test(tqSrc) && /<summary/.test(tqSrc) && /className="tq"/.test(tqSrc) && /data-group/.test(tqSrc), 'TileQuestions.jsx: every question is a <details class="tq"> with a group')
+  check(!/<h[1-6][\s>]/.test(tqSrc) && !/role=["']status["']/.test(tqSrc) && !/₹\s?\d/.test(tqSrc) && !/dangerouslySetInnerHTML/.test(tqSrc), 'TileQuestions.jsx: no heading, no status role, no typed price, no raw HTML')
+  check(/export function TileMotion\b/.test(chrome) && /details\.tq/.test(chrome) && /prefersReducedMotion\(\)/.test(chrome), 'PageChrome.jsx: TileMotion slides the card questions and respects the reduced-motion setting')
+  check(/hash|pathname/.test(chrome) && /questionOf/.test(chrome), 'PageChrome.jsx: a link written /pricing#refunds opens that question on the Pricing page')
+  const css = read('app/globals.css') || ''
+  check(/\.tq\[open\]/.test(css) && /@keyframes tq-line/.test(css) && /\.tq-panel/.test(css), 'globals.css: the card questions have their open state, their rising lines and their panel')
+  const pricingSrc = read('app/pricing/page.jsx') || ''
+  check(/<TileQuestions/.test(pricingSrc) && /<TileMotion/.test(pricingSrc) && /tileQuestions\(/.test(pricingSrc), 'the Pricing page draws the questions inside every plan card and adds the slide')
+  check(/id="video-interview"/.test(pricingSrc) && /id="extra-voice-interview"/.test(pricingSrc), 'the Pricing page has a video interview section and keeps the address of the extra video interview')
+  check(!/>\s*Voice interviews?\s*</.test(pricingSrc) && !/'Voice interviews'/.test(pricingSrc), 'the Pricing page calls it a video interview, not a voice interview')
   check(!/₹\s?\d/.test(read('app/contact/page.jsx') || ''), 'app/contact/page.jsx has no hard-coded rupee amount')
   check(/\bMarketingPageShell\b/.test(read('packages/seo/MarketingPageShell.jsx') || '') && !/overflow-hidden/.test((read('packages/seo/MarketingPageShell.jsx') || '').split('\n').filter((l) => l.includes('min-h-screen')).join('\n')), 'MarketingPageShell.jsx does not clip with overflow-hidden (a sticky header would stop sticking)')
   const tax = read('services/seo/taxonomy.js')

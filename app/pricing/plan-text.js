@@ -1,8 +1,8 @@
 // The words the Pricing page (and its "which plan fits me?" helper) use to describe a plan. Plain JS, no React, no prices typed in:
 // everything is read from the plan catalog (services/entitlements/plan.catalog.js) and from the shared policy helpers, so a page can
 // never say something the catalog does not.
-import { PASSES, billingNote, countOf, joinNames, periodLabel, usableAiActions } from '@/packages/seo/policies/_shared'
-import { SEED_PLANS, formatInr, planLimits, UNLIMITED } from '@/services/entitlements/plan.catalog'
+import { FREE_DAYS_TEXT, PASSES, billingNote, countOf, joinNames, periodLabel, usableAiActions } from '@/packages/seo/policies/_shared'
+import { SEED_PLANS, accessDays, formatInr, planLimits, UNLIMITED } from '@/services/entitlements/plan.catalog'
 
 // The plans are shown grouped by tier (Free and Trial, then Basic monthly and yearly, then Premium monthly and yearly). Any plan
 // the catalog adds later is still shown, after these, in catalog order.
@@ -44,8 +44,9 @@ export function toolsText(tools) {
   return quotas.size === 1 ? `${names}, ${[...quotas][0]} each` : joinNames(tools.map((t) => `${t.name} ${t.quota}`))
 }
 
-// "a month" for a monthly allowance. The Trial Pass has one allowance for its whole length, and nothing is added to "none" or "unlimited".
-export const monthly = (plan, n) => (plan.trial || n === 0 || n === UNLIMITED ? '' : ' a month')
+// "a month" for a monthly allowance. The Trial Pass has one allowance for its whole length and the Free plan one for its few days,
+// and nothing is added to "none" or "unlimited".
+export const monthly = (plan, n) => (plan.trial || accessDays(plan) || n === 0 || n === UNLIMITED ? '' : ' a month')
 
 export function quantity(plan, n, singular, plural) {
   if (n === UNLIMITED) return `Unlimited ${plural || `${singular}s`}`
@@ -53,7 +54,7 @@ export function quantity(plan, n, singular, plural) {
 }
 
 export function priceSuffix(plan) {
-  if (!plan.price_paise) return 'no time limit'
+  if (!plan.price_paise) return accessDays(plan) ? `${FREE_DAYS_TEXT} of access` : 'no time limit'
   if (plan.trial) return `one time · ${plan.duration_days} days`
   if (PASSES) return `one payment · ${periodLabel(plan)}` // a plan sold as a pass is paid once and simply ends: never "/ month"
   if (plan.duration_days === 365) return '/ year'
@@ -61,15 +62,16 @@ export function priceSuffix(plan) {
   return `/ ${plan.duration_days} days`
 }
 
-// Lines of a plan card: { on, text }. "on" decides the tick or the dash.
+// Lines of a plan card: { on, text, hero }. "on" decides the tick or the dash; `hero` marks the line the cards lead with: the video
+// interview, the thing Not Cooked Jobs is built around. (One allowance covers a video interview and a voice-only one.)
 export function cardLines(plan) {
   const l = planLimits(plan)
   const usable = usableAiActions(plan)
   const tools = cappedTools(plan)
   const lines = [
+    { on: l.voiceInterviews !== 0, hero: true, text: quantity(plan, l.voiceInterviews, 'video interview') },
     { on: usable > 0, text: tools.length ? `${usable} AI actions${monthly(plan, usable)}: ${toolsText(tools)}` : `${usable} AI actions${monthly(plan, usable)}` },
     { on: l.textInterviews !== 0, text: quantity(plan, l.textInterviews, 'text interview') },
-    { on: l.voiceInterviews !== 0, text: quantity(plan, l.voiceInterviews, 'voice interview') },
     { on: l.jobSearches !== 0, text: quantity(plan, l.jobSearches, 'job search', 'job searches') },
     { on: l.pdfExports !== 0, text: quantity(plan, l.pdfExports, 'PDF export') },
   ]
@@ -94,7 +96,7 @@ export function yearlyNotes(plan, plans) {
   const metrics = [
     { mine: usableAiActions(plan), theirs: usableAiActions(twin), say: (n) => `${n} AI actions` },
     { mine: mine.textInterviews, theirs: theirs.textInterviews, say: (n) => countOf(n, 'text interview') },
-    { mine: mine.voiceInterviews, theirs: theirs.voiceInterviews, say: (n) => countOf(n, 'voice interview') },
+    { mine: mine.voiceInterviews, theirs: theirs.voiceInterviews, say: (n) => countOf(n, 'video interview') },
   ].filter((m) => m.mine !== m.theirs)
   if (!metrics.length) notes.push(`Same monthly limits as ${twin.name}.`)
   else if (metrics.every((m) => orInfinity(m.mine) < orInfinity(m.theirs))) notes.push(`Lower monthly limits than ${twin.name}, which has ${joinNames(metrics.map((m) => m.say(m.theirs)))} a month.`)

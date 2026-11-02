@@ -120,9 +120,11 @@ section('pricing-copy.js matches the catalog')
 const monthly = catalog.SEED_PLANS.filter((p) => p.renewable && p.duration_days === 30 && p.price_paise > 0)
 const cheapest = Math.min(...monthly.map((p) => p.price_paise))
 check(copy.FROM_PRICE === catalog.formatInr(cheapest), `FROM_PRICE is the cheapest monthly plan (${catalog.formatInr(cheapest)})`, `got ${copy.FROM_PRICE}`)
-check(copy.FROM_PRICE === '₹200', 'FROM_PRICE is ₹200 for the approved catalog', `got ${copy.FROM_PRICE}`)
+check(copy.FROM_PRICE === '₹499', 'FROM_PRICE is ₹499 for the approved catalog', `got ${copy.FROM_PRICE}`)
 check(copy.VOICE_PACK_PRICE === catalog.formatInr(catalog.VOICE_PACK.price_paise), 'VOICE_PACK_PRICE is the catalog voice pack price')
 check(copy.PRICING_LINE.includes(copy.FROM_PRICE) && /free/i.test(copy.PRICING_LINE), 'PRICING_LINE says "free" and quotes the from price')
+check(!copy.FREE_DAYS_TEXT || (copy.PRICING_LINE.includes(copy.FREE_DAYS_TEXT) && copy.PRICING_FRAGMENT.includes(copy.FREE_DAYS_TEXT)), 'when the Free plan lasts a few days, the shared price lines say how many')
+check(copy.TRIAL_PRICE === catalog.formatInr(catalog.SEED_PLANS.find((p) => p.code === 'trial_pass').price_paise) && copy.TRIAL_DAYS === 7, 'TRIAL_PRICE and TRIAL_DAYS come from the Trial Pass in the catalog')
 check(copy.PRICING_FRAGMENT.includes(copy.FROM_PRICE), 'PRICING_FRAGMENT quotes the from price')
 check(!/[Bb]eta|uncapped|unlimited/i.test(`${copy.PRICING_LINE} ${copy.PRICING_FRAGMENT} ${copy.NO_CARD_LINE}`), 'the shared price lines make no Beta / uncapped / unlimited promise')
 
@@ -130,9 +132,20 @@ check(!/[Bb]eta|uncapped|unlimited/i.test(`${copy.PRICING_LINE} ${copy.PRICING_F
 section('the FAQ says only what the app does')
 const faqSrc = fs.readFileSync(path.join(ROOT, 'app/faq/page.jsx'), 'utf8')
 check(/emails\.privacy/.test(faqSrc) && /privacyRequestReplyDays/.test(faqSrc), 'FAQ sends data requests to the privacy address and quotes the reply time from business.js')
-check(!/post-Beta/i.test(faqSrc), 'FAQ does not push voice interviews into a post-Beta roadmap')
-check(/voice and video interviews/i.test(faqSrc), 'FAQ says voice and video interviews exist')
+check(!/post-Beta/i.test(faqSrc), 'FAQ does not push video interviews into a post-Beta roadmap')
+check(/video interviews/i.test(faqSrc) && /voice-only/i.test(faqSrc), 'FAQ says video interviews exist, and that voice only is a choice')
 check(/Cancel renewal/.test(faqSrc), 'FAQ tells people where to cancel (Settings, Billing, Cancel renewal)')
+
+// ---------------------------------------------------------------------------------------------------------------------
+section('a visitor without JavaScript is not left on the loading screen')
+// Next.js draws every page behind the loading screen (app/loading.jsx) and swaps the real page in with a script. Without scripts the
+// loading screen would stay and the page would stay hidden, for a visitor and for a crawler that does not run JavaScript.
+const layoutSrc = fs.readFileSync(path.join(ROOT, 'app/layout.js'), 'utf8')
+const loadingSrc = fs.readFileSync(path.join(ROOT, 'app/loading.jsx'), 'utf8')
+check(/<noscript>[\s\S]*\[data-ncj-loading\]\{display:none!important\}[\s\S]*<\/noscript>/.test(layoutSrc), 'the root layout hides the loading screen when scripts are off')
+check(/<noscript>[\s\S]*div\[hidden\]\[id\^="S:"\]\{display:block!important\}[\s\S]*<\/noscript>/.test(layoutSrc), 'the root layout shows the streamed page when scripts are off')
+check(/<head>[\s\S]*<noscript>[\s\S]*<\/head>/.test(layoutSrc), 'the no-script rule sits in the <head>')
+check(/data-ncj-loading/.test(loadingSrc), 'the loading screen carries the marker that the no-script rule hides')
 
 console.log(`\nsite-copy: ${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

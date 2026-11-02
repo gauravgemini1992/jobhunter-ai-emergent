@@ -5,9 +5,9 @@
 // the catalog's entitlements, never typed here. How the paid plans are sold (one payment per period, or renewing) follows
 // NCJ_BILLING_MODE, see _shared.js.
 
-import { SEED_PLANS } from '@/services/entitlements/plan.catalog'
+import { SEED_PLANS, accessDays } from '@/services/entitlements/plan.catalog'
 import {
-  P, PASSES, AHEAD_LIMIT_TEXT, WORKING_DAY_NOTE, VOICE_PRICE, TRIAL_DAYS, price, planByCode, planLimits, countOf, joinNames, usableAiActions, cappedTools, notIncluded,
+  P, PASSES, AHEAD_LIMIT_TEXT, WORKING_DAY_NOTE, VOICE_PRICE, TRIAL_DAYS, FREE_DAYS_TEXT, price, planByCode, planLimits, countOf, joinNames, usableAiActions, cappedTools, notIncluded,
 } from './_shared'
 
 const limitsOf = (code) => planLimits(planByCode(code))
@@ -19,18 +19,19 @@ const premiumMonthly = limitsOf('premium_monthly')
 const premiumYearly = limitsOf('premium_yearly')
 
 const texts = (n) => countOf(n, 'text interview')
-const voices = (n) => countOf(n, 'voice interview')
+const videos = (n) => countOf(n, 'video interview')
 
 // The Free plan, in words, from the catalog: the AI tools it allows (with their own small numbers), its job searches, what is unlimited
 // and what is left out.
+const freeWindowed = Boolean(accessDays(freePlan)) // the Free plan works for a few days from sign-up (FREE_DAYS_TEXT), then the tools lock
 const freeTools = cappedTools(freePlan) // for example ["2 resume checks", "2 ATS matches"]
 const freeUsable = usableAiActions(freePlan)
 const freeLeftOut = notIncluded(freePlan)
 
 const interviewLines = SEED_PLANS.map((plan) => {
   const l = planLimits(plan)
-  const when = plan.trial ? '' : ' a month'
-  return `${plan.name}: ${texts(l.textInterviews)} and ${voices(l.voiceInterviews)}${when}`
+  const when = plan.trial || accessDays(plan) ? '' : ' a month'
+  return `${plan.name}: ${texts(l.textInterviews)} and ${videos(l.voiceInterviews)}${when}`
 })
 
 export const pricingFaq = {
@@ -51,7 +52,7 @@ export const pricingFaq = {
         },
         {
           type: 'p',
-          text: 'Some things never use an AI action. The resume builder, the job tracker and the analytics dashboard are included on every plan without a limit. Job searches and PDF exports have their own monthly limits on the plans that include them. Text interviews and voice interviews are counted separately from AI actions, with their own allowances.',
+          text: 'Some things never use an AI action. The resume builder, the job tracker and the analytics dashboard are included on every plan without a limit. Job searches and PDF exports have their own monthly limits on the plans that include them. Text interviews and video interviews are counted separately from AI actions, with their own allowances.',
         },
         {
           type: 'p',
@@ -69,22 +70,22 @@ export const pricingFaq = {
         },
         {
           type: 'p',
-          text: `We never charge you extra for going over a limit. If you need another voice interview before the reset, you can buy one extra voice interview for ${VOICE_PRICE} on any plan, or choose a plan with a higher allowance.`,
+          text: `We never charge you extra for going over a limit. If you need another video interview before the reset, you can buy one extra video interview for ${VOICE_PRICE} on any plan, or choose a plan with a higher allowance.`,
         },
       ],
     },
     {
       id: 'text-vs-voice',
-      heading: 'How many text and voice interviews does each plan include?',
+      heading: 'How many text and video interviews does each plan include?',
       blocks: [
         {
           type: 'p',
-          text: 'Text interviews and voice interviews are counted separately from AI actions. A voice interview allowance covers a voice or video interview with the AI interviewer. The allowances are:',
+          text: 'Text interviews and video interviews are counted separately from AI actions. A video interview is a live interview with the AI interviewer on camera. If you would rather not be on camera, you can do it as a voice-only interview, which uses the same allowance. The allowances are:',
         },
         { type: 'ul', items: interviewLines },
         {
           type: 'p',
-          text: `An [extra voice interview](/pricing#extra-voice-interview) costs ${VOICE_PRICE} and can be bought on any plan, including Free.`,
+          text: `An [extra video interview](/pricing#extra-voice-interview) costs ${VOICE_PRICE} and can be bought on any plan, including Free.`,
         },
       ],
     },
@@ -94,11 +95,11 @@ export const pricingFaq = {
       blocks: [
         {
           type: 'p',
-          text: `Basic Yearly has the same monthly allowances as Basic Monthly: ${basicYearly.aiActions} AI actions, ${texts(basicYearly.textInterviews)} and ${voices(basicYearly.voiceInterviews)} every month. It costs ${price('basic_yearly')} for the year, which is less than twelve Basic Monthly payments.`,
+          text: `Basic Yearly has the same monthly allowances as Basic Monthly: ${basicYearly.aiActions} AI actions, ${texts(basicYearly.textInterviews)} and ${videos(basicYearly.voiceInterviews)} every month. It costs ${price('basic_yearly')} for the year, which is less than twelve Basic Monthly payments.`,
         },
         {
           type: 'p',
-          text: `**Premium Yearly has lower monthly allowances than Premium Monthly.** Premium Yearly gives ${premiumYearly.aiActions} AI actions, ${texts(premiumYearly.textInterviews)} and ${voices(premiumYearly.voiceInterviews)} every month. Premium Monthly gives ${premiumMonthly.aiActions} AI actions, ${texts(premiumMonthly.textInterviews)} and ${voices(premiumMonthly.voiceInterviews)} every month. The yearly price of ${price('premium_yearly')} is less than twelve Premium Monthly payments, and the allowances are lower. If you need the higher allowances, choose Premium Monthly.`,
+          text: `**Premium Yearly has lower monthly allowances than Premium Monthly.** Premium Yearly gives ${premiumYearly.aiActions} AI actions, ${texts(premiumYearly.textInterviews)} and ${videos(premiumYearly.voiceInterviews)} every month. Premium Monthly gives ${premiumMonthly.aiActions} AI actions, ${texts(premiumMonthly.textInterviews)} and ${videos(premiumMonthly.voiceInterviews)} every month. The yearly price of ${price('premium_yearly')} is less than twelve Premium Monthly payments, and the allowances are lower. If you need the higher allowances, choose Premium Monthly.`,
         },
       ],
     },
@@ -106,7 +107,12 @@ export const pricingFaq = {
       id: 'free-plan',
       heading: 'What does the Free plan include?',
       blocks: [
-        { type: 'p', text: 'The Free plan costs nothing and has no time limit. It is a taste of the resume tools. Each month it includes:' },
+        {
+          type: 'p',
+          text: freeWindowed
+            ? `The Free plan costs nothing and asks for no card. It is a short taste of the resume tools: the tools work for ${FREE_DAYS_TEXT} after you sign up. In those ${FREE_DAYS_TEXT} it includes:`
+            : 'The Free plan costs nothing and has no time limit. It is a taste of the resume tools. Each month it includes:',
+        },
         {
           type: 'ul',
           items: [
@@ -119,8 +125,16 @@ export const pricingFaq = {
         },
         {
           type: 'p',
-          text: `${freeLeftOut.length ? `It does not include ${joinNames(freeLeftOut)}. ` : ''}The Trial Pass (${price('trial_pass')} for ${TRIAL_DAYS} days) lets you try the paid features, and you can buy an extra voice interview for ${VOICE_PRICE}.`,
+          text: `${freeLeftOut.length ? `It does not include ${joinNames(freeLeftOut)}. ` : ''}The Trial Pass (${price('trial_pass')} for ${TRIAL_DAYS} days, with ${videos(trial.voiceInterviews)}) lets you try the paid features, and you can buy an extra video interview for ${VOICE_PRICE}.`,
         },
+        ...(freeWindowed
+          ? [
+              {
+                type: 'p',
+                text: `When the ${FREE_DAYS_TEXT} are over, the tools lock. You can still sign in and see everything you saved, and an extra video interview you bought still works. The Trial Pass or a paid plan opens the tools again. We never charge you unless you choose to buy. If your account already existed when this rule began, your ${FREE_DAYS_TEXT} count from the day it began.`,
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -129,17 +143,17 @@ export const pricingFaq = {
       blocks: [
         {
           type: 'p',
-          text: `The Trial Pass is a one-time payment of ${price('trial_pass')} for ${TRIAL_DAYS} days of paid-plan features: ${trial.aiActions} AI actions and ${texts(trial.textInterviews)}, with up to ${trial.jobSearches} job searches and ${trial.pdfExports} PDF exports. It does not include voice interviews. It does not renew, and when it ends your account goes back to the Free plan.`,
+          text: `The Trial Pass is a one-time payment of ${price('trial_pass')} for ${TRIAL_DAYS} days of paid-plan features: ${videos(trial.voiceInterviews)} with the AI interviewer (voice only if you prefer), ${trial.aiActions} AI actions and ${texts(trial.textInterviews)}, with up to ${trial.jobSearches} job searches and ${trial.pdfExports} PDF exports. It does not renew, and when it ends your account goes back to the Free plan.`,
         },
       ],
     },
     {
       id: 'extra-voice',
-      heading: 'What is an extra voice interview?',
+      heading: 'What is an extra video interview?',
       blocks: [
         {
           type: 'p',
-          text: `It is one more voice or video interview with the AI interviewer, for ${VOICE_PRICE} on any plan, including Free. It stays in your account until you use it. It has no cash value and cannot be transferred to another person or account.`,
+          text: `It is one more video interview with the AI interviewer (voice only if you prefer), for ${VOICE_PRICE} on any plan, including Free. It stays in your account until you use it. It has no cash value and cannot be transferred to another person or account.`,
         },
       ],
     },
@@ -153,7 +167,7 @@ export const pricingFaq = {
                 type: 'p',
                 text: 'No. Each paid plan is one payment for its period, which is 30 days or a year. It ends by itself, there is nothing to cancel, and we keep no card or UPI details for charging you again. You can buy again whenever you like. Settings → Billing shows the date your plan ends.',
               },
-              { type: 'p', text: 'The Trial Pass and the extra voice interview are one-time payments too.' },
+              { type: 'p', text: 'The Trial Pass and the extra video interview are one-time payments too.' },
               {
                 type: 'p',
                 text: 'The details are in the [Refund and Cancellation Policy](/refund) and in the [Terms of Service](/terms#plans-and-payments).',
@@ -184,7 +198,7 @@ export const pricingFaq = {
                 type: 'p',
                 text: 'Basic and Premium plans, monthly and yearly, renew automatically at the end of each paid period until you cancel. You can cancel at any time under Settings → Billing → "Cancel renewal", and you keep your plan until the end of the period you paid for.',
               },
-              { type: 'p', text: 'The Trial Pass is a one-time payment and does not renew. An extra voice interview is also a one-time payment.' },
+              { type: 'p', text: 'The Trial Pass is a one-time payment and does not renew. An extra video interview is also a one-time payment.' },
               {
                 type: 'p',
                 text: 'The details are in the [Refund and Cancellation Policy](/refund) and in the [Terms of Service](/terms#plans-and-payments).',
@@ -199,8 +213,8 @@ export const pricingFaq = {
         {
           type: 'p',
           text: PASSES
-            ? `In these cases, yes. A duplicate or wrong charge, or a plan that did not activate, is refunded in full. The first time you buy a paid plan, you are refunded in full if you ask within ${P.refundWindowWorkingDays} working days and have barely used it. Time you added to a plan that has not started yet is refunded in full if you ask within ${P.refundWindowWorkingDays} working days, and a plan bought again is refunded in full if you ask within ${P.repeatRefundHours} hours and have not used it. An unused extra voice interview is refunded if you ask within ${P.refundWindowWorkingDays} working days. The Trial Pass (${price('trial_pass')}) is not refundable unless it did not activate.`
-            : `In these cases, yes. A duplicate or wrong charge, or a plan that did not activate, is refunded in full. The first time you buy a paid plan, you are refunded in full if you ask within ${P.refundWindowWorkingDays} working days and have barely used it. A renewal you report within ${P.repeatRefundHours} hours and have not used is refunded in full. An unused extra voice interview is refunded if you ask within ${P.refundWindowWorkingDays} working days. The Trial Pass (${price('trial_pass')}) is not refundable unless it did not activate.`,
+            ? `In these cases, yes. A duplicate or wrong charge, or a plan that did not activate, is refunded in full. The first time you buy a paid plan, you are refunded in full if you ask within ${P.refundWindowWorkingDays} working days and have barely used it. Time you added to a plan that has not started yet is refunded in full if you ask within ${P.refundWindowWorkingDays} working days, and a plan bought again is refunded in full if you ask within ${P.repeatRefundHours} hours and have not used it. An unused extra video interview is refunded if you ask within ${P.refundWindowWorkingDays} working days. The Trial Pass (${price('trial_pass')}) is not refundable unless it did not activate.`
+            : `In these cases, yes. A duplicate or wrong charge, or a plan that did not activate, is refunded in full. The first time you buy a paid plan, you are refunded in full if you ask within ${P.refundWindowWorkingDays} working days and have barely used it. A renewal you report within ${P.repeatRefundHours} hours and have not used is refunded in full. An unused extra video interview is refunded if you ask within ${P.refundWindowWorkingDays} working days. The Trial Pass (${price('trial_pass')}) is not refundable unless it did not activate.`,
         },
         { type: 'p', text: `${WORKING_DAY_NOTE} The exact rules are in the [Refund and Cancellation Policy](/refund).` },
       ],

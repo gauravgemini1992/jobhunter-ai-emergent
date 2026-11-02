@@ -30,8 +30,8 @@ export const refund = {
         {
           type: 'p',
           text: PASSES
-            ? `Every paid plan is one payment for a fixed period. Nothing renews, nothing is charged again unless you choose to buy again, and there is nothing to cancel. We refund clear mistakes in full, and we refund a first purchase, a plan bought again, time you added and an unused extra voice interview in the cases below. ${WORKING_DAY_NOTE}`
-            : `You can cancel at any time and keep your plan until the end of the period you paid for. We refund clear mistakes in full, and we refund a new paid plan, a renewal and an unused extra voice interview in the cases below. ${WORKING_DAY_NOTE}`,
+            ? `Every paid plan is one payment for a fixed period. Nothing renews, nothing is charged again unless you choose to buy again, and there is nothing to cancel. We refund clear mistakes in full, and we refund a first purchase, a plan bought again, time you added and an unused extra video interview in the cases below. ${WORKING_DAY_NOTE}`
+            : `You can cancel at any time and keep your plan until the end of the period you paid for. We refund clear mistakes in full, and we refund a new paid plan, a renewal and an unused extra video interview in the cases below. ${WORKING_DAY_NOTE}`,
         },
         {
           type: 'table',
@@ -46,8 +46,8 @@ export const refund = {
                 ]
               : [[`A renewal you did not want, reported within ${repeat} hours, with no use since it was charged`, 'Full refund']]),
             [`Trial Pass (${price('trial_pass')})`, 'Not refundable, unless it did not activate'],
-            [`Extra voice interview (${VOICE_PRICE}), unused, asked for within ${windowDays} working days`, 'Refund'],
-            ['A voice or video interview that failed because of our technical fault', 'The credit is restored'],
+            [`Extra video interview (${VOICE_PRICE}), unused, asked for within ${windowDays} working days`, 'Refund'],
+            ['A video interview (or a voice or typed one) that failed because of our technical fault', 'The credit is restored'],
             ['We end your access, or stop providing a plan you paid for, and you did nothing wrong', 'Refund of the unused days'],
           ],
         },
@@ -159,11 +159,11 @@ export const refund = {
     },
     {
       id: 'voice-pack',
-      heading: 'Extra voice interview',
+      heading: 'Extra video interview',
       blocks: [
         {
           type: 'p',
-          text: `An extra voice interview (${VOICE_PRICE}) can be refunded while it is still unused, if you ask within ${windowDays} working days of paying. Once you have used it, it is not refundable. If an interview fails because of a technical fault on our side, see the next section.`,
+          text: `An extra video interview (${VOICE_PRICE}) can be refunded while it is still unused, if you ask within ${windowDays} working days of paying. Once you have used it, it is not refundable. If an interview fails because of a technical fault on our side, see the next section.`,
         },
       ],
     },

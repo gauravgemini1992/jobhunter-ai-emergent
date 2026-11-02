@@ -19,8 +19,8 @@ export const BUSINESS = {
   serviceDescription:
     'Not Cooked Jobs is an online career toolkit for job seekers. It checks and improves resumes, matches them against job '
     + 'descriptions, helps you search jobs collected from public company career pages and job boards, keeps track of your '
-    + 'applications and offers, and runs practice interviews with an AI interviewer. A free plan is available, and paid plans '
-    + 'add higher monthly limits.',
+    + 'applications and offers, and runs practice interviews with an AI interviewer, live on video, by voice or by typing. '
+    + 'There is a free plan to try the tools, and paid plans give you more time and higher monthly limits.',
 
   // The person or company behind the service. Fill these in as soon as they are known; until then the pages say nothing
   // about them. addressLines is a list of lines, for example ['12 Example Road', 'Bengaluru, Karnataka 560001'].
@@ -57,7 +57,7 @@ export const BUSINESS = {
   policy: {
     updated: '2 November 2026',
     minAge: 18, // under 18 is a child under the Digital Personal Data Protection Act, 2023, so we do not offer the service to them
-    refundWindowWorkingDays: 7, // first purchase of a paid plan, and an unused extra voice interview: ask within this many working days of paying
+    refundWindowWorkingDays: 7, // first purchase of a paid plan, and an unused extra video interview: ask within this many working days of paying
     lightUsePercent: 10, // at most this share of the plan's AI actions used, and no interview started, to qualify for the first-purchase refund
     repeatRefundHours: 48, // a later purchase of a plan (bought again, or more time added): tell us this soon after paying and have not used it
     refundCreditWorkingDays: 7, // an approved refund normally reaches the original payment method within this many working days of the approval

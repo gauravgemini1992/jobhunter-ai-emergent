@@ -21,7 +21,7 @@ export const shipping = {
       blocks: [
         {
           type: 'p',
-          text: 'Not Cooked Jobs is an online service. Nothing is shipped: there is no physical product, no courier and no delivery address. When you pay for a plan or for an extra voice interview, what you receive is access to features, or a credit, in your account.',
+          text: 'Not Cooked Jobs is an online service. Nothing is shipped: there is no physical product, no courier and no delivery address. When you pay for a plan or for an extra video interview, what you receive is access to features, or a credit, in your account.',
         },
         {
           type: 'p',

@@ -3,7 +3,7 @@
 //
 // Plain JS with no React, so tests/policy/policy-content.test.mjs can load it under node.
 
-import { SEED_PLANS, VOICE_PACK, planLimits, formatInr, UNLIMITED, billingMode, periodLabel, MAX_PASS_AHEAD_DAYS } from '@/services/entitlements/plan.catalog'
+import { SEED_PLANS, VOICE_PACK, planLimits, formatInr, UNLIMITED, billingMode, periodLabel, MAX_PASS_AHEAD_DAYS, accessDays } from '@/services/entitlements/plan.catalog'
 import { BUSINESS } from '../business'
 
 export { planLimits, UNLIMITED, periodLabel }
@@ -32,6 +32,11 @@ export const price = (code) => formatInr(planByCode(code).price_paise) // the ru
 export const VOICE_PRICE = formatInr(VOICE_PACK.price_paise)
 export const TRIAL_DAYS = planByCode('trial_pass').duration_days
 
+// How many days the Free plan's tools work, counted from sign-up (null if the catalog gives Free no time window). After them the tools
+// lock; signing in and everything the person saved stay. "2 days", "1 day".
+export const FREE_DAYS = accessDays(planByCode('free'))
+export const FREE_DAYS_TEXT = FREE_DAYS ? `${FREE_DAYS} ${FREE_DAYS === 1 ? 'day' : 'days'}` : null
+
 // The most AI actions a plan really lets you use in a month. A plan's pool can be bigger than what its tools can use: on the Free
 // plan each of the three tools has its own small cap, so together they never reach the pool. Pages quote this number, never the
 // raw pool, so that Free cannot look bigger than a paid plan.
@@ -51,7 +56,7 @@ export const GLANCE_ICONS = ['user', 'bot', 'card', 'scale', 'lock', 'clock', 'm
 
 // How a plan is paid for, in one sentence (used by the Terms table and the pricing cards).
 export function billingNote(plan) {
-  if (!plan.price_paise) return 'No payment needed'
+  if (!plan.price_paise) return FREE_DAYS_TEXT ? `No payment needed. The tools work for ${FREE_DAYS_TEXT} from sign-up.` : 'No payment needed'
   if (plan.trial) return `One-time payment for ${plan.duration_days} days of access. Does not renew.`
   if (PASSES) return `One payment for ${periodLabel(plan)} of access. Does not renew.`
   const every = plan.duration_days === 365 ? 'year' : 'month'
@@ -81,7 +86,7 @@ const NOT_INCLUDED_NAMES = {
   career_coach: 'the career coach',
   pdf_export: 'PDF export',
   text_interviews: 'text interviews',
-  voice_interviews: 'voice and video interviews',
+  voice_interviews: 'video interviews',
 }
 export function notIncluded(plan) {
   return Object.entries(NOT_INCLUDED_NAMES).filter(([code]) => !plan?.entitlements?.[code]?.enabled).map(([, name]) => name)
@@ -105,7 +110,7 @@ export function mail(key, label) {
   return `[${label || address}](mailto:${address})`
 }
 
-// "5 text interviews", "1 voice interview", "no voice interviews"
+// "5 text interviews", "1 video interview", "no video interviews"
 export function countOf(n, singular, plural) {
   if (n === 0) return `no ${plural || `${singular}s`}`
   return `${n} ${n === 1 ? singular : plural || `${singular}s`}`

@@ -11,7 +11,9 @@
 //     address that looks like ours is ours;
 //   - the long tables turn into stacked cards on a phone;
 //   - the Pricing page shows what the plan catalog says (names, prices, limits, the Free plan's real AI-action count, the
-//     yearly-versus-monthly notes, the extra voice interview) and the right payment state;
+//     yearly-versus-monthly notes, the video interviews and the extra one) and the right payment state;
+//   - the quick questions inside each plan card open and close with a slide, one at a time in a card, with the mouse and the
+//     keyboard, and still work (and are still readable) without JavaScript or with "reduce motion" on;
 //   - clicking a paid plan asks the checkout API for THAT plan code. The checkout API and the Razorpay script are answered by
 //     test doubles here, so nothing in this spec talks to Razorpay, and no payment can start;
 //   - a full-page screenshot of every page at both widths is saved for a human to look at.
@@ -30,7 +32,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test, expect } from '@playwright/test'
-import { SEED_PLANS, VOICE_PACK, formatInr, planLimits, UNLIMITED, billingMode } from '../../services/entitlements/plan.catalog.js'
+import { SEED_PLANS, VOICE_PACK, accessDays, formatInr, planLimits, UNLIMITED, billingMode } from '../../services/entitlements/plan.catalog.js'
 import { BUSINESS } from '../../packages/seo/business.js'
 
 test.describe.configure({ timeout: 240_000 }) // the first request to each page compiles it, which is slow in `next dev`
@@ -41,6 +43,10 @@ fs.mkdirSync(SHOTS_DIR, { recursive: true })
 const PAYMENTS_ON = Boolean((process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID || '').trim())
 // How the paid plans are sold decides what the pages say about renewals: the spec reads the same variable the harness gave the server.
 const PASSES = billingMode() === 'passes'
+// The Free plan works for a few days after sign-up when the catalog gives it a time window. "2 days", or "1 day".
+const FREE_DAYS = SEED_PLANS.filter((p) => !p.price_paise).map((p) => accessDays(p)).find(Boolean) || 0
+const FREE_WINDOWED = FREE_DAYS > 0
+const daysText = (n) => `${n} ${n === 1 ? 'day' : 'days'}`
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 900 },
@@ -128,6 +134,9 @@ async function overflowing(page) {
     for (const el of document.querySelectorAll('body *')) {
       if (el.closest('[role="region"][tabindex="0"]') || el.closest('.sr-only') || el.classList.contains('sr-only')) continue
       if (el.closest('nextjs-portal')) continue
+      // a row built to scroll sideways inside the screen (the section pills on a phone): what is scrolled out of view is not overflow
+      const scrollRow = el.closest('[data-scroll-row]')
+      if (scrollRow && !outside(scrollRow.getBoundingClientRect())) continue
       const box = el.getBoundingClientRect()
       if (box.width === 0 || box.height === 0) continue
       if (outside(box)) {
@@ -337,7 +346,7 @@ test.describe('policy pages: content as drawn (desktop)', () => {
   test('/refund states the windows and links the Shipping page', async ({ page }) => {
     await open(page, '/refund')
     await expect.soft(page.locator('#at-a-glance table'), 'refund: has the at-a-glance table').toHaveCount(1)
-    await expect.soft(page.locator('#voice-pack'), 'refund: states the extra voice interview price').toContainText(formatInr(VOICE_PACK.price_paise))
+    await expect.soft(page.locator('#voice-pack'), 'refund: states the extra video interview price').toContainText(formatInr(VOICE_PACK.price_paise))
     await expect.soft(page.locator('#trial-pass'), 'refund: covers the Trial Pass').toContainText(formatInr(SEED_PLANS.find((p) => p.code === 'trial_pass').price_paise))
     await expect.soft(page.locator('#first-payment'), 'refund: states the refund window').toContainText(`${BUSINESS.policy.refundWindowWorkingDays} working days`)
     await expect.soft(page.locator('#how-to-ask'), 'refund: tells people where to write').toContainText(BUSINESS.emails.billing)
@@ -662,19 +671,19 @@ for (const vp of VIEWPORTS) {
       await checkCommon(page, PRICING_PAGE, vp, response, problems)
 
       // every section the other pages link to
-      for (const id of ['plans', 'extra-voice-interview', 'compare', 'faq']) await expect.soft(page.locator(`#${id}`), `${where}: #${id} exists`).toBeAttached()
+      for (const id of ['plans', 'video-interview', 'extra-voice-interview', 'compare', 'faq']) await expect.soft(page.locator(`#${id}`), `${where}: #${id} exists`).toBeAttached()
 
       // the payment state, whichever way this run was started
       const notice = page.getByRole('status')
       const buttons = page.locator('article[data-plan]:not([data-plan="free"]) button, #extra-voice-interview button')
-      const paidCount = SEED_PLANS.filter((p) => p.price_paise > 0).length + 1 // the paid plans and the extra voice interview
+      const paidCount = SEED_PLANS.filter((p) => p.price_paise > 0).length + 1 // the paid plans and the extra video interview
       await expect.soft(buttons, `${where}: one button per paid item`).toHaveCount(paidCount)
       if (PAYMENTS_ON) {
         await expect.soft(notice, `${where}: no "payments opening soon" notice when a key is set`).toHaveCount(0)
         for (const plan of SEED_PLANS.filter((p) => p.price_paise > 0)) {
           await expect.soft(page.locator(`article[data-plan="${plan.code}"]`).getByRole('button', { name: `Choose ${plan.name}` }), `${where}: ${plan.name} offers checkout`).toBeEnabled()
         }
-        await expect.soft(page.locator('#extra-voice-interview').getByRole('button', { name: `Buy for ${formatInr(VOICE_PACK.price_paise)}` }), `${where}: the extra voice interview offers checkout`).toBeEnabled()
+        await expect.soft(page.locator('#extra-voice-interview').getByRole('button', { name: `Buy for ${formatInr(VOICE_PACK.price_paise)}` }), `${where}: the extra video interview offers checkout`).toBeEnabled()
       } else {
         await expect.soft(notice, `${where}: says payments are opening soon`).toContainText('Payments are opening soon')
         for (let i = 0; i < paidCount; i += 1) {
@@ -742,7 +751,7 @@ test.describe('pricing page: what it says (desktop)', () => {
 
       say(new RegExp(`^${usable} AI actions`), `${usable} AI actions`)
       say(l.textInterviews === 0 ? /^No text interviews/ : new RegExp(`^${l.textInterviews} text interviews?\\b`), `${l.textInterviews} text interviews`)
-      say(l.voiceInterviews === 0 ? /^No voice interviews/ : new RegExp(`^${l.voiceInterviews} voice interviews?\\b`), `${l.voiceInterviews} voice interviews`)
+      say(l.voiceInterviews === 0 ? /^No video interviews/ : new RegExp(`^${l.voiceInterviews} video interviews?\\b`), `${l.voiceInterviews} video interviews`)
       say(l.jobSearches === UNLIMITED ? /^Unlimited job searches/ : new RegExp(`^${l.jobSearches} job searches`), `${l.jobSearches} job searches`)
       say(l.pdfExports === UNLIMITED ? /^Unlimited PDF exports/ : l.pdfExports === 0 ? /^No PDF exports/ : new RegExp(`^${l.pdfExports} PDF exports`), `${l.pdfExports} PDF exports`)
       say(has(plan, 'resume_rewrite') ? /^Resume rewrite$/ : /^Resume rewrite not included$/, 'resume rewrite')
@@ -765,27 +774,37 @@ test.describe('pricing page: what it says (desktop)', () => {
         else await expect.soft(card, `${plan.name}: shows the billing period`).toContainText(plan.duration_days === 365 ? '/ year' : '/ month')
       }
 
-      // yearly plans: the monthly equivalent, the saving and the honest comparison with the monthly twin
+      // yearly plans: the monthly equivalent sits under the price. The saving and the honest comparison with the monthly twin are the
+      // answer to the first quick question in the card (the answer is in the page even while the question is closed).
       if (plan.duration_days === 365) {
         const twin = planNamed(plan.code.replace(/_yearly$/, '_monthly'))
         await expect.soft(card, `${plan.name}: monthly equivalent`).toContainText(`About ${formatInr(plan.price_paise / 12)} a month`)
-        await expect.soft(card, `${plan.name}: saving against twelve monthly payments`).toContainText(`Costs ${formatInr(twin.price_paise * 12 - plan.price_paise)} less than twelve ${twin.name} payments.`)
+        const compare = card.locator(`details#tq-${plan.code}-yearly`)
+        await expect.soft(compare.locator('summary'), `${plan.name}: the first question compares it with ${twin.name}`).toContainText(`How does it compare with ${twin.name}?`)
+        await expect.soft(compare, `${plan.name}: saving against twelve monthly payments`).toContainText(`Costs ${formatInr(twin.price_paise * 12 - plan.price_paise)} less than twelve ${twin.name} payments.`)
         const lt = planLimits(twin)
         const same = usableAiActions(twin) === usable && lt.textInterviews === l.textInterviews && lt.voiceInterviews === l.voiceInterviews
-        await expect.soft(card, `${plan.name}: compares its limits with ${twin.name}`).toContainText(same ? `Same monthly limits as ${twin.name}.` : `Lower monthly limits than ${twin.name}`)
+        await expect.soft(compare, `${plan.name}: compares its limits with ${twin.name}`).toContainText(same ? `Same monthly limits as ${twin.name}.` : `Lower monthly limits than ${twin.name}`)
+      } else {
+        await expect.soft(card.locator(`details#tq-${plan.code}-yearly`), `${plan.name}: a plan that is not yearly has no comparison question`).toHaveCount(0)
       }
     }
 
-    // the Free plan's real number, spelled out
+    // the Free plan's real numbers, spelled out: the AI actions it really allows and, when it works for a few days, for how long
     const free = planNamed('free')
-    await expect.soft(page.locator('article[data-plan="free"]')).toContainText(`${usableAiActions(free)} AI actions a month`)
+    const freeCard = page.locator('article[data-plan="free"]')
+    await expect.soft(freeCard, 'Free: the AI actions it really allows').toContainText(`${usableAiActions(free)} AI actions${FREE_WINDOWED ? '' : ' a month'}`)
+    if (FREE_WINDOWED) {
+      await expect.soft(freeCard, 'Free: says how long it works').toContainText(`${daysText(FREE_DAYS)} of access`)
+      await expect.soft(freeCard, 'Free: does not promise a monthly allowance').not.toContainText(/AI actions a month/)
+    }
 
-    // the extra voice interview
+    // the extra video interview
     const voice = page.locator('#extra-voice-interview')
-    await expect.soft(voice, 'extra voice interview: name').toContainText(VOICE_PACK.name)
-    await expect.soft(voice, 'extra voice interview: price').toContainText(formatInr(VOICE_PACK.price_paise))
-    await expect.soft(voice, 'extra voice interview: one-time').toContainText('does not renew')
-    await expect.soft(voice, 'extra voice interview: not transferable').toContainText('cannot be transferred')
+    await expect.soft(voice, 'extra video interview: name').toContainText(VOICE_PACK.name)
+    await expect.soft(voice, 'extra video interview: price').toContainText(formatInr(VOICE_PACK.price_paise))
+    await expect.soft(voice, 'extra video interview: one-time').toContainText('does not renew')
+    await expect.soft(voice, 'extra video interview: not transferable').toContainText('cannot be transferred')
 
     // the tax line, word for word as in the FAQ
     await expect.soft(page.locator('main'), 'the tax line').toContainText('Prices are in Indian rupees and include applicable taxes, if any.')
@@ -809,12 +828,19 @@ test.describe('pricing page: what it says (desktop)', () => {
       else await expect.soft(cell('Text interviews'), `table: ${plan.name} text interviews`).toContainText(String(l.textInterviews))
       if (l.pdfExports === 0) await expect.soft(cell('PDF exports'), `table: ${plan.name} has no PDF exports`).toContainText('Not included')
       await expect.soft(cell('Resume rewrite'), `table: ${plan.name} resume rewrite`).toContainText(has(plan, 'resume_rewrite') ? 'Within AI actions' : 'Not included')
-      if (l.voiceInterviews === 0) await expect.soft(cell('Voice interviews'), `table: ${plan.name} has no voice interviews`).toContainText('Not included')
-      else await expect.soft(cell('Voice interviews'), `table: ${plan.name} voice interviews`).toContainText(String(l.voiceInterviews))
+      if (l.voiceInterviews === 0) await expect.soft(cell('Video interviews'), `table: ${plan.name} has no video interviews`).toContainText('Not included')
+      else await expect.soft(cell('Video interviews'), `table: ${plan.name} video interviews`).toContainText(String(l.voiceInterviews))
       await expect.soft(cell('Resume builder, job tracker and analytics dashboard'), `table: ${plan.name} builder, tracker, analytics`).toContainText('Unlimited')
       await expect.soft(cell('Career coach'), `table: ${plan.name} career coach`).toContainText(has(plan, 'career_coach') ? 'Within AI actions' : 'Not included')
     }
     expect.soft(await region.locator('tbody tr').count(), 'table: at least ten rows').toBeGreaterThanOrEqual(10)
+    // the video interview is what the product is built around, so its row comes straight after how you pay
+    await expect.soft(region.locator('tbody tr').nth(1).locator('th'), 'table: the video interview row is the first row after "How you pay"').toHaveText('Video interviews')
+    // a plan with a time window says it, in the cells that carry a number
+    if (FREE_WINDOWED) {
+      const free = planNamed('free')
+      await expect.soft(row('AI actions').locator('td').nth(column(free) - 1), 'table: the Free plan counts its AI actions over its days').toContainText(`during the ${daysText(FREE_DAYS)}`)
+    }
   })
 
   test('structured data and the FAQ match the catalog', async ({ page }) => {
@@ -823,7 +849,7 @@ test.describe('pricing page: what it says (desktop)', () => {
     const nodes = blocks.flatMap((d) => (d && Array.isArray(d['@graph']) ? d['@graph'] : [d]))
 
     const products = nodes.filter((n) => n && n['@type'] === 'Product')
-    expect.soft(products.length, 'structured data: one Product per plan, plus the extra voice interview').toBe(SEED_PLANS.length + 1)
+    expect.soft(products.length, 'structured data: one Product per plan, plus the extra video interview').toBe(SEED_PLANS.length + 1)
     for (const plan of [...SEED_PLANS, VOICE_PACK]) {
       const product = products.find((p) => p.name.endsWith(plan.name))
       expect.soft(!!product, `structured data: has a Product for ${plan.name}`).toBe(true)
@@ -868,7 +894,7 @@ test.describe('pricing page: what it says (desktop)', () => {
     }
     const voice = page.locator('#extra-voice-interview')
     await voice.getByRole('button', { name: `Buy for ${formatInr(VOICE_PACK.price_paise)}` }).click()
-    await expect.soft(voice.getByTestId('checkout-notice'), 'extra voice interview: the button says payments are not open yet').toContainText('Payments open soon')
+    await expect.soft(voice.getByTestId('checkout-notice'), 'extra video interview: the button says payments are not open yet').toContainText('Payments open soon')
     wanted.push(VOICE_PACK.code)
 
     expect(asked.map((body) => body.planCode), 'each click asked for exactly the plan it belongs to').toEqual(wanted)
@@ -880,8 +906,11 @@ test.describe('pricing page: what it says (desktop)', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 // "Which plan fits me?" (app/pricing/PlanFinder.jsx): two rows of answers, and the suggestion that appears under them.
-const DURATION_ANSWERS = ['About a week', 'A month or two', 'Most of a year']
-const NEED_ANSWERS = ['Check my resume', 'Improve my resume', 'Practise text interviews', 'Practise voice or video interviews', 'Career coach and LinkedIn review']
+// When the Free plan works for a few days, the helper has a first answer for it ("Just a quick look"): the Free plan is suggested for that
+// answer and for none of the others.
+const QUICK_ANSWER = 'Just a quick look'
+const DURATION_ANSWERS = [...(FREE_WINDOWED ? [QUICK_ANSWER] : []), 'About a week', 'A month or two', 'Most of a year']
+const NEED_ANSWERS = ['Check my resume', 'Improve my resume', 'Practise text interviews', 'Practise video interviews', 'Career coach and LinkedIn review']
 const finderOf = (page) => page.getByRole('group', { name: /Not sure which plan/ })
 const answerLabel = (finder, text) => finder.locator('label', { hasText: text }).first()
 
@@ -960,23 +989,45 @@ test.describe('pricing page: it reacts to the reader (desktop)', () => {
     await expect(finder.getByRole('radio', { name: /Improve my resume/ })).not.toBeChecked()
   })
 
-  test('the helper adds one extra voice interview where a plan has none, and says what it comes to in all', async ({ page }) => {
+  test('a video interview comes with the suggestion, and one extra interview is added only to a plan that has none', async ({ page }) => {
     await open(page, '/pricing')
     await rejectCookies(page)
     const finder = finderOf(page)
     const marked = page.locator('article[data-pick]')
-    const trial = planNamed('trial_pass')
 
+    // What the helper must say about the extra video interview for the plan it marked: nothing when the plan has one, else its price and the total.
+    const expectExtra = async (where) => {
+      const plan = planNamed(await marked.getAttribute('data-plan'))
+      if (planLimits(plan).voiceInterviews !== 0) {
+        await expect(finder, `${where}: ${plan.name} has a video interview, so none is added`).not.toContainText('extra video interview')
+      } else {
+        await expect(finder, `${where}: says what the extra video interview costs`).toContainText(`Plus ${formatInr(VOICE_PACK.price_paise)} for 1 extra video interview`)
+        await expect(finder, `${where}: says what it comes to in all`).toContainText(`${formatInr(plan.price_paise + VOICE_PACK.price_paise)} in all`)
+      }
+      return plan
+    }
+
+    // a week of video interviews: the Trial Pass, which names the video interview it includes
     await answerLabel(finder, 'About a week').click()
-    await answerLabel(finder, 'Practise voice or video interviews').click()
-    await expect(marked, 'a week of voice interviews: the Trial Pass').toHaveAttribute('data-plan', 'trial_pass')
-    await expect(finder, 'says what the extra voice interview costs').toContainText(`Plus ${formatInr(VOICE_PACK.price_paise)} for 1 extra voice interview`)
-    await expect(finder, 'says what it comes to in all').toContainText(`${formatInr(trial.price_paise + VOICE_PACK.price_paise)} in all`)
+    await answerLabel(finder, 'Practise video interviews').click()
+    await expect(marked, 'a week of video interviews: the Trial Pass').toHaveAttribute('data-plan', 'trial_pass')
+    const trial = await expectExtra('a week of video interviews')
+    if (planLimits(trial).voiceInterviews !== 0) {
+      await expect(finder, 'the suggestion names the video interview that comes with the plan').toContainText(`${planLimits(trial).voiceInterviews} video interview`)
+    }
 
-    // a plan that already includes a voice interview needs no extra one
+    // a month: Basic Monthly
     await answerLabel(finder, 'A month or two').click()
-    await expect(marked, 'a month of voice interviews: Basic Monthly').toHaveAttribute('data-plan', 'basic_monthly')
-    await expect(finder, 'no extra voice interview is added').not.toContainText('extra voice interview')
+    await expect(marked, 'a month of video interviews: Basic Monthly').toHaveAttribute('data-plan', 'basic_monthly')
+    await expectExtra('a month of video interviews')
+
+    // a quick look when the Free plan has no video interview: the shortest plan that has one, and the helper says why it is not the Free plan
+    if (FREE_WINDOWED) {
+      await answerLabel(finder, QUICK_ANSWER).click()
+      await expect(marked, 'a quick look at video interviews: the Trial Pass').toHaveAttribute('data-plan', 'trial_pass')
+      await expect(finder, 'says why it is not the Free plan').toContainText('The Free plan does not have everything above')
+      await expectExtra('a quick look at video interviews')
+    }
   })
 
   test('a yearly suggestion says what it saves and how its monthly limits compare, and the Free plan says there is nothing to pay', async ({ page }) => {
@@ -995,11 +1046,26 @@ test.describe('pricing page: it reacts to the reader (desktop)', () => {
     await expect(finder, 'says how its monthly limits compare').toContainText(same ? `Same monthly limits as ${twin.name}.` : `Lower monthly limits than ${twin.name}`)
 
     // checking a resume needs nothing a free account lacks
-    await answerLabel(finder, 'A month or two').click()
-    await answerLabel(finder, 'Check my resume').click()
-    await expect(marked, 'checking a resume: the Free plan').toHaveAttribute('data-plan', 'free')
-    await expect(finder, 'the Free plan costs nothing').toContainText('Nothing to pay')
-    await expect(finder.getByRole('button', { name: `See ${planNamed('free').name} below` })).toBeVisible()
+    const free = planNamed('free')
+    if (FREE_WINDOWED) {
+      // the Free plan works for a few days: that suits a quick look, and the suggestion says what happens when the days end
+      await answerLabel(finder, QUICK_ANSWER).click()
+      await answerLabel(finder, 'Check my resume').click()
+      await expect(marked, 'a quick look at a resume: the Free plan').toHaveAttribute('data-plan', 'free')
+      await expect(finder, 'the Free plan costs nothing').toContainText('Nothing to pay')
+      await expect(finder, 'it says how long the tools work, and that they then lock').toContainText(`The tools work for ${daysText(FREE_DAYS)} from sign-up, then they lock.`)
+      await expect(finder.getByRole('button', { name: `See ${free.name} below` })).toBeVisible()
+      // for a month the Free plan is not enough: a paid plan, with a note that one quick check costs nothing
+      await answerLabel(finder, 'A month or two').click()
+      await expect(marked, 'a month of resume checks: Basic Monthly').toHaveAttribute('data-plan', 'basic_monthly')
+      await expect(finder, 'it points out that one quick check costs nothing').toContainText(`If one quick check is all you want, the Free plan works for ${daysText(FREE_DAYS)} at no cost.`)
+    } else {
+      await answerLabel(finder, 'A month or two').click()
+      await answerLabel(finder, 'Check my resume').click()
+      await expect(marked, 'checking a resume: the Free plan').toHaveAttribute('data-plan', 'free')
+      await expect(finder, 'the Free plan costs nothing').toContainText('Nothing to pay')
+      await expect(finder.getByRole('button', { name: `See ${free.name} below` })).toBeVisible()
+    }
   })
 
   test('every pair of answers leads to one real plan, and only that plan\'s card is marked', async ({ page }) => {
@@ -1022,15 +1088,17 @@ test.describe('pricing page: it reacts to the reader (desktop)', () => {
         await expect.soft(finder, `${where}: shows the plan's price`).toContainText(plan.price_paise ? formatInr(plan.price_paise) : 'Free')
         const words = await finder.innerText()
         expect.soft(words.match(FORBIDDEN_TEXT), `${where}: no placeholder or broken text`).toBeFalsy()
-        // what the answer asks for must be in the plan (a voice answer may be met by one extra voice interview)
+        // a Free plan that works for a few days is suggested for a quick look and for nothing longer
+        if (plan.code === 'free' && FREE_WINDOWED) expect.soft(duration, `${where}: the Free plan is only suggested for a quick look`).toBe(QUICK_ANSWER)
+        // what the answer asks for must be in the plan (a video answer may be met by one extra video interview)
         const l = planLimits(plan)
         if (NEED_ANSWERS.indexOf(need) >= 1) expect.soft(has(plan, 'resume_rewrite', 'cover_letter_generation') && l.pdfExports !== 0, `${where}: ${plan.name} has the resume tools`).toBe(true)
         if (NEED_ANSWERS.indexOf(need) >= 2) expect.soft(l.textInterviews !== 0, `${where}: ${plan.name} has text interviews`).toBe(true)
-        if (NEED_ANSWERS.indexOf(need) >= 3) expect.soft(l.voiceInterviews !== 0 || /extra voice interview/.test(words), `${where}: ${plan.name} has a voice interview, or one is added`).toBe(true)
+        if (NEED_ANSWERS.indexOf(need) >= 3) expect.soft(l.voiceInterviews !== 0 || /extra video interview/.test(words), `${where}: ${plan.name} has a video interview, or one is added`).toBe(true)
         if (NEED_ANSWERS.indexOf(need) >= 4) expect.soft(has(plan, 'career_coach', 'linkedin_analysis'), `${where}: ${plan.name} has the coach and the LinkedIn review`).toBe(true)
       }
     }
-    expect.soft(seen.size, `the fifteen pairs of answers reach at least four different plans (reached ${[...seen].join(', ')})`).toBeGreaterThanOrEqual(4)
+    expect.soft(seen.size, `the ${DURATION_ANSWERS.length * NEED_ANSWERS.length} pairs of answers reach at least four different plans (reached ${[...seen].join(', ')})`).toBeGreaterThanOrEqual(4)
   })
 
   test('the section bar stays under the header, jumps to a section and lights the one being read', async ({ page }) => {
@@ -1041,7 +1109,7 @@ test.describe('pricing page: it reacts to the reader (desktop)', () => {
     const lit = bar.locator('a[aria-current="location"]')
     const filled = () => page.getByTestId('reading-bar').evaluate((el) => Number((el.style.transform.match(/scaleX\(([\d.]+)\)/) || [])[1] || 0))
 
-    for (const [label, id] of [['Compare', 'compare'], ['Questions', 'faq'], ['Voice interview', 'extra-voice-interview'], ['Plans', 'plans']]) {
+    for (const [label, id] of [['Compare', 'compare'], ['Questions', 'faq'], ['Video interviews', 'video-interview'], ['Plans', 'plans']]) {
       await bar.getByRole('link', { name: label }).click()
       const top = await settledTop(page, page.locator(`#${id}`))
       expect.soft(lands(top), `${label}: the section lands under the header and the bar (top edge at ${top}px)`).toBe(true)
@@ -1127,8 +1195,415 @@ test.describe('pricing page: it reacts to the reader (desktop)', () => {
   })
 })
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The quick questions inside the plan cards (app/pricing/TileQuestions.jsx, the slide is TileMotion in packages/seo/PageChrome.jsx)
+// ---------------------------------------------------------------------------------------------------------------------
+
+// The slide is added by the page's scripts, which in `next dev` start a moment after the page has loaded. React puts its mark on a
+// page element when it takes the element over, and the effect that listens for clicks runs just after that.
+async function scriptsReady(page) {
+  await page.waitForFunction(() => {
+    const el = document.querySelector('details.tq')
+    return Boolean(el) && Object.keys(el).some((key) => key.startsWith('__reactFiber'))
+  }, null, { timeout: 60_000 })
+  await page.waitForTimeout(200)
+}
+
+// Clicks a question the way a visitor does, then writes down, frame by frame, how the question and its answer look. The click and the
+// readings both happen inside the page, so a slow test runner cannot make the slide look faster or slower than it was.
+// `watch` lists other questions to write down too (the ones that should close when this one opens).
+async function clickAndWatch(page, id, { watch = [], ms = 900 } = {}) {
+  return page.evaluate(async ({ id, watch, ms }) => {
+    // The room the answer takes inside its question: the question's own height without its heading line and its border. (The height of
+    // the answer's box is not used: the browser still reports a natural height for the box of an answer that is closed.)
+    const read = (el) => {
+      const panel = el.querySelector('.tq-panel')
+      const frame = el.ownerDocument.defaultView.getComputedStyle(el)
+      const edges = ['borderTopWidth', 'borderBottomWidth', 'paddingTop', 'paddingBottom'].reduce((sum, key) => sum + (parseFloat(frame[key]) || 0), 0)
+      const room = el.getBoundingClientRect().height - el.querySelector('summary').getBoundingClientRect().height - edges
+      return {
+        state: el.dataset.state || '',
+        open: el.open,
+        height: Math.max(0, Math.round(room)),
+        opacity: Number(getComputedStyle(panel).opacity),
+        arrow: getComputedStyle(el.querySelector('.tq-chev')).transform,
+      }
+    }
+    const question = document.getElementById(id)
+    const others = watch.map((other) => document.getElementById(other))
+    const frames = []
+    const start = performance.now()
+    question.querySelector('summary').click()
+    while (performance.now() - start < ms) {
+      frames.push({ at: Math.round(performance.now() - start), ...read(question), others: others.map(read) })
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+    }
+    return frames
+  }, { id, watch, ms })
+}
+
+// Clicks a question the way a visitor does and looks at the slide that the click starts. The slide is a Web Animation, so instead of
+// hoping that a slow test machine draws enough frames to catch it half way, this reads it as it starts, stops it at its middle, reads the
+// page there, and lets it finish. `watch` lists other questions to read too (the ones that should close when this one opens).
+async function slideOf(page, id, { at = 0.5, watch = [] } = {}) {
+  return page.evaluate(async ({ id, at, watch }) => {
+    // The room the answer takes inside its question: the question's own height without its heading line and its border. (The height of
+    // the answer's box is not used: the browser still reports a natural height for the box of an answer that is closed.)
+    const roomOf = (el) => {
+      const frame = getComputedStyle(el)
+      const edges = ['borderTopWidth', 'borderBottomWidth', 'paddingTop', 'paddingBottom'].reduce((sum, key) => sum + (parseFloat(frame[key]) || 0), 0)
+      return Math.max(0, Math.round(el.getBoundingClientRect().height - el.querySelector('summary').getBoundingClientRect().height - edges))
+    }
+    const read = (el) => {
+      const panel = el.querySelector('.tq-panel')
+      const animation = panel.getAnimations()[0]
+      const keys = animation ? animation.effect.getKeyframes() : []
+      return {
+        state: el.dataset.state || '',
+        open: el.open,
+        room: roomOf(el),
+        opacity: Number(getComputedStyle(panel).opacity),
+        arrow: getComputedStyle(el.querySelector('.tq-chev')).transform,
+        animations: panel.getAnimations().length,
+        from: keys[0] ? parseFloat(keys[0].height) : null,
+        to: keys[1] ? parseFloat(keys[1].height) : null,
+        fromOpacity: keys[0] ? Number(keys[0].opacity) : null,
+        toOpacity: keys[1] ? Number(keys[1].opacity) : null,
+        duration: animation ? animation.effect.getTiming().duration : null,
+      }
+    }
+    const settled = (els) => els.every((el) => (el.dataset.state || '') === '' || el.dataset.state === 'open')
+    const question = document.getElementById(id)
+    const all = [question, ...watch.map((other) => document.getElementById(other))]
+    const start = { question: read(question), others: all.slice(1).map(read) }
+    question.querySelector('summary').click()
+    const started = { question: read(question), others: all.slice(1).map(read) }
+    // stop every slide at the wanted point and look at the page there
+    const slides = all.flatMap((el) => el.querySelector('.tq-panel').getAnimations())
+    for (const animation of slides) { animation.pause(); animation.currentTime = animation.effect.getTiming().duration * at }
+    const middle = { question: read(question), others: all.slice(1).map(read) }
+    // let them run to the end and wait for the page to settle (the slides report that they are finished a moment later)
+    for (const animation of slides) animation.finish()
+    for (let i = 0; i < 100 && !settled(all); i += 1) await new Promise((resolve) => setTimeout(resolve, 50))
+    await new Promise((resolve) => setTimeout(resolve, 700)) // the arrow turns by a CSS transition of its own
+    const end = { question: read(question), others: all.slice(1).map(read) }
+    return { start, started, middle, end }
+  }, { id, at, watch })
+}
+
+// What a panel must not be left with once it has stopped moving: an animation that holds its height, or a height written into the page.
+const leftovers = (page, id) => page.evaluate((target) => {
+  const panel = document.getElementById(target).querySelector('.tq-panel')
+  return { animations: panel.getAnimations().length, style: panel.getAttribute('style') }
+}, id)
+
+test.describe('pricing page: the quick questions inside the plan cards (desktop)', () => {
+  test.use({ viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height } })
+
+  test('every plan card has its quick questions: closed to begin with, with the answers already in the page', async ({ page }) => {
+    const { problems } = await open(page, '/pricing')
+    await rejectCookies(page)
+    for (const plan of SEED_PLANS) {
+      const card = page.locator(`article[data-plan="${plan.code}"]`)
+      const group = card.getByRole('group', { name: `Quick answers about ${plan.name}` })
+      await expect.soft(group, `${plan.name}: has its quick answers`).toBeVisible()
+      const questions = group.locator('details.tq')
+      const n = await questions.count()
+      expect.soft(n >= 1 && n <= 3, `${plan.name}: one to three questions (found ${n})`).toBe(true)
+      await expect.soft(group.locator('details.tq[open]'), `${plan.name}: every question starts closed`).toHaveCount(0)
+      const groups = await questions.evaluateAll((els) => els.map((el) => el.getAttribute('data-group')))
+      expect.soft(groups.every((g) => g === plan.code), `${plan.name}: its questions share one group (${JSON.stringify(groups)})`).toBe(true)
+      for (let i = 0; i < n; i += 1) {
+        const q = questions.nth(i)
+        const label = `${plan.name} / question ${i + 1}`
+        await expect.soft(q.locator('summary'), `${label}: the question is on screen`).toBeVisible()
+        await expect.soft(q.locator('.tq-panel'), `${label}: the answer is hidden while the question is closed`).toBeHidden()
+        const answer = ((await q.locator('.tq-answer').textContent()) || '').trim()
+        expect.soft(answer.length > 40, `${label}: the answer is in the page even while closed (${answer.length} characters)`).toBe(true)
+        expect.soft(answer.match(FORBIDDEN_TEXT), `${label}: no placeholder or broken text in the answer`).toBeFalsy()
+        const asked = ((await q.locator('summary').innerText()) || '').trim()
+        expect.soft(asked.endsWith('?'), `${label}: "${asked}" is a question`).toBe(true)
+      }
+    }
+    // a question is a button inside a card, not a heading in the outline of the page
+    await expect.soft(page.locator('article[data-plan] details.tq :is(h1, h2, h3, h4, h5, h6)'), 'a card question is not a heading').toHaveCount(0)
+    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
+  })
+
+  test('the questions people ask first are on the cards, and each opens to an answer that matches the catalog', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    const trial = planNamed('trial_pass')
+    const free = planNamed('free')
+    const ask = async (code, key, question) => {
+      const q = page.locator(`details#tq-${code}-${key}`)
+      await expect.soft(q.locator('summary'), `${code}: asks "${question}"`).toHaveText(question)
+      await q.locator('summary').click()
+      await expect(q, `${code}: "${question}" opens`).toHaveAttribute('data-state', 'open')
+      const answer = q.locator('.tq-answer')
+      await expect.soft(answer, `${code}: the answer of "${question}" can be read`).toBeVisible()
+      return answer
+    }
+
+    // What is the Trial Pass?
+    const what = await ask('trial_pass', 'what', 'What is the Trial Pass?')
+    await expect.soft(what, 'the Trial Pass answer gives the price').toContainText(formatInr(trial.price_paise))
+    await expect.soft(what, 'the Trial Pass answer gives the length').toContainText(`${trial.duration_days} days`)
+    await expect.soft(what, 'the Trial Pass answer names its video interview').toContainText(`${planLimits(trial).voiceInterviews} video interview`)
+    const trialRenew = await ask('trial_pass', 'renew', 'Does the Trial Pass renew automatically?')
+    await expect.soft(trialRenew, 'the Trial Pass does not renew, in either way of selling').toContainText(/^\s*No\./)
+
+    // What does the Free plan include?
+    const includes = await ask('free', 'includes', 'What does the Free plan include?')
+    await expect.soft(includes, 'the Free answer gives the AI actions it really allows').toContainText(`${usableAiActions(free)} AI actions`)
+    await expect.soft(includes, 'the Free answer names the Trial Pass as the next step').toContainText(trial.name)
+    if (FREE_WINDOWED) {
+      await expect.soft(includes, 'the Free answer says how long it works').toContainText(daysText(FREE_DAYS))
+      const after = await ask('free', 'after', `What happens after the ${daysText(FREE_DAYS)}?`)
+      await expect.soft(after, 'the tools lock, and saved work stays').toContainText(/lock/)
+      await expect.soft(after, 'saved work stays').toContainText(/still sign in/)
+    }
+
+    // Do the plans renew automatically?
+    for (const plan of SEED_PLANS.filter((p) => p.price_paise > 0 && !p.trial)) {
+      const renew = await ask(plan.code, 'renew', 'Does this plan renew automatically?')
+      await expect.soft(renew, `${plan.name}: the renewal answer says what really happens`).toContainText(PASSES ? /^\s*No\./ : /^\s*Yes\./)
+      if (!PASSES) await expect.soft(renew, `${plan.name}: and how to cancel`).toContainText('Cancel renewal')
+      else await expect.soft(renew, `${plan.name}: nothing to cancel`).toContainText('nothing to cancel')
+    }
+  })
+
+  test('a question opens with a slide and a turning arrow, another question of the card closes the first, and a second click closes it', async ({ page }) => {
+    const { problems } = await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    const renew = 'tq-basic_monthly-renew'
+    const refund = 'tq-basic_monthly-refund'
+    await page.locator(`#${renew}`).scrollIntoViewIfNeeded()
+
+    // 1. opening: the answer grows from nothing to its full height and fades in, and the arrow turns
+    const opening = await slideOf(page, renew)
+    const a = opening.started.question
+    expect.soft(a.state, 'the click starts the slide at once').toBe('opening')
+    expect.soft(a.open, 'the question counts as open while it slides, so the answer is drawn').toBe(true)
+    expect.soft(a.animations, 'one slide is running').toBe(1)
+    expect.soft(a.from, 'the answer starts from nothing').toBe(0)
+    expect.soft(a.to > 40, `and grows to its full height (${a.to}px)`).toBe(true)
+    expect.soft(a.fromOpacity === 0 && a.toOpacity === 1, 'while it fades in').toBe(true)
+    expect.soft(a.duration >= 200 && a.duration <= 1000, `in a moment (${a.duration}ms)`).toBe(true)
+    const half = opening.middle.question
+    expect.soft(half.room > 2 && half.room < a.to - 2, `half way through the answer is part open (${half.room}px of ${a.to}px)`).toBe(true)
+    expect.soft(half.opacity > 0 && half.opacity < 1, `and part faded in (${half.opacity})`).toBe(true)
+    expect.soft(opening.end.question.open && opening.end.question.state === 'open', 'when the slide is over the question is open').toBe(true)
+    expect.soft(Math.abs(opening.end.question.room - a.to) <= 2, `with the full answer showing (${opening.end.question.room}px)`).toBe(true)
+    expect.soft(opening.end.question.arrow !== opening.start.question.arrow, `the arrow has turned (${opening.start.question.arrow} -> ${opening.end.question.arrow})`).toBe(true)
+    await expect.soft(page.locator(`#${renew} .tq-answer`), 'the answer can be read').toBeVisible()
+    await shot(page, 'pricing-question-open-desktop')
+
+    // 2. a second question in the same card: the first slides shut while the second slides open
+    const swap = await slideOf(page, refund, { watch: [renew] })
+    const closing = swap.started.others[0]
+    expect.soft(closing.state, 'the question that was open starts to close at once').toBe('closing')
+    expect.soft(closing.from > 40 && closing.to === 0, `from its full height to nothing (${closing.from}px to ${closing.to}px)`).toBe(true)
+    expect.soft(swap.started.question.state, 'and the one that was clicked starts to open').toBe('opening')
+    expect.soft(swap.middle.others[0].room > 2 && swap.middle.others[0].room < closing.from - 2, `half way, the first answer is part shut (${swap.middle.others[0].room}px of ${closing.from}px)`).toBe(true)
+    expect.soft(swap.end.others[0].open || swap.end.others[0].state !== '', 'at the end the first question is closed').toBe(false)
+    expect.soft(swap.end.question.open && swap.end.question.state === 'open', 'and the second is open').toBe(true)
+    await expect.soft(page.locator(`#${renew}`).locator('xpath=ancestor::article').locator('details.tq[open]'), 'the card has one open question, not two').toHaveCount(1)
+
+    // 3. a click on the open question closes it, a little faster than it opened
+    const shutting = await slideOf(page, refund)
+    const s = shutting.started.question
+    expect.soft(s.state, 'a click on an open question starts to close it').toBe('closing')
+    expect.soft(s.from > 40 && s.to === 0 && s.fromOpacity === 1 && s.toOpacity === 0, 'the answer shrinks to nothing and fades out').toBe(true)
+    expect.soft(s.duration <= a.duration, `closing is not slower than opening (${s.duration}ms against ${a.duration}ms)`).toBe(true)
+    expect.soft(shutting.middle.question.room > 2 && shutting.middle.question.room < s.from - 2, `half way, the answer is part shut (${shutting.middle.question.room}px of ${s.from}px)`).toBe(true)
+    expect.soft(shutting.end.question.open || shutting.end.question.state !== '', 'at the end it is closed').toBe(false)
+    expect.soft(shutting.end.question.room, 'and takes no room').toBe(0)
+
+    // 4. nothing is left behind by the slide
+    for (const id of [renew, refund]) expect.soft(await leftovers(page, id), `${id}: no animation or height is left on the answer`).toEqual({ animations: 0, style: null })
+    expect.soft(problems, 'no uncaught error and no console error while the questions move').toEqual([])
+  })
+
+  test('a click while a question is still moving turns it round from where it is', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    const id = 'tq-premium_monthly-renew'
+    await page.locator(`#${id}`).scrollIntoViewIfNeeded()
+    const turn = await page.evaluate(async (target) => {
+      const q = document.getElementById(target)
+      const panel = q.querySelector('.tq-panel')
+      const summary = q.querySelector('summary')
+      const room = () => {
+        const frame = getComputedStyle(q)
+        const edges = ['borderTopWidth', 'borderBottomWidth', 'paddingTop', 'paddingBottom'].reduce((sum, key) => sum + (parseFloat(frame[key]) || 0), 0)
+        return Math.max(0, Math.round(q.getBoundingClientRect().height - summary.getBoundingClientRect().height - edges))
+      }
+      summary.click() // starts to open
+      const first = panel.getAnimations()[0]
+      first.pause()
+      first.currentTime = first.effect.getTiming().duration * 0.4 // part way
+      const part = { room: room(), opacity: Number(getComputedStyle(panel).opacity), state: q.dataset.state || '' }
+      summary.click() // the second click, while it is part open
+      const second = panel.getAnimations()[0]
+      const keys = second ? second.effect.getKeyframes() : []
+      const after = {
+        state: q.dataset.state || '',
+        animations: panel.getAnimations().length,
+        from: parseFloat(keys[0] && keys[0].height),
+        to: parseFloat(keys[1] && keys[1].height),
+        fromOpacity: Number(keys[0] && keys[0].opacity),
+        firstIs: first.playState,
+      }
+      if (second) second.finish()
+      for (let i = 0; i < 100 && (q.dataset.state || '') !== ''; i += 1) await new Promise((resolve) => setTimeout(resolve, 50))
+      return { part, after, end: { open: q.open, state: q.dataset.state || '', room: room() } }
+    }, id)
+    expect.soft(turn.part.state, 'the question was still opening').toBe('opening')
+    expect.soft(turn.part.room > 2, `and the answer was part open (${turn.part.room}px)`).toBe(true)
+    expect.soft(turn.after.state, 'the second click turns it round and it starts to close').toBe('closing')
+    expect.soft(turn.after.animations, 'one slide is running, not two on top of each other').toBe(1)
+    expect.soft(turn.after.firstIs, 'the first slide was stopped').toBe('idle')
+    expect.soft(Math.abs(turn.after.from - turn.part.room) <= 2, `it closes from where it was (${turn.part.room}px, then from ${turn.after.from}px), not from the top or the bottom`).toBe(true)
+    expect.soft(turn.after.to, 'and goes down to nothing').toBe(0)
+    expect.soft(Math.abs(turn.after.fromOpacity - turn.part.opacity) <= 0.05, `with the fade picked up where it was (${turn.part.opacity}, then ${turn.after.fromOpacity})`).toBe(true)
+    expect.soft(turn.end.open === false && turn.end.state === '' && turn.end.room === 0, `at rest the question is closed (${JSON.stringify(turn.end)})`).toBe(true)
+    expect.soft(await leftovers(page, id), 'nothing is left on the answer').toEqual({ animations: 0, style: null })
+  })
+
+  test('questions in different cards do not close each other', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    const a = page.locator('details#tq-basic_monthly-renew')
+    const b = page.locator('details#tq-premium_monthly-renew')
+    const c = page.locator('details#tq-premium_monthly-refund')
+    await a.scrollIntoViewIfNeeded()
+    await a.locator('summary').click()
+    await expect(a).toHaveAttribute('data-state', 'open')
+    await b.locator('summary').click()
+    await expect(b).toHaveAttribute('data-state', 'open')
+    await expect.soft(a, 'opening a question in another card leaves this one open').toHaveAttribute('open', '')
+    await c.locator('summary').click()
+    await expect(c).toHaveAttribute('data-state', 'open')
+    await expect(b, 'a second question in the same card closes the first').not.toHaveAttribute('open', '')
+    await expect.soft(a, 'and the other card still has its question open').toHaveAttribute('open', '')
+    await shot(page, 'pricing-questions-open-two-cards-desktop')
+  })
+
+  test('the keyboard works: Enter opens a question, Space closes it, and the focus stays on it', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    const q = page.locator('details#tq-trial_pass-what')
+    const summary = q.locator('summary')
+    await summary.focus()
+    await expect(summary, 'a question can be reached with the keyboard').toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(q, 'Enter opens it').toHaveAttribute('data-state', 'open')
+    await expect(summary, 'the focus stays on the question').toBeFocused()
+    await page.keyboard.press('Space')
+    await expect(q, 'Space closes it').not.toHaveAttribute('open', '')
+    await expect(summary, 'the focus is still on the question').toBeFocused()
+    // Tab moves on to the next question of the card
+    await page.keyboard.press('Tab')
+    await expect(page.locator('details#tq-trial_pass-renew > summary'), 'Tab moves to the next question').toBeFocused()
+  })
+
+  test('an answer that opens near the bottom of the screen is brought into view', async ({ page }) => {
+    await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    const q = page.locator('details#tq-premium_monthly-refund')
+    // put the question just above the bottom edge, where its answer would open below the screen
+    await q.evaluate((el) => {
+      const top = el.getBoundingClientRect().top + window.scrollY
+      window.scrollTo(0, top - (window.innerHeight - 110))
+    })
+    await page.waitForTimeout(200)
+    const start = await q.locator('summary').boundingBox()
+    expect.soft(start !== null && start.y > 700, `the question starts near the bottom edge (top at ${start && Math.round(start.y)}px)`).toBe(true)
+    await q.locator('summary').click()
+    await expect(q).toHaveAttribute('data-state', 'open')
+    await expect.poll(async () => {
+      const box = await q.boundingBox()
+      return box ? Math.round(box.y + box.height) : 99999
+    }, { message: 'the whole answer comes up into view', timeout: 5_000 }).toBeLessThanOrEqual(VIEWPORTS[0].height - 8)
+    const after = await q.locator('summary').boundingBox()
+    expect.soft(after !== null && after.y >= 60, `and the question itself does not go under the header (top at ${after && Math.round(after.y)}px)`).toBe(true)
+  })
+
+  test('a link in an answer opens the matching question further down the page', async ({ page }) => {
+    const { problems } = await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    const tile = page.locator('details#tq-basic_monthly-refund')
+    await tile.locator('summary').click()
+    await expect(tile).toHaveAttribute('data-state', 'open')
+    const refunds = page.locator('details#refunds')
+    await expect(refunds, 'the question in the list below starts closed').not.toHaveAttribute('open', '')
+    await tile.getByRole('link', { name: 'full answer' }).click()
+    await expect(refunds, 'the link opens the question it points to').toHaveAttribute('open', '')
+    await expect(page, 'the address names the question').toHaveURL(/\/pricing#refunds$/)
+    const top = await settledTop(page, refunds, { from: 56 })
+    expect.soft(top !== null && top >= 56 && top <= 260, `the question is on screen under the header (top edge at ${top}px)`).toBe(true)
+    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
+  })
+})
+
+test.describe('pricing page: the quick questions with "reduce motion" on', () => {
+  test.use({ viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height } })
+
+  test('a question opens and closes at once, with no slide, and the page does not scroll by itself', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const { problems } = await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    expect(await page.evaluate(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches), 'the page sees that the visitor asked for less motion').toBe(true)
+    const id = 'tq-basic_monthly-renew'
+    await page.locator(`#${id}`).scrollIntoViewIfNeeded()
+    const scrolledFrom = await page.evaluate(() => window.scrollY)
+    const opened = await clickAndWatch(page, id, { ms: 500 })
+    expect.soft(opened.every((f) => f.state !== 'opening'), 'no slide: the question is never half open').toBe(true)
+    expect.soft(opened[0].open && opened[0].state === 'open', 'it is open straight away').toBe(true)
+    expect.soft(opened[0].height, 'with its full answer').toBeGreaterThan(40)
+    expect.soft(new Set(opened.map((f) => f.height)).size, 'the answer keeps one height all along').toBe(1)
+    const closed = await clickAndWatch(page, id, { ms: 500 })
+    expect.soft(closed.every((f) => f.state === '' && f.open === false && f.height === 0), 'a second click closes it at once').toBe(true)
+    expect.soft(Math.abs((await page.evaluate(() => window.scrollY)) - scrolledFrom) < 2, 'the page stays where it was').toBe(true)
+    expect.soft(await leftovers(page, id), 'nothing is left on the answer').toEqual({ animations: 0, style: null })
+    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
+  })
+})
+
 test.describe('pricing page: on a phone', () => {
   test.use({ viewport: { width: VIEWPORTS[2].width, height: VIEWPORTS[2].height } })
+
+  test('the quick questions are easy to tap, their answers stay inside the card and nothing runs off the side', async ({ page }) => {
+    const { problems } = await open(page, '/pricing')
+    await rejectCookies(page)
+    await scriptsReady(page)
+    const summaries = page.locator('article[data-plan] details.tq > summary')
+    const heights = await summaries.evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)))
+    expect.soft(heights.length > 0 && Math.min(...heights) >= 40, `every question is at least 40px tall (the smallest is ${Math.min(...heights)}px)`).toBe(true)
+    expect.soft(await overflowing(page), 'with every question closed nothing runs off the side').toEqual([])
+
+    // the longest answers, one after the other
+    for (const id of ['tq-free-includes', 'tq-trial_pass-what', 'tq-premium_yearly-yearly']) {
+      const q = page.locator(`details#${id}`)
+      await q.locator('summary').click()
+      await expect(q, `${id}: opens`).toHaveAttribute('data-state', 'open')
+      const answer = await q.locator('.tq-answer').boundingBox()
+      const card = await q.locator('xpath=ancestor::article').boundingBox()
+      expect.soft(answer !== null && card !== null && answer.x >= card.x && answer.x + answer.width <= card.x + card.width + 1, `${id}: the answer stays inside its card`).toBe(true)
+      expect.soft(await overflowing(page), `${id}: nothing runs off the side while it is open`).toEqual([])
+    }
+    await shot(page, 'pricing-questions-open-phone')
+    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
+  })
 
   test('the helper works with a thumb, the suggestion fits the screen and nothing runs off the side', async ({ page }) => {
     await open(page, '/pricing')
@@ -1156,10 +1631,23 @@ test.describe('pricing page: on a phone', () => {
     await rejectCookies(page)
     const bar = page.getByRole('navigation', { name: 'Sections on this page' })
     const box = await bar.boundingBox()
-    expect.soft(box !== null && box.height <= 100, `the section bar takes little of the screen (${box && Math.round(box.height)}px tall)`).toBe(true)
+    // one row of pills, not two: while the bar is stuck to the top of the screen it must not cost a fifth of it
+    expect.soft(box !== null && box.height <= 48, `the section bar is one row (${box && Math.round(box.height)}px tall)`).toBe(true)
+    // the pills that do not fit are reached by moving the row sideways, and the page itself does not move sideways
+    expect.soft(await bar.evaluate((el) => el.scrollWidth > el.clientWidth), 'the pills that do not fit scroll inside their own row').toBe(true)
+    // the header button keeps its words on one line (it used to break "Open OS" and "Get started" into two lines on a phone)
+    const cta = page.locator('header').getByRole('link', { name: /Open OS|Get started/ }).first()
+    const ctaBox = await cta.boundingBox()
+    expect.soft(ctaBox !== null && ctaBox.height <= 42, `the header button is one line (${ctaBox && Math.round(ctaBox.height)}px tall)`).toBe(true)
     await bar.getByRole('link', { name: 'Compare' }).click()
     const top = await settledTop(page, page.locator('#compare'))
     expect.soft(lands(top), `the table section lands under the header and the bar (top edge at ${top}px)`).toBe(true)
+    // the row follows the reader: the lit pill is fully inside the row once the page has settled
+    await expect.poll(async () => {
+      const lit = await bar.locator('[aria-current="location"]').first().boundingBox()
+      const row = await bar.boundingBox()
+      return lit !== null && row !== null && lit.x >= row.x - 1 && lit.x + lit.width <= row.x + row.width + 1
+    }, { message: 'the lit pill is inside the row', timeout: 6000 }).toBe(true)
     expect.soft(await overflowing(page), 'nothing reaches past the screen edge').toEqual([])
   })
 })
@@ -1179,6 +1667,12 @@ test('the Pricing page works without JavaScript: every plan, the table and the q
     await first.locator('summary').click()
     await expect.soft(first, 'without JavaScript: a question still opens').toHaveAttribute('open', '')
     await expect.soft(page.locator('#faq summary h3').first(), 'without JavaScript: the questions are readable').toBeVisible()
+    // the quick questions inside a card are plain <details> too: their answers are in the page, and a click still opens one
+    const tile = page.locator('article[data-plan="trial_pass"] details.tq').first()
+    await expect.soft(tile.locator('.tq-answer'), 'without JavaScript: the answer to a card question is in the page').toContainText(formatInr(planNamed('trial_pass').price_paise))
+    await tile.locator('summary').click()
+    await expect.soft(tile, 'without JavaScript: a card question still opens').toHaveAttribute('open', '')
+    await expect.soft(tile.locator('.tq-answer'), 'without JavaScript: and its answer can be read').toBeVisible()
   } finally {
     await context.close()
   }

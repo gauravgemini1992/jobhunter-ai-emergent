@@ -66,6 +66,14 @@ export default function RootLayout({ children }) {
           rotation.
         */}
         <meta name="google-site-verification" content={process.env.NEXT_PUBLIC_GSC_VERIFICATION || 'tQUDeH6irKnWU5BgqNfZO0BW-u1BBebExAPjfqn9LG4'} />
+        {/*
+          A visitor or a crawler that does not run JavaScript. Next.js draws every page behind the loading screen (app/loading.jsx) and
+          moves the real page into place with a script, so without scripts the loading screen would stay and the page would stay hidden.
+          With scripts off, these rules hide the loading screen and show the page. The contents of <noscript> are ignored when scripts run.
+        */}
+        <noscript>
+          <style dangerouslySetInnerHTML={{ __html: '[data-ncj-loading]{display:none!important}div[hidden][id^="S:"]{display:block!important}' }} />
+        </noscript>
       </head>
       <body className="font-sans antialiased bg-background text-foreground">
         <ClerkProvider
