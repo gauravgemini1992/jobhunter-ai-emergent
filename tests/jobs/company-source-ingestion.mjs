@@ -10,6 +10,7 @@
 // Run with: node tests/jobs/company-source-ingestion.mjs
 
 import { createCompanySourceService } from '../../services/jobs/sources/company-source.service.js'
+import { FakeDb } from '../_support/fake-mongo.mjs'
 
 let failures = 0
 function assert(cond, label) {
@@ -17,58 +18,12 @@ function assert(cond, label) {
   else console.log(`ok — ${label}`)
 }
 
-// ---- Minimal in-memory Mongo-collection fake (just enough of the API
-// surface company-source.service.js actually calls) ----
-class FakeCollection {
-  constructor() { this.docs = [] }
-  async findOne(query) { return this.docs.find(d => matches(d, query)) || null }
-  find(query) {
-    const docs = this.docs.filter(d => matches(d, query))
-    return { limit: () => ({ toArray: async () => docs }), toArray: async () => docs }
-  }
-  async updateOne(query, update, opts = {}) {
-    let doc = this.docs.find(d => matches(d, query))
-    if (!doc) {
-      if (!opts.upsert) return { matchedCount: 0, modifiedCount: 0 }
-      doc = { ...flattenQuery(query), ...(update.$setOnInsert || {}) }
-      this.docs.push(doc)
-    }
-    Object.assign(doc, update.$set || {})
-    return { matchedCount: 1, modifiedCount: 1 }
-  }
-  async updateMany(query, update) {
-    const matched = this.docs.filter(d => matches(d, query))
-    for (const d of matched) Object.assign(d, update.$set || {})
-    return { modifiedCount: matched.length }
-  }
-  // Sept 2026 fix: company-source.service.js's ingestOne() now writes jobs
-  // via bulkWrite() instead of a sequential per-job findOne+updateOne loop
-  // (see that file for why). This fake just replays each updateOne op
-  // through the already-correct updateOne() above, in order -- sufficient
-  // for tests, since every op here targets a distinct dedup_key.
-  async bulkWrite(ops) {
-    let n = 0
-    for (const op of ops) {
-      if (op.updateOne) {
-        const { filter, update, upsert } = op.updateOne
-        await this.updateOne(filter, update, { upsert })
-        n++
-      }
-    }
-    return { ok: 1, nUpserted: n }
-  }
-}
-function flattenQuery(q) { const out = {}; for (const [k, v] of Object.entries(q)) if (typeof v !== 'object') out[k] = v; return out }
-function matches(doc, query) {
-  return Object.entries(query).every(([k, v]) => {
-    if (v && typeof v === 'object' && '$lt' in v) return doc[k] !== undefined && doc[k] < v.$lt
-    return doc[k] === v
-  })
-}
-class FakeDb {
-  constructor() { this.collections = {} }
-  collection(name) { return (this.collections[name] ||= new FakeCollection()) }
-}
+// The in-memory Mongo fake is the shared one (tests/_support/fake-mongo.mjs): it understands the
+// operators Release 16 added to the service's queries ($nor/$or/$lt/$ne for the age window).
+
+// Posting dates are RELATIVE to now: Release 16 keeps only roles posted in the last 60 days, so fixed
+// calendar dates would silently age out of this test.
+const daysAgo = d => new Date(Date.now() - d * 86400e3).toISOString()
 
 // ---- Fake adapters (no network) monkeypatched onto the real ADAPTERS map
 // isn't possible without module mocking, so instead we monkeypatch the
@@ -86,7 +41,7 @@ async function run() {
   // 1) First ingestion run: one company, one job — should insert with
   //    first_seen_at === last_seen_at (never seen before).
   global.fetch = async () => fakeGreenhouseResponse([
-    { id: 111, title: 'Software Engineer', location: { name: 'Remote' }, absolute_url: 'https://example.com/1', content: 'desc', first_published: '2026-08-01T00:00:00Z' },
+    { id: 111, title: 'Software Engineer', location: { name: 'Remote' }, absolute_url: 'https://example.com/1', content: 'desc', first_published: daysAgo(10) },
   ])
   const company = { company: 'TestCo', domain: 'testco.com', careers_url: 'https://testco.com/careers', ats_provider: 'greenhouse', source_identifier: 'testco', ingestion_adapter: 'greenhouse', enabled: true, fortune500: null }
   const run1 = await service.ingestOne(company)
@@ -105,8 +60,8 @@ async function run() {
   //    must advance; the new job gets its own first_seen_at.
   await new Promise(r => setTimeout(r, 5))
   global.fetch = async () => fakeGreenhouseResponse([
-    { id: 111, title: 'Software Engineer', location: { name: 'Remote' }, absolute_url: 'https://example.com/1', content: 'desc', first_published: '2026-08-01T00:00:00Z' },
-    { id: 222, title: 'Product Manager', location: { name: 'New York, NY' }, absolute_url: 'https://example.com/2', content: 'desc2', first_published: '2026-08-02T00:00:00Z' },
+    { id: 111, title: 'Software Engineer', location: { name: 'Remote' }, absolute_url: 'https://example.com/1', content: 'desc', first_published: daysAgo(10) },
+    { id: 222, title: 'Product Manager', location: { name: 'New York, NY' }, absolute_url: 'https://example.com/2', content: 'desc2', first_published: daysAgo(9) },
   ])
   const run2 = await service.ingestOne(company)
   assert(run2.ok === true && run2.job_count === 2, 'second ingestion run reports 2 jobs (one re-seen, one new)')
@@ -122,7 +77,7 @@ async function run() {
   // 3) Dedup key correctness — never a title-only match. A different
   //    company with the exact same job title must NOT collide.
   global.fetch = async () => fakeGreenhouseResponse([
-    { id: 111, title: 'Software Engineer', location: { name: 'Remote' }, absolute_url: 'https://other.com/1', content: 'unrelated', first_published: '2026-08-01T00:00:00Z' },
+    { id: 111, title: 'Software Engineer', location: { name: 'Remote' }, absolute_url: 'https://other.com/1', content: 'unrelated', first_published: daysAgo(10) },
   ])
   const otherCompany = { ...company, company: 'OtherCo', source_identifier: 'otherco' }
   await service.ingestOne(otherCompany)

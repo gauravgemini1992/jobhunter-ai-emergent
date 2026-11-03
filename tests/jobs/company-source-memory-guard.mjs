@@ -42,6 +42,7 @@ const { createMemoryGuard, resolveMemoryLimitBytes, readMemoryMb, startPeakSampl
 const { jobContentHash, approxJobBytes, hasFallbackPostedAt } = await import('../../services/jobs/sources/job-fingerprint.js')
 const { toCanonicalJob } = await import('../../services/jobs/sources/canonical-job.js')
 const { createCompanySourceService } = await import('../../services/jobs/sources/company-source.service.js')
+const { matchesQuery } = await import('../_support/fake-mongo.mjs')
 
 let failures = 0
 function assert(cond, label) {
@@ -267,8 +268,10 @@ const MiB = 1024 * 1024
   assert(['before', 'after'].every(k => result.memory[k]?.rss_mb > 0) && result.memory.peak_rss_mb > 0 && result.memory.peak_heap_used_mb > 0 && typeof result.memory.heap_size_limit_mb === 'number',
     'memory block includes before/after/peak readings and the effective V8 heap limit')
   assert(result.writes && result.writes.jobs_total === 0 && result.writes.jobs_rewritten === 0 && result.writes.jobs_unchanged === 0 && result.writes.approx_upload_mb === 0, 'response carries a writes block (all zero for empty boards)')
-  assert(logged.length === 2 && logged[0].includes('[company-source] ingestion memory') && logged[0].includes('MEMORY GUARD SKIPPED') && logged[1].includes('[company-source] ingestion writes'),
-    'two greppable log lines are emitted (memory, writes), and the memory line loudly flags that the guard skipped companies')
+  assert(logged.length === 3 && logged[0].includes('[company-source] ingestion memory') && logged[0].includes('MEMORY GUARD SKIPPED') && logged[1].includes('[company-source] ingestion writes') && logged[2].includes('[company-source] ingestion roles'),
+    'three greppable log lines are emitted (memory, writes, roles), and the memory line loudly flags that the guard skipped companies')
+  assert(result.roles && result.roles.window_days === 60 && result.roles.jobs_on_board === 0 && result.roles.jobs_skipped_too_old === 0 && result.roles.jobs_closed === 0 && result.roles.backstop_closed === 0 && result.roles.closure_errors === 0
+    && JSON.stringify(result.roles.closure_skipped) === '{}', 'response carries a roles block (60-day window, nothing on any board, nothing skipped or closed) -- Release 16')
 
   // 4b. a company that blows up unexpectedly still releases its slot (finally), and is reported, not dropped
   let releasedB = 0
@@ -297,6 +300,10 @@ const MiB = 1024 * 1024
   const svcD = createCompanySourceService({ getDb, createGuard: () => createMemoryGuard({ limitBytes: null }), log: () => {} })
   svcD.ingestOne = async (c) => ({ company: c.company, ok: true, job_count: 10, jobs_rewritten: 2, jobs_unchanged: 8, approx_upload_kb: 512 })
   const resD = await svcD.ingestAll()
+  svcD.ingestOne = async (c) => ({ company: c.company, ok: true, job_count: 10, jobs_on_board: 14, jobs_skipped_too_old: 3, jobs_undated: 1, jobs_closed: 2, closure_skipped: 'sharp_drop', jobs_rewritten: 2, jobs_unchanged: 8, approx_upload_kb: 512 })
+  const resD2 = await svcD.ingestAll()
+  assert(resD2.roles.jobs_on_board === 14 * total && resD2.roles.jobs_skipped_too_old === 3 * total && resD2.roles.jobs_undated === total && resD2.roles.jobs_closed === 2 * total && JSON.stringify(resD2.roles.closure_skipped) === JSON.stringify({ sharp_drop: total }),
+    'the roles block sums jobs_on_board / jobs_skipped_too_old / jobs_undated / jobs_closed and counts why closures were skipped (Release 16)')
   assert(resD.writes.jobs_total === 10 * total && resD.writes.jobs_rewritten === 2 * total && resD.writes.jobs_unchanged === 8 * total
     && resD.writes.approx_upload_mb === Math.round(total * 512 / 1024 * 10) / 10, 'the writes block sums jobs_total / jobs_rewritten / jobs_unchanged / approx_upload_mb across companies')
 
@@ -356,11 +363,14 @@ const MiB = 1024 * 1024
         if (this.failLookup) return { toArray: async () => { throw new Error('lookup boom') } }
         const hits = query.dedup_key.$in.filter(k => this.docs.has(k)).map(k => {
           const d = this.docs.get(k)
-          return opts && opts.projection ? { dedup_key: d.dedup_key, content_hash: d.content_hash } : { ...d }
+          if (!(opts && opts.projection)) return { ...d }
+          const o = {}
+          for (const f of Object.keys(opts.projection)) if (opts.projection[f] && f in d) o[f] = d[f] // exactly the fields asked for
+          return o
         })
         return { toArray: async () => hits }
       }
-      const docs = [...this.docs.values()].filter(d => Object.entries(query || {}).every(([k, v]) => d[k] === v)).map(d => ({ _id: `id-${d.dedup_key}`, ...d }))
+      const docs = [...this.docs.values()].filter(d => matchesQuery(d, query || {})).map(d => ({ _id: `id-${d.dedup_key}`, ...d }))
       return { limit: () => ({ toArray: async () => docs }), toArray: async () => docs }
     }
     async bulkWrite(ops) {
@@ -387,7 +397,10 @@ const MiB = 1024 * 1024
     return { jobs, svc }
   }
   const company = { company: 'Acme', domain: 'acme.example', careers_url: 'https://acme.example/careers', ats_provider: 'greenhouse', source_identifier: 'acme', ingestion_adapter: 'greenhouse', enabled: true }
-  const gh = (id, over = {}) => ({ id, title: `Role ${id}`, location: { name: 'Remote' }, absolute_url: `https://acme.example/${id}`, content: `<p>${'description '.repeat(400)} #${id}</p>`, first_published: '2026-08-01T00:00:00Z', ...over })
+  // Release 16 keeps only roles posted in the last 60 days, so the posting date is relative to now (and fixed
+  // for the whole test: a date that changed between calls would look like a content change every run).
+  const POSTED = new Date(Date.now() - 20 * 86400e3).toISOString()
+  const gh = (id, over = {}) => ({ id, title: `Role ${id}`, location: { name: 'Remote' }, absolute_url: `https://acme.example/${id}`, content: `<p>${'description '.repeat(400)} #${id}</p>`, first_published: POSTED, ...over })
   const serve = (list) => { global.fetch = async () => ({ ok: true, status: 200, json: async () => ({ jobs: list }) }) }
   const keyOf = id => `direct:greenhouse:acme:${id}`
   const bytes = ops => JSON.stringify(ops).length
@@ -409,15 +422,15 @@ const MiB = 1024 * 1024
   const ops2 = col.bulkCalls[1]
   assert(r2.ok && r2.job_count === 3 && r2.jobs_rewritten === 0 && r2.jobs_unchanged === 3 && r2.approx_upload_kb === 0, 'run 2 (identical board): 0 rewritten, 3 unchanged, ~0KB of job content uploaded')
   assert(ops2.length === 3 && ops2.every(o => !o.updateOne.upsert && !o.updateOne.update.$setOnInsert), 'run 2: every op is a plain touch -- no upsert, no $setOnInsert')
-  assert(ops2.filter(o => o.updateOne.filter.dedup_key !== keyOf(3)).every(o => Object.keys(o.updateOne.update.$set).sort().join() === 'last_seen_at,last_verified_at,status'),
-    'run 2: a dated job\'s touch sets exactly last_seen_at, last_verified_at and status')
-  assert(Object.keys(ops2.find(o => o.updateOne.filter.dedup_key === keyOf(3)).updateOne.update.$set).sort().join() === 'last_seen_at,last_verified_at,posted_at,status',
-    'run 2: an undated job\'s touch also re-stamps posted_at (exactly what a full upsert did before)')
+  assert(ops2.every(o => Object.keys(o.updateOne.update.$set).sort().join() === 'last_seen_at,last_verified_at,status'),
+    'run 2: every touch -- dated or undated -- sets exactly last_seen_at, last_verified_at and status')
   assert(bytes(ops2) < run1.size * 0.15, `run 2: the payload shrinks from ${run1.size} to ${bytes(ops2)} bytes (${Math.round(bytes(ops2) / run1.size * 100)}%)`)
   const d1b = col.docs.get(keyOf(1)), d3b = col.docs.get(keyOf(3))
   assert(d1b.first_seen_at === run1.firstSeen && d1b.last_seen_at > run1.lastSeen && d1b.last_seen_at === d1b.last_verified_at && d1b.content_hash === run1.hash && d1b.description.includes('description'),
     'run 2: first_seen_at is preserved, last_seen_at/last_verified_at advance, content and hash are untouched')
-  assert(d3b.posted_at > run1.d3Posted && d3b.posted_at === d3b.last_verified_at, 'run 2: an undated job\'s stored posted_at is advanced to this run, identical to the pre-change behaviour')
+  assert(d3b.posted_at === run1.d3Posted && d3b.posted_at === d3b.first_seen_at && d3b.date_unknown === true && d3b.last_verified_at > d3b.posted_at,
+    'run 2: an undated job\'s posted_at is NO LONGER re-stamped every run (Release 16): it stays the moment we first listed it, flagged date_unknown')
+  assert(d1b.date_unknown === false && d1b.posted_at === POSTED, 'run 2: a dated job keeps its real posting date (canonical UTC text) and is flagged date_unknown: false')
 
   // run 3: job 1 edited, job 2 withdrawn, job 4 new, job 3 unchanged
   await sleep(5)

@@ -14,6 +14,8 @@
 //   MAINTENANCE_ENABLED=0           skip everything (never even opens the database)
 //   DB_USAGE_REPORT=0               skip the storage report
 //   RETENTION_SWEEP=on|dry-run|off  default on; unknown values fail safe to dry-run
+//   JOB_MAX_AGE_DAYS                size of the job age window (default 60, clamped to 14-365): roles
+//                                   posted before it are deleted by the sweep (see retention.policy.js)
 //   RETENTION_MAX_DELETES_PER_RUN   default 20000
 //   RETENTION_TIME_BUDGET_MS        time box for the sweep; default 20000, clamped to
 //                                   1000-60000 (raise it to drain a big backlog of
@@ -23,7 +25,7 @@
 //                                   is what Atlas enforces; on-disk size is logged beside it
 import { collectDbUsage, logDbUsage, resolveStorageLimitMb } from './db-usage.service.js'
 import { runRetentionSweep } from './retention.service.js'
-import { resolveRetentionMode } from './retention.policy.js'
+import { buildRetentionPolicies, resolveRetentionMode } from './retention.policy.js'
 
 const isOff = v => ['0', 'false', 'off', 'no'].includes(String(v ?? '').trim().toLowerCase())
 const describeError = e => String(e?.message || e).slice(0, 200)
@@ -82,6 +84,7 @@ export function createMaintenanceService({
         db,
         now: now(),
         mode: resolveRetentionMode(env.RETENTION_SWEEP),
+        policies: buildRetentionPolicies(env), // the job age window follows JOB_MAX_AGE_DAYS
         maxPerRun: positiveInt(env.RETENTION_MAX_DELETES_PER_RUN, 20000),
         timeBudgetMs: clampedPositiveInt(env.RETENTION_TIME_BUDGET_MS, { min: 1000, max: 60000, fallback: 20000 }),
         log,

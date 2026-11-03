@@ -119,8 +119,14 @@ async function handler(request, { params }) {
         const maintenance = await import('@/services/maintenance/maintenance.service')
         await maintenance.maintenanceService.runHourly()
       } catch (e) { console.warn('[maintenance] skipped:', e?.message || e) }
+      // Release 16: this endpoint is called EVERY HOUR (housekeeping above, reminders in the cron script)
+      // but new listings are pulled once every 3 hours (INGEST_EVERY_HOURS). The cadence gate decides:
+      // when no pull is due it answers { ok: true, skipped: true, reason: 'not_due', next_due_at } and
+      // starts nothing; when one is due it claims it atomically, runs it, and records how it ended. A
+      // broken gate fails open (the pull runs). See services/jobs/sources/pull-schedule.js.
+      const { pullSchedule } = await import('@/services/jobs/sources/pull-schedule')
       const { companySourceService } = await import('@/services/jobs/sources/company-source.service')
-      const result = await companySourceService.ingestAll()
+      const result = await pullSchedule.runIfDue(() => companySourceService.ingestAll())
       return cors(NextResponse.json(result))
     }
     // ---- Cron: centralized reminder + notification processing (v3.1.9) ----

@@ -28,10 +28,20 @@ export function dedupeJobs(jobs) {
   return out
 }
 
-export function daysAgo(iso) {
+export function daysAgo(iso, nowMs = Date.now()) {
   if (!iso) return null
   const t = Date.parse(iso); if (isNaN(t)) return null
-  return Math.floor((Date.now() - t) / 86400000)
+  return Math.floor((nowMs - t) / 86400000)
+}
+
+// "Hiring Fast" = posted within the last 3 days -- but only when the date is a REAL posting date. A direct
+// role the employer never dated carries the day WE first listed it, flagged posted_date_estimated (see
+// withHonestPostedDate() in sources/job-age-policy.js); that says nothing about how fast anybody is hiring.
+export const HIRING_FAST_DAYS = 3
+export function isHiringFast(job, nowMs = Date.now()) {
+  if (!job || job.posted_date_estimated === true) return false
+  const age = daysAgo(job.posted_date || job.created, nowMs)
+  return age !== null && age <= HIRING_FAST_DAYS
 }
 
 export function applyFilters(jobs, filters = {}) {

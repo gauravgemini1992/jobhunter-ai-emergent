@@ -46,10 +46,19 @@
 // closed after the index was built is dropped from the results at once, and one the
 // retention sweep deleted disappears at the next refresh.
 //
+// Old jobs (Release 16): only roles posted inside the age window (JOB_MAX_AGE_DAYS, default 60;
+// see job-age-policy.js) are ever indexed -- the scan filter carries the window, and so does
+// the hydration read, judged against the CURRENT time -- so a role that ages out while the
+// index is warm disappears from the results at once, exactly like a closed one, before the
+// retention sweep gets to delete it. The SEARCH_INDEX_PROJECTION below is unchanged: the window
+// is evaluated by MongoDB, not by this process. An undated role is judged by when we first
+// listed it (its stored posted_at is that placeholder moment, so the browse order is honest).
+//
 // What this module never does: write to Mongo, create an index, or cache full documents.
 // It has no dependency on the database driver -- the collection is injected -- so
 // tests/jobs/job-search-coverage.mjs drives it with in-memory fakes.
 import { queryTokens, scoreAgainstTokens, jobSearchHaystack } from '../search-helpers.js'
+import { insideWindowFilter, resolveMaxAgeDays, windowCutoffIso } from './job-age-policy.js'
 
 // The ONLY fields the scan reads back. _id is named so hydration can fetch by it.
 export const SEARCH_INDEX_PROJECTION = Object.freeze({ _id: 1, title: 1, company: 1, location: 1, workplace_type: 1, posted_at: 1 })
@@ -216,7 +225,9 @@ function browse(idx, loc, n) {
  * @param {object}   opts
  * @param {Function} opts.getCollection  async () => the ingested_company_jobs collection (required)
  * @param {Function} [opts.log]          log(line); defaults to console.log
- * @param {Function} [opts.now]          clock in ms (injectable for tests)
+ * @param {Function} [opts.now]          clock in ms (injectable for tests); also what the age window is judged against
+ * @param {number|Function} [opts.windowDays]  size of the age window in days, or a function returning it
+ *                                       (default: JOB_MAX_AGE_DAYS, i.e. 60)
  * @param {boolean}  [opts.enabled]      false = callers should use the old bounded read
  * @param {number}   [opts.ttlMs]        index lifetime before a background refresh
  * @param {number}   [opts.limit]        default number of jobs returned per search
@@ -230,6 +241,7 @@ export function createJobSearchIndex({
   getCollection,
   log = console.log,
   now = Date.now,
+  windowDays = undefined,
   enabled = true,
   ttlMs = DEFAULT_TTL_MS,
   limit: defaultLimit = DEFAULT_DIRECT_LIMIT,
@@ -241,6 +253,9 @@ export function createJobSearchIndex({
 } = {}) {
   if (typeof getCollection !== 'function') throw new TypeError('createJobSearchIndex: getCollection is required')
   const say = line => { try { log(line) } catch { /* logging must never break a search */ } }
+  // The age window, re-read on every use so it follows the setting and the (injectable) clock.
+  const days = () => (typeof windowDays === 'function' ? windowDays() : (windowDays ?? resolveMaxAgeDays()))
+  const insideWindow = () => insideWindowFilter(windowCutoffIso(now(), days()))
 
   let index = null // { rows, browse, loadedAt, truncated, approxBytes }
   let inflight = null // { ticket, done } -- the one refresh that may be running
@@ -258,7 +273,7 @@ export function createJobSearchIndex({
     // Natural order, no sort (a sort would need Mongo memory and, with no index on
     // status, buys nothing): the same order the old bounded read used, so ties rank alike.
     const cursor = col
-      .find({ status: 'active' }, { projection: { ...SEARCH_INDEX_PROJECTION }, batchSize: SCAN_BATCH_SIZE, maxTimeMS: loadTimeoutMs })
+      .find({ status: 'active', ...insideWindow() }, { projection: { ...SEARCH_INDEX_PROJECTION }, batchSize: SCAN_BATCH_SIZE, maxTimeMS: loadTimeoutMs })
       .limit(maxRows + 1) // one more than the cap, to learn whether the cap bit
     const rows = []
     const locations = new Map()
@@ -278,7 +293,7 @@ export function createJobSearchIndex({
     refreshes++
     lastError = null
     nextAttemptAt = 0
-    say(`[job-search-index] refreshed: ${built.rows.length} live jobs indexed, ~${(built.approxBytes / 1048576).toFixed(1)} MB, ${built.ms} ms${built.truncated ? ' (TRUNCATED)' : ''}`)
+    say(`[job-search-index] refreshed: ${built.rows.length} live jobs indexed (posted in the last ${days()} days), ~${(built.approxBytes / 1048576).toFixed(1)} MB, ${built.ms} ms${built.truncated ? ' (TRUNCATED)' : ''}`)
     if (built.truncated) {
       say(`[job-search-index] WARNING: the index was truncated at maxRows=${maxRows}; live jobs beyond that cannot be found by search. Raise JOB_SEARCH_INDEX_MAX_ROWS (and re-check memory).`)
     }
@@ -342,7 +357,8 @@ export function createJobSearchIndex({
   async function hydrate(picked) {
     const docs = await limitHydrations(async () => {
       const col = await getCollection()
-      const cursor = col.find({ _id: { $in: picked.map(row => row.id) }, status: 'active' }, { maxTimeMS: hydrateTimeoutMs })
+      // status AND the age window are re-checked against the clock as it is NOW: a role that was closed or has aged out since the index was built is dropped here
+      const cursor = col.find({ _id: { $in: picked.map(row => row.id) }, status: 'active', ...insideWindow() }, { maxTimeMS: hydrateTimeoutMs })
       return withTimeout(cursor.toArray(), hydrateTimeoutMs, 'job hydration', () => cursor.close?.())
     })
     const byId = new Map(docs.map(doc => [String(doc._id), doc]))
@@ -402,6 +418,7 @@ export function createJobSearchIndex({
         approxBytes: index ? index.approxBytes : 0,
         ageMs: index ? now() - index.loadedAt : null,
         ttlMs,
+        windowDays: days(),
         maxRows,
         refreshes,
         failures,

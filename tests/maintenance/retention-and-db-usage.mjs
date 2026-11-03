@@ -9,23 +9,29 @@
 //      responsible without opening Atlas.
 //   2. services/maintenance/retention.service.js (+ retention.policy.js) -- a
 //      bounded, batched sweep that deletes ONLY old telemetry / cache rows and
-//      CLOSED job listings. The first production storage report (30 Oct 2026)
-//      showed ingested_company_jobs at 67,235 rows / 498 of the 506 MB in use:
-//      markStaleJobs() only flags a listing 'stale' after ~26h and nothing ever
-//      deleted it, nothing reads it (search reads status 'active' only) and the
-//      migration runbook classes the table as REGENERATE. So rows with status
-//      'stale' that have not been seen for 14+ days may now go -- nothing else
-//      in that table (above all: ACTIVE listings) is ever touched.
+//      two slices of the job inventory. The first production storage report (30 Oct
+//      2026) showed ingested_company_jobs at 67,235 rows / 498 of the 506 MB in
+//      use: nothing ever deleted a closed listing, nothing reads it (search reads
+//      status 'active' only) and the migration runbook classes the table as
+//      REGENERATE. So CLOSED ('stale') listings unseen for more than 2 days go
+//      (Release 16, Nov 2026: was 14 days).
+//      Release 16 added the second slice: roles posted before the age window (60 days
+//      by default, JOB_MAX_AGE_DAYS) go whatever their status -- Gaurav's "keep only
+//      live roles from the last 60 days". Nothing else in that table is ever
+//      touched, and a row with no readable date is kept.
 //      TTL indexes are not an option here: every timestamp in this codebase is
 //      an ISO *string*, and MongoDB TTL indexes only expire real Date values.
 //
 // Safety properties these tests pin down (each one is an assertion below):
-//   - only the 6 telemetry/cache collections and the closed-listings slice of
-//     ingested_company_jobs are ever touched; user-owned, billing,
-//     security-audit and sync-state collections are never queried;
+//   - only the 6 telemetry/cache collections and the two slices of
+//     ingested_company_jobs (closed listings; roles older than the age window) are
+//     ever touched; user-owned, billing, security-audit and sync-state collections
+//     (job_pull_state, the 3-hour cadence bookkeeping, included) are never queried;
 //   - rows with a missing / non-string timestamp are never deleted;
-//   - an ACTIVE job listing is never deleted, however old its timestamp, and a
-//     listing revived between the id lookup and the delete survives;
+//   - an ACTIVE job listing is never deleted for being long UNSEEN (an ingestion
+//     outage makes every row look old) -- only for being POSTED before the age
+//     window -- and a listing revived or repaired between the id lookup and the
+//     delete survives;
 //   - audit_logs is limited to the noisy entitlement/quota events (payment and
 //     subscription history is kept);
 //   - deletes go through batched `_id` lists, are capped per run, and are
@@ -53,7 +59,9 @@ import path from 'node:path'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '../..')
 
-const { RETENTION_POLICIES, resolveRetentionMode } = await import('../../services/maintenance/retention.policy.js')
+const { RETENTION_POLICIES, buildRetentionPolicies, resolveRetentionMode } = await import('../../services/maintenance/retention.policy.js')
+const { matchesQuery } = await import('../_support/fake-mongo.mjs')
+const { outsideWindowFilter, insideWindowFilter } = await import('../../services/jobs/sources/job-age-policy.js')
 const { runRetentionSweep } = await import('../../services/maintenance/retention.service.js')
 const { collectDbUsage, logDbUsage } = await import('../../services/maintenance/db-usage.service.js')
 const { createMaintenanceService } = await import('../../services/maintenance/maintenance.service.js')
@@ -73,18 +81,10 @@ const noopSleep = async () => {}
 const silentLog = { log() {}, warn() {}, error() {} }
 
 // ------------------------------------------------------------ in-memory fake
-function matches(doc, filter) {
-  for (const [k, cond] of Object.entries(filter || {})) {
-    const v = doc[k]
-    if (cond && typeof cond === 'object' && !(cond instanceof Date) && !Array.isArray(cond)) {
-      // $lt only matches the same BSON type, exactly like MongoDB: a Date value,
-      // a number or a missing field is never "less than" an ISO string.
-      if ('$lt' in cond && !(typeof v === typeof cond.$lt && v < cond.$lt)) return false
-      if ('$in' in cond && !cond.$in.includes(v)) return false
-    } else if (v !== cond) return false
-  }
-  return true
-}
+// The shared matcher (tests/_support/fake-mongo.mjs): $lt/$gte only match the same BSON type, exactly like
+// MongoDB (a Date value, a number or a missing field is never "less than" an ISO string), plus the $or / $ne
+// the job age window needs.
+const matches = matchesQuery
 
 function guard(target, label) {
   return new Proxy(target, {
@@ -187,10 +187,12 @@ const PROTECTED = [
   'activity_log', 'activity', 'notifications', 'interview_sessions', 'coach_conversations',
   'career_profiles', 'company_source_sync_state', 'feature_usage',
   'usage_history', 'beta_waitlist', 'admin_users',
+  'job_pull_state', // Release 16: when the last company-job pull started / finished (the 3-hour cadence gate)
 ]
-// 30 Oct 2026: ingested_company_jobs used to be in the list above. It is now
-// swept, but ONLY for status 'stale' rows unseen for 14+ days -- see the seed
-// rows and assertions for it below. company_source_sync_state stays protected.
+// 30 Oct 2026: ingested_company_jobs used to be in the list above. It is now swept: closed ('stale')
+// listings unseen for more than 2 days (Release 16; was 14) and, new in Release 16, roles posted before the
+// 60-day age window -- see the seed rows and assertions for it below. company_source_sync_state and
+// job_pull_state stay protected.
 
 function seedAll() {
   const seed = {
@@ -216,17 +218,31 @@ function seedAll() {
       { _id: 'l7', event: 'entitlement.decision', created_at: iso(119) },
     ],
     ats_report_cache: [{ _id: 'k1', updated_at: iso(60) }, { _id: 'k2', updated_at: iso(46) }, { _id: 'k3', updated_at: iso(44) }],
-    // The job inventory: ONLY closed ('stale') listings unseen for more than 14 days may go.
+    // The job inventory: closed ('stale') listings unseen for more than 2 days (j-rows), and roles posted before the
+    // 60-day age window (w-rows) may go. Nothing else.
     ingested_company_jobs: [
       { _id: 'j1', status: 'stale', last_seen_at: iso(20) },                       // closed 20 days ago      -> deleted
-      { _id: 'j2', status: 'stale', last_seen_at: iso(15) },                       // closed 15 days ago      -> deleted
-      { _id: 'j3', status: 'stale', last_seen_at: iso(13) },                       // closed recently         -> kept
-      { _id: 'j4', status: 'active', last_seen_at: iso(40) },                      // ACTIVE, however old     -> kept
+      { _id: 'j2', status: 'stale', last_seen_at: iso(3) },                        // closed 3 days ago       -> deleted
+      { _id: 'j3', status: 'stale', last_seen_at: iso(1) },                        // closed yesterday        -> kept (a wrongly closed role is revived by the next pull)
+      { _id: 'j4', status: 'active', last_seen_at: iso(40) },                      // ACTIVE, long unseen     -> kept (an outage makes every row look unseen); no posted_at
       { _id: 'j5', status: 'stale' },                                              // no timestamp            -> kept
       { _id: 'j6', status: 'stale', last_seen_at: null },                          // null timestamp          -> kept
       { _id: 'j7', status: 'stale', last_seen_at: new Date(NOW - 100 * DAY) },     // a Date, not ISO string  -> kept
       { _id: 'j8', status: 'closed', last_seen_at: iso(100) },                     // any status but 'stale'  -> kept
-      { _id: 'j9', status: 'stale', last_seen_at: iso(14) },                       // exactly on the cutoff   -> kept (strictly older only)
+      { _id: 'j9', status: 'stale', last_seen_at: iso(2) },                        // exactly on the cutoff   -> kept (strictly older only)
+      // ---- the age window (60 days): judged by posted_at, or by first_seen_at when date_unknown ----
+      { _id: 'w1', status: 'active', date_unknown: false, posted_at: iso(61), first_seen_at: iso(5), last_seen_at: iso(0) }, // posted 61 days ago -> deleted
+      { _id: 'w2', status: 'active', date_unknown: false, posted_at: iso(60), last_seen_at: iso(0) },                         // exactly on the cutoff -> kept
+      { _id: 'w3', status: 'active', date_unknown: false, posted_at: iso(59), last_seen_at: iso(0) },                         // inside -> kept
+      { _id: 'w4', status: 'active', posted_at: iso(400), last_seen_at: iso(0) },                                             // a row from before the release (no date_unknown), 400 days old -> deleted
+      { _id: 'w5', status: 'active', date_unknown: true, posted_at: iso(1), first_seen_at: iso(75), last_seen_at: iso(0) },    // undated, first listed 75 days ago -> deleted (the placeholder stamp is fresh, the first sighting is not)
+      { _id: 'w6', status: 'active', date_unknown: true, posted_at: iso(300), first_seen_at: iso(10), last_seen_at: iso(0) },  // undated, first listed 10 days ago -> kept
+      { _id: 'w7', status: 'stale', posted_at: iso(70), last_seen_at: iso(1) },                                               // closed AND old -> deleted (by the window rule)
+      { _id: 'w8', status: 'active', posted_at: null, last_seen_at: iso(0) },                                                 // null date -> kept
+      { _id: 'w9', status: 'active', last_seen_at: iso(0) },                                                                  // no date field -> kept
+      { _id: 'w10', status: 'active', posted_at: new Date(NOW - 400 * DAY), last_seen_at: iso(0) },                           // a Date, not an ISO string -> kept
+      { _id: 'w11', status: 'active', posted_at: '1970-01-01T00:00:00.000Z', last_seen_at: iso(0) },                          // a "zero date" is not a date -> kept
+      { _id: 'w12', status: 'active', posted_at: iso(-30), last_seen_at: iso(0) },                                            // dated in the future -> kept
     ],
   }
   // Ancient rows in protected collections: must survive and must never be queried.
@@ -234,23 +250,30 @@ function seedAll() {
   return seed
 }
 const ids = (store, name) => (store[name] || []).map(d => d._id).sort()
-const EXPECTED_DELETED = 14 // 12 expired telemetry / cache rows + 2 closed job listings in seedAll()
+const EXPECTED_DELETED = 18 // 12 expired telemetry / cache rows + 6 job rows (2 closed listings j1 j2, 4 aged out w1 w4 w5 w7) in seedAll()
 
 // ===================================================== 1. policy table (static)
 {
   const names = RETENTION_POLICIES.map(p => p.collection)
-  assert(names.length === 7 && ['ingested_company_jobs', 'perf_samples', 'client_errors', 'visits', 'ai_usage', 'audit_logs', 'ats_report_cache'].every(n => names.includes(n)),
-    'policy table covers exactly the 6 telemetry/cache collections plus the closed-listings slice of ingested_company_jobs')
-  assert(RETENTION_POLICIES.every(p => Number.isInteger(p.maxAgeDays) && p.maxAgeDays >= (p.collection === 'ingested_company_jobs' ? 7 : 30) && typeof p.field === 'string' && p.field.length > 0),
-    'every policy has an integer window (30+ days; 7+ for closed listings) and a timestamp field')
+  assert(names.length === 8 && ['ingested_company_jobs', 'perf_samples', 'client_errors', 'visits', 'ai_usage', 'audit_logs', 'ats_report_cache'].every(n => names.includes(n)) && names.filter(n => n === 'ingested_company_jobs').length === 2,
+    'policy table covers exactly the 6 telemetry/cache collections plus the two slices of ingested_company_jobs (closed listings, aged-out roles)')
+  assert(RETENTION_POLICIES.every(p => Number.isInteger(p.maxAgeDays) && p.maxAgeDays >= (p.collection === 'ingested_company_jobs' ? 2 : 30) && typeof p.field === 'string' && p.field.length > 0),
+    'every policy has an integer window (30+ days; 2+ for the job slices) and a timestamp field')
   assert(PROTECTED.every(n => !names.includes(n)),
-    'no user-owned, billing, security-audit or sync-state collection is in the policy table')
-  const jobsPolicy = RETENTION_POLICIES.find(p => p.collection === 'ingested_company_jobs')
-  assert(!!jobsPolicy && jobsPolicy.field === 'last_seen_at' && jobsPolicy.match?.status === 'stale' && Object.keys(jobsPolicy.match).join() === 'status',
-    'job listings are only ever matched on status "stale" (closed), aged by last_seen_at')
-  assert(jobsPolicy?.maxAgeDays === 14, 'closed listings are kept for 14 days after they were last seen')
-  assert(RETENTION_POLICIES[0].collection === 'ingested_company_jobs', 'the closed-listings purge runs first, so the run budget goes to the table that fills the cluster')
-  assert(!!jobsPolicy?.match && Object.isFrozen(jobsPolicy.match), 'the status match clause is frozen')
+    'no user-owned, billing, security-audit or sync-state collection (job_pull_state included) is in the policy table')
+  const closed = RETENTION_POLICIES.find(p => p.rule === 'closed_listings')
+  const aged = RETENTION_POLICIES.find(p => p.rule === 'aged_out_of_window')
+  assert(!!closed && closed.collection === 'ingested_company_jobs' && closed.field === 'last_seen_at' && closed.match?.status === 'stale' && Object.keys(closed.match).join() === 'status',
+    'closed listings are only ever matched on status "stale", aged by last_seen_at')
+  assert(closed?.maxAgeDays === 2, 'closed listings are kept for 2 days after they were last seen (was 14 before Release 16: the closure rule now closes a role within ~6 hours of it leaving the page, so a wrong closure is revived long before this)')
+  assert(!!aged && aged.collection === 'ingested_company_jobs' && aged.maxAgeDays === 60 && typeof aged.filterFor === 'function' && !aged.match,
+    'the age-window rule keeps roles for 60 days by default, applies to any status, and builds its filter from the shared job-age policy')
+  assert(RETENTION_POLICIES[0] === aged && RETENTION_POLICIES[1] === closed, 'both job rules run first, so the run budget goes to the table that fills the cluster')
+  assert(!!closed?.match && Object.isFrozen(closed.match), 'the status match clause is frozen')
+  assert(buildRetentionPolicies({ JOB_MAX_AGE_DAYS: '30' })[0].maxAgeDays === 30 && buildRetentionPolicies({ JOB_MAX_AGE_DAYS: '365' })[0].maxAgeDays === 365, 'JOB_MAX_AGE_DAYS sets the window of the age rule')
+  assert(buildRetentionPolicies({ JOB_MAX_AGE_DAYS: '3' })[0].maxAgeDays === 14 && buildRetentionPolicies({ JOB_MAX_AGE_DAYS: '9999' })[0].maxAgeDays === 365 && buildRetentionPolicies({ JOB_MAX_AGE_DAYS: 'banana' })[0].maxAgeDays === 60 && buildRetentionPolicies({})[0].maxAgeDays === 60,
+    'a typo can never shrink the window below 14 days or grow it past 365; garbage and unset mean 60')
+  assert(buildRetentionPolicies({}).slice(2).map(p => p.collection).join() === RETENTION_POLICIES.slice(2).map(p => p.collection).join(), 'the telemetry policies do not depend on the job setting')
   const win = n => RETENTION_POLICIES.find(p => p.collection === n)?.maxAgeDays
   assert(win('visits') >= 90 && win('ai_usage') >= 90, 'visits and ai_usage keep at least the 90-day window the admin analytics can ask for')
   assert(RETENTION_POLICIES.find(p => p.collection === 'ats_report_cache').field === 'updated_at', 'the ATS report cache is aged by updated_at')
@@ -279,8 +302,8 @@ const EXPECTED_DELETED = 14 // 12 expired telemetry / cache rows + 2 closed job 
   const { db, store, calls } = makeFakeDb(seedAll())
   const summary = await runRetentionSweep({ db, now: NOW, mode: 'on', sleep: noopSleep, log: silentLog })
   assert(summary.mode === 'on' && summary.totalDeleted === EXPECTED_DELETED, `default sweep deletes exactly the ${EXPECTED_DELETED} expired rows (got ${summary.totalDeleted})`)
-  assert(ids(store, 'ingested_company_jobs').join() === 'j3,j4,j5,j6,j7,j8,j9',
-    'ingested_company_jobs: only CLOSED (stale) listings unseen for more than 14 days go; recently-closed, ACTIVE, timestamp-less / null / Date-typed, other-status and exactly-on-cutoff rows stay')
+  assert(ids(store, 'ingested_company_jobs').join() === 'j3,j4,j5,j6,j7,j8,j9,w10,w11,w12,w2,w3,w6,w8,w9',
+    'ingested_company_jobs: closed listings unseen for more than 2 days and roles older than the 60-day window go (dated, legacy, undated-by-first-seen, and a closed old one); everything else stays: recently closed, long-unseen but ACTIVE, exactly on a cutoff, no date / null / Date-typed / zero / future date')
   assert(ids(store, 'visits').join() === 'v4,v5,v6,v7', 'visits: only rows older than 120 days go; the 119-day row, fresh row, timestamp-less row and Date-typed row stay')
   assert(ids(store, 'perf_samples').join() === 'p3,p4', 'perf_samples: 45-day window (46 days deleted, 44 days kept)')
   assert(ids(store, 'client_errors').join() === 'c2', 'client_errors: 90-day window (100 days deleted, 89 days kept)')
@@ -294,8 +317,13 @@ const EXPECTED_DELETED = 14 // 12 expired telemetry / cache rows + 2 closed job 
     'every delete is an explicit _id list that ALSO repeats the age filter (never a bare timestamp filter, never ids alone)')
   assert(calls.every(c => ['find', 'deleteMany', 'countDocuments'].includes(c.op)), 'the sweep only uses find / deleteMany / countDocuments')
   const jobCalls = calls.filter(c => c.collection === 'ingested_company_jobs')
-  assert(jobCalls.length > 0 && jobCalls.every(c => c.filter.status === 'stale' && typeof c.filter.last_seen_at?.$lt === 'string'),
-    'every find and delete against the job listings carries status "stale" and a last_seen_at cutoff')
+  const isClosedRule = c => c.filter.status === 'stale' && typeof c.filter.last_seen_at?.$lt === 'string'
+  const isWindowRule = c => Array.isArray(c.filter.$or) && c.filter.$or.length === 2 && !('status' in c.filter)
+  assert(jobCalls.length > 0 && jobCalls.every(c => isClosedRule(c) || isWindowRule(c)),
+    'every find and delete against the job listings is one of the two rules: status "stale" + a last_seen_at cutoff, or the two-branch age-window filter -- never a bare id list')
+  const windowCalls = jobCalls.filter(isWindowRule)
+  assert(windowCalls.length > 0 && JSON.stringify(windowCalls[0].filter.$or) === JSON.stringify(outsideWindowFilter(new Date(NOW - 60 * DAY).toISOString()).$or),
+    'the age-window rule uses exactly the shared job-age policy filter at now - 60 days (so search and sweep cannot disagree)')
 }
 
 // ===================================================== 3b. closed job listings: races, backlog, quota
@@ -330,17 +358,51 @@ const EXPECTED_DELETED = 14 // 12 expired telemetry / cache rows + 2 closed job 
   s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, maxPerRun: 700, sleep: noopSleep, log: silentLog })
   assert(s.totalDeleted === 700 && s.capped === true && f.store.ingested_company_jobs.length === 550, 'maxPerRun caps the closed-listings purge; the rest waits for the next hour')
 
-  // Active listings are never deleted, even when every one of them looks ancient (e.g. during an ingestion outage).
+  // Active listings are never deleted for being UNSEEN, even when every one of them looks ancient by last_seen_at (e.g. during an ingestion outage).
   const allActive = Array.from({ length: 6 }, (_, i) => ({ _id: `a${i}`, status: 'active', last_seen_at: iso(400) }))
   f = makeFakeDb({ ingested_company_jobs: allActive })
   s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, sleep: noopSleep, log: silentLog })
-  assert(s.totalDeleted === 0 && f.store.ingested_company_jobs.length === 6, 'a table of ACTIVE listings is left completely alone, however old their timestamps')
+  assert(s.totalDeleted === 0 && f.store.ingested_company_jobs.length === 6, 'a table of ACTIVE listings is left completely alone, however long ago they were last seen')
 
-  // dry-run counts the closed listings without deleting
-  f = makeFakeDb({ ingested_company_jobs: [...closed(4), ...allActive] })
+  // ...but an ACTIVE role POSTED before the window does go -- that is the Release 16 rule.
+  const oldActive = Array.from({ length: 6 }, (_, i) => ({ _id: `o${i}`, status: 'active', posted_at: iso(400), last_seen_at: iso(0) }))
+  f = makeFakeDb({ ingested_company_jobs: [...oldActive, { _id: 'fresh', status: 'active', posted_at: iso(5), last_seen_at: iso(0) }] })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, sleep: noopSleep, log: silentLog })
+  assert(s.totalDeleted === 6 && ids(f.store, 'ingested_company_jobs').join() === 'fresh', 'active roles posted 400 days ago are deleted; the 5-day-old one stays')
+  assert(s.collections[0].rule === 'aged_out_of_window' && s.collections[0].deleted === 6 && s.collections[1].rule === 'closed_listings' && s.collections[1].deleted === 0, 'the summary names the rule that deleted them')
+
+  // A role whose date was repaired between the id lookup and the delete survives: the delete repeats the window filter.
+  f = makeFakeDb({ ingested_company_jobs: [{ _id: 'r1', status: 'active', posted_at: iso(100) }, { _id: 'r2', status: 'active', posted_at: iso(100) }] }, {
+    beforeDelete: (name, store) => { const d = store[name].find(x => x._id === 'r2'); d.date_unknown = true; d.first_seen_at = iso(3) }, // r2 was just re-classified as undated, first listed 3 days ago
+  })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, batchSize: 10, sleep: noopSleep, log: silentLog })
+  assert(s.totalDeleted === 1 && ids(f.store, 'ingested_company_jobs').join() === 'r2', 'a role whose date changed between the lookup and the delete is NOT deleted (the age-window filter is repeated in the delete)')
+
+  // The first run after the release: a big backlog of old roles drains in bounded batches, the per-run cap bounds it, and the next run carries on.
+  const backlog = n => Array.from({ length: n }, (_, i) => ({ _id: `old${i}`, status: 'active', posted_at: iso(200), last_seen_at: iso(0) }))
+  f = makeFakeDb({ ingested_company_jobs: backlog(4300) })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, sleep: noopSleep, log: silentLog })
+  assert(s.totalDeleted === 4300 && s.capped === false && f.calls.filter(c => c.op === 'deleteMany').length === 9 && f.store.ingested_company_jobs.length === 0, 'the first run after release: ~4,300 aged-out roles (about 4 in 10 of the live board) drain in 9 batches of 500, well inside the cap')
+  f = makeFakeDb({ ingested_company_jobs: backlog(1250) })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, maxPerRun: 700, sleep: noopSleep, log: silentLog })
+  assert(s.totalDeleted === 700 && s.capped === true && f.store.ingested_company_jobs.length === 550, 'maxPerRun also caps the aged-out purge')
+  let t = 0
+  f = makeFakeDb({ ingested_company_jobs: backlog(3000) })
+  s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'on', policies: jobsOnly, batchSize: 100, timeBudgetMs: 10000, clock: () => (t += 4000), sleep: noopSleep, log: silentLog })
+  assert(s.timeBudgetExhausted === true && s.totalDeleted > 0 && s.totalDeleted < 3000, 'the time box also stops a big first run part-way (the next hour continues)')
+
+  // the sweep keeps what search shows: with the same clock, the rows the sweep selects are exactly the rows search hides
+  const mixed = seedAll().ingested_company_jobs.filter(d => d._id.startsWith('w'))
+  const cutoff = new Date(NOW - 60 * DAY).toISOString()
+  const deletedByWindow = mixed.filter(d => matchesQuery(d, outsideWindowFilter(cutoff))).map(d => d._id).sort().join()
+  const hiddenBySearch = mixed.filter(d => !matchesQuery(d, insideWindowFilter(cutoff))).map(d => d._id).sort().join()
+  assert(deletedByWindow === hiddenBySearch && deletedByWindow === 'w1,w4,w5,w7', `search hides exactly what the sweep deletes (${deletedByWindow})`)
+
+  // dry-run counts the rows of both rules without deleting
+  f = makeFakeDb({ ingested_company_jobs: [...closed(4), ...allActive, ...oldActive.map((d, i) => ({ ...d, _id: `dry${i}` }))] })
   s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'dry-run', policies: jobsOnly, sleep: noopSleep, log: silentLog })
-  assert(s.totalWouldDelete === 4 && s.totalDeleted === 0 && f.calls.every(c => c.op === 'countDocuments' && c.filter.status === 'stale'),
-    'dry-run counts only the closed listings and deletes nothing')
+  assert(s.totalWouldDelete === 10 && s.totalDeleted === 0 && f.calls.every(c => c.op === 'countDocuments') && s.collections.find(c => c.rule === 'closed_listings').wouldDelete === 4 && s.collections.find(c => c.rule === 'aged_out_of_window').wouldDelete === 6,
+    'dry-run counts the closed listings (4) and the aged-out roles (6) separately and deletes nothing')
 
   // A full cluster refusing the delete stops the sweep at the job table (it runs first).
   const quotaErr = Object.assign(new Error('you are over your space quota'), { code: 8000 })
@@ -381,7 +443,7 @@ const EXPECTED_DELETED = 14 // 12 expired telemetry / cache rows + 2 closed job 
   let s = await runRetentionSweep({ db: f.db, now: NOW, mode: 'dry-run', sleep: noopSleep, log: silentLog })
   assert(f.calls.filter(c => c.op === 'deleteMany').length === 0 && s.totalDeleted === 0, 'dry-run never deletes')
   assert(s.totalWouldDelete === EXPECTED_DELETED, `dry-run reports the ${EXPECTED_DELETED} rows it would delete (got ${s.totalWouldDelete})`)
-  assert(s.collections.find(c => c.collection === 'ingested_company_jobs')?.wouldDelete === 2, 'dry-run reports the 2 closed job listings it would delete')
+  assert(s.collections.find(c => c.rule === 'closed_listings')?.wouldDelete === 2 && s.collections.find(c => c.rule === 'aged_out_of_window')?.wouldDelete === 4, 'dry-run reports the 2 closed job listings and the 4 aged-out roles it would delete')
   assert(ids(f.store, 'visits').length === 7, 'dry-run leaves every visits row in place')
 
   f = makeFakeDb(seedAll())

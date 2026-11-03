@@ -23,6 +23,10 @@ export const COLLECTIONS = {
   // instead of a static claim. See services/jobs/sources/.
   INGESTED_COMPANY_JOBS: 'ingested_company_jobs',
   COMPANY_SOURCE_SYNC_STATE: 'company_source_sync_state',
+  // Release 16 — ONE small document (_id 'company-ingestion') that says when the company-job pull
+  // last started and how it ended, so the hourly cron call can decide whether a pull is due (every
+  // 3 hours by default). Global, never user data. See services/jobs/sources/pull-schedule.js.
+  JOB_PULL_STATE: 'job_pull_state',
 }
 
 // v2.0 pipeline — 13 stages

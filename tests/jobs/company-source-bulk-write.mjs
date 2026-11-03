@@ -121,6 +121,10 @@ class FakeDb {
   }
 }
 
+// Relative date: Release 16 keeps only roles posted in the last 60 days, so a fixed calendar date would
+// silently age out of this test (and every job would be skipped as "too old").
+const POSTED = () => new Date(Date.now() - 10 * 86400e3).toISOString()
+
 function makeSyntheticJobs(n) {
   return Array.from({ length: n }, (_, i) => ({
     id: 10_000 + i,
@@ -128,7 +132,7 @@ function makeSyntheticJobs(n) {
     location: { name: 'Remote' },
     absolute_url: `https://example.com/job/${i}`,
     content: 'synthetic job description',
-    first_published: '2026-08-01T00:00:00Z',
+    first_published: POSTED(),
   }))
 }
 

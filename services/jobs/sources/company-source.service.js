@@ -30,14 +30,24 @@ import { smartrecruitersAdapter } from './adapters/smartrecruiters.adapter.js'
 import { canonicalDedupKey } from './canonical-job.js'
 import { mapWithConcurrencyLimit } from './concurrency.js'
 import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } from './memory-guard.js'
-import { jobContentHash, approxJobBytes, hasFallbackPostedAt } from './job-fingerprint.js'
+import { jobContentHash, approxJobBytes } from './job-fingerprint.js'
 import { createJobSearchIndex, resolveSearchIndexConfig } from './job-search-index.js'
+import { classifyIngestedJob, insideWindowFilter, resolveMaxAgeDays, windowCutoffIso, withHonestPostedDate } from './job-age-policy.js'
+import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
 
-// A job not re-confirmed by any ingestion run for this long is marked
-// 'stale' rather than deleted outright — deleting could destroy a job a
-// user has already favorited/applied to; 'stale' just stops it from
-// appearing in new search results (see getActiveJobs below).
-const STALE_AFTER_MS = 26 * 60 * 60 * 1000 // ~1 day + buffer past a missed hourly run
+// Release 16 (Nov 2026): two rules decide that a role is no longer shown, and both live in their own
+// small files so they can be tested without a database --
+//   * job-age-policy.js: only roles posted in the last JOB_MAX_AGE_DAYS (default 60) are kept at all
+//     (ingestOne() does not store older ones; search hides them the moment they age out; the retention
+//     sweep deletes them);
+//   * closure-rule.js: a role that has left its company's careers page is closed right after the second
+//     successful pull that no longer lists it (per company, in ingestOne()). markStaleJobs() below is only
+//     the global backstop for companies that are not being pulled at all: a role not re-confirmed by ANY
+//     pull for 48 hours (it was 26 h while the pull was hourly) is marked 'stale' rather than deleted
+//     outright -- deleting could destroy a job a user has already favorited/applied to; 'stale' just stops
+//     it from appearing in new search results (see getActiveJobs below), and the retention sweep removes
+//     stale rows two days later.
+const STALE_AFTER_MS = BACKSTOP_STALE_AFTER_MS
 
 // Sept 2026 Emergent-shutdown-readiness-audit fix: bound how many companies'
 // ingestOne() calls (fetch + JSON parse + Mongo bulkWrite + sync-state
@@ -152,6 +162,18 @@ export function computeSourceHealth({ enabled, hasAttempted, hasError, hasEverSu
   return 'healthy'
 }
 
+/** Release 16: what must change on the STORED row of a role the ATS gave no date for, so that it looks
+ * like a row this release would have written: date_unknown true, and posted_at (only a placeholder, never
+ * shown) equal to first_seen_at. Returns the fields to $set, or null when the row is already right, is not
+ * known (no stored copy was read), or already holds a REAL date written by this release
+ * (date_unknown === false), which a later undated pull must never overwrite. Exported for the tests. */
+export function undatedFix(stored) {
+  if (!stored || stored.date_unknown === false) return null
+  const first = stored.first_seen_at
+  if (stored.date_unknown === true) return first && stored.posted_at !== first ? { posted_at: first } : null
+  return first ? { date_unknown: true, posted_at: first } : { date_unknown: true }
+}
+
 let _registryCache = null
 function loadRegistry() {
   if (_registryCache) return _registryCache
@@ -182,18 +204,27 @@ function loadRegistry() {
 // see job-search-index.js. Production passes nothing: the defaults come from
 // JOB_SEARCH_INDEX / JOB_SEARCH_INDEX_TTL_MS / JOB_SEARCH_DIRECT_LIMIT /
 // JOB_SEARCH_INDEX_MAX_ROWS (JOB_SEARCH_INDEX=off is the kill switch).
+//
+// Release 16: `maxAgeDays` pins the "keep only roles posted in the last N days" window (tests);
+// production passes nothing and the window is JOB_MAX_AGE_DAYS (default 60), read again on every call so
+// the setting takes effect without a restart of anything but the env var. `windowNow` is the clock the
+// READ side (getActiveJobs, the search index) judges that window against (tests pin it; ingestion always
+// uses the real clock, because the adapters stamp the real time into every role).
 export function createCompanySourceService({
   getDb = realGetDb,
   createGuard = createMemoryGuard,
   log = console.log,
   changeOnlyWrites = process.env.COMPANY_SOURCE_CHANGE_ONLY_WRITES !== '0',
   searchIndexOptions = {},
+  maxAgeDays = undefined,
+  windowNow = Date.now,
 } = {}) {
   async function jobsCol() { return (await getDb()).collection(COLLECTIONS.INGESTED_COMPANY_JOBS) }
   async function syncCol() { return (await getDb()).collection(COLLECTIONS.COMPANY_SOURCE_SYNC_STATE) }
+  const windowDays = () => maxAgeDays ?? resolveMaxAgeDays()
 
   // Read-only, in-process, built lazily on the first search (nothing is read at construction).
-  const searchIndex = createJobSearchIndex({ getCollection: jobsCol, log, ...resolveSearchIndexConfig(), ...searchIndexOptions })
+  const searchIndex = createJobSearchIndex({ getCollection: jobsCol, log, now: windowNow, windowDays, ...resolveSearchIndexConfig(), ...searchIndexOptions })
 
   return {
   searchIndex,
@@ -266,7 +297,7 @@ export function createCompanySourceService({
         ? r.value
         : { company: companies[i].company, ok: false, error: r.reason?.message || 'unknown error' }
     )
-    await this.markStaleJobs()
+    const backstopClosed = await this.markStaleJobs()
     const peak = sampler.stop()
     const memory = {
       container_limit_mb: guard.limitMb,
@@ -290,6 +321,20 @@ export function createCompanySourceService({
       jobs_unchanged: sum('jobs_unchanged'),
       approx_upload_mb: Math.round(sum('approx_upload_kb') / 1024 * 10) / 10,
     }
+    // Release 16: what the age window and the closure rule did this run. jobs_total above is now "roles
+    // kept (inside the window)"; jobs_on_board is what the careers pages listed before the window.
+    const closureSkipped = {}
+    for (const r of results) if (r.closure_skipped && r.closure_skipped !== 'first_successful_pull') closureSkipped[r.closure_skipped] = (closureSkipped[r.closure_skipped] || 0) + 1
+    const roles = {
+      window_days: windowDays(),
+      jobs_on_board: sum('jobs_on_board'),
+      jobs_skipped_too_old: sum('jobs_skipped_too_old'),
+      jobs_undated: sum('jobs_undated'),
+      jobs_closed: sum('jobs_closed'),
+      backstop_closed: backstopClosed,
+      closure_errors: results.filter(r => r.closure_error).length,
+      closure_skipped: closureSkipped,
+    }
     // Greppable lines in the web service's own logs as well as in the response
     // body the cron job prints (the memory line says so if the guard had to act).
     try {
@@ -297,8 +342,9 @@ export function createCompanySourceService({
         : guard.throttled ? ` -- memory guard serialized the run ${guard.throttled}x` : ''
       log(`[company-source] ingestion memory ${JSON.stringify(memory)}${note}`)
       log(`[company-source] ingestion writes ${JSON.stringify(writes)}`)
+      log(`[company-source] ingestion roles ${JSON.stringify(roles)}${roles.closure_errors ? ` -- ${roles.closure_errors} CLOSURE ERRORS (roles kept; see companies[].closure_error)` : ''}`)
     } catch { /* logging must never fail a run */ }
-    return { ran_at: new Date().toISOString(), companies: results, memory, writes }
+    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles }
   },
 
   async ingestOne(company) {
@@ -370,27 +416,62 @@ export function createCompanySourceService({
       // that is new or whose content changed is upserted in full, exactly as
       // before, and now also carries a `content_hash`. A job whose stored hash
       // matches what this run just fetched is only "touched" -- last_seen_at,
-      // last_verified_at and status (plus posted_at for an undated job, which
-      // is re-stamped every run) are refreshed and nothing else is re-sent. The
-      // stored document ends up identical to what a full upsert would have
-      // left, at ~150 bytes instead of ~8KB per unchanged job.
-      const toUpsertOp = (job, key, hash) => {
+      // last_verified_at and status are refreshed and nothing else is re-sent
+      // (Release 16: an undated job's posted_at is no longer re-stamped here, see
+      // "what a role with no date is stored as" below). The stored document ends
+      // up identical to what a full upsert would have left, at ~150 bytes
+      // instead of ~8KB per unchanged job.
+      //
+      // ---- Release 16 (Nov 2026): the age window, and what a role with no date is stored as ----
+      // Only roles posted in the last JOB_MAX_AGE_DAYS (default 60) are stored (see job-age-policy.js):
+      // an older role on the board is counted (jobs_skipped_too_old) and left alone -- not written, not
+      // refreshed -- so one we already hold simply stops being re-seen, is closed by the closure rule two
+      // pulls later, and is deleted by the retention sweep. A role the ATS gave NO date for used to be
+      // stamped "posted now" on EVERY run, so it looked posted today for ever; it is now stored with
+      // date_unknown: true, its posted_at only a placeholder (the moment we first listed it, written once
+      // and never moved) and the window judged by first_seen_at.
+      const days = windowDays()
+      const nowMs = Date.parse(now)
+      // The previous successful pull's bookkeeping, read BEFORE this pull overwrites it: the closure rule
+      // below compares this board with that one. If it cannot be read the pull is unaffected; it just
+      // closes nothing this time.
+      let prior = null
+      try { prior = await sync.findOne(syncKey) } catch { prior = null }
+      const kept = []
+      const verdicts = []
+      let jobsSkippedTooOld = 0
+      let jobsUndated = 0
+      for (const job of jobs) {
+        const verdict = classifyIngestedJob(job, nowMs, days)
+        if (verdict.tooOld) { jobsSkippedTooOld++; continue }
+        if (verdict.undated) jobsUndated++
+        kept.push(job)
+        verdicts.push(verdict)
+      }
+      const toUpsertOp = (job, key, hash, verdict, was) => {
         const jobFields = { ...job }
         delete jobFields.first_seen_at
-        return {
-          updateOne: {
-            filter: { dedup_key: key },
-            update: {
-              $set: { ...jobFields, dedup_key: key, content_hash: hash, last_seen_at: job.last_verified_at, status: 'active' },
-              $setOnInsert: { created_at: now, first_seen_at: job.last_verified_at },
-            },
-            upsert: true,
-          },
+        const $set = { ...jobFields, dedup_key: key, content_hash: hash, last_seen_at: job.last_verified_at, status: 'active' }
+        const $setOnInsert = { created_at: now, first_seen_at: job.last_verified_at }
+        if (verdict.undated) {
+          // posted_at is a placeholder here: written once (on insert, or to repair a row from before this
+          // release), never re-stamped. A row that already holds a REAL date (date_unknown === false,
+          // stored by this release) keeps it when a later pull happens to come back undated.
+          const fix = undatedFix(was)
+          delete $set.posted_at
+          if (was?.date_unknown !== false) $set.date_unknown = true
+          if (fix?.posted_at) $set.posted_at = fix.posted_at
+          else $setOnInsert.posted_at = job.last_verified_at
+        } else {
+          $set.posted_at = verdict.postedIso // canonical UTC, so every stored date compares correctly as text
+          $set.date_unknown = false
         }
+        return { updateOne: { filter: { dedup_key: key }, update: { $set, $setOnInsert }, upsert: true } }
       }
-      const toTouchOp = (job, key) => {
+      const toTouchOp = (job, key, verdict, was) => {
         const $set = { last_seen_at: job.last_verified_at, last_verified_at: job.last_verified_at, status: 'active' }
-        if (hasFallbackPostedAt(job)) $set.posted_at = job.posted_at
+        if (verdict.undated) Object.assign($set, undatedFix(was)) // repair a row from before this release, once
+        else if (was && was.posted_at !== verdict.postedIso) $set.posted_at = verdict.postedIso // same instant, canonical text, once
         return { updateOne: { filter: { dedup_key: key }, update: { $set } } } // no upsert: the stored hash proved it exists
       }
       // Chunked defensively -- realistic board sizes are in the hundreds
@@ -401,43 +482,69 @@ export function createCompanySourceService({
       let jobsUnchanged = 0
       let approxUploadBytes = 0
       let hashLookupFailed = false
-      for (let i = 0; i < jobs.length; i += CHUNK_SIZE) {
-        const slice = jobs.slice(i, i + CHUNK_SIZE)
+      for (let i = 0; i < kept.length; i += CHUNK_SIZE) {
+        const slice = kept.slice(i, i + CHUNK_SIZE)
+        const sliceVerdicts = verdicts.slice(i, i + CHUNK_SIZE)
         const keys = slice.map(canonicalDedupKey)
-        // Stored fingerprints for just this chunk (one read of a few KB). If
-        // the lookup fails for any reason -- or the kill switch is off --
-        // nothing is "known unchanged", so the whole chunk is upserted in
-        // full: the pre-change behaviour.
+        // Stored fingerprints (and the few date fields the repair above needs) for just this chunk (one
+        // read of a few KB). If the lookup fails for any reason -- or the kill switch is off -- nothing
+        // is "known unchanged", so the whole chunk is upserted in full: the pre-change behaviour.
         const stored = new Map()
         if (changeOnlyWrites) {
           try {
-            const existing = await col.find({ dedup_key: { $in: keys } }, { projection: { _id: 0, dedup_key: 1, content_hash: 1 } }).toArray()
-            for (const d of existing) if (d.content_hash) stored.set(d.dedup_key, d.content_hash)
+            const existing = await col.find({ dedup_key: { $in: keys } }, { projection: { _id: 0, dedup_key: 1, content_hash: 1, date_unknown: 1, first_seen_at: 1, posted_at: 1 } }).toArray()
+            for (const d of existing) stored.set(d.dedup_key, d)
           } catch { hashLookupFailed = true }
         }
         const ops = slice.map((job, j) => {
           const hash = jobContentHash(job)
-          if (stored.get(keys[j]) === hash) { jobsUnchanged++; return toTouchOp(job, keys[j]) }
+          const was = stored.get(keys[j])
+          if (was?.content_hash && was.content_hash === hash) { jobsUnchanged++; return toTouchOp(job, keys[j], sliceVerdicts[j], was) }
           jobsRewritten++
           approxUploadBytes += approxJobBytes(job)
-          return toUpsertOp(job, keys[j], hash)
+          return toUpsertOp(job, keys[j], hash, sliceVerdicts[j], was)
         })
         await col.bulkWrite(ops, { ordered: false })
       }
-      const upserts = jobs.length
-      const health = computeSourceHealth({ enabled: company.enabled, hasAttempted: true, hasError: false, hasEverSucceeded: true, lastJobCount: upserts })
+      // ---- Release 16: close the roles that have left this company's board (see closure-rule.js) ----
+      // Only after a successful pull, only this company's own roles, and never able to fail the pull: a
+      // closure problem leaves roles shown a little longer (the 48 h backstop is the net), nothing worse.
+      let jobsClosed = 0
+      let closureSkipped = null
+      let closureError = null
+      try {
+        const decision = shouldCloseForCompany({
+          hasPriorSuccess: !!prior?.last_successful_sync,
+          fetchedCount: jobs.length,
+          previousOnBoard: prior?.jobs_on_board ?? prior?.job_count, // job_count: sync state from before this release
+        })
+        if (!decision.close) closureSkipped = decision.reason
+        else {
+          const sources = [...new Set(jobs.map(j => j.source))]
+          const r = await col.updateMany(closureFilter({ sources, before: prior.last_successful_sync }), { $set: { status: 'stale' } })
+          jobsClosed = r?.modifiedCount || 0
+        }
+      } catch (e) { closureError = e?.message || 'closure failed' }
+      const health = computeSourceHealth({ enabled: company.enabled, hasAttempted: true, hasError: false, hasEverSucceeded: true, lastJobCount: jobs.length })
       await sync.updateOne(
         syncKey,
         {
-          $set: { company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null, job_count: upserts, response_time_ms: responseTimeMs, health, updated_at: now },
+          $set: {
+            company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null,
+            job_count: kept.length, jobs_on_board: jobs.length, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated,
+            response_time_ms: responseTimeMs, health, updated_at: now,
+          },
           $setOnInsert: { created_at: now },
         },
         { upsert: true }
       )
       return {
-        company: company.company, ok: true, job_count: upserts, response_time_ms: responseTimeMs,
+        company: company.company, ok: true, job_count: kept.length, response_time_ms: responseTimeMs,
+        jobs_on_board: jobs.length, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated, jobs_closed: jobsClosed,
         jobs_rewritten: jobsRewritten, jobs_unchanged: jobsUnchanged,
         approx_upload_kb: Math.round(approxUploadBytes / 1024),
+        ...(closureSkipped ? { closure_skipped: closureSkipped } : {}),
+        ...(closureError ? { closure_error: closureError } : {}),
         ...(hashLookupFailed ? { hash_lookup_failed: true } : {}),
       }
     } catch (e) {
@@ -460,8 +567,11 @@ export function createCompanySourceService({
     }
   },
 
-  /** Marks any ingested job not re-seen within STALE_AFTER_MS as 'stale' so
-   * it stops surfacing in new searches without being deleted outright. */
+  /** The GLOBAL backstop (the normal rule is the per-company closure inside ingestOne(), see
+   * closure-rule.js): marks any ingested job not re-seen by ANY pull within STALE_AFTER_MS (48 h) as 'stale'
+   * so it stops surfacing in new searches without being deleted outright. It is what closes the roles of a
+   * company that is not being pulled at all (removed from the registry, or failing for days). Returns how
+   * many rows it closed. */
   async markStaleJobs() {
     const col = await jobsCol()
     const cutoff = new Date(Date.now() - STALE_AFTER_MS).toISOString()
@@ -474,8 +584,11 @@ export function createCompanySourceService({
    * never waits on (or fails because of) a company's ATS being slow/down. */
   async getActiveJobs({ location = '', country = null } = {}) {
     const col = await jobsCol()
-    const docs = await col.find({ status: 'active' }).limit(1000).toArray()
-    let jobs = docs.map(({ _id, dedup_key, created_at, content_hash, ...rest }) => rest)
+    // Release 16: only roles inside the age window (a role that has just aged out is hidden at once,
+    // before the retention sweep gets to delete it); an undated role is shown with the date we first
+    // listed it, flagged posted_date_estimated, instead of the placeholder stamp (job-age-policy.js).
+    const docs = await col.find({ status: 'active', ...insideWindowFilter(windowCutoffIso(windowNow(), windowDays())) }).limit(1000).toArray()
+    let jobs = docs.map(({ _id, dedup_key, created_at, content_hash, ...rest }) => withHonestPostedDate(rest))
     // Same lightweight free-text location narrowing the frontend already
     // applies via `filters.location` for aggregator results (jobs.service.js
     // applyFilters) — kept intentionally simple and honest: a substring
@@ -507,8 +620,9 @@ export function createCompanySourceService({
     if (!searchIndex.enabled) return this.getActiveJobs({ location, country })
     const docs = await searchIndex.search({ query, location, limit })
     if (docs === null) return this.getActiveJobs({ location, country }) // nothing to serve from (the index already logged why)
-    // Same internal-field stripping as getActiveJobs().
-    return docs.map(({ _id, dedup_key, created_at, content_hash, ...rest }) => rest)
+    // Same internal-field stripping (and honest posted date) as getActiveJobs(). The index has already
+    // applied the age window (job-search-index.js).
+    return docs.map(({ _id, dedup_key, created_at, content_hash, ...rest }) => withHonestPostedDate(rest))
   },
 
   /** Honest coverage summary for Part 5/9/13 reporting and the
@@ -530,7 +644,10 @@ export function createCompanySourceService({
         hasAttempted: !!s?.last_attempted_sync,
         hasError: !!s?.last_error,
         hasEverSucceeded: !!s?.last_successful_sync,
-        lastJobCount: s?.job_count || 0,
+        // What the careers page LISTED (jobs_on_board), not what survived the age window: a board whose
+        // roles are all older than 60 days is a working source with nothing recent, not a failing one.
+        // job_count alone for sync state written before Release 16.
+        lastJobCount: s?.jobs_on_board ?? s?.job_count ?? 0,
       })
       return {
         company: c.company,
@@ -545,7 +662,9 @@ export function createCompanySourceService({
         last_successful_sync: s?.last_successful_sync || null,
         last_attempted_sync: s?.last_attempted_sync || null,
         last_error: s?.last_error || null,
-        job_count: s?.job_count || 0,
+        job_count: s?.job_count || 0, // roles kept (inside the age window) at the last successful pull
+        jobs_on_board: s?.jobs_on_board ?? s?.job_count ?? 0, // roles the careers page listed at that pull
+        jobs_skipped_too_old: s?.jobs_skipped_too_old || 0,
         response_time_ms: s?.response_time_ms ?? null,
       }
     })

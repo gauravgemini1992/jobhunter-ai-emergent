@@ -67,6 +67,90 @@ should be read as aspirational/future context, not a description of what
 exists — cross-check any specific claim below against `services/jobs/
 sources/` before relying on it.
 
+## Release 16 (Nov 2026): live roles only, the newest 60 days, one pull every 3 hours
+
+What was asked for: show only roles that are still open **and** were posted in the last 60 days (30 at
+first; replaced by 60 after roles older than 365 days turned up on the site), remove everything older
+from our data so storage is not wasted, and pull new listings once every 3 hours. Apply stays tracked on
+our side, exactly as before (the Jobs page creates the in-app application first; the employer's page opens
+only from the application workspace). Everything below is in `services/jobs/sources/`,
+`services/maintenance/` and `app/api/[[...path]]/route.js`; tests are listed at the end.
+
+### The rules
+
+**1. The window: 60 days** (`job-age-policy.js`, one pure module used by ingestion, search, the sweep and the
+aggregator results). `JOB_MAX_AGE_DAYS` sets it (default 60, clamped to 14-365, anything unreadable means 60).
+- A role the employer dated is judged by that date. A date in the future counts as "now".
+- A role with **no date** (some Workday boards, a failed detail call) used to be stamped "posted today" on every
+  run, so it could never age out. It is now stored with `date_unknown: true`; its `posted_at` is only the
+  first-seen placeholder, written once and never re-stamped, and the window is judged by `first_seen_at`.
+  Readers see that date with `posted_date_estimated: true`; the Jobs page says "first listed 12d ago" and the
+  role never gets the "Hiring Fast" badge.
+- A date that cannot be read, or is implausible (before the year 2000: `0001-01-01`, `1970-01-01`), counts as
+  **no date**, never as ancient: a broken field must not make a live role disappear.
+- Ingestion does not store a role that is already too old (`skipped_too_old`). Search hides a role the moment it
+  ages out (index scan and the final lookup both re-check the window), before the sweep deletes it.
+
+**2. Closure: only live roles.** Right after a **successful** pull of one company, a role of that company that
+was missing from the previous successful pull as well becomes `stale` (about 3-6 hours after it left the
+careers page). Never closed by: a failed or skipped pull (not evidence), the first successful pull of a company,
+an empty answer, or a sharp drop (the board had more than 20 roles and now has fewer than half). A role that
+returns is revived by the normal touch on the next pull, so a wrong closure costs one pull interval at most.
+The old global rule (not seen by any pull for 26 hours) stays only as a **48-hour backstop** for companies that
+are no longer pulled at all.
+- **Capped sources:** Workday and SmartRecruiters list at most 100 roles per company per pull
+  (`WORKDAY_MAX_JOBS_PER_COMPANY`, `SMARTRECRUITERS_MAX_JOBS_PER_COMPANY`; Workday's list also gives only
+  relative dates). A role outside that cap looks "absent" and is closed like any other. These big boards were
+  never completely listed; paging them is separate, later work.
+
+**3. Retention: what is deleted.** The hourly housekeeping (`retention.service.js`) deletes (a) any role outside
+the window, whatever its status, and (b) closed (`stale`) roles not seen for more than **2 days** (was 14).
+Bounded: 20,000 deletes and 20 seconds per run, so a large backlog drains over a few hours;
+`RETENTION_SWEEP=dry-run` logs what would be deleted and deletes nothing (`off` disables it).
+Saved jobs, favorites, recently-viewed and applications keep their own **snapshot** of the role, so deleting
+a listing never breaks them.
+
+**4. The pull: every 3 hours, decided by the app** (`pull-schedule.js`). The Render cron stays **hourly**
+(reminders and housekeeping must stay hourly). On each call the endpoint runs the housekeeping, then asks the
+gate whether a pull is due. If not: `200 { ok: true, skipped: true, reason: "not_due", next_due_at }` and
+nothing else happens (the cron log says `SUMMARY ingest=skipped ...`).
+- One document, collection `job_pull_state`, `_id: "company-ingestion"`: when the last pull started, how it
+  ended, a few counters.
+- Due when: no document; the last pull started more than `INGEST_EVERY_HOURS` x 60 - 10 minutes ago (170 for the
+  default 3; the 10 minutes absorb the cron's jitter); the last pull failed or never finished and started more
+  than 45 minutes ago (retried at the next hourly firing); or the start time is unreadable or in the future.
+- The claim is one atomic upsert, so two simultaneous calls start one pull. If the gate itself breaks, the pull
+  runs anyway (it fails open).
+- `INGEST_EVERY_HOURS` (1-24, default 3); `1` restores an hourly pull. To pull right now, delete the document:
+  `db.job_pull_state.deleteOne({ _id: "company-ingestion" })`.
+
+**5. Aggregator results** (Adzuna, Remotive, Jooble, ...; fetched live, never stored) follow the same window by
+the provider's own date, but only a date that cannot be misread (ISO dates, epoch numbers); anything else is
+kept. A provider's date within two minutes of the request is the "now" every provider stamps when its source
+gave none, so it is never shown as a posting date.
+
+### What you can see
+
+- Web logs: `[company-source] ingestion roles {...}` (roles on the boards, skipped as too old, undated, closed,
+  backstop closures), `[pull-schedule] claimed run ...` / `not due ...` / `run ... finished`,
+  `[retention] sweep ...` (rule `aged_out_of_window` and `closed_listings`), `[db-usage] report ...`.
+- `job_pull_state`: `last_started_at`, `last_status`, `last_ok_at`, `last_error`, `last_summary`.
+- `GET /api/jobs/sources/coverage`: per company `jobs_on_board`, `jobs_skipped_too_old`, `job_count`.
+
+### Known limits (deliberate)
+
+- An undated role that is deleted after 60 days and listed again later reappears as new (its first-seen date restarts).
+- If a company's careers page is unreachable for more than 2 days, its roles are closed (48 h backstop) and then
+  deleted; they come back as new roles on recovery.
+- The closure step scans the collection by `source`, `status` and `last_seen_at` (the collection has only the
+  default `_id` index). One index on those three fields would make it cheap if the collection grows.
+- `INGEST_EVERY_HOURS` is rounded up to the next hourly firing of the cron.
+
+Tests: `test:job-age-policy`, `test:company-source-window`, `test:company-source-closure`,
+`test:job-pull-schedule`, `test:job-search-window`, `test:job-search-coverage`, `test:maintenance`,
+`test:cron-ingest-company-jobs-production`, and `test:release16-real-mongo` (the same flows against a real
+MongoDB scratch database; it skips itself when none is running).
+
 ## Why this is a genuinely different system from what exists today
 
 `PRODUCTION_SCHEDULER_DESIGN.md` describes the current architecture:
@@ -198,6 +282,10 @@ inventing a new one.
 
 ## Freshness and staleness
 
+> **Release 16 (Nov 2026)** decided the open questions below: a role is closed after it is missing from two
+> successful pulls of its company in a row, closed roles are deleted after 2 days, and roles older than 60 days
+> are deleted whatever their status. See the Release 16 section near the top of this file.
+
 `last_seen_at` updates on every refresh pass that still finds the posting.
 A posting not re-seen for N consecutive refresh cycles (exact N to be
 decided by the implementation round based on real refresh-interval data,
@@ -238,6 +326,9 @@ server-side but returns only ~2 MB), plus one `_id` lookup of at most 500
 documents per distinct search.
 
 ## Refresh cadence: hourly, as specified — with an honest capacity note
+
+> **Release 16 (Nov 2026):** the cron still calls the endpoint every hour, but new listings are pulled once every
+> 3 hours (`INGEST_EVERY_HOURS`); see "The pull" in the Release 16 section near the top of this file.
 
 An hourly target is achievable for a modest number of tracked companies
 (the constraint is API rate limits per ATS platform and total request

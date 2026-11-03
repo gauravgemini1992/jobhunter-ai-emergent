@@ -26,7 +26,8 @@
 //   3. queries that matched inside the old first-1,000 window rank those jobs
 //      identically (same scores, same order, ties in natural order);
 //   4. the projection sent to Mongo excludes every heavy field, the scan filter is
-//      exactly {status:'active'}, and hydration is by _id with status re-checked;
+//      {status:'active'} plus the 60-day age window (Release 16), and hydration is by _id
+//      with status AND the window re-checked;
 //   5. TTL expiry triggers exactly ONE refresh, served stale-while-revalidate;
 //   6. concurrent callers share ONE refresh (single-flight), cold and post-expiry;
 //   7. a failed refresh serves the stale index, never throws, and is rate-limited;
@@ -39,7 +40,8 @@
 //  12. a hung refresh times out instead of pinning the single-flight slot forever;
 //  13. the knobs (TTL, N, row cap, load timeout) and the JOB_SEARCH_INDEX=off kill switch;
 //  14. static wiring guards (jobs.service.js passes the query down, one relevance
-//      function, getActiveJobs() untouched, the search path never writes or indexes);
+//      function, getActiveJobs() still the bounded degraded-mode read, the search path
+//      never writes or indexes);
 //  15. the whole thing goes through the REAL jobsService.search() unchanged in shape.
 //
 // Fully offline: Mongo is an in-memory fake that records every find() (filter,
@@ -57,6 +59,7 @@ import { readFileSync } from 'node:fs'
 import { register } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { matchesQuery } from '../_support/fake-mongo.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '../..')
@@ -94,6 +97,7 @@ const BASE_TS = Date.parse('2026-10-31T00:00:00.000Z')
 
 // ------------------------------------------------------------------ modules under test
 const helpers = await import('../../services/jobs/search-helpers.js')
+const { insideWindowFilter, windowCutoffIso } = await import('../../services/jobs/sources/job-age-policy.js')
 const { createCompanySourceService } = await import('../../services/jobs/sources/company-source.service.js')
 let indexMod = null
 let indexImportError = null
@@ -182,7 +186,7 @@ const FULL_BYTES_10300 = DOCS_10300.reduce((n, d) => n + approxDocBytes(d), 0)
 function compile(filter = {}) {
   const preds = Object.entries(filter).map(([k, cond]) => {
     if (cond && typeof cond === 'object' && Array.isArray(cond.$in)) { const set = new Set(cond.$in.map(String)); return d => set.has(String(d[k])) }
-    return d => d[k] === cond
+    return d => matchesQuery(d, { [k]: cond }) // status, and Release 16's $nor age window: the shared Mongo matcher
   })
   return d => preds.every(p => p(d))
 }
@@ -250,6 +254,7 @@ function makeEnv({ docs = DOCS_10K, index = {}, tweak } = {}) {
   const svc = createCompanySourceService({
     getDb: async () => ({ collection: n => (n === 'ingested_company_jobs' ? col : new EmptyCollection()) }),
     log: (...a) => lines.push(a.join(' ')),
+    windowNow: () => clock.t, // the age window is judged against the same pinned clock as the index TTL
     searchIndexOptions: { now: () => clock.t, ...index },
   })
   return { col, svc, clock, lines }
@@ -359,12 +364,13 @@ await section('4. projection and hydration', async () => {
   const HEAVY = ['description', 'source_metadata', 'application_url', 'company_careers_url', 'content_hash', 'dedup_key', 'source', 'source_job_id', 'first_seen_at', 'last_seen_at', 'last_verified_at', 'created_at', 'employment_type']
   assert(proj && HEAVY.every(f => !(f in proj)), 'the projection excludes every heavy / unneeded field (description, source_metadata, URLs, hashes, ...)')
   assert(proj && Object.keys(proj).every(k => ['_id', 'title', 'company', 'location', 'workplace_type', 'posted_at'].includes(k)), `the projection is only what ranking needs: ${Object.keys(proj || {}).join(', ')}`)
-  assert(Object.keys(scans[0]?.filter || {}).join() === 'status' && scans[0].filter.status === 'active', "the scan filter is exactly { status: 'active' } (closed listings are never indexed)")
+  assert(Object.keys(scans[0]?.filter || {}).sort().join() === '$nor,status' && scans[0].filter.status === 'active', "the scan filter is exactly { status: 'active' } plus the age window (closed and too-old listings are never indexed)")
+  assert(JSON.stringify(scans[0].filter.$nor) === JSON.stringify(insideWindowFilter(windowCutoffIso(Date.parse('2026-10-31T12:00:00.000Z'), 60)).$nor), 'the age window in the scan is the shared 60-day policy filter, judged at the index clock')
   assert(col.docsServed.scan === 10000, 'the scan reads each of the 10,000 live jobs once')
   assert(col.bytes.scan < 4 * MiB, `the scan moves ${(col.bytes.scan / MiB).toFixed(2)} MB over the wire for 10,000 jobs (a full read would be ${(DOCS_10K.reduce((n, d) => n + approxDocBytes(d), 0) / MiB).toFixed(0)} MB)`)
 
   assert(hydrations.length >= 1, 'the ranked winners are then fetched from Mongo')
-  assert(hydrations.every(c => Array.isArray(c.filter._id?.$in) && c.filter.status === 'active'), "hydration is by _id ($in) and re-checks status: 'active'")
+  assert(hydrations.every(c => Array.isArray(c.filter._id?.$in) && c.filter.status === 'active' && Array.isArray(c.filter.$nor)), "hydration is by _id ($in) and re-checks status: 'active' and the age window")
   assert(hydrations.every(c => !c.options.projection), 'hydration reads FULL documents (the API response needs descriptions and metadata)')
   const requested = hydrations.reduce((n, c) => n + c.filter._id.$in.length, 0)
   assert(requested <= 500 && col.docsServed.hydrate <= 500, `at most 500 full documents are read per search (${col.docsServed.hydrate}), never the whole collection`)
@@ -634,7 +640,7 @@ await section('14. wiring', async () => {
   assert(!/function queryRelevance/.test(jobs) && /import\s*\{[^}]*\bqueryRelevance\b[^}]*\}\s*from\s*'\.\/search-helpers\.js'/.test(jobs), 'queryRelevance has ONE definition (search-helpers.js); jobs.service.js imports it')
   assert(/fetchDirectSourceJobs\(\s*\{\s*query,\s*location,\s*country\s*\}\s*\)/.test(jobs), 'fetchProviders() passes the query down to fetchDirectSourceJobs()')
   const src = read('services/jobs/sources/company-source.service.js')
-  assert(/async getActiveJobs\(/.test(src) && /\.limit\(1000\)/.test(src), 'getActiveJobs() is untouched (it is the degraded-mode read and what the ingestion tests use)')
+  assert(/async getActiveJobs\(/.test(src) && /\.limit\(1000\)/.test(src), 'getActiveJobs() is still the bounded (1,000) degraded-mode read, now with the age window (it is also what the ingestion tests use)')
   const idx = indexMod ? read('services/jobs/sources/job-search-index.js') : ''
   const from = src.indexOf('async searchActiveJobs('), to = src.indexOf('async coverageReport(')
   const searchMethod = from >= 0 && to > from ? src.slice(from, to) : ''
@@ -645,7 +651,12 @@ await section('14. wiring', async () => {
 
 // ===================================================== 15. end to end through the REAL jobsService.search()
 await section('15. end to end via jobsService.search()', async () => {
-  const e2eCol = new FakeJobsCollection(DOCS_10K)
+  // The real singleton service judges the 60-day window by the REAL clock, so shift every fixture date by the
+  // same amount: the corpus then keeps the age profile (0-44 days old) it was designed with, whenever this runs.
+  const SHIFT = Date.now() - BASE_TS
+  const shiftIso = iso => new Date(Date.parse(iso) + SHIFT).toISOString()
+  const e2eDocs = DOCS_10K.map(d => ({ ...d, posted_at: shiftIso(d.posted_at), first_seen_at: shiftIso(d.first_seen_at), last_seen_at: shiftIso(d.last_seen_at), last_verified_at: shiftIso(d.last_verified_at) }))
+  const e2eCol = new FakeJobsCollection(e2eDocs)
   const fakeDb = { collection: n => (n === 'ingested_company_jobs' ? e2eCol : new EmptyCollection()) }
   // getDb() returns this cached handle without connecting (see the placeholder MONGO_URL above)
   globalThis.__jobhunter_mongo__ = { client: null, db: fakeDb, indexed: true }

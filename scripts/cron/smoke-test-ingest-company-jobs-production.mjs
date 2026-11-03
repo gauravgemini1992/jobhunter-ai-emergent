@@ -10,7 +10,7 @@
 import http from 'node:http'
 import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { run, runHourly, remindersTargetFor } from './ingest-company-jobs-production.mjs'
+import { run, runDetailed, runHourly, remindersTargetFor } from './ingest-company-jobs-production.mjs'
 
 // A *synchronous* child-process call (execFileSync/spawnSync) would block this parent
 // process's own event loop for the child's entire lifetime -- which would deadlock Case F
@@ -178,6 +178,61 @@ try {
   received = []; pathStatus = {}
   const resultM3 = await runChildScript(scriptPath, { ...process.env, INGEST_CRON_TARGET_URL: targetUrl, CRON_SECRET: 'cli-secret', CRON_ALSO_PROCESS_REMINDERS: 'off' })
   ok(resultM3.code === 0 && received.length === 1 && received[0].path === INGEST, 'subprocess with CRON_ALSO_PROCESS_REMINDERS=off: only ingestion, as before')
+
+  // ======================================================================================
+  // Release 16 (Nov 2026): new listings are pulled once every 3 HOURS, decided inside the app. This cron
+  // job still calls the endpoint every hour (reminders and housekeeping stay hourly); on the hours when no
+  // pull is due the endpoint answers 200 { ok: true, skipped: true, reason: 'not_due', next_due_at } and the
+  // job must treat that as a normal, successful run -- exit 0 -- and say so in the SUMMARY line.
+  // ======================================================================================
+  const NOT_DUE = '{"ok":true,"skipped":true,"reason":"not_due","next_due_at":"2026-11-03T14:50:03.000Z"}'
+
+  // --- Case N: the endpoint says "not due": exit 0, reminders still ran first, SUMMARY says ingest=skipped ---
+  received = []; pathStatus = {}; mockServerState = { status: 200, body: NOT_DUE }
+  const linesN = []
+  const codeN = await runHourly({ ...both, log: (l) => linesN.push(l) })
+  ok(codeN === 0, 'ingestion answers "not due": the hourly job still exits 0 (a skipped hour is a success, not a failure)')
+  ok(received.map((r) => r.path).join(',') === `${REMIND},${INGEST}`, '"not due": reminders were processed and the endpoint was called, as every hour')
+  ok(linesN.includes('SUMMARY ingest=skipped reminders=ok'), '"not due": the SUMMARY line says ingest=skipped (searchable in the Render logs)')
+
+  // --- Case O: a skip does not hide a reminders failure ---
+  received = []; pathStatus = { [REMIND]: 500 }
+  const linesO = []
+  const codeO = await runHourly({ ...both, log: (l) => linesO.push(l) })
+  ok(codeO === 1 && linesO.includes('SUMMARY ingest=skipped reminders=failed'), '"not due" + reminders failed: exit 1, and the SUMMARY still names the failing part')
+
+  // --- Case P: only a 200 can be a skip; a failing response that happens to mention "skipped" is a failure ---
+  received = []; pathStatus = { [INGEST]: 500 }
+  mockServerState = { status: 200, body: NOT_DUE }
+  const linesP = []
+  const codeP = await runHourly({ ...both, log: (l) => linesP.push(l) })
+  ok(codeP === 1 && linesP.includes('SUMMARY ingest=failed reminders=ok'), 'HTTP 500 with a "skipped" body is still ingest=failed')
+
+  // --- Case Q: ordinary 200 bodies (the pull ran, a plain {"ok":true}, text that is not JSON, skipped:false) are ingest=ok ---
+  pathStatus = {}
+  for (const body of ['{"ran_at":"x","companies":[],"pull":{"run_id":"r1","reason":"cadence","every_hours":3}}', '{"ok":true}', 'plain text, not JSON', '{"ok":true,"skipped":false}', '{"skipped":true}']) {
+    received = []; mockServerState = { status: 200, body }
+    const lines = []
+    const code = await runHourly({ ...both, log: (l) => lines.push(l) })
+    ok(code === 0 && lines.includes('SUMMARY ingest=ok reminders=ok'), `200 with body ${body.slice(0, 40)}...: ingest=ok (only { ok: true, skipped: true } counts as a skip)`)
+  }
+
+  // --- Case R: run() keeps returning a plain exit code; runDetailed() also says whether the pull was skipped ---
+  mockServerState = { status: 200, body: NOT_DUE }
+  ok((await run({ targetUrl, cronSecret: 'real-secret-value' })) === 0, 'run() on a "not due" answer: still the plain exit code 0')
+  const detailR = await runDetailed({ targetUrl, cronSecret: 'real-secret-value' })
+  ok(detailR.code === 0 && detailR.skipped === true, 'runDetailed() reports { code: 0, skipped: true }')
+  mockServerState = { status: 200, body: '{"companies":[]}' }
+  const detailR2 = await runDetailed({ targetUrl, cronSecret: 'real-secret-value' })
+  ok(detailR2.code === 0 && detailR2.skipped === false, 'runDetailed() reports skipped: false when the pull ran')
+  const detailR3 = await runDetailed({ targetUrl, cronSecret: undefined })
+  ok(detailR3.code === 1 && detailR3.skipped === false, 'runDetailed() without a secret: { code: 1, skipped: false } and no request')
+
+  // --- Case S: the real subprocess prints ingest=skipped on a "not due" answer and exits 0 ---
+  received = []; pathStatus = {}; mockServerState = { status: 200, body: NOT_DUE }
+  const resultS = await runChildScript(scriptPath, { ...process.env, INGEST_CRON_TARGET_URL: targetUrl, CRON_SECRET: 'cli-secret' })
+  ok(resultS.code === 0 && /SUMMARY ingest=skipped reminders=ok/.test(resultS.stdout), 'subprocess: "not due" -> exit 0 and SUMMARY ingest=skipped reminders=ok')
+  ok(/"reason":"not_due"/.test(resultS.stdout), 'subprocess: the endpoint\'s answer is still printed in full (next_due_at is visible in the Render logs)')
 } finally {
   server.close()
 }

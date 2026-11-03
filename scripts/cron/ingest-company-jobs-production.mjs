@@ -43,6 +43,14 @@
 //     (tests, escape hatch) can never leave the second call pointing at production.
 // The old reminders cron stays suspended and can be deleted; nothing else depended on it.
 //
+// EVERY 3 HOURS, DECIDED BY THE APP (Release 16, Nov 2026): this job still runs every hour, because the
+// reminders call above and the housekeeping the endpoint does first must stay hourly. New company listings
+// are pulled once every INGEST_EVERY_HOURS (default 3): on the hours when no pull is due the endpoint
+// answers 200 { ok: true, skipped: true, reason: 'not_due', next_due_at } and does nothing else. That is a
+// normal, successful run (exit 0) and the last log line says so: `SUMMARY ingest=skipped ...`. Only a 200
+// whose body says exactly { ok: true, skipped: true } counts as a skip; anything else that fails is still
+// ingest=failed. See services/jobs/sources/pull-schedule.js. Nothing about the Render schedule changes.
+//
 // SAFETY: each call performs exactly one HTTP request and prints its result. It never reads,
 // writes, or touches any database, file, or credential other than the CRON_SECRET env var it
 // forwards verbatim in the Authorization header -- which it never logs. It never runs unless
@@ -55,14 +63,25 @@ import { request as httpsRequest } from 'node:https'
 const DEFAULT_TARGET_URL = 'https://notcookedjobs-production.onrender.com/api/cron/ingest-company-jobs'
 const TIMEOUT_MS = 280_000 // matches the validation cron's --max-time 280 and the GH Actions workflows' pattern
 
-export function run({
+/** Does a 200 body say "no pull was due this hour"? Only { ok: true, skipped: true } does; any other body (or not JSON) is a normal answer. */
+export function bodySaysSkipped(body) {
+  try {
+    const parsed = JSON.parse(body)
+    return parsed?.ok === true && parsed?.skipped === true
+  } catch {
+    return false
+  }
+}
+
+/** Like run(), but resolves { code, skipped } so the caller can tell "pulled" from "nothing due this hour". */
+export function runDetailed({
   targetUrl = process.env.INGEST_CRON_TARGET_URL || DEFAULT_TARGET_URL,
   cronSecret = process.env.CRON_SECRET,
 } = {}) {
   return new Promise((resolve) => {
     if (!cronSecret) {
       console.error('CRON_SECRET is not set -- refusing to call the ingestion endpoint. Set CRON_SECRET in this cron job\'s environment (it must match the value configured on notcookedjobs-production).')
-      resolve(1)
+      resolve({ code: 1, skipped: false })
       return
     }
 
@@ -71,7 +90,7 @@ export function run({
       url = new URL(targetUrl)
     } catch (e) {
       console.error('INGEST_CRON_TARGET_URL is not a valid URL:', e.message)
-      resolve(1)
+      resolve({ code: 1, skipped: false })
       return
     }
 
@@ -95,21 +114,27 @@ export function run({
         res.on('end', () => {
           console.log(`HTTP_STATUS:${res.statusCode}`)
           console.log(body)
-          resolve(res.statusCode === 200 ? 0 : 1)
+          const success = res.statusCode === 200
+          resolve({ code: success ? 0 : 1, skipped: success && bodySaysSkipped(body) })
         })
       }
     )
     req.on('timeout', () => {
       console.error(`Request timed out after ${TIMEOUT_MS}ms`)
       req.destroy()
-      resolve(1)
+      resolve({ code: 1, skipped: false })
     })
     req.on('error', (e) => {
       console.error('Request error:', e.message)
-      resolve(1)
+      resolve({ code: 1, skipped: false })
     })
     req.end()
   })
+}
+
+/** One call to the ingestion endpoint. Resolves to the process exit code: 0 = HTTP 200 (a pull ran, or none was due), 1 = anything else. */
+export async function run(options = {}) {
+  return (await runDetailed(options)).code
 }
 
 /**
@@ -128,7 +153,8 @@ export function remindersTargetFor(ingestUrl, env = process.env) {
 
 /**
  * The whole hourly job: reminders, then ingestion. Resolves to the process exit code (0 only when every
- * call that was made succeeded).
+ * call that was made succeeded; an ingestion call answered "not due" counts as succeeded and is reported
+ * as `ingest=skipped`).
  */
 export async function runHourly({
   ingestTargetUrl = process.env.INGEST_CRON_TARGET_URL || DEFAULT_TARGET_URL,
@@ -151,10 +177,11 @@ export async function runHourly({
     }
   }
   log('== ingest-company-jobs ==')
-  const ingestCode = await run({ targetUrl: ingestTargetUrl, cronSecret })
-  const ingest = ingestCode === 0 ? 'ok' : 'failed'
+  const { code: ingestCode, skipped } = await runDetailed({ targetUrl: ingestTargetUrl, cronSecret })
+  // 'skipped' = the endpoint answered 200 "no pull is due this hour" (new listings are pulled every 3 hours)
+  const ingest = ingestCode !== 0 ? 'failed' : skipped ? 'skipped' : 'ok'
   log(`SUMMARY ingest=${ingest} reminders=${reminders}`)
-  return ingest === 'ok' && reminders !== 'failed' ? 0 : 1
+  return ingest !== 'failed' && reminders !== 'failed' ? 0 : 1
 }
 
 // Only auto-run when executed directly (`node ingest-company-jobs-production.mjs`), not when

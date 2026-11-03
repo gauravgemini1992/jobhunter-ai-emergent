@@ -112,6 +112,36 @@ Stored in the production secret manager (Vercel/Cloud env, never in git).
 
 ---
 
+## 5b · Company job listings: the 60-day window and the 3-hourly pull (Release 16)
+
+What it does: the Jobs page shows only roles that are still on the company's careers page **and** were posted in
+the last 60 days; older roles are deleted from our data; new listings are pulled every 3 hours. Details:
+`JOB_INGESTION_ARCHITECTURE.md` (Release 16 section) and `docs/cron-jobs.md`.
+
+| Setting (web service) | Default | Meaning |
+|---|---|---|
+| `JOB_MAX_AGE_DAYS` | 60 | Age window in days (14-365). Raising it does not bring deleted roles back; they return at the next pull if they are still on the board and inside the new window. |
+| `INGEST_EVERY_HOURS` | 3 | Gap between pulls (1-24). The Render cron stays hourly. `1` = every hourly call pulls. |
+| `RETENTION_SWEEP` | on | `dry-run` logs what would be deleted and deletes nothing; `off` disables the sweep. |
+| `RETENTION_MAX_DELETES_PER_RUN` / `RETENTION_TIME_BUDGET_MS` | 20000 / 20000 | Bound of one sweep; a big backlog drains over a few hourly runs. |
+
+**First deploy.** The first sweep removes roughly 4 in 10 of the currently listed roles (the ones posted more than
+60 days ago; search stops showing them at once, the sweep deletes them within an hour or two). To look before
+it deletes, set `RETENTION_SWEEP=dry-run` for one hourly cycle and read the `[retention] sweep` line, then remove
+the variable. Closed roles disappear from search within about 6 hours of leaving the company's page.
+
+**Checks after a deploy** (Render logs of the web service):
+1. `[pull-schedule] claimed run ... (first_run)` then `run ... finished: ok`, followed by `not due` lines on the next two hours.
+2. `[company-source] ingestion roles {...}`: `jobs_skipped_too_old`, `jobs_closed` and `closure_errors: 0`.
+3. `[retention] sweep`: `totalDeleted`, rules `aged_out_of_window` and `closed_listings`; `[db-usage] report` percentage falling.
+4. In the database: `job_pull_state` has one document with `last_status: "ok"` and a recent `last_ok_at`.
+
+**Roll back / tune without a deploy.** `INGEST_EVERY_HOURS=1` restores hourly pulls; `JOB_MAX_AGE_DAYS=365` widens
+the window; deleting `job_pull_state` forces a pull at the next hourly call. A stuck or failed pull retries on its
+own after 45 minutes.
+
+---
+
 ## 6 · Monitoring Checklist
 
 | Signal | Target | Alert threshold | Where |
@@ -125,6 +155,7 @@ Stored in the production secret manager (Vercel/Cloud env, never in git).
 | Clerk auth errors | < 0.2% | > 2% for 10m | Clerk dashboard |
 | Waitlist signup success | > 98% | < 95% | Waitlist analytics |
 | Public sitemap size | ≥ 1400 URLs | < 1200 | Cron GET check |
+| Company job pull (`job_pull_state.last_ok_at`) | < 4 h old | > 7 h old | Atlas / Render logs |
 
 ---
 

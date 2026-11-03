@@ -7,8 +7,10 @@ import { diag } from '@/services/observability/rc22-log'
 // exercised directly under plain `node` (tests/jobs/search-quality.mjs)
 // without pulling in the "@/"-aliased repository layer above, which only
 // resolves under the Next.js/webpack build (see jsconfig.json).
-import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo, queryRelevance } from './search-helpers.js'
+import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo, isHiringFast, queryRelevance } from './search-helpers.js'
 import { legacyJobKey } from './sources/canonical-job.js'
+// Release 16: aggregator results follow the same 60-day window as the stored roles (pure; see the policy file).
+import { keepAggregatorJobsInWindow, withProviderPostedDate } from './sources/job-age-policy.js'
 
 // v3.1.0 — Enterprise search engine.
 // Server-side pagination, sort, filter, relevance, badges, dedup, LRU+TTL cache,
@@ -45,8 +47,8 @@ function minutesAgo(iso) {
 }
 function badgesFor(job) {
   const badges = []
-  const age = daysAgo(job.posted_date || job.created)
-  if (age !== null && age <= 3) badges.push({ code: 'hiring_fast', label: 'Hiring Fast' })
+  // Release 16: only a REAL posting date earns "Hiring Fast" (see isHiringFast in search-helpers.js).
+  if (isHiringFast(job)) badges.push({ code: 'hiring_fast', label: 'Hiring Fast' })
   // Easy Apply = provider gave us a direct URL AND no external application redirect proxy
   if (job.url && /apply|jobs|careers/i.test(job.url)) badges.push({ code: 'easy_apply', label: 'Easy Apply' })
   // Round 23, Part 9 — freshness/trust badge. Only ever shown when we can
@@ -138,14 +140,19 @@ async function fetchProviders({ query, location, country }) {
       providerRegistry.searchAll({ query, location, country, limit: 25 }),
       fetchDirectSourceJobs({ query, location, country }),
     ])
-    t.ok({ jobs_count: res.jobs?.length || 0, direct_source_count: directJobs.length, skipped: res.skipped_country_locked || [] })
+    // Release 16: roles the provider itself dated before the 60-day window are dropped (what cannot be
+    // judged is kept), and a role shows the provider's real posting date, never the "now" every provider
+    // stamps when its source gave none. See keepAggregatorJobsInWindow() / withProviderPostedDate().
+    const { kept: inWindow, dropped: tooOld } = keepAggregatorJobsInWindow(res.jobs || [])
+    const aggregatorJobs = inWindow.map(j => withProviderPostedDate(j))
+    t.ok({ jobs_count: res.jobs?.length || 0, direct_source_count: directJobs.length, aggregator_too_old: tooOld, skipped: res.skipped_country_locked || [] })
     // Direct-source jobs are listed FIRST — dedupeJobs() (below) keeps the
     // first occurrence of a given title+company+city key and drops later
     // duplicates, so a job present both via a verified direct company
     // source AND an aggregator is kept in its direct-source (canonical)
     // form (Part 7: "prefer the direct/official source as canonical where
     // the same job can be confidently matched").
-    return { jobs: [...directJobs, ...res.jobs], skipped: res.skipped_country_locked || [], directSourceCount: directJobs.length }
+    return { jobs: [...directJobs, ...aggregatorJobs], skipped: res.skipped_country_locked || [], directSourceCount: directJobs.length }
   } catch (e) { t.fail(e); throw e }
 }
 

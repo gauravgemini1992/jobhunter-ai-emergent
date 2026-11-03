@@ -452,7 +452,7 @@ export default function JobsPage() {
                   <div className="text-xs text-muted-foreground flex items-center gap-3 flex-wrap">
                     <span>{j.company}</span>
                     {j.location && <span className="inline-flex items-center gap-1"><MapPin className="w-3 h-3" />{j.location}</span>}
-                    {j.posted_age_days !== null && <span>• {j.posted_age_days}d ago</span>}
+                    {typeof j.posted_age_days === 'number' && <span title={j.posted_date_estimated ? 'The company gave no posting date. This is when we first listed the role.' : undefined}>• {j.posted_date_estimated ? 'first listed ' : ''}{j.posted_age_days}d ago</span>}
                     {j.salary_min && <span>• {j.salary_min}–{j.salary_max || '?'}</span>}
                     <span>• via {j.source}</span>
                   </div>

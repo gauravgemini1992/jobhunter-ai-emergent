@@ -30,7 +30,10 @@
 //       still stuck after the wait budget)
 //           -> STOP DISPATCHING: the rest of the run is skipped and reported
 //              as skipped_memory_pressure. A skipped company is simply retried
-//              on the next hourly run (jobs only go stale after 26h).
+//              on the next pull (every 3 hours since Release 16; a run in which no
+//              company at all could be pulled is retried at the next hourly call).
+//              A skipped company is never counted as "a pull that did not contain
+//              the role", so nothing of it is closed (closure-rule.js).
 //
 //     Why serialize instead of skipping at the soft ceiling: RSS is "sticky".
 //     V8 and glibc keep freed pages, so on a long-lived instance rss can sit

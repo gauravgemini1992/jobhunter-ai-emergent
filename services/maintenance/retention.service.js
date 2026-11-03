@@ -7,7 +7,8 @@
 //     bare timestamp filter, in batches of `batchSize` -- and the delete ALSO
 //     repeats the policy's own filter (age, status, events), so a row that
 //     changed between the lookup and the delete (a closed job listing that came
-//     back 'active', a cache entry that was rewritten) survives;
+//     back 'active', a cache entry that was rewritten, a role whose date was
+//     repaired) survives;
 //   * capped per run (`maxPerRun`) and time-boxed (`timeBudgetMs`) so it can never
 //     dominate the hourly ingestion request it runs inside;
 //   * a write-blocked cluster (Atlas error code 8000) stops the whole sweep at the
@@ -52,11 +53,13 @@ export async function runRetentionSweep({
     if (summary.blocked || summary.capped || summary.timeBudgetExhausted) break
 
     const cutoff = new Date(now - policy.maxAgeDays * DAY_MS).toISOString()
-    // `match` (e.g. status: 'stale') goes in first so nothing in it can ever
-    // override the age condition or the event list that follow.
-    const filter = { ...(policy.match || {}), [policy.field]: { $lt: cutoff } }
+    // The age condition is `field < cutoff`, or -- for a rule that is not that simple (the job age
+    // window) -- whatever the policy's own filterFor(cutoff) builds. `match` (e.g. status: 'stale')
+    // goes in first so nothing in it can ever override the age condition or the event list.
+    const age = typeof policy.filterFor === 'function' ? policy.filterFor(cutoff) : { [policy.field]: { $lt: cutoff } }
+    const filter = { ...(policy.match || {}), ...age }
     if (Array.isArray(policy.events) && policy.events.length) filter.event = { $in: [...policy.events] }
-    const entry = { collection: policy.collection, maxAgeDays: policy.maxAgeDays, cutoff }
+    const entry = { collection: policy.collection, ...(policy.rule ? { rule: policy.rule } : {}), maxAgeDays: policy.maxAgeDays, cutoff }
     summary.collections.push(entry)
 
     try {
