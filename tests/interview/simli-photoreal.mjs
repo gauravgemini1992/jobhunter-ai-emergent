@@ -973,7 +973,9 @@ try {
     const importers = []
     const walkSvc = (dir) => { for (const e of fs.readdirSync(path.join(repoRoot, dir), { withFileTypes: true })) { const rel = `${dir}/${e.name}`; if (e.isDirectory()) walkSvc(rel); else if (/\.(jsx?|mjs)$/.test(e.name) && /^\s*(import|export)\b[^;\n]*from\s+['"][^'"]*speech-style(\.js)?['"]/m.test(read(rel))) importers.push(rel) } }
     walkSvc('services')
-    t.eq(importers.sort(), ['services/interview/avatar/index.js', 'services/interview/interview.service.js'].sort(), 'only the avatar layer\'s index and the interview service import the delivery rules')
+    // (the interviewer clip maker is the third: the short example clip of each interviewer, made once by an admin, is spoken with the same
+    // delivery the live interviewer uses, so a visitor hears on the page the voice they will meet in the interview)
+    t.eq(importers.sort(), ['services/interview/avatar/clip-maker.js', 'services/interview/avatar/index.js', 'services/interview/interview.service.js'].sort(), 'only the avatar layer\'s index, the interview service and the interviewer clip maker import the delivery rules')
 
     const budgetSrc = read('services/interview/avatar/simli-budget.js')
     t.ok(!/\$\{[^}]*apiKey[^}]*\}/.test(budgetSrc.split('\n').filter(l => /_log\.(info|warn)/.test(l)).join('\n')), 'no log line in the spending guard interpolates the API key')

@@ -10,9 +10,9 @@
 //   - the home page: the video interview section, the plans that include one, the buttons that lead on, and the site title and description;
 //   - the footer of an ordinary page: it leads with the video interview and links to the page about it;
 //   - the plan cards on /pricing: the video question comes first on every card, opens, matches the catalog and links to the page;
-//   - the interviewer screen on /video-interview and /pricing: nine interviewers to pick from, a face that moves, a button that makes the
-//     chosen one ask an example question (the line is shown as text, the mouth follows the voice, Stop ends it, the keyboard works), and
-//     what happens on a device with no speech engine or a voice that never starts;
+//   - the interviewer screens on /video-interview, /pricing and the home page: the nine REAL faces (photographs, never drawings) to pick
+//     from, the line as text, and, once the recordings have been made, a button that plays the chosen interviewer's own recording (Stop ends
+//     it, the keyboard works, a recording that cannot be played is said to be so); nothing is sent anywhere, nothing is asked of the device;
 //   - the sitemap lists the page.
 //
 // The numbers are worked out here again from the plan catalog (not read from packages/seo/video-interview.js), so a mistake in that file
@@ -29,18 +29,25 @@ import { test, expect } from '@playwright/test'
 import { SEED_PLANS, VOICE_PACK, accessDays, formatInr, planLimits, UNLIMITED } from '../../services/entitlements/plan.catalog.js'
 import { BUSINESS } from '../../packages/seo/business.js'
 import { INTERVIEWER_CHARACTERS } from '../../services/interview/interviewer-persona.js'
+import { EXAMPLE_LINES } from '../../services/interview/interviewer-example-lines.js'
+import { CLIP_FAILED_TEXT, captionFor } from '../../packages/seo/interviewer-copy.js'
+import { INTERVIEWER_CLIPS } from '../../packages/seo/interviewer-clips.js'
 
 test.describe.configure({ timeout: 240_000 }) // the first request to each page compiles it, which is slow in `next dev`
 
 const SHOTS_DIR = process.env.VIDEO_SHOTS_DIR || path.join(os.tmpdir(), 'ncj-video-shots')
 fs.mkdirSync(SHOTS_DIR, { recursive: true })
 
-// The words under the interviewer screens. They say what the screen is (a preview of drawn faces and the device's own voice) and what a real
-// interview uses instead (services/interview/avatar/index.js: our voice, and a lifelike face only when the video service is available), and
-// that the nine come in turn (services/interview/interviewer-persona.js, resolveInterviewerForNumber), so nobody expects to choose.
-const STAGE_CAPTION = 'A preview: drawn faces and your device’s own voice, made in your browser. A real interview uses our voice and, when the video service is on, a lifelike face, with the nine interviewers in turn.'
-const HOME_CAPTION = 'A preview: drawn faces and your device’s own voice. A real interview uses our voice and, when the video service is on, a lifelike face, with the nine interviewers in turn.'
-const PICKER_LABEL = 'Hear an example question from each interviewer'
+// The recordings of the interviewers exist only after an admin has made them (docs/interviewer-clips.md). Until then the screens show each
+// interviewer's photograph and example line as text, with no play button. This spec runs both ways: as it is (no recordings, unless the list in
+// the repository has some), and with E2E_FAKE_CLIPS=1, which gives the harness's throwaway copy nine stand-in recordings so that the play button,
+// Stop and the failure note exist to be tested (scripts/e2e/stubs/make-fake-clips.mjs).
+const WITH_CLIPS = process.env.E2E_FAKE_CLIPS === '1' || Object.keys(INTERVIEWER_CLIPS).length > 0
+// The words under the interviewer screens: what the screen is (a recording made in advance, or an example opening line), that the interviewers
+// are AI, and what a real interview is (live, built on your own answers, the nine in turn; the face only when the video service is on).
+const STAGE_CAPTION = captionFor(WITH_CLIPS)
+const HOME_CAPTION = STAGE_CAPTION
+const PICKER_LABEL = WITH_CLIPS ? 'Hear an example question from each interviewer' : 'Meet each interviewer'
 // /pricing and /video-interview show "Payments are opening soon" when no public payment key is set (the harness starts the app with this process's environment).
 // So do the footer, the home page's video section and the FAQ answer about video interviews, with the shorter line below (PAYMENTS_SOON_NOTE in
 // packages/seo/video-interview.js): they quote a price or name a paid plan, and a price beside "Start free" must not suggest that anyone can pay today.
@@ -434,151 +441,119 @@ test('a visitor without JavaScript, or a search engine, still reads the steps, t
     await expect.soft(page.locator('#plans tbody tr'), 'without JavaScript: the plan table is there').toHaveCount(SHOWN.length + 1)
     const answers = await page.locator('#faq details').evaluateAll((els) => els.map((el) => (el.textContent || '').trim().length))
     expect.soft(answers.length >= 5 && answers.every((n) => n > 80), `without JavaScript: every question has its answer in the page (lengths ${JSON.stringify(answers)})`).toBe(true)
-    // the interviewer screen is drawn by the server: the face (still), the name, the question and the caption, and no button that would do nothing
+    // the interviewer screen is drawn by the server: the real photograph of the first interviewer, the name, the question and the note under it,
+    // and no button and no row of portraits that would do nothing without scripts
     const noScript = page.getByTestId('interviewer-stage')
     await expect.soft(noScript, 'without JavaScript: the interviewer screen is there').toHaveCount(1)
-    await expect.soft(noScript.getByTestId('stage-face-still').locator('svg'), 'without JavaScript: the first interviewer\'s face is drawn').toHaveCount(1)
-    await expect.soft(noScript.getByTestId('internal-interviewer-face'), 'without JavaScript: the moving face is not there (it needs scripts)').toHaveCount(0)
+    await expect.soft(noScript.getByTestId('stage-photo'), 'without JavaScript: the first interviewer\'s photograph is in the page').toHaveAttribute('src', stillOf(1))
+    await expect.soft(noScript.getByTestId('stage-photo'), 'without JavaScript: and is described by their name, as an AI interviewer').toHaveAttribute('alt', `${ROSTER[0].name}, an AI interviewer`)
+    await expect.soft(noScript.getByTestId('stage-face').locator('svg'), 'without JavaScript: nothing is drawn: the face is the photograph').toHaveCount(0)
     await expect.soft(noScript.getByTestId('stage-name'), 'without JavaScript: the interviewer is named and called an AI interviewer').toContainText('AI interviewer')
     await expect.soft(noScript.getByTestId('stage-line'), 'without JavaScript: the first interviewer\'s line is on the screen').toContainText(`I'm ${ROSTER[0].first}.`)
     await expect.soft(noScript.getByTestId('stage-speak'), 'without JavaScript: no button that would do nothing').toHaveCount(0)
-    await expect.soft(page.getByTestId('stage-caption'), 'without JavaScript: the caption says it is a preview').toHaveText(STAGE_CAPTION)
+    await expect.soft(noScript.getByTestId('stage-picker'), 'without JavaScript: no row of portraits that would do nothing').toHaveCount(0)
+    await expect.soft(noScript.getByTestId('stage-play-badge'), 'without JavaScript: no "Play" mark on the face').toHaveCount(0)
+    await expect.soft(page.getByTestId('stage-caption'), 'without JavaScript: the note says what the screen is').toHaveText(STAGE_CAPTION)
+    if (WITH_CLIPS) expect.soft(await noScript.getByTestId('stage-video').getAttribute('src'), 'without JavaScript: the video has no source, so no recording is downloaded').toBeNull()
   } finally {
     await context.close()
   }
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The interviewer screen: nine moving interviewers on /video-interview and /pricing
+// The interviewer screens: the nine REAL faces, on /video-interview, /pricing and the home page
 // ---------------------------------------------------------------------------------------------------------------------
-// The people are the product's own roster. The sound is the visitor's own device voice, which a test browser does not have, so a stand-in
-// speech engine is installed before the page loads. It behaves like the real one where it matters here: it announces the start, every word
-// and the end, and it reports "canceled" when it is stopped. What the tests prove is the wiring (the right line, a voice of the right
-// kind, the mouth following the words, Stop, switching) and what a visitor sees when there is no engine, or an engine that never starts.
+// The people are the product's own roster, and the faces are photographs of the faces the live video interview animates. Release 12 drew
+// them as cartoons and a visitor said what any visitor would: a page that sells a realistic video interview must not show drawings. So what
+// is pinned here: every face is a photograph that loads (and a drawing is never put in its place), nothing is drawn, a press plays the
+// interviewer's own recording with their own voice, the page never speaks with the visitor's device, never asks for the microphone or the
+// camera, never sends anything anywhere, and says honestly when a recording cannot be played or does not exist yet.
+//
+// The recordings exist only after an admin has made them (docs/interviewer-clips.md). Until then the screens show each interviewer's
+// photograph and line as text, with no play button. The two states are two runs of this file: as it is, and with E2E_FAKE_CLIPS=1, which gives
+// the throwaway copy nine stand-in recordings (scripts/e2e/stubs/make-fake-clips.mjs) so that the play button, Stop and the failure note
+// exist to be tested. Playwright's Chromium cannot decode H.264, so in the second run the <video> element is given a stand-in player (below):
+// what is tested is the page's wiring, never the picture inside a recording.
 const ROSTER = INTERVIEWER_CHARACTERS.map((c) => ({
   id: c.id,
   name: c.displayName,
   first: c.displayName.split(/\s+/)[0].replace(/\.$/, ''),
-  woman: c.visual.genderPresentation === 'woman',
 }))
-const WOMEN_VOICES = ['Samantha', 'Karen']
-const MEN_VOICES = ['Daniel', 'Alex']
+const STILL_RE = (id) => (WITH_CLIPS ? new RegExp(`^/interviewers/clips/interviewer-0${id}\\.jpg\\?v=[0-9a-f]{10}$`) : new RegExp(`^/interviewers/interviewer-0${id}-512\\.jpg\\?v=\\d+$`))
+const stillOf = STILL_RE
+const THUMB_RE = (id) => new RegExp(`^/interviewers/interviewer-0${id}-96\\.jpg\\?v=\\d+$`)
+const CLIP_RE = (id) => new RegExp(`/interviewers/clips/interviewer-0${id}\\.mp4\\?v=[0-9a-f]{10}$`)
+const ASK = (person) => `Hear ${person.first} ask a question`
+const PICK_LABEL = (person) => new RegExp(`^${WITH_CLIPS ? 'Hear a question from' : 'Show'} ${escapeRe(person.name)}, `)
 
-// mode:
-//   'works'    every voice is installed on the device; start, every word, end
-//   'silent'   the engine accepts the line and never starts
-//   'none'     no speech engine at all
-//   'late'     the list of voices is empty until the test calls window.__speech.releaseVoices() (what Chrome does for its first moments)
-//   'network'  the only voices are online ones (localService false): a browser that would send the line away to be turned into sound
-//   'mixed'    online voices that score higher by name ("Online (Natural)", "Google") next to the ordinary installed ones
-//   'neverend' the voice starts, reports the words and never reports that it has finished
-//   'refuse'   the browser refuses to speak ("not-allowed", as when sound is blocked)
-async function installSpeech(page, mode) {
-  await page.addInitScript((how) => {
-    if (how === 'none') {
-      Object.defineProperty(window, 'speechSynthesis', { value: undefined, configurable: true })
-      Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: undefined, configurable: true })
-      return
+// The stand-in player. `mode` can be changed while a page is open (window.__player.mode = ...).
+//   'works'   the recording starts at once, runs `seconds` and ends by itself
+//   'slow'    the browser takes `delay` ms to start it, reporting "waiting" first (a slow connection)
+//   'blocked' play() is refused (NotAllowedError), as when the browser blocks sound
+//   'broken'  the file cannot be played: play() fails and the element reports an error
+async function installPlayer(page, mode = 'works', { seconds = 3, delay = 1500 } = {}) {
+  await page.addInitScript(({ first, seconds, delay }) => {
+    const log = { mode: first, played: [], started: 0, ended: 0, paused: 0 }
+    const live = new WeakMap() // element -> { playing, timers }
+    const clear = (state) => { if (state) { state.timers.forEach(clearTimeout); state.timers = [] } }
+    Object.defineProperty(HTMLMediaElement.prototype, 'paused', { configurable: true, get() { const s = live.get(this); return !(s && s.playing) } })
+    HTMLMediaElement.prototype.play = function play() {
+      const el = this
+      clear(live.get(el))
+      const state = { playing: false, timers: [] }
+      live.set(el, state)
+      log.played.push(el.getAttribute('src'))
+      if (log.mode === 'blocked') return Promise.reject(new DOMException('play() was refused', 'NotAllowedError'))
+      if (log.mode === 'broken') { state.timers.push(setTimeout(() => el.dispatchEvent(new Event('error')), 30)); return Promise.reject(new DOMException('The media could not be played', 'NotSupportedError')) }
+      const begin = () => {
+        state.playing = true
+        log.started += 1
+        el.dispatchEvent(new Event('playing'))
+        state.timers.push(setTimeout(() => { state.playing = false; log.ended += 1; el.dispatchEvent(new Event('pause')); el.dispatchEvent(new Event('ended')) }, seconds * 1000))
+      }
+      if (log.mode === 'slow') { el.dispatchEvent(new Event('waiting')); state.timers.push(setTimeout(begin, delay)) } else state.timers.push(setTimeout(begin, 30))
+      return Promise.resolve()
     }
-    const installed = [
-      { name: 'Samantha', lang: 'en-US', default: true, localService: true, voiceURI: 'Samantha' },
-      { name: 'Karen', lang: 'en-AU', default: false, localService: true, voiceURI: 'Karen' },
-      { name: 'Daniel', lang: 'en-GB', default: false, localService: true, voiceURI: 'Daniel' },
-      { name: 'Alex', lang: 'en-US', default: false, localService: true, voiceURI: 'Alex' },
-    ]
-    const online = [
-      { name: 'Microsoft Aria Online (Natural) - English (United States)', lang: 'en-US', default: false, localService: false, voiceURI: 'Microsoft Aria Online (Natural) - English (United States)' },
-      { name: 'Microsoft Guy Online (Natural) - English (United States)', lang: 'en-US', default: false, localService: false, voiceURI: 'Microsoft Guy Online (Natural) - English (United States)' },
-      { name: 'Google US English', lang: 'en-US', default: false, localService: false, voiceURI: 'Google US English' },
-      { name: 'Google UK English Male', lang: 'en-GB', default: false, localService: false, voiceURI: 'Google UK English Male' },
-    ]
-    const voices = how === 'network' ? online : how === 'mixed' ? [...online, ...installed] : installed
-    const log = { spoken: [], cancels: 0, releaseVoices: () => {} }
-    const listeners = []
-    let listReady = how !== 'late'
-    log.releaseVoices = () => {
-      listReady = true
-      listeners.splice(0).forEach((fn) => { try { fn({ type: 'voiceschanged' }) } catch { /* a listener of the page */ } })
+    HTMLMediaElement.prototype.pause = function pause() {
+      const state = live.get(this)
+      if (!state) return
+      clear(state)
+      if (state.playing) { state.playing = false; log.paused += 1; this.dispatchEvent(new Event('pause')) }
     }
-    let current = null
-    let timers = []
-    const clearAll = () => { timers.forEach(clearTimeout); timers = [] }
-    function Utterance(text) { this.text = text; this.rate = 1; this.pitch = 1; this.volume = 1; this.voice = null; this.lang = '' }
-    const synth = {
-      speaking: false, pending: false, paused: false,
-      getVoices: () => (listReady ? voices : []),
-      addEventListener(type, fn) { if (type === 'voiceschanged') listeners.push(fn) },
-      removeEventListener(type, fn) { const at = listeners.indexOf(fn); if (at >= 0) listeners.splice(at, 1) },
-      pause() {}, resume() {},
-      cancel() {
-        clearAll()
-        if (current) {
-          const u = current
-          current = null
-          synth.speaking = false
-          log.cancels += 1
-          setTimeout(() => { if (u.onerror) u.onerror({ error: 'canceled' }) }, 0)
-        }
-      },
-      speak(u) {
-        log.spoken.push({ text: u.text, voice: u.voice ? u.voice.name : null, local: u.voice ? u.voice.localService : null, rate: u.rate, pitch: u.pitch })
-        current = u
-        synth.speaking = true
-        if (how === 'silent') return
-        if (how === 'refuse') {
-          timers.push(setTimeout(() => { current = null; synth.speaking = false; if (u.onerror) u.onerror({ error: 'not-allowed' }) }, 20))
-          return
-        }
-        let t = 80
-        timers.push(setTimeout(() => { if (u.onstart) u.onstart({}) }, t))
-        for (const m of String(u.text).matchAll(/\S+/g)) {
-          t += 260
-          const at = m.index
-          timers.push(setTimeout(() => { if (u.onboundary) u.onboundary({ name: 'word', charIndex: at }) }, t))
-        }
-        if (how === 'neverend') return // started, spoke every word, and never says it has finished
-        timers.push(setTimeout(() => {
-          if (current !== u) return
-          current = null
-          synth.speaking = false
-          if (u.onend) u.onend({})
-        }, t + 200))
-      },
-    }
-    Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true })
-    Object.defineProperty(window, 'SpeechSynthesisUtterance', { value: Utterance, configurable: true })
-    window.__speech = log
-  }, mode)
+    window.__player = log
+  }, { first: mode, seconds, delay })
 }
 
-// The shapes the mouth takes in the next `ms` milliseconds: the path of the mouth opening, read every `every` ms.
-async function mouthShapes(page, ms, every = 70) {
-  return page.evaluate(({ ms, every }) => new Promise((resolve) => {
-    const seen = []
-    const read = () => {
-      const mouth = document.querySelector('[data-testid="interviewer-stage"] [data-testid="internal-interviewer-face"] [data-part="mouthInner"]')
-      seen.push(mouth ? mouth.getAttribute('d') : null)
+// The page must never speak with the visitor's own device, ask for the microphone or the camera, or play a sound of its own: the only sound
+// is the interviewer's recording. These are counted from before the page loads.
+async function watchDevice(page) {
+  await page.addInitScript(() => {
+    const seen = { speech: 0, media: 0, audio: 0 }
+    if (window.speechSynthesis) {
+      const speak = window.speechSynthesis.speak.bind(window.speechSynthesis)
+      window.speechSynthesis.speak = (...args) => { seen.speech += 1; return speak(...args) }
     }
-    read()
-    const timer = setInterval(read, every)
-    setTimeout(() => { clearInterval(timer); resolve(seen) }, ms)
-  }), { ms, every })
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = (...args) => { seen.media += 1; return ask(...args) }
+    }
+    const NativeAudio = window.Audio
+    window.Audio = function Audio(...args) { seen.audio += 1; return new NativeAudio(...args) }
+    window.__device = seen
+  })
 }
 
-// Whole-face snapshots (every drawn part with all its attributes): the face is "moving" when they differ from one moment to the next.
-async function faceSnapshots(page, ms, every = 200) {
-  return page.evaluate(({ ms, every }) => new Promise((resolve) => {
-    const seen = []
-    const read = () => {
-      const svg = document.querySelector('[data-testid="interviewer-stage"] [data-testid="internal-interviewer-face"] svg')
-      seen.push(svg ? [...svg.querySelectorAll('[data-part]')].map((el) => `${el.getAttribute('data-part')}:${[...el.attributes].map((a) => `${a.name}=${a.value}`).join(';')}`).join('|') : '')
-    }
-    read()
-    const timer = setInterval(read, every)
-    setTimeout(() => { clearInterval(timer); resolve(seen) }, ms)
-  }), { ms, every })
+// Nothing may be sent anywhere but to this site once a visitor starts using the screen: the requests made from now on, not to this site's own host.
+function watchRequests(page) {
+  const own = new URL(page.url()).host
+  const outside = []
+  page.on('request', (request) => {
+    const url = request.url()
+    if (/^(data|blob|about):/.test(url)) return
+    if (new URL(url).host !== own) outside.push(url)
+  })
+  return outside
 }
-const distinctCount = (list) => new Set(list.filter((x) => x !== null && x !== '')).size
 
 async function stageOn(page, route) {
   const { problems } = await open(page, route)
@@ -586,51 +561,89 @@ async function stageOn(page, route) {
   const stage = page.getByTestId('interviewer-stage')
   await expect(stage, `${route}: the interviewer screen is on the page`).toHaveCount(1)
   await bringIntoView(page, 'interviewer-stage')
-  await expect(stage.getByTestId('stage-speak'), `${route}: the button appears once the page's scripts run`).toBeVisible({ timeout: 60_000 })
-  return { stage, problems, face: stage.getByTestId('internal-interviewer-face') }
+  await expect(stage.getByTestId('stage-picker'), `${route}: the row of portraits appears once the page's scripts run`).toBeVisible({ timeout: 60_000 })
+  return { stage, problems, face: stage.getByTestId('stage-face') }
+}
+
+// A picture on a screen is a real one: it has loaded at the size we ship, and it weighs a photograph's worth (a drawing of the same size
+// is a few kilobytes).
+async function expectPhoto(page, image, { size, minBytes, label }) {
+  await expect.poll(() => image.evaluate((img) => img.complete && img.naturalWidth > 0), { message: `${label}: the picture loads`, timeout: 30_000 }).toBe(true)
+  const info = await image.evaluate((img) => ({ w: img.naturalWidth, h: img.naturalHeight, src: img.currentSrc || img.src }))
+  expect.soft(info.w === size && info.h === size, `${label}: it is ${size} by ${size} pixels (${info.w} by ${info.h})`).toBe(true)
+  const response = await page.request.get(info.src)
+  const body = await response.body()
+  expect.soft(response.ok() && /image\/jpeg/.test(response.headers()['content-type'] || '') && body[0] === 0xff && body[1] === 0xd8, `${label}: it is a JPEG`).toBe(true)
+  expect.soft(body.length >= minBytes, `${label}: it has a photograph's worth of detail (${body.length} bytes, at least ${minBytes})`).toBe(true)
+  return info
+}
+
+// No drawn face anywhere on the page, whatever the screen.
+async function expectNothingDrawn(page, where) {
+  await expect.soft(page.locator('[data-testid="internal-interviewer-face"], [data-testid="stage-face-still"], [data-part]'), `${where}: no drawn face and no part of one`).toHaveCount(0)
 }
 
 test.describe('the interviewer screen on /video-interview (desktop)', () => {
   test.use({ viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height } })
 
-  test('shows a face that moves and nine interviewers to choose from, and says what it is', async ({ page }) => {
-    await installSpeech(page, 'works')
+  test('shows the real face of the first interviewer, nine to choose from, and says what it is', async ({ page }) => {
+    await installPlayer(page, 'works')
+    await watchDevice(page)
     const { stage, face, problems } = await stageOn(page, '/video-interview')
 
     // before anything is pressed: the first interviewer, at rest, with the line they would open with under the face (marked as an example)
-    await expect.soft(face, 'the face of the first interviewer').toHaveAttribute('data-character', '1')
-    await expect.soft(face, 'at rest').toHaveAttribute('data-status', 'idle')
+    await expect.soft(face, 'the face of the first interviewer').toHaveAttribute('data-interviewer', '1')
     await expect.soft(stage, 'not speaking').toHaveAttribute('data-speaking', 'false')
+    const photo = stage.getByTestId('stage-photo')
+    await expect.soft(photo, 'the face is a photograph of the interviewer').toHaveAttribute('src', stillOf(1))
+    await expect.soft(photo, 'described by their name, as an AI interviewer').toHaveAttribute('alt', `${ROSTER[0].name}, an AI interviewer`)
+    await bringIntoView(page, 'interviewer-stage')
+    await expectPhoto(page, photo, { size: 512, minBytes: 10_000, label: 'the first interviewer\'s picture' })
     await expect.soft(stage.getByTestId('stage-name'), 'named, and said to be an AI interviewer').toHaveText(`${ROSTER[0].name} AI interviewer`)
-    await expect.soft(stage.getByTestId('stage-line'), 'the line under the face is the first interviewer\'s own').toHaveText(new RegExp(`^Hi, I['’]m ${ROSTER[0].first}\\.`))
+    await expect.soft(stage.getByTestId('stage-line'), 'the line under the face is the first interviewer\'s own, word for word').toHaveText(EXAMPLE_LINES[ROSTER[0].id])
     await expect.soft(stage.getByTestId('stage-manner'), 'how this interviewer goes about it, in the roster\'s words').toHaveText(/^Warm and conversational/)
     await expect.soft(stage.getByText('Example', { exact: true }), 'the line is marked as an example').toHaveCount(1)
-    await expect.soft(stage.getByTestId('stage-speak'), 'the main button offers to hear the first interviewer').toHaveText(`Hear ${ROSTER[0].first} ask a question`)
-    await expect.soft(stage.getByTestId('stage-speak'), 'a button whose words change is not also a toggle that says "pressed"').not.toHaveAttribute('aria-pressed')
-    await expect.soft(stage.getByTestId('stage-no-sound'), 'a browser with a speech engine shows no "cannot play speech" note').toHaveCount(0)
+    await expect.soft(stage.getByTestId('stage-status'), 'a screen reader is told nothing while nothing plays').toHaveText('')
+    await expect.soft(stage.getByTestId('stage-caption'), 'the note says what the screen is, that the interviewers are AI, and that the nine come in turn').toHaveText(STAGE_CAPTION)
+    await expectNothingDrawn(page, 'the interviewer screen')
 
-    // nine to choose from, each a real button with a drawn face and a name a screen reader can say
+    if (WITH_CLIPS) {
+      await expect.soft(stage.getByTestId('stage-speak'), 'the main button offers to hear the first interviewer').toHaveText(ASK(ROSTER[0]))
+      await expect.soft(stage.getByTestId('stage-speak'), 'a button whose words change is not also a toggle that says "pressed"').not.toHaveAttribute('aria-pressed')
+      await expect.soft(stage.getByTestId('stage-play-badge'), 'the face carries a "Play" mark').toBeVisible()
+      await expect.soft(stage.getByTestId('stage-face').locator('svg'), 'the only drawing on the face is the small Play icon').toHaveCount(1)
+      await expect.soft(stage.getByTestId('stage-video'), 'the video has no source yet, so nothing is downloaded until a press').not.toHaveAttribute('src', /./)
+      expect.soft(await page.evaluate(() => window.__player.played.length), 'no recording was asked for').toBe(0)
+    } else {
+      await expect.soft(stage.getByTestId('stage-speak'), 'no recording exists yet, so no button that would play nothing').toHaveCount(0)
+      await expect.soft(stage.getByTestId('stage-play-badge'), 'and no "Play" mark').toHaveCount(0)
+      await expect.soft(stage.getByTestId('stage-face-tap'), 'and the face is not a button').toHaveCount(0)
+      await expect.soft(stage.getByTestId('stage-video'), 'and there is no video on the page at all').toHaveCount(0)
+      await expect.soft(stage.getByTestId('stage-face').locator('svg'), 'nothing is drawn on the face').toHaveCount(0)
+    }
+
+    // nine to choose from, each a real button with a photograph and a name a screen reader can say
     const picker = stage.getByRole('group', { name: PICKER_LABEL })
     await expect.soft(picker.getByRole('button'), 'nine buttons in the group').toHaveCount(9)
     for (const person of ROSTER) {
       const button = stage.getByTestId(`pick-${person.id}`)
-      await expect.soft(button.locator('svg'), `${person.name}: the button shows that interviewer's drawn face`).toHaveCount(1)
-      await expect.soft(button, `${person.name}: named for a screen reader`).toHaveAttribute('aria-label', new RegExp(`^Hear a question from ${escapeRe(person.name)}, `))
-      await expect.soft(button, `${person.name}: the first name is under the face`).toContainText(person.first)
+      const thumb = button.locator('img')
+      await expect.soft(thumb, `${person.name}: the button shows that interviewer's photograph`).toHaveCount(1)
+      await expect.soft(thumb, `${person.name}: the small picture is the right file`).toHaveAttribute('src', THUMB_RE(person.id))
+      await expect.soft(thumb, `${person.name}: and says nothing twice to a screen reader (the button has the name)`).toHaveAttribute('alt', '')
+      await expect.soft(button, `${person.name}: named for a screen reader`).toHaveAttribute('aria-label', PICK_LABEL(person))
+      await expect.soft(button, `${person.name}: the first name is under the picture`).toContainText(person.first)
       await expect.soft(button, `${person.name}: only the first interviewer is chosen`).toHaveAttribute('aria-pressed', person.id === 1 ? 'true' : 'false')
       const box = await button.boundingBox()
       expect.soft(box && box.width >= 44 && box.height >= 44, `${person.name}: big enough to tap (${box && Math.round(box.width)}x${box && Math.round(box.height)})`).toBe(true)
     }
-
-    // it says what it is
-    await expect.soft(stage.getByTestId('stage-caption'), 'the caption says it is a preview of drawn faces and the device voice, what a real interview uses, and that the nine come in turn').toHaveText(STAGE_CAPTION)
+    await expectPhoto(page, stage.getByTestId('pick-1').locator('img'), { size: 96, minBytes: 1000, label: 'the first small picture' })
     await expect.soft(stage.getByRole('group', { name: /choose/i }), 'nothing says the visitor chooses who interviews them').toHaveCount(0)
-    await expect.soft(stage.getByTestId('stage-status'), 'a screen reader is told nothing while nothing plays').toHaveText('')
 
-    // the face is moving while nobody is speaking: breathing, blinking and glances change what is drawn from one moment to the next
-    const moments = await faceSnapshots(page, 2600)
-    expect.soft(distinctCount(moments) >= 3, `the face moves at rest (${distinctCount(moments)} different drawings in 2.6 seconds)`).toBe(true)
-
+    // the page's own words: it never talks about drawings or the device's voice any more
+    const said = squash(await stage.innerText())
+    expect.soft(said.match(/drawn|cartoon|illustrat|device.s own voice|made in your browser/i), 'the screen does not mention drawn faces or the device voice').toBeNull()
+    expect.soft(await page.evaluate(() => window.__device), 'the page did not speak with the device, ask for the microphone or the camera, or play a sound of its own').toEqual({ speech: 0, media: 0, audio: 0 })
     expect.soft(await overflowing(page), 'nothing reaches past the screen edge').toEqual([])
     expect.soft(problems, 'no uncaught error and no console error').toEqual([])
     await stage.scrollIntoViewIfNeeded()
@@ -638,235 +651,256 @@ test.describe('the interviewer screen on /video-interview (desktop)', () => {
     await stage.screenshot({ path: path.join(SHOTS_DIR, 'interviewer-stage-idle-desktop.png') })
   })
 
-  test('a chosen interviewer asks an example question: their face, their line on screen, a voice of the right kind, and a mouth that follows the words', async ({ page }) => {
-    await installSpeech(page, 'works')
+  test('choosing an interviewer shows their real face, name and line, and the other eight go quiet', async ({ page }) => {
+    await installPlayer(page, 'works', { seconds: 20 })
     const { stage, face, problems } = await stageOn(page, '/video-interview')
-    const speak = stage.getByTestId('stage-speak')
-
-    // a woman and a man, so the voice that is asked for is checked for both
-    for (const person of [ROSTER.find((p) => p.id === 3), ROSTER.find((p) => p.id === 6)]) {
-      const before = await page.evaluate(() => window.__speech.spoken.length)
-      await stage.getByTestId(`pick-${person.id}`).click()
-      await expect.soft(face, `${person.name}: the face changes to theirs`).toHaveAttribute('data-character', String(person.id))
-      await expect.soft(stage, `${person.name}: speaking`).toHaveAttribute('data-speaking', 'true')
-      await expect.soft(face, `${person.name}: the face is speaking`).toHaveAttribute('data-status', 'speaking')
-      await expect.soft(stage.getByTestId('stage-name'), `${person.name}: named on the caption`).toHaveText(`${person.name} AI interviewer`)
-      await expect.soft(stage.getByText('Example', { exact: true }), `${person.name}: the line is marked as an example`).toHaveCount(1)
-      await expect.soft(stage.getByTestId(`pick-${person.id}`), `${person.name}: the chosen button says so`).toHaveAttribute('aria-pressed', 'true')
-      await expect.soft(speak, `${person.name}: the main button turns into Stop`).toHaveText('Stop')
-      await expect.soft(speak, `${person.name}: and is not a toggle that says "pressed"`).not.toHaveAttribute('aria-pressed')
-      // a screen reader is told who is asking, but not handed the sentence the voice is saying
-      await expect.soft(stage.getByTestId('stage-status'), `${person.name}: the screen reader status names the interviewer`).toHaveText(`${person.name} is asking an example question.`)
-
-      const shown = squash(await stage.getByTestId('stage-line').innerText())
-      expect.soft(shown, `${person.name}: the line greets by first name`).toMatch(new RegExp(`^(Hi|Hello|Hey|Good day), I['’]m ${escapeRe(person.first)}\\.`))
-      expect.soft(shown.length < 160, `${person.name}: short enough to be spoken in a few seconds (${shown.length} characters)`).toBe(true)
-
-      // the engine was handed that very line, and a voice of the interviewer's own kind (the call follows the press by a moment)
-      await expect.poll(() => page.evaluate(() => window.__speech.spoken.length), { message: `${person.name}: the engine was asked to speak once`, timeout: 10_000 }).toBe(before + 1)
-      const log = await page.evaluate(() => window.__speech)
-      const asked = log.spoken[log.spoken.length - 1]
-      expect.soft(squash(asked.text), `${person.name}: the engine speaks the line that is on the screen`).toBe(shown)
-      expect.soft((person.woman ? WOMEN_VOICES : MEN_VOICES).includes(asked.voice), `${person.name}: a ${person.woman ? 'woman' : 'man'}'s voice was chosen (got ${asked.voice})`).toBe(true)
-
-      // the mouth follows the words: many different shapes while they are spoken
-      const shapes = await mouthShapes(page, 2400)
-      expect.soft(distinctCount(shapes) >= 5, `${person.name}: the mouth moves while the words are spoken (${distinctCount(shapes)} different shapes in 2.4 seconds)`).toBe(true)
-      if (person.id === 3) {
-        await stage.scrollIntoViewIfNeeded()
-        await settle(page)
-        await stage.screenshot({ path: path.join(SHOTS_DIR, 'interviewer-stage-speaking-desktop.png') })
-      }
-
-      // and it ends by itself, back at rest, with the button offering the next one
-      await expect.soft(face, `${person.name}: the face is back at rest when the line ends`).toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
-      await expect.soft(stage, `${person.name}: not speaking any more`).toHaveAttribute('data-speaking', 'false')
-      await expect.soft(speak, `${person.name}: the main button offers this interviewer again`).toHaveText(`Hear ${person.first} ask a question`)
-      await expect.soft(stage.getByTestId('stage-line'), `${person.name}: their line stays on the screen`).toHaveText(shown)
+    const outside = watchRequests(page)
+    for (const id of [4, 9, 1]) {
+      const person = ROSTER.find((p) => p.id === id)
+      await stage.getByTestId(`pick-${id}`).click()
+      await expect.soft(face, `${person.name}: the face changes to theirs`).toHaveAttribute('data-interviewer', String(id))
+      await expect.soft(stage.getByTestId('stage-photo'), `${person.name}: it is their photograph`).toHaveAttribute('src', stillOf(id))
+      await expect.soft(stage.getByTestId('stage-photo'), `${person.name}: described by their name`).toHaveAttribute('alt', `${person.name}, an AI interviewer`)
+      await expectPhoto(page, stage.getByTestId('stage-photo'), { size: 512, minBytes: 10_000, label: `${person.name}'s picture` })
+      await expect.soft(stage.getByTestId('stage-name'), `${person.name}: named`).toHaveText(`${person.name} AI interviewer`)
+      await expect.soft(stage.getByTestId('stage-line'), `${person.name}: their own line, word for word`).toHaveText(EXAMPLE_LINES[person.id])
+      for (const other of ROSTER) await expect.soft(stage.getByTestId(`pick-${other.id}`), `${person.name}: only they are chosen`).toHaveAttribute('aria-pressed', other.id === id ? 'true' : 'false')
+      if (WITH_CLIPS) await expect.soft(stage.getByTestId('stage-speak'), `${person.name}: the button offers or stops them`).toHaveText('Stop')
+      await expectNothingDrawn(page, person.name)
+      if (WITH_CLIPS) { await stage.getByTestId('stage-speak').click(); await expect.soft(stage, `${person.name}: Stop`).toHaveAttribute('data-speaking', 'false') }
     }
+    expect.soft(outside, 'nothing was sent anywhere but to this site').toEqual([])
     expect.soft(problems, 'no uncaught error and no console error').toEqual([])
   })
 
-  test('Stop ends it at once, a second interviewer replaces the first, and the keyboard works', async ({ page }) => {
-    await installSpeech(page, 'works')
+  test('a picture that cannot be loaded gives way to two letters on a plain tile, never a broken-image mark', async ({ page }) => {
+    await page.route(/\/interviewers\/(clips\/)?interviewer-01[-.](512\.)?jpg/, (route) => route.abort())
+    await installPlayer(page, 'works')
+    const { stage, face, problems } = await stageOn(page, '/video-interview')
+    const letters = ROSTER[0].name.split(/\s+/).map((part) => part.charAt(0)).join('').slice(0, 2)
+    await expect.soft(stage.getByTestId('stage-photo'), 'the broken picture is not left on the screen').toHaveCount(0)
+    await expect.soft(face.getByText(letters, { exact: true }), `the first interviewer's initials (${letters}) stand in for the face`).toHaveCount(1)
+    await expect.soft(stage.getByTestId('stage-name'), 'the name is still there').toHaveText(`${ROSTER[0].name} AI interviewer`)
+    await expect.soft(stage.getByTestId('stage-line'), 'and the line').toContainText(`I'm ${ROSTER[0].first}.`)
+    await stage.getByTestId('pick-2').click()
+    await expect.soft(face.getByTestId('stage-photo'), 'the next interviewer\'s picture is shown as usual').toHaveCount(1)
+    await expectPhoto(page, face.getByTestId('stage-photo'), { size: 512, minBytes: 10_000, label: 'the second interviewer\'s picture' })
+    expect.soft(problems.filter((p) => p.startsWith('uncaught')), 'nothing went uncaught').toEqual([])
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// With recordings: the button, Stop, switching, scrolling away, a recording that cannot be played
+// ---------------------------------------------------------------------------------------------------------------------
+test.describe('the interviewer screen plays the interviewer\'s own recording (desktop)', () => {
+  test.skip(!WITH_CLIPS, 'the recordings do not exist yet (they are made with the admin clip maker); run with E2E_FAKE_CLIPS=1 to test the controls with stand-in recordings')
+  test.use({ viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height } })
+
+  test('a press plays the chosen interviewer\'s recording, their line stays on the screen, and it ends by itself', async ({ page }) => {
+    await installPlayer(page, 'works', { seconds: 3 })
+    await watchDevice(page)
+    const { stage, problems } = await stageOn(page, '/video-interview')
+    const outside = watchRequests(page)
+    const speak = stage.getByTestId('stage-speak')
+    const video = stage.getByTestId('stage-video')
+    const shown = squash(await stage.getByTestId('stage-line').innerText())
+    await expect.soft(video, 'at rest the video is see-through, so the photograph shows').toHaveCSS('opacity', '0')
+
+    await speak.click()
+    await expect.soft(stage, 'it is speaking').toHaveAttribute('data-speaking', 'true')
+    await expect.soft(speak, 'the main button turns into Stop').toHaveText('Stop')
+    await expect.soft(speak, 'and is not a toggle that says "pressed"').not.toHaveAttribute('aria-pressed')
+    await expect.soft(video, 'the recording fades in over the photograph').toHaveCSS('opacity', '1')
+    await expect.soft(stage.getByTestId('stage-play-badge'), 'the Play mark is gone while it plays').toHaveCount(0)
+    await expect.soft(stage.getByTestId('pick-1'), 'the chosen portrait says it is playing').toHaveAttribute('data-playing', 'true')
+    await expect.soft(stage.getByTestId('stage-name'), 'named on the card').toHaveText(`${ROSTER[0].name} AI interviewer`)
+    await expect.soft(stage.getByTestId('stage-line'), 'their line stays on the screen as text').toHaveText(shown)
+    // a screen reader is told who is asking, but not handed the sentence the recording is saying
+    const status = squash(await stage.getByTestId('stage-status').innerText())
+    expect.soft(status, 'the screen reader status names the interviewer').toBe(`${ROSTER[0].name} is asking an example question.`)
+    expect.soft(status.includes(shown), 'and does not repeat the line the recording says').toBe(false)
+    const asked = await page.evaluate(() => window.__player.played)
+    expect.soft(asked.length === 1 && CLIP_RE(1).test(asked[0] || ''), `the recording of this interviewer was asked for, with its fingerprint (${asked.join(', ')})`).toBe(true)
+    await stage.scrollIntoViewIfNeeded()
+    await settle(page)
+    await stage.screenshot({ path: path.join(SHOTS_DIR, 'interviewer-stage-speaking-desktop.png') })
+
+    // and it ends by itself, back at rest, with the button offering it again
+    await expect.soft(stage, 'not speaking when the recording ends').toHaveAttribute('data-speaking', 'false', { timeout: 15_000 })
+    await expect.soft(speak, 'the button offers this interviewer again').toHaveText(ASK(ROSTER[0]))
+    await expect.soft(video, 'the photograph is back').toHaveCSS('opacity', '0')
+    await expect.soft(stage.getByTestId('stage-play-badge'), 'with its Play mark').toBeVisible()
+    await expect.soft(stage.getByTestId('stage-status'), 'the screen reader status is empty again').toHaveText('')
+    await expect.soft(stage.getByTestId('stage-line'), 'the line is still on the screen').toHaveText(shown)
+    const log = await page.evaluate(() => window.__player)
+    expect.soft(log.started === 1 && log.ended === 1, `one recording started and ended (started ${log.started}, ended ${log.ended})`).toBe(true)
+    expect.soft(await page.evaluate(() => window.__device), 'the page did not speak with the device, ask for the microphone or the camera, or play a sound of its own').toEqual({ speech: 0, media: 0, audio: 0 })
+    expect.soft(outside, 'nothing was sent anywhere but to this site').toEqual([])
+    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
+  })
+
+  test('Stop ends it at once, a press on the face does the same as the button, and the next press starts it from the beginning', async ({ page }) => {
+    await installPlayer(page, 'works', { seconds: 20 })
+    const { stage, problems } = await stageOn(page, '/video-interview')
+    const speak = stage.getByTestId('stage-speak')
+    await speak.click()
+    await expect.soft(stage, 'the button starts the chosen interviewer').toHaveAttribute('data-speaking', 'true')
+    await speak.click()
+    await expect.soft(stage, 'Stop: it is at rest at once').toHaveAttribute('data-speaking', 'false', { timeout: 3000 })
+    await expect.soft(speak, 'Stop: the button offers to hear them again').toHaveText(ASK(ROSTER[0]))
+    expect.soft(await page.evaluate(() => window.__player.paused >= 1), 'Stop: the recording was paused').toBe(true)
+    await expect.soft(stage.getByTestId('stage-video'), 'Stop: the photograph is back').toHaveCSS('opacity', '0')
+
+    // the face itself is a button for a finger (the button under it is the one a keyboard and a screen reader use)
+    await stage.getByTestId('stage-face-tap').click()
+    await expect.soft(stage, 'pressing the face plays the recording').toHaveAttribute('data-speaking', 'true')
+    await stage.getByTestId('stage-face-tap').click()
+    await expect.soft(stage, 'pressing it again stops it').toHaveAttribute('data-speaking', 'false', { timeout: 3000 })
+    await expect.soft(stage.getByTestId('stage-face-tap'), 'the invisible face button is out of the keyboard\'s and the screen reader\'s way').toHaveAttribute('aria-hidden', 'true')
+    await expect.soft(stage.getByTestId('stage-face-tap'), '... and out of the tab order').toHaveAttribute('tabindex', '-1')
+
+    await speak.click()
+    const played = await page.evaluate(() => window.__player.played)
+    expect.soft(played.length === 3 && played.every((src) => CLIP_RE(1).test(src || '')), `each press asks for the same recording again (${played.length} presses)`).toBe(true)
+    await speak.click() // Stop
+    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
+  })
+
+  test('a second interviewer replaces the first, only one recording plays, and the keyboard works', async ({ page }) => {
+    await installPlayer(page, 'works', { seconds: 20 })
     const { stage, face, problems } = await stageOn(page, '/video-interview')
     const speak = stage.getByTestId('stage-speak')
-
-    // the main button starts the interviewer that is chosen, and the same button stops them
     await speak.click()
-    await expect.soft(face, 'the main button makes the chosen interviewer speak').toHaveAttribute('data-status', 'speaking')
-    await expect.soft(face, 'it was the first interviewer').toHaveAttribute('data-character', '1')
-    await speak.click()
-    await expect.soft(face, 'Stop: the face is at rest at once').toHaveAttribute('data-status', 'idle', { timeout: 3000 })
-    await expect.soft(speak, 'Stop: the button offers to hear them again').toHaveText(`Hear ${ROSTER[0].first} ask a question`)
-    expect.soft(await page.evaluate(() => window.__speech.cancels >= 1), 'Stop: the speech engine was told to stop').toBe(true)
+    await expect.soft(stage, 'the first interviewer is speaking').toHaveAttribute('data-speaking', 'true')
 
-    // a second pick while the first is still talking: the first one stands down and the second one speaks
-    await stage.getByTestId('pick-2').click()
-    await expect.soft(face).toHaveAttribute('data-character', '2')
     await stage.getByTestId('pick-5').click()
-    await expect.soft(face, 'the second pick replaces the first').toHaveAttribute('data-character', '5')
-    await expect.soft(stage.getByTestId('stage-name'), 'the caption follows the second pick').toHaveText(`${ROSTER[4].name} AI interviewer`)
-    await expect.soft(stage.getByTestId('pick-2'), 'the first pick is no longer chosen').toHaveAttribute('aria-pressed', 'false')
+    await expect.soft(face, 'the second pick replaces the first').toHaveAttribute('data-interviewer', '5')
+    await expect.soft(stage, 'and they are speaking').toHaveAttribute('data-speaking', 'true')
+    await expect.soft(stage.getByTestId('stage-name'), 'the card follows the second pick').toHaveText(`${ROSTER[4].name} AI interviewer`)
+    await expect.soft(stage.getByTestId('stage-line'), 'with their own line').toContainText(`I'm ${ROSTER[4].first}.`)
+    await expect.soft(stage.getByTestId('pick-1'), 'the first pick is no longer chosen').toHaveAttribute('aria-pressed', 'false')
+    await expect.soft(stage.getByTestId('pick-1'), 'nor playing').toHaveAttribute('data-playing', 'false')
     await expect.soft(stage.getByTestId('pick-5'), 'the second pick is chosen').toHaveAttribute('aria-pressed', 'true')
-    await expect.poll(() => page.evaluate(() => (window.__speech.spoken[window.__speech.spoken.length - 1] || {}).text || ''), { message: 'the engine is handed the second interviewer\'s line', timeout: 10_000 }).toMatch(/I['’]m Camila\./)
-    const log = await page.evaluate(() => window.__speech)
-    const lastSpoken = squash(log.spoken[log.spoken.length - 1].text)
-    expect.soft(lastSpoken, 'the engine\'s last line is the second interviewer\'s').toBe(squash(await stage.getByTestId('stage-line').innerText()))
-    expect.soft(lastSpoken, 'and it greets as the second interviewer').toMatch(new RegExp(`I['’]m ${ROSTER[4].first}\\.`))
-    expect.soft(log.cancels >= 2, `the first interviewer's voice was cut off when the second was picked (${log.cancels} stops)`).toBe(true)
-    await expect.soft(face, 'the second interviewer finishes by themselves').toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
+    await expect.soft(stage.getByTestId('pick-5'), 'and playing').toHaveAttribute('data-playing', 'true')
+    await expect.soft(stage.getByTestId('stage-status'), 'the screen reader status names the second interviewer').toHaveText(`${ROSTER[4].name} is asking an example question.`)
+    const log = await page.evaluate(() => window.__player)
+    expect.soft(log.played.length === 2 && CLIP_RE(1).test(log.played[0] || '') && CLIP_RE(5).test(log.played[1] || ''), `their own recording was asked for (${log.played.join(', ')})`).toBe(true)
+    expect.soft(log.started - log.ended - log.paused <= 1, `only one recording plays at a time (started ${log.started}, ended ${log.ended}, stopped ${log.paused})`).toBe(true)
 
-    // the keyboard: focus a face, press Enter, and that interviewer speaks; Space on the main button stops them
+    // the keyboard: focus a portrait, press Enter, and that interviewer speaks; Space on the main button stops them
     await stage.getByTestId('pick-4').focus()
     await page.keyboard.press('Enter')
-    await expect.soft(face, 'Enter on a focused interviewer makes them speak').toHaveAttribute('data-character', '4')
-    await expect.soft(face).toHaveAttribute('data-status', 'speaking')
+    await expect.soft(face, 'Enter on a focused portrait shows that interviewer').toHaveAttribute('data-interviewer', '4')
+    await expect.soft(stage, 'and they speak').toHaveAttribute('data-speaking', 'true')
     await speak.focus()
     await page.keyboard.press('Space')
-    await expect.soft(face, 'Space on the main button stops them').toHaveAttribute('data-status', 'idle', { timeout: 3000 })
+    await expect.soft(stage, 'Space on the main button stops them').toHaveAttribute('data-speaking', 'false', { timeout: 3000 })
     expect.soft(problems, 'no uncaught error and no console error').toEqual([])
   })
 
-  test('on a device with no speech engine the question is on the screen and the face still moves, and the page says why there is no sound', async ({ page }) => {
-    await installSpeech(page, 'none')
-    const { stage, face, problems } = await stageOn(page, '/video-interview')
-    await expect.soft(stage.getByTestId('stage-no-sound'), 'the note says this browser cannot play speech').toBeVisible()
-    await expect.soft(stage.getByTestId('stage-no-sound'), 'and what happens instead').toContainText('the face moves while you read the question')
-
-    await stage.getByTestId('pick-7').click()
-    await expect.soft(face, 'the chosen interviewer\'s face is shown').toHaveAttribute('data-character', '7')
-    await expect.soft(face, 'it is speaking, in its way').toHaveAttribute('data-status', 'speaking')
-    const shown = squash(await stage.getByTestId('stage-line').innerText())
-    expect.soft(shown, 'the line is on the screen to be read').toMatch(/I['’]m Leila\./)
-    const shapes = await mouthShapes(page, 3200)
-    expect.soft(distinctCount(shapes) >= 4, `the mouth still moves, from the words alone (${distinctCount(shapes)} different shapes in 3.2 seconds)`).toBe(true)
-    await expect.soft(face, 'it ends by itself').toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
-    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
-  })
-
-  test('when the voice never starts, the face carries on for the length of the line and then rests', async ({ page }) => {
-    await installSpeech(page, 'silent')
-    const { stage, face, problems } = await stageOn(page, '/video-interview')
-    const began = Date.now()
-    await stage.getByTestId('stage-speak').click()
-    await expect.soft(face, 'it starts as if the voice would come').toHaveAttribute('data-status', 'speaking')
-    await page.waitForTimeout(2500)
-    await expect.soft(face, 'two and a half seconds on, it is still going (the device is given a few seconds to start)').toHaveAttribute('data-status', 'speaking')
-    await expect.soft(face, 'then it rests, and does not stay stuck "speaking"').toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
-    const took = Date.now() - began
-    expect.soft(took >= 3500 && took <= 20_000, `it took ${Math.round(took / 1000)} seconds from the press to rest`).toBe(true)
-    await expect.soft(stage.getByTestId('stage-speak'), 'the button is back to its first words').toHaveText(`Hear ${ROSTER[0].first} ask a question`)
-    await expect.soft(stage.getByTestId('stage-line'), 'the line stays on the screen').toContainText(`I'm ${ROSTER[0].first}.`)
-    await expect.soft(stage.getByTestId('stage-no-voice'), 'and the page says no voice played the question').toBeVisible()
-    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
-  })
-
-  test('a press that is stopped while the browser is still loading its voices is never heard afterwards', async ({ page }) => {
-    await installSpeech(page, 'late')
-    const { stage, face, problems } = await stageOn(page, '/video-interview')
+  test('scrolling away, or hiding the tab, stops the recording, and nothing starts it again by itself', async ({ page }) => {
+    await installPlayer(page, 'works', { seconds: 60 })
+    const { stage, problems } = await stageOn(page, '/video-interview')
     const speak = stage.getByTestId('stage-speak')
     await speak.click()
-    await speak.click() // Stop, while the list of voices is still empty
-    await expect.soft(face, 'Stop brings the face to rest').toHaveAttribute('data-status', 'idle', { timeout: 3000 })
-    await expect.soft(stage.getByTestId('stage-status'), 'and the screen reader status is empty again').toHaveText('')
-    await page.evaluate(() => window.__speech.releaseVoices())
-    await page.waitForTimeout(1500)
-    expect.soft(await page.evaluate(() => window.__speech.spoken.length), 'the voices arrived after Stop, and nothing was spoken').toBe(0)
-    await expect.soft(face, 'the face stayed at rest').toHaveAttribute('data-status', 'idle')
-    await expect.soft(stage, 'and nothing is speaking').toHaveAttribute('data-speaking', 'false')
+    await expect.soft(stage, 'it is speaking').toHaveAttribute('data-speaking', 'true')
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await expect.soft(stage, 'the recording stops when the screen has left the window').toHaveAttribute('data-speaking', 'false', { timeout: 10_000 })
+    expect.soft(await page.evaluate(() => window.__player.paused >= 1), 'the recording was paused').toBe(true)
+    await page.evaluate(() => window.scrollTo(0, 0))
+    await stage.scrollIntoViewIfNeeded()
+    await page.waitForTimeout(800)
+    await expect.soft(stage, 'back in sight it stays at rest: nothing plays by itself').toHaveAttribute('data-speaking', 'false')
+    await expect.soft(speak, 'and the button offers the interviewer again').toHaveText(ASK(ROSTER[0]))
+
+    await speak.click()
+    await expect.soft(stage, 'pressed again, it speaks').toHaveAttribute('data-speaking', 'true')
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')) })
+    await expect.soft(stage, 'a hidden tab stops the recording').toHaveAttribute('data-speaking', 'false', { timeout: 5000 })
+    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')) })
+    await page.waitForTimeout(500)
+    await expect.soft(stage, 'and showing it again does not start it').toHaveAttribute('data-speaking', 'false')
     expect.soft(problems, 'no uncaught error and no console error').toEqual([])
   })
 
-  test('pressing another interviewer while the voices are still loading: only the last one is heard, once', async ({ page }) => {
-    await installSpeech(page, 'late')
-    const { stage, face, problems } = await stageOn(page, '/video-interview')
-    await stage.getByTestId('pick-1').click()
-    await stage.getByTestId('pick-6').click()
-    await page.evaluate(() => window.__speech.releaseVoices())
-    await expect.poll(() => page.evaluate(() => window.__speech.spoken.length), { message: 'one line is spoken', timeout: 10_000 }).toBe(1)
-    const asked = await page.evaluate(() => window.__speech.spoken[0])
-    expect.soft(asked.text, 'it is the last interviewer\'s line, not the first one\'s').toMatch(/I['’]m Jamal\./)
-    expect.soft(MEN_VOICES.includes(asked.voice), `and a man's voice was chosen for it (got ${asked.voice})`).toBe(true)
-    await expect.soft(face, 'the last interviewer is the one shown').toHaveAttribute('data-character', '6')
-    await page.waitForTimeout(1500)
-    expect.soft(await page.evaluate(() => window.__speech.spoken.length), 'nothing else was spoken afterwards').toBe(1)
-    await expect.soft(face, 'the last interviewer finishes by themselves').toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
-    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
-  })
-
-  test('with only online voices on the device nothing is sent away: no voice is used, the face moves and the page says why', async ({ page }) => {
-    await installSpeech(page, 'network')
-    const { stage, face, problems } = await stageOn(page, '/video-interview')
-    await stage.getByTestId('stage-speak').click()
-    await expect.soft(face, 'the interviewer is shown speaking').toHaveAttribute('data-status', 'speaking')
-    await expect.soft(stage.getByTestId('stage-no-voice'), 'the page says no voice on this device played the question').toBeVisible()
-    await expect.soft(stage.getByTestId('stage-no-sound'), 'and does not claim the browser has no speech engine').toHaveCount(0)
-    await expect.soft(stage.getByTestId('stage-status'), 'a screen reader gets the line itself, because no voice says it').toContainText(`I'm ${ROSTER[0].first}.`)
-    const shapes = await mouthShapes(page, 2400)
-    expect.soft(distinctCount(shapes) >= 4, `the mouth still moves, from the words alone (${distinctCount(shapes)} different shapes in 2.4 seconds)`).toBe(true)
-    await expect.soft(face, 'it ends by itself').toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
-    expect.soft(await page.evaluate(() => window.__speech.spoken.length), 'the engine was never handed the line (an online voice would have sent it away)').toBe(0)
-    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
-  })
-
-  test('online voices that score higher by name never win over a voice installed on the device', async ({ page }) => {
-    await installSpeech(page, 'mixed')
-    const { stage, problems } = await stageOn(page, '/video-interview')
-    const installed = ['Samantha', 'Karen', 'Daniel', 'Alex']
-    for (const person of ROSTER) {
-      const before = await page.evaluate(() => window.__speech.spoken.length)
-      await stage.getByTestId(`pick-${person.id}`).click()
-      await expect.poll(() => page.evaluate(() => window.__speech.spoken.length), { message: `${person.name}: the engine was asked to speak`, timeout: 10_000 }).toBe(before + 1)
-      const asked = await page.evaluate(() => window.__speech.spoken[window.__speech.spoken.length - 1])
-      expect.soft(asked.local === true && installed.includes(asked.voice), `${person.name}: spoken with a voice installed on the device (got ${asked.voice}, local: ${asked.local})`).toBe(true)
-      expect.soft((person.woman ? WOMEN_VOICES : MEN_VOICES).includes(asked.voice), `${person.name}: and of the right kind (${asked.voice})`).toBe(true)
-    }
-    await stage.getByTestId('stage-speak').click() // Stop
-    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
-  })
-
-  test('a voice that starts and never says it has finished is stopped, so Stop does not stay on the screen', async ({ page }) => {
-    await installSpeech(page, 'neverend')
-    const { stage, face, problems } = await stageOn(page, '/video-interview')
-    await stage.getByTestId('stage-speak').click()
-    await expect.soft(face, 'it starts').toHaveAttribute('data-status', 'speaking')
-    // The first interviewer's line is about 19 words; the page stops waiting after twice the expected time plus four seconds (about 20 seconds).
-    await expect.soft(face, 'it rests by itself in the end').toHaveAttribute('data-status', 'idle', { timeout: 45_000 })
-    await expect.soft(stage.getByTestId('stage-speak'), 'and the button is back to its first words').toHaveText(`Hear ${ROSTER[0].first} ask a question`)
-    expect.soft(await page.evaluate(() => window.__speech.cancels >= 1), 'the speech engine was told to stop').toBe(true)
-    await expect.soft(stage.getByTestId('stage-no-voice'), 'a voice that did speak does not trigger the "no voice" note').toHaveCount(0)
-    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
-  })
-
-  test('when the browser refuses to speak the face still moves, and the page says no voice played', async ({ page }) => {
-    await installSpeech(page, 'refuse')
-    const { stage, face, problems } = await stageOn(page, '/video-interview')
-    await stage.getByTestId('stage-speak').click()
-    await expect.soft(face, 'the interviewer is shown speaking').toHaveAttribute('data-status', 'speaking')
-    await expect.soft(stage.getByTestId('stage-no-voice'), 'the page says no voice played the question').toBeVisible()
-    const shapes = await mouthShapes(page, 2400)
-    expect.soft(distinctCount(shapes) >= 4, `the mouth still moves (${distinctCount(shapes)} different shapes in 2.4 seconds)`).toBe(true)
-    await expect.soft(face, 'it ends by itself').toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
-    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
-  })
-
-  test('a screen reader is told who is asking, and the sentence itself is on the screen, not in a live region', async ({ page }) => {
-    await installSpeech(page, 'works')
-    const { stage, face } = await stageOn(page, '/video-interview')
+  test('a screen reader is told who is asking, and the line itself is on the screen, not in a live region', async ({ page }) => {
+    await installPlayer(page, 'works', { seconds: 3 })
+    const { stage } = await stageOn(page, '/video-interview')
     const LIVE = '[aria-live], [role="status"], [role="alert"], [role="log"]'
     await expect.soft(stage.locator(LIVE), 'the only live region is the status line').toHaveCount(1)
-    await expect.soft(stage.locator(`:is(${LIVE}) [data-testid="stage-line"], [data-testid="stage-line"] :is(${LIVE})`), 'the question text is not inside a live region').toHaveCount(0)
-    await expect.soft(stage.getByTestId('stage-status'), 'and the live region is the status line').toHaveAttribute('role', 'status')
+    await expect.soft(stage.locator(`:is(${LIVE}) [data-testid="stage-line"], [data-testid="stage-line"] :is(${LIVE})`), 'the line is not inside a live region').toHaveCount(0)
+    await expect.soft(stage.getByTestId('stage-status'), 'the live region is the status line').toHaveAttribute('role', 'status')
     await expect.soft(stage.getByTestId('stage-status'), 'empty while nothing plays').toHaveText('')
+    await expect.soft(stage.getByTestId('stage-video'), 'the video itself is hidden from a screen reader (the recording is sound for them)').toHaveAttribute('aria-hidden', 'true')
     await stage.getByTestId('pick-3').click()
-    await expect.soft(face).toHaveAttribute('data-status', 'speaking')
+    await expect.soft(stage, 'the third interviewer speaks').toHaveAttribute('data-speaking', 'true')
     const status = squash((await stage.getByTestId('stage-status').textContent()) || '')
-    const shown = squash(await stage.getByTestId('stage-line').innerText())
     expect.soft(status, 'it names the interviewer').toBe(`${ROSTER[2].name} is asking an example question.`)
-    expect.soft(status.includes(shown), 'and does not repeat the question the voice is saying').toBe(false)
-    await expect.soft(face, 'it ends by itself').toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
+    await expect.soft(stage, 'it ends by itself').toHaveAttribute('data-speaking', 'false', { timeout: 15_000 })
     await expect.soft(stage.getByTestId('stage-status'), 'and is empty again').toHaveText('')
+  })
+
+  test('a recording that cannot be played says so, keeps the question as text, and the next press can still work', async ({ page }) => {
+    await installPlayer(page, 'blocked')
+    const { stage, face, problems } = await stageOn(page, '/video-interview')
+    const speak = stage.getByTestId('stage-speak')
+    const shown = squash(await stage.getByTestId('stage-line').innerText())
+
+    await speak.click() // the browser refuses to play
+    await expect.soft(stage.getByTestId('stage-failed'), 'the page says the recording could not be played').toHaveText(CLIP_FAILED_TEXT)
+    await expect.soft(stage.getByTestId('stage-status'), 'a screen reader is told so too').toHaveText(CLIP_FAILED_TEXT)
+    await expect.soft(stage, 'nothing is playing').toHaveAttribute('data-speaking', 'false')
+    await expect.soft(speak, 'the button is back to offering it').toHaveText(ASK(ROSTER[0]))
+    await expect.soft(stage.getByTestId('stage-line'), 'the question is still on the screen as text').toHaveText(shown)
+    await expect.soft(stage.getByTestId('stage-photo'), 'and so is the photograph').toBeVisible()
+
+    await page.evaluate(() => { window.__player.mode = 'works' })
+    await speak.click()
+    await expect.soft(stage, 'a later press works once the browser allows it').toHaveAttribute('data-speaking', 'true')
+    await expect.soft(stage.getByTestId('stage-failed'), 'and the old notice is gone').toHaveCount(0)
+    await speak.click() // Stop
+
+    await page.evaluate(() => { window.__player.mode = 'broken' })
+    await stage.getByTestId('pick-3').click() // a file that is not a video: the player refuses and reports an error
+    await expect.soft(stage.getByTestId('stage-failed'), 'a recording the browser cannot decode gives the same notice').toHaveText(CLIP_FAILED_TEXT)
+    await expect.soft(face, 'the third interviewer is still the one shown').toHaveAttribute('data-interviewer', '3')
+    await expect.soft(stage, 'nothing is playing').toHaveAttribute('data-speaking', 'false')
+    await stage.scrollIntoViewIfNeeded()
+    await settle(page)
+    await stage.screenshot({ path: path.join(SHOTS_DIR, 'interviewer-stage-failed-desktop.png') })
+    expect.soft(problems.filter((p) => p.startsWith('uncaught')), 'nothing went uncaught').toEqual([])
+  })
+
+  test('with no stand-in player, a file the browser cannot play gives the same notice and the question stays', async ({ page }) => {
+    // Whatever the browser, "not a video" cannot be played: the real <video> element reports the error.
+    await page.route(/\/interviewers\/clips\/interviewer-0\d\.mp4/, (route) => route.fulfill({ status: 200, contentType: 'video/mp4', body: 'this is not a video' }))
+    const { stage, problems } = await stageOn(page, '/video-interview')
+    await stage.getByTestId('stage-speak').click()
+    await expect.soft(stage.getByTestId('stage-failed'), 'the notice appears').toHaveText(CLIP_FAILED_TEXT, { timeout: 20_000 })
+    await expect.soft(stage, 'nothing is playing').toHaveAttribute('data-speaking', 'false')
+    await expect.soft(stage.getByTestId('stage-speak'), 'the button offers it again').toHaveText(ASK(ROSTER[0]))
+    await expect.soft(stage.getByTestId('stage-line'), 'the question is on the screen').toContainText(`I'm ${ROSTER[0].first}.`)
+    expect.soft(problems.filter((p) => p.startsWith('uncaught')), 'nothing went uncaught').toEqual([])
+  })
+
+  test('on a slow connection the button says Stop while it loads, and a press that is stopped while loading is never heard afterwards', async ({ page }) => {
+    await installPlayer(page, 'slow', { seconds: 3, delay: 2500 })
+    const { stage, problems } = await stageOn(page, '/video-interview')
+    const speak = stage.getByTestId('stage-speak')
+    await speak.click()
+    await expect.soft(speak, 'while it loads the button already says Stop').toHaveText('Stop')
+    await expect.soft(stage, 'but nothing is speaking yet').toHaveAttribute('data-speaking', 'false')
+    await expect.soft(stage.getByTestId('stage-status'), 'and a screen reader is told nothing yet').toHaveText('')
+    await speak.click() // Stop, before it has started
+    await expect.soft(speak, 'Stop while loading: the button offers it again').toHaveText(ASK(ROSTER[0]))
+    await page.waitForTimeout(3200)
+    await expect.soft(stage, 'the recording that was stopped while loading never starts afterwards').toHaveAttribute('data-speaking', 'false')
+    expect.soft(await page.evaluate(() => window.__player.started), 'it never started').toBe(0)
+
+    await speak.click()
+    await expect.soft(stage, 'pressed again and left alone, it starts when it has loaded').toHaveAttribute('data-speaking', 'true', { timeout: 10_000 })
+    await expect.soft(stage, 'and ends by itself').toHaveAttribute('data-speaking', 'false', { timeout: 15_000 })
+    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
   })
 })
 
@@ -879,12 +913,20 @@ async function documentTops(locator) {
   return locator.evaluate((el) => Math.round((el.getBoundingClientRect().top + window.scrollY) * 10) / 10)
 }
 
+// What a press does: with recordings it plays them (and the main button says Stop), without them it only shows the interviewer.
+async function stopIfPlaying(screen) {
+  if (!WITH_CLIPS) return
+  const speak = screen.getByTestId('stage-speak')
+  if ((await speak.innerText()).trim() === 'Stop') await speak.click()
+  await expect(screen, 'at rest').toHaveAttribute('data-speaking', 'false', { timeout: 5000 })
+}
+
 for (const width of [414, 390, 375, 360, 340, 320]) {
   test(`the buttons stay inside the card, and choosing another interviewer does not move them @ ${width}px`, async ({ browser, baseURL }) => {
     const context = await browser.newContext({ viewport: { width, height: 800 }, baseURL })
     try {
       const page = await context.newPage()
-      await installSpeech(page, 'works')
+      await installPlayer(page, 'works', { seconds: 30 })
       const { stage, problems } = await stageOn(page, '/video-interview')
       const card = stage.locator(':scope > div').first()
       const cardBox = await card.boundingBox()
@@ -899,17 +941,17 @@ for (const width of [414, 390, 375, 360, 340, 320]) {
         expect.soft(label && b && label.x >= b.x - 1 && label.x + label.width <= b.x + b.width + 1, `${width}px: ${person.name}'s name is not cut off (name ${label && Math.round(label.width)}px in a ${b && Math.round(b.width)}px button)`).toBe(true)
       }
       // choosing each interviewer in turn: the lines differ in length, and the buttons stay where they are
+      const anchors = () => Promise.all([documentTops(stage.getByTestId(WITH_CLIPS ? 'stage-speak' : 'stage-picker')), documentTops(stage.getByTestId('pick-1')), documentTops(stage.getByTestId('stage-caption'))])
       const tops = []
       for (const person of ROSTER) {
         await stage.getByTestId(`pick-${person.id}`).click()
         await expect(stage.getByTestId('stage-name')).toContainText(person.name)
-        tops.push([await documentTops(stage.getByTestId('stage-speak')), await documentTops(stage.getByTestId('pick-1'))])
+        tops.push(await anchors())
       }
-      await stage.getByTestId('stage-speak').click() // Stop: the label goes back to "Hear ... ask a question", which must not move anything either
-      await expect(stage.getByTestId('stage-speak')).toContainText('ask a question')
-      tops.push([await documentTops(stage.getByTestId('stage-speak')), await documentTops(stage.getByTestId('pick-1'))])
+      await stopIfPlaying(stage) // the label goes back to "Hear ... ask a question", which must not move anything either
+      tops.push(await anchors())
       const spread = (i) => Math.max(...tops.map((t) => t[i])) - Math.min(...tops.map((t) => t[i]))
-      expect.soft(spread(0) <= 1.5 && spread(1) <= 1.5, `${width}px: the main button and the first portrait stay put through all nine, speaking and at rest (moved ${spread(0)}px and ${spread(1)}px)`).toBe(true)
+      expect.soft(spread(0) <= 1.5 && spread(1) <= 1.5 && spread(2) <= 1.5, `${width}px: the main controls, the first portrait and the note stay put through all nine, playing and at rest (moved ${spread(0)}px, ${spread(1)}px and ${spread(2)}px)`).toBe(true)
       expect.soft(await overflowing(page), `${width}px: nothing reaches past the screen edge`).toEqual([])
       expect.soft(problems, `${width}px: no uncaught error and no console error`).toEqual([])
       if (width === 320 || width === 360) {
@@ -928,29 +970,29 @@ for (const width of [414, 390, 360, 340, 320]) {
     const context = await browser.newContext({ viewport: { width, height: 800 }, baseURL })
     try {
       const page = await context.newPage()
-      await installSpeech(page, 'works')
+      await installPlayer(page, 'works', { seconds: 30 })
       const { problems } = await open(page, '/')
       await rejectCookies(page)
       const interviewer = page.locator('#s7').getByTestId('home-interviewer')
       await bringIntoView(page, 'home-interviewer')
-      await expect(interviewer.getByTestId('stage-speak')).toBeVisible({ timeout: 60_000 })
+      await expect(interviewer.getByTestId('stage-picker')).toBeVisible({ timeout: 60_000 })
       const rootBox = await interviewer.boundingBox()
       expect.soft(rootBox && rootBox.x >= 0 && rootBox.x + rootBox.width <= width + 1, `${width}px: the scene sits inside the screen`).toBe(true)
       for (const person of ROSTER) {
         const b = await interviewer.getByTestId(`pick-${person.id}`).boundingBox()
         expect.soft(b && b.x >= 0 && b.x + b.width <= width + 1 && rootBox && b.x >= rootBox.x - 1 && b.x + b.width <= rootBox.x + rootBox.width + 1, `${width}px: ${person.name}'s button is inside the scene and the screen (${b && Math.round(b.x)}..${b && Math.round(b.x + b.width)})`).toBe(true)
       }
+      const anchors = () => Promise.all([documentTops(interviewer.getByTestId(WITH_CLIPS ? 'stage-speak' : 'stage-picker')), documentTops(interviewer.getByTestId('pick-1')), documentTops(interviewer.getByTestId('stage-caption'))])
       const tops = []
       for (const person of ROSTER) {
         await interviewer.getByTestId(`pick-${person.id}`).click()
         await expect(interviewer.getByTestId('stage-name')).toContainText(person.name)
-        tops.push([await documentTops(interviewer.getByTestId('stage-speak')), await documentTops(interviewer.getByTestId('pick-1'))])
+        tops.push(await anchors())
       }
-      await interviewer.getByTestId('stage-speak').click() // Stop: the label goes back to "Hear ... ask a question", which must not move anything either
-      await expect(interviewer.getByTestId('stage-speak')).toContainText('ask a question')
-      tops.push([await documentTops(interviewer.getByTestId('stage-speak')), await documentTops(interviewer.getByTestId('pick-1'))])
+      await stopIfPlaying(interviewer)
+      tops.push(await anchors())
       const spread = (i) => Math.max(...tops.map((t) => t[i])) - Math.min(...tops.map((t) => t[i]))
-      expect.soft(spread(0) <= 1.5 && spread(1) <= 1.5, `${width}px: the main button and the first portrait stay put through all nine, speaking and at rest (moved ${spread(0)}px and ${spread(1)}px)`).toBe(true)
+      expect.soft(spread(0) <= 1.5 && spread(1) <= 1.5 && spread(2) <= 1.5, `${width}px: the main controls, the first portrait and the note stay put through all nine, playing and at rest (moved ${spread(0)}px, ${spread(1)}px and ${spread(2)}px)`).toBe(true)
       expect.soft(await overflowing(page), `${width}px: nothing reaches past the screen edge`).toEqual([])
       expect.soft(problems, `${width}px: no uncaught error and no console error`).toEqual([])
     } finally {
@@ -959,25 +1001,30 @@ for (const width of [414, 390, 360, 340, 320]) {
   })
 }
 
-test('with reduced motion the bars of the home scene hold still while a question is asked, and without it they move', async ({ browser, baseURL }) => {
+test('with reduced motion the bars of the home scene hold still while a recording plays, and without it they move', async ({ browser, baseURL }) => {
   const heights = (page) => page.evaluate(() => [...document.querySelectorAll('[data-testid="home-bars"] > div')].map((el) => Math.round(el.getBoundingClientRect().height * 10) / 10))
   const moved = async (reducedMotion) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, baseURL, reducedMotion })
     try {
       const page = await context.newPage()
-      await installSpeech(page, 'works')
+      await installPlayer(page, 'works', { seconds: 30 })
       const { problems } = await open(page, '/')
       await rejectCookies(page)
       const interviewer = page.locator('#s7').getByTestId('home-interviewer')
       await bringIntoView(page, 'home-interviewer')
-      await interviewer.getByTestId('stage-speak').click()
-      await expect(interviewer).toHaveAttribute('data-speaking', 'true')
+      await expect(interviewer.getByTestId('stage-picker')).toBeVisible({ timeout: 60_000 })
+      if (WITH_CLIPS) {
+        await interviewer.getByTestId('stage-speak').click()
+        await expect(interviewer).toHaveAttribute('data-speaking', 'true')
+      }
       await page.waitForTimeout(500)
       const seen = []
       for (let i = 0; i < 6; i += 1) { seen.push(JSON.stringify(await heights(page))); await page.waitForTimeout(170) }
-      await interviewer.getByTestId('stage-speak').click() // Stop
-      await expect(interviewer).toHaveAttribute('data-speaking', 'false')
-      // Once the line has stopped the bars settle and stay settled. A repeat left running after the stop would keep them going for ever.
+      if (WITH_CLIPS) {
+        await interviewer.getByTestId('stage-speak').click() // Stop
+        await expect(interviewer).toHaveAttribute('data-speaking', 'false')
+      }
+      // Once the recording has stopped the bars settle and stay settled. A repeat left running after the stop would keep them going for ever.
       await page.waitForTimeout(2200)
       const idle = []
       for (let i = 0; i < 5; i += 1) { idle.push(JSON.stringify(await heights(page))); await page.waitForTimeout(170) }
@@ -988,11 +1035,12 @@ test('with reduced motion the bars of the home scene hold still while a question
   }
   const normal = await moved('no-preference')
   const reduced = await moved('reduce')
-  expect.soft(normal.distinct >= 3, 'normally the bars change from one moment to the next').toBe(true)
+  if (WITH_CLIPS) expect.soft(normal.distinct >= 3, 'normally the bars change from one moment to the next while a recording plays').toBe(true)
+  else expect.soft(normal.distinct, 'with no recording to play, the bars hold still').toBe(1)
   expect.soft(reduced.distinct, 'with reduced motion they hold still').toBe(1)
-  expect.soft(normal.idleDistinct, 'normally, after Stop the bars settle and hold still (they do not keep moving)').toBe(1)
-  expect.soft(reduced.idleDistinct, 'with reduced motion, after Stop they hold still too').toBe(1)
-  expect.soft(normal.idleHeights.length === 28 && normal.idleHeights.every((h) => h === 5), `after Stop every bar is back to its resting height (${normal.idleHeights.join(', ')})`).toBe(true)
+  expect.soft(normal.idleDistinct, 'normally, at rest the bars hold still (they do not keep moving)').toBe(1)
+  expect.soft(reduced.idleDistinct, 'with reduced motion, at rest they hold still too').toBe(1)
+  expect.soft(normal.idleHeights.length === 28 && normal.idleHeights.every((h) => h === 5), `at rest every bar is at its resting height (${normal.idleHeights.join(', ')})`).toBe(true)
   // The page must be drawn the same on the server and in the browser whatever the setting: the video tile used to start from a state that
   // depended on it, and React reported the difference as an error (a hydration mismatch) only for visitors who had asked for less motion.
   expect.soft(normal.problems, 'normal motion: no uncaught error and no console error').toEqual([])
@@ -1005,26 +1053,29 @@ test.describe('the interviewer screen on a phone and a tablet', () => {
       const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, baseURL, hasTouch: vp.name === 'phone', isMobile: vp.name === 'phone' })
       try {
         const page = await context.newPage()
-        await installSpeech(page, 'works')
+        await installPlayer(page, 'works', { seconds: 20 })
         const { stage, face, problems } = await stageOn(page, '/video-interview')
         const box = await stage.boundingBox()
         expect.soft(box && box.x >= 0 && box.x + box.width <= vp.width + 1, `${vp.name}: the screen sits inside the screen edge (x ${box && Math.round(box.x)}, width ${box && Math.round(box.width)})`).toBe(true)
         for (const person of ROSTER) {
-          const button = stage.getByTestId(`pick-${person.id}`)
-          const b = await button.boundingBox()
+          const b = await stage.getByTestId(`pick-${person.id}`).boundingBox()
           expect.soft(b && b.x >= 0 && b.x + b.width <= vp.width + 1 && b.width >= 44 && b.height >= 44, `${vp.name}: ${person.name}'s button is inside the screen and big enough to tap (${b && Math.round(b.x)}..${b && Math.round(b.x + b.width)}, ${b && Math.round(b.width)}x${b && Math.round(b.height)})`).toBe(true)
         }
-        // a tap on a face (not a click) does what a click does
         // a real tap on the phone (the context has touch); the tablet context has none, so a click stands in there
         if (vp.name === 'phone') await stage.getByTestId('pick-9').tap()
         else await stage.getByTestId('pick-9').click()
-        await expect.soft(face, `${vp.name}: tapping an interviewer shows them`).toHaveAttribute('data-character', '9')
-        await expect.soft(face, `${vp.name}: and they speak`).toHaveAttribute('data-status', 'speaking')
-        await expect.soft(stage.getByTestId('stage-line'), `${vp.name}: the line is on the screen`).toContainText(`I'm ${ROSTER[8].first}.`)
-        await page.waitForTimeout(1200)
+        await expect.soft(face, `${vp.name}: tapping an interviewer shows them`).toHaveAttribute('data-interviewer', '9')
+        await expect.soft(stage.getByTestId('stage-line'), `${vp.name}: their line is on the screen`).toContainText(`I'm ${ROSTER[8].first}.`)
+        await expect.soft(stage.getByTestId('stage-photo'), `${vp.name}: their photograph is shown`).toHaveAttribute('src', stillOf(9))
+        await expectPhoto(page, stage.getByTestId('stage-photo'), { size: 512, minBytes: 10_000, label: `${vp.name}: the ninth interviewer's picture` })
+        if (WITH_CLIPS) {
+          await expect.soft(stage, `${vp.name}: and they speak`).toHaveAttribute('data-speaking', 'true')
+          await page.waitForTimeout(800)
+        }
         await stage.scrollIntoViewIfNeeded()
         await settle(page)
         await stage.screenshot({ path: path.join(SHOTS_DIR, `interviewer-stage-speaking-${vp.name}.png`) })
+        await stopIfPlaying(stage)
         expect.soft(await overflowing(page), `${vp.name}: nothing reaches past the screen edge`).toEqual([])
         expect.soft(problems, `${vp.name}: no uncaught error and no console error`).toEqual([])
       } finally {
@@ -1037,18 +1088,24 @@ test.describe('the interviewer screen on a phone and a tablet', () => {
 test.describe('the interviewer screen on /pricing (desktop)', () => {
   test.use({ viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height } })
 
-  test('is in the video interview section, and a press makes an interviewer speak', async ({ page }) => {
-    await installSpeech(page, 'works')
+  test('is in the video interview section, shows real faces, and a press shows (and plays) an interviewer', async ({ page }) => {
+    await installPlayer(page, 'works', { seconds: 3 })
     const { stage, face, problems } = await stageOn(page, '/pricing')
     await expect.soft(page.locator('#video-interview').getByTestId('interviewer-stage'), 'it sits in the video interview section').toHaveCount(1)
     await expect.soft(page.getByTestId('interviewer-stage'), 'there is one of them on the page').toHaveCount(1)
-    await expect.soft(stage.getByTestId('pick-1').locator('svg'), 'nine faces to choose from, as on the video interview page').toHaveCount(1)
+    await expect.soft(stage.getByTestId('pick-1').locator('img'), 'nine photographs to choose from, as on the video interview page').toHaveCount(1)
     await expect.soft(stage.getByRole('group', { name: PICKER_LABEL }).getByRole('button'), 'nine buttons').toHaveCount(9)
+    await expect.soft(face, 'the first interviewer is shown').toHaveAttribute('data-interviewer', '1')
+    await expectPhoto(page, stage.getByTestId('stage-photo'), { size: 512, minBytes: 10_000, label: 'the first interviewer\'s picture' })
     await stage.getByTestId('pick-8').click()
-    await expect.soft(face, 'the chosen interviewer is shown').toHaveAttribute('data-character', '8')
-    await expect.soft(face, 'and speaks').toHaveAttribute('data-status', 'speaking')
-    await expect.soft(stage.getByTestId('stage-caption'), 'the caption says it is a preview').toHaveText(STAGE_CAPTION)
-    await expect.soft(face, 'the line ends by itself').toHaveAttribute('data-status', 'idle', { timeout: 25_000 })
+    await expect.soft(face, 'the chosen interviewer is shown').toHaveAttribute('data-interviewer', '8')
+    await expect.soft(stage.getByTestId('stage-photo'), 'with their photograph').toHaveAttribute('src', stillOf(8))
+    await expect.soft(stage.getByTestId('stage-caption'), 'the note says what the screen is').toHaveText(STAGE_CAPTION)
+    await expectNothingDrawn(page, '/pricing')
+    if (WITH_CLIPS) {
+      await expect.soft(stage, 'and they speak').toHaveAttribute('data-speaking', 'true')
+      await expect.soft(stage, 'and it ends by itself').toHaveAttribute('data-speaking', 'false', { timeout: 15_000 })
+    }
     expect.soft(await overflowing(page), 'nothing reaches past the screen edge').toEqual([])
     expect.soft(problems, 'no uncaught error and no console error').toEqual([])
     await stage.scrollIntoViewIfNeeded()
@@ -1058,184 +1115,139 @@ test.describe('the interviewer screen on /pricing (desktop)', () => {
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The live screens are fetched when the visitor gets near them, and the page does not change size when they arrive
+// The screens are light: no recording and no drawing code is fetched for a visitor who only looks
 // ---------------------------------------------------------------------------------------------------------------------
-// The moving face, the nine portraits and the voice are a large piece of code that nobody needs until they reach the screen. So each page
-// first shows the same screen at rest (the first interviewer, still, with the line and the caption in the page's own HTML) and fetches the
-// live one only when the visitor scrolls within a screenful or so of it (packages/seo/LazyInterviewerStage.jsx and LazyHomeInterviewer.jsx).
-// `next dev` (what the harness runs) names the file of such a piece after its module, which lets these tests see whether it was asked for,
-// hold it back, or refuse it; a production build hashes the names, so the three tests that do that need the harness's server. The buttons
-// (which only the live screen has) are what tell in every case.
-const FIRST_INITIALS = ROSTER[0].name.split(/\s+/).map((part) => part.charAt(0)).join('').slice(0, 2)
-const LIVE_SCREENS = [
-  { route: '/pricing', name: 'the Pricing page', testid: 'interviewer-stage', piece: /_seo_InterviewerStage_jsx/, caption: STAGE_CAPTION },
-  { route: '/', name: 'the home page', testid: 'home-interviewer', piece: /_seo_HomeInterviewer_jsx/, caption: HOME_CAPTION },
+// The photographs are lazy (the browser fetches one when the screen is near), and a recording is fetched only after a press. There is no
+// drawing code and no live face to download any more, so there is no second, "live" screen that takes the resting one's place: the page
+// is the same with and without its scripts, apart from the buttons, whose room is held so nothing moves when they appear.
+const SCREENS = [
+  { route: '/video-interview', name: 'the Video interview page', testid: 'interviewer-stage' },
+  { route: '/pricing', name: 'the Pricing page', testid: 'interviewer-stage' },
+  { route: '/', name: 'the home page', testid: 'home-interviewer' },
 ]
 
 // How far a screen is below the bottom edge of the window right now (negative: part of it is inside the window).
 const belowFold = (view) => view.evaluate((el) => Math.round(el.getBoundingClientRect().top - window.innerHeight))
 
-// Where things are: the size of the screen, the height of the whole page, and where the name, the line and the caption sit inside the screen.
-async function measure(page, view) {
+// Where things are: the size of the screen, where it starts on the page, how far below it the next thing on the page starts, and where
+// the name, the line and the note sit inside the screen. (The height of the whole page is not used: the footer's columns are drawn open by
+// the server, so a crawler and a visitor with no scripts see every link, and they fold shut on a phone once the scripts have run. That is
+// right, it is far below the screen, and it says nothing about the screen.)
+async function measure(view) {
   return view.evaluate((el) => {
     const r = el.getBoundingClientRect()
     const inside = (id) => {
       const part = el.querySelector(`[data-testid="${id}"]`)
       return part ? Math.round((part.getBoundingClientRect().top - r.top) * 10) / 10 : null
     }
-    return { width: Math.round(r.width * 10) / 10, height: Math.round(r.height * 10) / 10, page: document.documentElement.scrollHeight, name: inside('stage-name'), line: inside('stage-line'), manner: inside('stage-manner'), caption: inside('stage-caption') }
+    // climb out of the screen to the first thing that has something after it, and see how far below the screen that starts
+    let node = el
+    while (node && !node.nextElementSibling) node = node.parentElement
+    const next = node ? node.nextElementSibling : null
+    const below = next ? Math.round((next.getBoundingClientRect().top - r.bottom) * 10) / 10 : null
+    return { width: Math.round(r.width * 10) / 10, height: Math.round(r.height * 10) / 10, top: Math.round(r.top + window.scrollY), below, face: inside('stage-face'), name: inside('stage-name'), line: inside('stage-line'), manner: inside('stage-manner'), caption: inside('stage-caption') }
   })
 }
 
-test.describe('the live interviewer screens are fetched when the visitor gets near', () => {
+test.describe('the interviewer screens are light', () => {
   test.use({ viewport: { width: 1280, height: 720 } })
 
-  for (const screen of LIVE_SCREENS) {
-    test(`${screen.name}: a resting screen first, the live one only once the visitor is near, and before they can see it`, async ({ page }) => {
-      await installSpeech(page, 'works')
+  for (const screen of SCREENS) {
+    test(`${screen.name}: no recording, and no picture of a screen that is far below, is fetched for a visitor who only looks`, async ({ page }) => {
+      await installPlayer(page, 'works')
       const fetched = []
-      page.on('request', (request) => { if (/\/_next\/static\/chunks\//.test(request.url())) fetched.push(request.url()) })
+      page.on('request', (request) => { fetched.push(request.url()) })
       const { problems } = await open(page, screen.route)
       await rejectCookies(page)
       const view = page.getByTestId(screen.testid)
       await expect(view, `${screen.name}: the screen is on the page`).toHaveCount(1)
       const gap = await belowFold(view)
-      expect(gap, `${screen.name}: the screen starts well below the first window (${gap}px below its bottom edge)`).toBeGreaterThan(900)
+      expect(gap, `${screen.name}: the screen is below the first window, not in it (${gap}px below its bottom edge)`).toBeGreaterThan(0)
       await page.waitForTimeout(3000) // time enough for anything that was going to load to have loaded
 
-      // at rest: the first interviewer, the line and the caption, and nothing that needs scripts
-      await expect.soft(view.getByTestId('stage-name'), `${screen.name}: the first interviewer is named and called an AI interviewer`).toHaveText(`${ROSTER[0].name} AI interviewer`)
-      await expect.soft(view.getByTestId('stage-line'), `${screen.name}: their line is on the screen`).toContainText(`I'm ${ROSTER[0].first}.`)
-      await expect.soft(view.getByTestId('stage-caption'), `${screen.name}: the caption says it is a preview`).toHaveText(screen.caption)
-      await expect.soft(view.getByTestId('stage-speak'), `${screen.name}: no button yet (the live screen has not been loaded)`).toHaveCount(0)
-      await expect.soft(view.getByRole('group', { name: PICKER_LABEL }), `${screen.name}: no portraits yet`).toHaveCount(0)
-      await expect.soft(view.getByTestId('internal-interviewer-face'), `${screen.name}: no moving face yet`).toHaveCount(0)
-      if (screen.route === '/pricing') await expect.soft(view.getByTestId('stage-face-still').locator('svg'), `${screen.name}: the first interviewer's face is drawn, still`).toHaveCount(1)
-      else await expect.soft(view.getByText(FIRST_INITIALS, { exact: true }), `${screen.name}: the first interviewer is on a plain tile until the live scene is there`).toHaveCount(1)
-      expect.soft(fetched.filter((url) => screen.piece.test(url)), `${screen.name}: the file of the live screen has not been asked for`).toEqual([])
+      // A screen that is far below the window (further than any browser looks ahead when it loads lazy pictures) fetches nothing at all. A screen
+      // that is only a little below it (the one on the Video interview page is the main thing on it) may have its pictures fetched by the browser
+      // a moment early, which is what lazy loading is for; what is pinned there is that they are marked lazy, below, and that no recording and
+      // no drawing code is ever fetched for a visitor who only looks.
+      const far = gap > 2800
+      expect.soft(fetched.filter((url) => /\/interviewers\/clips\/.*\.mp4/.test(url)), `${screen.name}: no recording was asked for`).toEqual([])
+      expect.soft(fetched.filter((url) => /\/_next\/static\/chunks\/.*(internal-avatar|InternalInterviewer|_internal_avatar)/i.test(url)), `${screen.name}: no drawing code was sent`).toEqual([])
+      if (far) expect.soft(fetched.filter((url) => /\/interviewers\/interviewer-0\d-96\.jpg/.test(url)), `${screen.name}: the small pictures are not fetched while their screen is out of sight`).toEqual([])
+      // the picture of the screen itself is lazy: attribute checked in the page, and, when the screen is far enough below the window for
+      // every browser to leave it alone, in the requests too
+      await expect.soft(view.getByTestId('stage-photo'), `${screen.name}: the picture is marked lazy, so the browser waits until the visitor is near`).toHaveAttribute('loading', 'lazy')
+      if (far) expect.soft(fetched.filter((url) => /\/interviewers\/(clips\/)?interviewer-01/.test(url)), `${screen.name}: the first picture is not fetched while its screen is far below`).toEqual([])
 
-      // about to be reached is enough: with the screen still out of sight (450px below the window) the live one has already loaded
-      await page.evaluate((by) => window.scrollBy(0, by), gap - 450)
-      await expect(view.getByTestId('stage-speak'), `${screen.name}: the live screen loads when the visitor is a little way off`).toBeAttached({ timeout: 60_000 })
-      expect.soft(await belowFold(view) > 0, `${screen.name}: and it is still out of sight, so nobody sees it arrive`).toBe(true)
-      const asked = fetched.filter((url) => screen.piece.test(url))
-      expect.soft(asked.length >= 1, `${screen.name}: its file was asked for now (seen: ${asked.length})`).toBe(true)
-
-      // reached: the screen is alive
       await bringIntoView(page, screen.testid)
-      await expect.soft(view.getByTestId('stage-speak'), `${screen.name}: the button is there`).toBeVisible()
-      await expect.soft(view.getByRole('group', { name: PICKER_LABEL }).getByRole('button'), `${screen.name}: nine interviewers to hear`).toHaveCount(9)
-      await expect.soft(view.getByTestId('internal-interviewer-face'), `${screen.name}: the first interviewer's face moves`).toHaveAttribute('data-character', '1')
-      await expect.soft(view.getByTestId('stage-name'), `${screen.name}: still the same interviewer`).toHaveText(`${ROSTER[0].name} AI interviewer`)
+      await expect(view.getByTestId('stage-picker')).toBeVisible({ timeout: 60_000 })
+      await expectPhoto(page, view.getByTestId('stage-photo'), { size: 512, minBytes: 10_000, label: `${screen.name}: the first picture` })
+      await expect.soft(view.getByTestId('pick-9').locator('img'), `${screen.name}: the small pictures are lazy too`).toHaveAttribute('loading', 'lazy')
+      if (WITH_CLIPS) {
+        expect.soft(fetched.filter((url) => /\/interviewers\/clips\/.*\.mp4/.test(url)), `${screen.name}: still no recording asked for (nothing was pressed)`).toEqual([])
+        await view.getByTestId('stage-speak').click()
+        await expect.soft(view, `${screen.name}: a press plays it`).toHaveAttribute('data-speaking', 'true')
+        expect.soft(CLIP_RE(1).test((await page.evaluate(() => window.__player.played))[0] || ''), `${screen.name}: and it is the first interviewer's recording that is asked for`).toBe(true)
+        await view.getByTestId('stage-speak').click()
+      }
       expect.soft(problems, `${screen.name}: no uncaught error and no console error`).toEqual([])
-    })
-
-    test(`${screen.name}: a slow download leaves the resting screen on the page until the live one is ready`, async ({ page }) => {
-      await installSpeech(page, 'works')
-      let held = 0
-      await page.route((url) => screen.piece.test(url.href), async (route) => {
-        held += 1
-        await new Promise((resolve) => setTimeout(resolve, 4000))
-        await route.continue().catch(() => {})
-      })
-      const { problems } = await open(page, screen.route)
-      await rejectCookies(page)
-      const view = page.getByTestId(screen.testid)
-      await expect(view).toHaveCount(1)
-      await bringIntoView(page, screen.testid)
-      await page.waitForTimeout(1500)
-      expect.soft(held >= 1, `${screen.name}: the live screen was asked for (held: ${held})`).toBe(true)
-      await expect.soft(view.getByTestId('stage-name'), `${screen.name}: while it downloads, the first interviewer is still on the screen`).toHaveText(`${ROSTER[0].name} AI interviewer`)
-      await expect.soft(view.getByTestId('stage-line'), `${screen.name}: ... with their line`).toContainText(`I'm ${ROSTER[0].first}.`)
-      await expect.soft(view.getByTestId('stage-speak'), `${screen.name}: ... and no button that would do nothing`).toHaveCount(0)
-      await expect(view.getByTestId('stage-speak'), `${screen.name}: when it has arrived the buttons appear`).toBeVisible({ timeout: 60_000 })
-      expect.soft(problems, `${screen.name}: no uncaught error and no console error`).toEqual([])
-    })
-
-    test(`${screen.name}: if the live screen cannot be downloaded the resting one stays and the page carries on`, async ({ page }) => {
-      await installSpeech(page, 'works')
-      const refused = []
-      await page.route((url) => screen.piece.test(url.href), (route) => { refused.push(route.request().url()); return route.abort() })
-      const { problems } = await open(page, screen.route)
-      await rejectCookies(page)
-      const view = page.getByTestId(screen.testid)
-      await expect(view).toHaveCount(1)
-      await bringIntoView(page, screen.testid)
-      await page.waitForTimeout(4000)
-      expect.soft(refused.length >= 1, `${screen.name}: the live screen was asked for, and refused (${refused.length})`).toBe(true)
-      await expect.soft(view.getByTestId('stage-name'), `${screen.name}: the first interviewer stays on the screen`).toHaveText(`${ROSTER[0].name} AI interviewer`)
-      await expect.soft(view.getByTestId('stage-line'), `${screen.name}: ... with their line`).toContainText(`I'm ${ROSTER[0].first}.`)
-      await expect.soft(view.getByTestId('stage-caption'), `${screen.name}: ... and the caption`).toHaveText(screen.caption)
-      await expect.soft(view.getByTestId('stage-speak'), `${screen.name}: no button that would do nothing`).toHaveCount(0)
-      await expect.soft(page.locator('h1').first(), `${screen.name}: the rest of the page is untouched`).toBeVisible()
-      expect.soft(problems.filter((p) => p.startsWith('uncaught')), `${screen.name}: nothing went uncaught`).toEqual([])
-      expect.soft(await overflowing(page), `${screen.name}: nothing reaches past the screen edge`).toEqual([])
     })
   }
-
-  test('once the screen is scrolled out of sight a spoken line stops and the live face gives way to a still drawing; back in sight it moves again', async ({ page }) => {
-    await installSpeech(page, 'works')
-    const { stage, face, problems } = await stageOn(page, '/video-interview')
-    await stage.getByTestId('stage-speak').click()
-    await expect(face, 'the first interviewer is speaking').toHaveAttribute('data-status', 'speaking')
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
-    await expect(stage, 'the line stops when the screen has left the window').toHaveAttribute('data-speaking', 'false', { timeout: 10_000 })
-    expect.soft(await page.evaluate(() => window.__speech.cancels >= 1), 'the speech engine was told to stop').toBe(true)
-    await expect.soft(stage.getByTestId('internal-interviewer-face'), 'out of sight, the live face is replaced by a still drawing of the same face').toHaveCount(0)
-    await page.evaluate(() => window.scrollTo(0, 0))
-    await stage.scrollIntoViewIfNeeded()
-    await expect.soft(stage.getByTestId('internal-interviewer-face'), 'back in sight the face moves again').toHaveCount(1)
-    await expect.soft(stage.getByTestId('internal-interviewer-face'), 'and is at rest, with nothing playing').toHaveAttribute('data-status', 'idle')
-    await expect.soft(stage.getByTestId('stage-speak'), 'and the button offers the interviewer again').toHaveText(`Hear ${ROSTER[0].first} ask a question`)
-    expect.soft(problems, 'no uncaught error and no console error').toEqual([])
-  })
 })
 
 for (const width of [1280, 768, 390, 360, 320]) {
-  for (const screen of LIVE_SCREENS) {
-    test(`${screen.name}: the live screen takes the resting screen's place without changing its size or moving anything @ ${width}px`, async ({ browser, baseURL }) => {
-      const context = await browser.newContext({ viewport: { width, height: 800 }, baseURL })
+  for (const screen of SCREENS) {
+    test(`${screen.name}: the screen is the same size, and in the same place, with and without scripts @ ${width}px`, async ({ browser, baseURL }) => {
+      const sized = { viewport: { width, height: 800 }, baseURL }
+      const bare = await browser.newContext({ ...sized, javaScriptEnabled: false })
+      const live = await browser.newContext(sized)
       try {
-        const page = await context.newPage()
-        await installSpeech(page, 'works')
+        // the page as the server sends it, with no scripts at all
+        const barePage = await bare.newPage()
+        await barePage.goto(screen.route, { waitUntil: 'load', timeout: 200_000 })
+        const bareView = barePage.getByTestId(screen.testid)
+        await expect(bareView).toHaveCount(1)
+        await expect(bareView.getByTestId('stage-speak'), `${width}px: with no scripts there is no button`).toHaveCount(0)
+        const before = await measure(bareView)
+
+        // the same page with its scripts, once they have taken over
+        const page = await live.newPage()
+        await installPlayer(page, 'works')
         const { problems } = await open(page, screen.route)
         await rejectCookies(page)
         const view = page.getByTestId(screen.testid)
-        await expect(view).toHaveCount(1)
-        const gap = await belowFold(view)
-        expect(gap, `${width}px: the screen starts well below the first window (${gap}px below its bottom edge)`).toBeGreaterThan(900)
-        await page.waitForTimeout(2500)
-        await expect(view.getByTestId('stage-speak'), `${width}px: at rest, with no buttons`).toHaveCount(0)
-        const before = await measure(page, view)
-        // a picture of the resting screen, taken without scrolling to it (a full-page picture does not move the window)
-        const box = await view.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: Math.max(0, r.left + window.scrollX), y: r.top + window.scrollY, width: r.width, height: r.height } })
-        await page.screenshot({ path: path.join(SHOTS_DIR, `${screen.testid}-at-rest-${width}.png`), fullPage: true, clip: box })
-
         await bringIntoView(page, screen.testid)
-        await expect(view.getByTestId('stage-speak'), `${width}px: the live screen arrives`).toBeVisible({ timeout: 60_000 })
+        await expect(view.getByTestId('stage-picker'), `${width}px: the portraits arrive with the scripts`).toBeVisible({ timeout: 60_000 })
         await settle(page)
         await page.waitForTimeout(1200) // the home scene's pieces slide in
-        const after = await measure(page, view)
+        const after = await measure(view)
+
         const near = (a, b, slack) => a !== null && b !== null && Math.abs(a - b) <= slack
         expect.soft(near(before.width, after.width, 1), `${width}px: same width (${before.width} then ${after.width})`).toBe(true)
         expect.soft(near(before.height, after.height, 1), `${width}px: same height (${before.height} then ${after.height})`).toBe(true)
         // (the home page keeps growing and shrinking by a few pixels on its own while its other parts settle, with or without this screen, so
-        // its whole height says nothing about the screen; the size of the screen and where its parts sit are what is compared there)
-        if (screen.route === '/pricing') expect.soft(near(before.page, after.page, 2), `${width}px: the page is as tall as before (${before.page} then ${after.page})`).toBe(true)
-        for (const part of ['name', 'line', 'manner', 'caption']) {
+        // where the screen starts and what follows it say nothing there; the size of the screen and where its parts sit are what is compared)
+        if (screen.route !== '/') {
+          expect.soft(near(before.top, after.top, 2), `${width}px: the screen starts at the same height on the page (${before.top} then ${after.top})`).toBe(true)
+          expect.soft(near(before.below, after.below, 2), `${width}px: the next thing on the page starts as far below the screen as before (${before.below} then ${after.below})`).toBe(true)
+        }
+        for (const part of ['face', 'name', 'line', 'manner', 'caption']) {
           expect.soft(near(before[part], after[part], 1), `${width}px: the ${part} sits in the same place inside the screen (${before[part]} then ${after[part]})`).toBe(true)
         }
         expect.soft(await overflowing(page), `${width}px: nothing reaches past the screen edge`).toEqual([])
         expect.soft(problems, `${width}px: no uncaught error and no console error`).toEqual([])
-        if (width === 320 || width === 1280) await page.screenshot({ path: path.join(SHOTS_DIR, `${screen.testid}-live-${width}.png`), fullPage: true, clip: box })
+        if (width === 320 || width === 1280) {
+          const box = await view.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: Math.max(0, r.left + window.scrollX), y: r.top + window.scrollY, width: r.width, height: r.height } })
+          await page.screenshot({ path: path.join(SHOTS_DIR, `${screen.testid}-${screen.route === '/' ? 'home' : screen.route.slice(1)}-${width}.png`), fullPage: true, clip: box })
+        }
       } finally {
-        await context.close()
+        await bare.close()
+        await live.close()
       }
     })
   }
 }
 
-test('the home page without JavaScript still shows the first interviewer, their line and the caption, and no button', async ({ browser, baseURL }) => {
+test('the home page without JavaScript still shows the real face of the first interviewer, their line and the note, and no button', async ({ browser, baseURL }) => {
   const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: VIEWPORTS[0].width, height: VIEWPORTS[0].height }, baseURL })
   try {
     const warm = await context.request.get(new URL('/', baseURL).toString(), { timeout: 200_000 })
@@ -1245,10 +1257,14 @@ test('the home page without JavaScript still shows the first interviewer, their 
     await page.goto('/', { waitUntil: 'load', timeout: 200_000 })
     const scene = page.locator('#s7').getByTestId('home-interviewer')
     await expect.soft(scene, 'without JavaScript: the interviewer is in the video scene').toHaveCount(1)
+    await expect.soft(scene.getByTestId('stage-photo'), 'without JavaScript: their photograph is in the page').toHaveAttribute('src', stillOf(1))
+    await expect.soft(scene.getByTestId('stage-photo'), 'without JavaScript: described by their name, as an AI interviewer').toHaveAttribute('alt', `${ROSTER[0].name}, an AI interviewer`)
+    await expect.soft(scene.getByTestId('stage-face').locator('svg'), 'without JavaScript: nothing is drawn: the face is the photograph').toHaveCount(0)
     await expect.soft(scene.getByTestId('stage-name'), 'without JavaScript: the interviewer is named and called an AI interviewer').toHaveText(`${ROSTER[0].name} AI interviewer`)
     await expect.soft(scene.getByTestId('stage-line'), 'without JavaScript: their line is on the page').toContainText(`I'm ${ROSTER[0].first}.`)
-    await expect.soft(scene.getByTestId('stage-caption'), 'without JavaScript: the caption says it is a preview').toHaveText(HOME_CAPTION)
+    await expect.soft(scene.getByTestId('stage-caption'), 'without JavaScript: the note says what the screen is').toHaveText(HOME_CAPTION)
     await expect.soft(scene.getByTestId('stage-speak'), 'without JavaScript: no button that would do nothing').toHaveCount(0)
+    await expect.soft(scene.getByTestId('stage-picker'), 'without JavaScript: no row of portraits that would do nothing').toHaveCount(0)
   } finally {
     await context.close()
   }
@@ -1264,7 +1280,7 @@ for (const vp of WIDE_AND_PHONE) {
 
     test('says what the interview is, shows the plans that include it and leads on', async ({ page }) => {
       const where = `/ @ ${vp.name}`
-      await installSpeech(page, 'works')
+      await installPlayer(page, 'works', { seconds: 20 })
       const { response, problems } = await open(page, '/')
       await rejectCookies(page)
       expect.soft(response && response.status(), `${where}: HTTP status`).toBe(200)
@@ -1306,41 +1322,43 @@ for (const vp of WIDE_AND_PHONE) {
       })
       expect.soft(noteBeforeButton, `${where}: the line about the Free plan comes before the Start free button`).toBe(true)
 
-      // the interviewer is a moving face with nine to choose from; the button makes the chosen one ask an example question, and Stop ends it
+      // the interviewer: the real face of the first interviewer with nine to choose from; once recordings exist the button plays the chosen
+      // one asking an example question, and Stop ends it
       const interviewer = scene.getByTestId('home-interviewer')
       await expect.soft(interviewer, `${where}: the interviewer stands in the middle of the scene (the purple orb is gone)`).toHaveCount(1)
       await expect.soft(scene.getByText('See the interviewer listen'), `${where}: nothing is left of the old orb button`).toHaveCount(0)
-      // the scene is a resting picture until the visitor gets near it; being near is what loads the moving one
       await bringIntoView(page, 'home-interviewer')
-      await expect(interviewer.getByTestId('stage-speak'), `${where}: the buttons appear once the live scene has loaded`).toBeVisible({ timeout: 60_000 })
-      const face = interviewer.getByTestId('internal-interviewer-face')
-      await expect.soft(face, `${where}: the first interviewer's face is drawn`).toHaveAttribute('data-character', '1')
-      await expect.soft(face, `${where}: and at rest`).toHaveAttribute('data-status', 'idle')
+      await expect(interviewer.getByTestId('stage-picker'), `${where}: the portraits appear once the page's scripts run`).toBeVisible({ timeout: 60_000 })
+      const face = interviewer.getByTestId('stage-face')
+      await expect.soft(face, `${where}: the first interviewer's face is shown`).toHaveAttribute('data-interviewer', '1')
+      await expect.soft(interviewer.getByTestId('stage-photo'), `${where}: it is their photograph`).toHaveAttribute('src', stillOf(1))
+      await expectPhoto(page, interviewer.getByTestId('stage-photo'), { size: 512, minBytes: 10_000, label: `${where}: the first interviewer's picture` })
+      await expectNothingDrawn(page, where)
       await expect.soft(interviewer.getByTestId('stage-name'), `${where}: named, and called an AI interviewer`).toHaveText(`${ROSTER[0].name} AI interviewer`)
-      const speak = interviewer.getByTestId('stage-speak')
-      await expect.soft(speak, `${where}: the button offers to hear the first interviewer`).toHaveText(`Hear ${ROSTER[0].first} ask a question`)
-      await expect.soft(interviewer.getByRole('group', { name: PICKER_LABEL }).getByRole('button'), `${where}: nine interviewers to hear`).toHaveCount(9)
-      await expect.soft(interviewer.getByTestId('stage-caption'), `${where}: the note says it is a preview and what a real interview uses`).toHaveText(HOME_CAPTION)
-      await speak.click()
-      await expect.soft(face, `${where}: the button makes them speak`).toHaveAttribute('data-status', 'speaking')
-      await expect.soft(speak, `${where}: and turns into Stop`).toHaveText('Stop')
       await expect.soft(interviewer.getByTestId('stage-line'), `${where}: the line is on the screen, marked as an example`).toContainText(`I'm ${ROSTER[0].first}.`)
       await expect.soft(interviewer.getByText('Example', { exact: true }), `${where}: the example tag`).toHaveCount(1)
-      await speak.click()
-      await expect.soft(face, `${where}: Stop brings the face to rest`).toHaveAttribute('data-status', 'idle', { timeout: 3000 })
+      await expect.soft(interviewer.getByRole('group', { name: PICKER_LABEL }).getByRole('button'), `${where}: nine interviewers`).toHaveCount(9)
+      await expect.soft(interviewer.getByTestId('stage-caption'), `${where}: the note says what the screen is and what a real interview is`).toHaveText(HOME_CAPTION)
+      const speak = interviewer.getByTestId('stage-speak')
+      if (WITH_CLIPS) {
+        await expect.soft(speak, `${where}: the button offers to hear the first interviewer`).toHaveText(ASK(ROSTER[0]))
+        await speak.click()
+        await expect.soft(interviewer, `${where}: the button makes them speak`).toHaveAttribute('data-speaking', 'true')
+        await expect.soft(speak, `${where}: and turns into Stop`).toHaveText('Stop')
+        await speak.click()
+        await expect.soft(interviewer, `${where}: Stop brings the face to rest`).toHaveAttribute('data-speaking', 'false', { timeout: 3000 })
+      } else {
+        await expect.soft(speak, `${where}: no recording exists yet, so no button that would play nothing`).toHaveCount(0)
+      }
       await interviewer.getByTestId('pick-6').click()
-      await expect.soft(face, `${where}: choosing another interviewer shows theirs`).toHaveAttribute('data-character', '6')
-      await expect.soft(face, `${where}: and they speak`).toHaveAttribute('data-status', 'speaking')
+      await expect.soft(face, `${where}: choosing another interviewer shows theirs`).toHaveAttribute('data-interviewer', '6')
+      await expect.soft(interviewer.getByTestId('stage-photo'), `${where}: with their photograph`).toHaveAttribute('src', stillOf(6))
+      if (WITH_CLIPS) await expect.soft(interviewer, `${where}: and they speak`).toHaveAttribute('data-speaking', 'true')
       await page.waitForTimeout(1500)
       await interviewer.scrollIntoViewIfNeeded()
       await settle(page)
       await scene.screenshot({ path: path.join(SHOTS_DIR, `home-video-section-speaking-${vp.name}.png`) })
-      // The picture can take a while (on a phone most of all), and the line may have ended by itself meanwhile. A press on the button then asks
-      // the next question instead of stopping, so ask again first, and press Stop only once the button says so.
-      if ((await speak.innerText()).trim() !== 'Stop') await speak.click()
-      await expect.soft(speak, `${where}: a question is being asked, and the button says Stop`).toHaveText('Stop')
-      await speak.click()
-      await expect.soft(face, `${where}: and Stop ends theirs too`).toHaveAttribute('data-status', 'idle', { timeout: 3000 })
+      await stopIfPlaying(interviewer)
 
       if (vp.name === 'desktop') {
         const nav = page.locator('a[href="#s7"]').first()

@@ -145,6 +145,7 @@
         "test:e2e:pricing-checkout": "NEXT_PUBLIC_RAZORPAY_KEY_ID=rzp_test_e2e bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/pricing-checkout.spec.js",
         "test:e2e:policy-pages": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/policy-pages.spec.js",
         "test:e2e:video-interview": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/video-interview.spec.js",
+        "test:e2e:video-interview-clips": "E2E_FAKE_CLIPS=1 bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/video-interview.spec.js",
         "test:avatar-provider": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-avatar-provider.mjs",
         "test:internal-avatar": "node --no-warnings tests/interview/internal-avatar-lipsync.mjs && node --no-warnings tests/interview/internal-avatar-voice.mjs && node --no-warnings tests/interview/internal-avatar-animator.mjs && node --no-warnings tests/interview/internal-avatar-looks.mjs && node --no-warnings tests/interview/internal-avatar-rig.mjs && node --no-warnings tests/interview/internal-avatar-speech.mjs && node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/internal-avatar-provider.mjs && node --no-warnings tests/interview/internal-avatar-driver.mjs && node --no-warnings tests/interview/internal-avatar-client.mjs && node --no-warnings tests/interview/internal-avatar-gallery.mjs",
         "build:avatar-gallery": "node scripts/avatar/build-internal-avatar-gallery.mjs",
@@ -159,7 +160,8 @@
         "test:speech-style": "node --no-warnings tests/interview/speech-style.mjs",
         "test:no-waiting-words": "node --no-warnings tests/interview/no-waiting-words.mjs",
         "test:photoreal-avatar": "node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/simli-photoreal.mjs && node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/avatar-problem.mjs && node --no-warnings tests/interview/speech-parts.mjs && node --no-warnings tests/interview/speech-cache.mjs && node --no-warnings tests/interview/speech-pacer.mjs && node --no-warnings tests/interview/pcm-audio.mjs && node --no-warnings tests/interview/ack-kind.mjs && node --no-warnings tests/interview/presence.mjs && node --no-warnings tests/interview/turn-report.mjs && node --no-warnings tests/interview/speech-style.mjs && node --no-warnings tests/interview/no-waiting-words.mjs && node --no-warnings tests/interview/conversation-turns.mjs && node --no-warnings tests/interview/simli-photoreal-client.mjs",
-        "test:avatars": "npm run test:avatar-provider && npm run test:photoreal-avatar && npm run test:internal-avatar && npm run test:create-simli-character"
+        "test:interviewer-clips": "node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/clip-maker.mjs && node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/ingest-clips.mjs",
+        "test:avatars": "npm run test:avatar-provider && npm run test:photoreal-avatar && npm run test:internal-avatar && npm run test:create-simli-character && npm run test:interviewer-clips"
     },
     "dependencies": {
         "@aws-sdk/client-s3": "^3.1126.0",

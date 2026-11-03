@@ -698,7 +698,7 @@ for (const vp of VIEWPORTS) {
       for (const id of ['plans', 'video-interview', 'extra-voice-interview', 'compare', 'faq']) await expect.soft(page.locator(`#${id}`), `${where}: #${id} exists`).toBeAttached()
 
       // the payment state, whichever way this run was started. The notice is the page's own status message; the interviewer screen on this page
-      // has a hidden status message of its own (it says who is asking while a line is spoken), so the notice is found by what it says.
+      // has a hidden status message of its own (it says who is asking while a recording plays), so the notice is found by what it says.
       const notice = page.getByRole('status').filter({ hasText: 'Payments are opening soon' })
       const buttons = page.locator('article[data-plan]:not([data-plan="free"]) button, #extra-voice-interview button')
       const paidCount = SEED_PLANS.filter((p) => p.price_paise > 0).length + 1 // the paid plans and the extra video interview
@@ -1000,7 +1000,7 @@ test.describe('pricing page: it reacts to the reader (desktop)', () => {
     await expect(page.locator('article[data-plan="free"] .pick-badge'), 'a plan that is not suggested carries no tag').toBeHidden()
     expect.soft(await sizes(), 'marking a plan moves or resizes no card').toEqual(before)
     // the suggestion is not announced as a status message: the payments notice is the only one the page itself has (the interviewer screen's
-    // hidden status message, which says who is asking while a line is spoken, is not the helper's), and the helper holds none
+    // hidden status message, which says who is asking while a recording plays, is not the helper's), and the helper holds none
     await expect.soft(page.locator('[role="status"]:not([data-testid="stage-status"])'), 'the helper adds no status message').toHaveCount(PAYMENTS_ON ? 0 : 1)
     await expect.soft(finder.getByRole('status'), 'and none is inside the helper itself').toHaveCount(0)
     await shot(page, 'pricing-finder-desktop')

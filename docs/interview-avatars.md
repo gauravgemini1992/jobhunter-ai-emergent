@@ -28,21 +28,40 @@ A `SIMLI_API_KEY` that happens to exist never switches the paid provider on by i
 
 ### Who plays whom
 
-Faces are Simli's ready-made preset faces, which work on every plan including the free one and need no upload. They were matched to the roster's own description of each person. Voices are OpenAI voices (`gpt-4o-mini-tts`), no two interviewers sharing one.
+Faces are Simli's ready-made preset faces, which work on every plan including the free one and need no upload. Voices are OpenAI voices (`gpt-4o-mini-tts`), no two interviewers sharing one.
+
+**The faces were chosen to look professional.** Simli's gallery holds 28 faces (3 Nov 2026) and most of them are casual (a knitted jumper, a T-shirt), in costume (a chef, a Roman, a gorilla) or drawn (a watercolour, two cartoons). The first set of nine looked too young and too casual for people who interview, so the nine below are the photo-style faces in a blazer, a smart shirt or a blouse, with a mix of ages from about 28 to about 58. Where the roster's description and a professional look disagree, the professional look won, and the differences are listed under the table. The first interviewer is the face every page shows first and the one a candidate meets in their first interview, so the most formal face plays interviewer 1.
 
 | # | Interviewer | Simli face | Voice | Manner |
 |---|---|---|---|---|
-| 1 | Amara O. | Sara | coral | warm and conversational |
+| 1 | Amara O. | Mei | coral | warm and conversational |
 | 2 | Rajiv M. | Victor | echo | measured and precise |
 | 3 | Yuki T. | Tina | sage | calm and structured |
 | 4 | Peter H. | Hank | onyx | relaxed and encouraging |
-| 5 | Camila R. | Elena | nova | direct and efficient |
+| 5 | Camila R. | Sara | nova | direct and efficient |
 | 6 | Jamal B. | Jordan | verse | energetic and approachable |
 | 7 | Leila H. | Zahra | shimmer | formal and rigorous |
 | 8 | Daniel K. | Daniel | ash | thoughtful and curious |
 | 9 | Susan W. | Sophie | alloy | polished and even-handed |
 
 The face ids live in `services/interview/avatar/character-assets.js` (`SIMLI_PRESET_FACES`) and the voices in `services/interview/avatar/speech-style.js` (`AVATAR_VOICES`). A custom face (paid plan) replaces one preset with no code change, by setting `SIMLI_CHARACTER_0N_FACE_ID` (N = 1 to 9) to the face id. `scripts/avatar/create-simli-character.mjs` makes one from a portrait. Only Amara O. has a reference portrait in the repo today (`services/interview/avatar/reference-portraits/character-01-amara.png`); any other custom face needs a portrait that matches that interviewer's description in the roster.
+
+**Where a face is not what the roster describes** (the roster in `services/interview/interviewer-persona.js` is a brief for portraits, so it is more specific than a fixed gallery):
+
+- **Amara O.** is described as a Black woman with short natural curls in a charcoal blazer. No ready-made face is both that and professional, so Mei, in a black blazer over a white top with short dark hair, plays her. A portrait of the exact Amara is already in the repo (`services/interview/avatar/reference-portraits/character-01-amara.png`); a custom face made from it (a paid-plan feature) is the way to get her.
+- **Camila R.** is described with long dark wavy hair and a blazer. Sara has the curls and is the only photo-style Black woman in the gallery, but she wears a knitted jumper: she is the one relaxed look among the nine, kept for that reason, and the first face a custom one should replace. Simli's "Elena" would match the hair best, but she is a watercolour painting, not a photograph, and every interviewer has to look like a real person.
+- **Leila H.** is described with a hijab; no preset face wears one, and Zahra is the closest in look.
+- **Rajiv M.** is described in a navy suit and glasses and Victor wears a dark jumper without glasses; **Peter H.** is described as 50 to 55 and Hank looks nearer 40.
+
+Changing a face changes it in the live call too: it is one table (`SIMLI_PRESET_FACES`), and the pictures on the public pages are made from it.
+
+### The same faces on the public pages
+
+The home page, `/video-interview` and `/pricing` show these same nine faces, so a visitor sees there the people they will meet in the call. They are photographs of the Simli faces above, never a drawing: `public/interviewers/interviewer-0N-512.jpg` (the picture on the screen) and `interviewer-0N-96.jpg` (the small round one in the row of nine). `node scripts/interviewers/make-photos.mjs` makes all eighteen from Simli's gallery pictures, reading which face is which interviewer from `SIMLI_PRESET_FACES` so the pages and the call cannot disagree; after a change, raise `INTERVIEWER_ASSET_VERSION` in `packages/seo/video-interviewers.js` so that browsers fetch the new pictures. `tests/policy/policy-content.test.mjs` checks that every interviewer in the roster has both pictures, that they are real photographs of the right size, that none of the gallery's casual, costume or drawn faces plays an interviewer, and that at most one relaxed look is among the nine.
+
+The moving versions are recordings made once with the admin clip maker (`/admin/interviewer-clips`, see [interviewer-clips.md](./interviewer-clips.md)): the interviewer says their example line in the voice of the live call, animated by Simli from the same face. Until a recording exists the page shows the photograph and the line as text, with no play button, and it says so honestly.
+
+**Licence.** Simli's documentation offers the preset faces for use through its service and says nothing either way about showing their pictures on a marketing page. Ask Simli to confirm in writing before the pages are promoted widely. If they decline, the nine pictures and recordings are replaced with faces we hold the rights to (a custom face, above) and nothing else about the pages changes.
 
 ### Switching it on
 

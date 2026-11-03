@@ -15,6 +15,7 @@
 //         name) are still empty in packages/seo/business.js. Without it the gap is only printed as a WARNING, so the
 //         build stays green while the details are being collected. Run it strict before the pages go live.
 
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -57,11 +58,9 @@ const squash = (text) => String(text || '').replace(/\s+/g, ' ')
 // The files the interviewer screens are made of. The section "video interview: the nine interviewers on the screen" reads them one by one;
 // the "promoted" section only needs to know that none of them quotes a price.
 const SCREEN_FILES = [
-  'packages/seo/InterviewerStageView.jsx', 'packages/seo/HomeInterviewerView.jsx',
-  'packages/seo/InterviewerStage.jsx', 'packages/seo/HomeInterviewer.jsx',
-  'packages/seo/LazyInterviewerStage.jsx', 'packages/seo/LazyHomeInterviewer.jsx', 'packages/seo/InterviewerStageSlot.jsx',
-  'packages/seo/InterviewerInitials.jsx', 'packages/seo/InterviewerPicker.jsx', 'packages/seo/useInterviewerVoice.js', 'packages/seo/useInView.js',
-  'packages/seo/InterviewerLine.jsx',
+  'packages/seo/InterviewerStage.jsx', 'packages/seo/HomeInterviewer.jsx', 'packages/seo/InterviewerStageSlot.jsx',
+  'packages/seo/InterviewerFace.jsx', 'packages/seo/InterviewerPicker.jsx', 'packages/seo/InterviewerInitials.jsx', 'packages/seo/InterviewerLine.jsx',
+  'packages/seo/useInterviewerClip.js', 'packages/seo/useInView.js', 'packages/seo/interviewer-copy.js', 'packages/seo/interviewer-clips.js',
 ]
 
 // What a file imports with a plain `import ... from '...'` (or `export ... from '...'`), as paths under the project. A dynamic import(...) is NOT
@@ -1314,7 +1313,7 @@ section('video interview: promoted where a visitor looks')
     const sceneEnd = home.indexOf('id="s8"')
     const scene = sceneStart >= 0 && sceneEnd > sceneStart ? home.slice(sceneStart, sceneEnd) : ''
     check(scene.length > 1000, 'the home page has a video scene (#s7) that is followed by another scene (#s8)')
-    check(/live AI interviewer/i.test(scene) && /Video interviews in each plan/.test(scene) && /videoPlans\(\)/.test(scene) && /<LazyHomeInterviewer\s*\/>/.test(scene), 'the home page: the video scene has the interviewer (fetched when the visitor gets near), the words "live AI interviewer" and the plans that include a video interview')
+    check(/live AI interviewer/i.test(scene) && /Video interviews in each plan/.test(scene) && /videoPlans\(\)/.test(scene) && /<HomeInterviewer\s*\/>/.test(scene), 'the home page: the video scene has the interviewer (the real face of one of the nine), the words "live AI interviewer" and the plans that include a video interview')
     check(/<Link href="\/sign-up">/.test(scene) && /<Link href="\/video-interview"/.test(scene) && /<Link href="\/pricing#video-interview"/.test(scene), 'the home page: the video scene links to sign-up, to the video interview page and to the plans')
     check(/<a href="#s7"[^>]*>Video interview<\/a>/.test(home), 'the home page: the top menu has a link to the video scene')
     // the only rupee figures on the home page are sample salaries on the demo job cards ("₹65–85 LPA"); those are not plan prices
@@ -1354,28 +1353,54 @@ section('video interview: promoted where a visitor looks')
     check(/default: '[^']*video interview[^']*'/i.test(layout) && /description: '[^']*video[^']*'/i.test(layout), 'the site title and description say video interviews')
     check(/<Link href="\/video-interview"/.test(pricingText) && /VIDEO_POINTS\.map\(/.test(pricingText) && /<InterviewerStageSlot\s*\/>/.test(pricingText), 'the Pricing page links to the video interview page and shares its four points and the interviewer screen')
     check(/<InterviewerStageSlot\s*\/>/.test(page), 'the video interview page shows the interviewer screen')
-    // both pages place the screen through the server slot (the first interviewer, drawn on the server, then the live screen when the visitor is near),
-    // never the live screen itself, which would send the code that draws and speaks with the page
+    // both pages place the screen through the server slot (which works out the nine interviewers on the server and hands them over as data),
+    // never the screen itself, which would send the roster of interviewers to the browser with the page
     for (const [name, src] of [['the video interview page', page], ['the Pricing page', pricingText]]) {
-      check(/import InterviewerStageSlot from '@\/packages\/seo\/InterviewerStageSlot'/.test(src) && !/<InterviewerStage\b/.test(src) && !/packages\/seo\/InterviewerStage'/.test(src), `${name}: places the interviewer screen through the server slot, not the live screen`)
+      check(/import InterviewerStageSlot from '@\/packages\/seo\/InterviewerStageSlot'/.test(src) && !/<InterviewerStage\b/.test(src) && !/packages\/seo\/InterviewerStage'/.test(src), `${name}: places the interviewer screen through the server slot, not the screen itself`)
     }
   }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The interviewer screen (packages/seo/InterviewerStage.jsx): nine moving, pickable interviewers on /video-interview and /pricing.
-// The people are the product's own roster, and what they say there is an EXAMPLE line each, so every line is held to the same rules as the
-// rest of the page: no claim to be a person, no promise about the outcome, no figure, short enough to be spoken in a few seconds. The screen
-// must also say what it is (an illustration, an AI interviewer, an example) and must send nothing anywhere.
+// The interviewer screens (packages/seo/InterviewerStage.jsx on /video-interview and /pricing, packages/seo/HomeInterviewer.jsx on the home
+// page): the nine REAL faces of the people a candidate meets in the live video interview, and a recording of each one saying an example line.
+//
+// Release 12 drew these people as cartoons, and a visitor said what any visitor would: a page that sells a realistic video interview must not
+// show drawings. So the checks below pin the things that went wrong: every picture is a photograph of the face the live call animates (not a
+// drawing, and not a different face), no drawing code is sent with any of the three pages, a recording says exactly the words on the screen,
+// the page never claims a recording it does not have, and nothing leaves the visitor's device.
+//
+// The people are the product's own roster, and what they say is an EXAMPLE line each, so every line is held to the same rules as the rest of
+// the page: no claim to be a person, no promise about the outcome, no figure, short enough to be spoken in a few seconds.
 // ---------------------------------------------------------------------------------------------------------------------
 section('video interview: the nine interviewers on the screen')
 {
   const roster = await load('@/services/interview/interviewer-persona')
   const people = await load('@/packages/seo/video-interviewers')
-  const looksMod = await load('@/services/interview/avatar/internal/looks')
-  const voices = await load('@/services/interview/avatar/internal/voice-profile')
-  if (roster && people && looksMod && voices) {
-    const all = people.videoInterviewers()
+  const copy = await load('@/packages/seo/interviewer-copy')
+  const manifest = await load('@/packages/seo/interviewer-clips')
+  const assets = await load('@/services/interview/avatar/character-assets')
+  const speech = await load('@/services/interview/avatar/speech-style')
+
+  // The size of a JPEG, read from its header (no image library needed): { width, height }, or null when the bytes are not a JPEG.
+  const jpegSize = (buf) => {
+    if (!buf || buf.length < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null
+    let i = 2
+    while (i + 9 < buf.length) {
+      if (buf[i] !== 0xff) { i++; continue }
+      const marker = buf[i + 1]
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue }
+      const len = buf.readUInt16BE(i + 2)
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { height: buf.readUInt16BE(i + 5), width: buf.readUInt16BE(i + 7) }
+      i += 2 + len
+    }
+    return null
+  }
+  const bytesOf = (rel) => { try { return fs.readFileSync(path.join(ROOT, rel)) } catch { return null } }
+  const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex')
+
+  if (roster && people && copy && manifest && assets && speech) {
+    const all = people.videoInterviewers({})
     const characters = roster.INTERVIEWER_CHARACTERS
     check(all.length === 9 && all.length === characters.length, 'the interviewer screen has nine interviewers, the whole roster')
     check(all.every((p, i) => p.id === characters[i].id) && new Set(all.map((p) => p.id)).size === all.length, 'the interviewers come in roster order, each once')
@@ -1394,145 +1419,213 @@ section('video interview: the nine interviewers on the screen')
       check(!/\p{Extended_Pictographic}/u.test(p.line), `${tag}: the example line has no emoji`)
       check(p.manner && /^[A-Z]/.test(p.manner) && !p.manner.includes('—') && p.manner.length <= 80, `${tag}: the manner is the roster's short description, capitalised`, p.manner)
       check(character.personality.baseCommunicationStyle.toLowerCase().startsWith(p.manner.toLowerCase()), `${tag}: the manner is read from the roster, not typed again`)
-      check(!!looksMod.getInternalLook(p.id), `${tag}: has a drawn face`)
-      check(!!voices.voiceProfileForCharacter(p.id), `${tag}: has a voice profile`)
+      check(p.alt === `${p.name}, an AI interviewer`, `${tag}: the picture is described by the interviewer's name and as an AI interviewer`, p.alt)
     }
     check(new Set(all.map((p) => p.line)).size === all.length, 'the nine example lines are all different')
-    check(people.estimateSpeechMs('') === 2500 && all.every((p) => { const ms = people.estimateSpeechMs(p.line); return ms >= 2500 && ms <= 12000 }), 'the silent timer gives every line between 2.5 and 12 seconds, and an empty line the minimum')
+
+    // --- the pictures: photographs of the faces the live call animates
+    // The nine pictures were taken from Simli's gallery, one per preset face. If the face that plays an interviewer in the live call changes, the
+    // picture on the pages must change with it, or a visitor meets someone else in the interview than the person they saw here.
+    const PHOTO_OF = { 1: 'Mei', 2: 'Victor', 3: 'Tina', 4: 'Hank', 5: 'Sara', 6: 'Jordan', 7: 'Zahra', 8: 'Daniel', 9: 'Sophie' }
+    const faces = assets.SIMLI_PRESET_FACES
+    check(Object.keys(faces).length === 9 && all.every((p) => faces[p.id]?.name === PHOTO_OF[p.id]), 'each interviewer is played in the live call by the face their picture on the pages was taken from', all.map((p) => `${p.id}: ${faces[p.id]?.name}`).join(', '))
+    // The interviewers have to look like people who interview: a blazer, a smart shirt or a blouse, in a mix of ages, never a young casual look
+    // only. Of Simli's 28 gallery faces these are the ones that are casual (a knitted jumper, a T-shirt), in costume or drawn, and none of them
+    // may play an interviewer. Sara is the one relaxed look allowed among the nine, and the avatar document says so (checked below).
+    const NOT_FOR_INTERVIEWERS = ['Anna', 'Lukas', 'Kate', 'Elena', 'Lina', 'Fred', 'Ethan', 'Mateo', 'Claire', 'Doctor', 'Margaret', 'Kenji', 'Nova', 'Professor Gearwright', 'Grace', 'Hana', 'Ruby', 'Caesar', 'Big Foot']
+    const RELAXED_LOOKS_ALLOWED = ['Sara']
+    const playedBy = Object.values(faces).map((f) => f.name)
+    check(playedBy.every((name) => !NOT_FOR_INTERVIEWERS.includes(name)), 'no interviewer is played by a casual, costume or drawn face from the gallery (the home page must not look like a gallery of young casual faces)', playedBy.filter((name) => NOT_FOR_INTERVIEWERS.includes(name)).join(', '))
+    check(playedBy.filter((name) => RELAXED_LOOKS_ALLOWED.includes(name)).length <= 1, 'at most one of the nine interviewers has a relaxed look')
+    check(faces[1]?.name === 'Mei', 'the first interviewer, the first face on every page and in a candidate\'s first interview, is the most formal of the nine')
+    check(new Set(Object.values(faces).map((f) => f.id)).size === 9 && Object.values(faces).every((f) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(f.id)), 'the nine live-call faces are nine different faces, each with a real face id')
+    const photoHashes = new Set()
+    for (const p of all) {
+      const character = characters.find((c) => c.id === p.id)
+      const tag = `interviewer ${p.id} (${p.name})`
+      const big = bytesOf(`public/interviewers/${character.slug}-${copy.PHOTO_SIZE}.jpg`)
+      const small = bytesOf(`public/interviewers/${character.slug}-${copy.THUMB_SIZE}.jpg`)
+      const bigSize = jpegSize(big)
+      const smallSize = jpegSize(small)
+      check(!!big && bigSize && bigSize.width === 512 && bigSize.height === 512, `${tag}: the picture is a JPEG, 512 by 512 pixels`, bigSize ? `${bigSize.width}x${bigSize.height}` : 'missing or not a JPEG')
+      // A photograph of a face has detail; a flat drawing of the same size is a few kilobytes. This is the line between them.
+      check(!!big && big.length >= 10_000 && big.length <= 90_000, `${tag}: the picture has a photograph's worth of detail and is light enough for a phone (${big ? big.length : 0} bytes, between 10 and 90 KB)`)
+      check(!!small && smallSize && smallSize.width === 96 && smallSize.height === 96 && small.length <= 12_000, `${tag}: the small round picture is a JPEG, 96 by 96 pixels, under 12 KB`, smallSize ? `${smallSize.width}x${smallSize.height}, ${small.length} bytes` : 'missing or not a JPEG')
+      if (big) photoHashes.add(sha(big))
+      check(p.photo === `/interviewers/${character.slug}-512.jpg?v=${people.INTERVIEWER_ASSET_VERSION}` && p.thumb === `/interviewers/${character.slug}-96.jpg?v=${people.INTERVIEWER_ASSET_VERSION}`, `${tag}: the page asks for exactly these two files, with the picture version on the address`, `${p.photo} ${p.thumb}`)
+    }
+    check(photoHashes.size === 9, 'the nine pictures are nine different pictures')
+    const folder = fs.existsSync(path.join(ROOT, 'public/interviewers')) ? fs.readdirSync(path.join(ROOT, 'public/interviewers')).filter((name) => name !== 'clips').sort() : []
+    const wanted = characters.flatMap((c) => [`${c.slug}-512.jpg`, `${c.slug}-96.jpg`]).sort()
+    check(JSON.stringify(folder) === JSON.stringify(wanted), 'the pictures folder holds the eighteen pictures and nothing else (no drawing, no leftover)', folder.filter((n) => !wanted.includes(n)).join(', '))
+    check(/^\d+$/.test(people.INTERVIEWER_ASSET_VERSION), 'the picture version is a plain number that is raised when a picture is replaced')
+
+    // --- the recordings: none yet, or all nine, each saying exactly the words on the screen
+    const entries = Object.entries(manifest.INTERVIEWER_CLIPS)
+    check(entries.length === 0 || entries.length === 9, `the list of recordings holds none or all nine, never some (${entries.length}): a visitor is not offered a recording of some interviewers and not others`)
+    const clipsDir = 'public/interviewers/clips'
+    const listed = new Set()
+    for (const [key, entry] of entries) {
+      const id = Number(key)
+      const person = all.find((p) => p.id === id)
+      const tag = `recording of interviewer ${key}`
+      check(!!person, `${tag}: belongs to an interviewer in the roster`)
+      if (!person) continue
+      const mp4 = bytesOf(`${clipsDir}/${entry.file}`)
+      const poster = bytesOf(`${clipsDir}/${entry.poster}`)
+      listed.add(entry.file)
+      listed.add(entry.poster)
+      check(/^[a-z0-9-]+\.mp4$/.test(entry.file) && /^[a-z0-9-]+\.jpg$/.test(entry.poster), `${tag}: the recording is an .mp4 and its first frame a .jpg, with plain file names`, `${entry.file} ${entry.poster}`)
+      check(!!mp4 && mp4.length > 8 && mp4.slice(4, 8).toString('latin1') === 'ftyp', `${tag}: the file is an MP4 (it starts with an ftyp box)`)
+      check(!!mp4 && mp4.length === entry.bytes && mp4.length <= 2_000_000, `${tag}: the recorded size is the real size, and under 2 MB (${mp4 ? mp4.length : 0} bytes)`)
+      check(!!mp4 && entry.hash === sha(mp4).slice(0, 10), `${tag}: the fingerprint on its address is the fingerprint of the file, so a recording that is made again is never shown from an old copy`)
+      check(!!poster && !!jpegSize(poster), `${tag}: the first frame is a JPEG`)
+      check(entry.line === person.line, `${tag}: it says exactly the words on the screen, so a line cannot be changed without making the recording again`, `${entry.line} | ${person.line}`)
+      check(entry.voice === speech.AVATAR_VOICES[id], `${tag}: it is spoken in the voice the live interview gives this interviewer`, `${entry.voice} vs ${speech.AVATAR_VOICES[id]}`)
+      check(entry.faceId === assets.resolveCharacterAsset(id, 'simli', {}).faceId, `${tag}: it animates the face the live interview uses for this interviewer`)
+      check(typeof entry.seconds === 'number' && entry.seconds >= 3 && entry.seconds <= 20, `${tag}: it runs between 3 and 20 seconds (${entry.seconds})`)
+      check(/^\d{4}-\d{2}-\d{2}$/.test(entry.madeAt), `${tag}: it records the day it was made`)
+    }
+    const clipFolder = fs.existsSync(path.join(ROOT, clipsDir)) ? fs.readdirSync(path.join(ROOT, clipsDir)).filter((name) => name !== '.gitkeep') : []
+    check(clipFolder.every((name) => listed.has(name)) && [...listed].every((name) => clipFolder.includes(name)), 'the recordings folder holds exactly the files the list names (no leftover, nothing missing)', clipFolder.filter((n) => !listed.has(n)).join(', '))
+
+    // --- what the pages build from the list of recordings (the function run on a made-up list)
+    const fake = Object.fromEntries(all.map((p) => [p.id, { file: `interviewer-0${p.id}.mp4`, poster: `interviewer-0${p.id}.jpg`, seconds: 7.5, bytes: 1000, hash: 'abc123def0', line: p.line, voice: 'coral', faceId: 'x', madeAt: '2026-11-04' }]))
+    const withClips = people.videoInterviewers(fake)
+    check(withClips.every((p) => p.clip && p.clip.src === `/interviewers/clips/interviewer-0${p.id}.mp4?v=abc123def0` && p.clip.poster === `/interviewers/clips/interviewer-0${p.id}.jpg?v=abc123def0` && p.clip.seconds === 7.5), 'with recordings, each interviewer gets the address of theirs, carrying its fingerprint')
+    check(withClips.every((p) => p.still === p.clip.poster && p.photo.includes('-512.jpg')), 'with a recording, the picture shown at rest is its first frame, so nothing jumps when it starts')
+    check(all.every((p) => p.clip === null && p.still === p.photo), 'with no recordings, each interviewer has no clip and the picture is their photograph')
+    const partial = people.videoInterviewers({ 3: fake[3] })
+    check(partial.filter((p) => p.clip).map((p) => p.id).join() === '3' && partial.every((p) => p.photo && p.thumb), 'an interviewer without a recording still has a picture, a name and a line')
   }
 
-  // The pieces of the screens. Each screen (the one on /video-interview and /pricing, and the centre of the home page's video scene) is made of
-  //   - a VIEW: what it looks like, from what it is given; it holds no state and knows nothing about speech, so it is light;
-  //   - the LIVE screen: the view with the moving face, the nine small portraits and the buttons (and the logic they share: which interviewer,
-  //     the speech, the timing, in useInterviewerVoice.js);
-  //   - a LAZY wrapper: the same view, at rest (the first interviewer, still, no buttons), which fetches the live screen only when the visitor
-  //     gets near it, so the code that draws and speaks is not part of what the rest of the page waits for;
-  //   - for the two pages that are drawn on the server, a SLOT that works out the first interviewer's drawing there.
-  // They are read as code with the comments taken out, so a comment that mentions a word cannot stand in for the code that does the thing.
-  check(SCREEN_FILES.every((file) => exists(file)), 'every piece of the interviewer screen exists')
-  const [stageView, homeView, stage, homeScene, lazyStage, lazyHome, slot, initials, picker, hook, inViewSrc, lineBox] = SCREEN_FILES.map((file) => code(file) || '')
-  const everything = [stageView, homeView, stage, homeScene, lazyStage, lazyHome, slot, initials, picker, hook, inViewSrc, lineBox].join('\n')
-  const providerSrc = code('packages/voice/browser-provider.js') || ''
-  const homePage = code('app/page.jsx') || ''
-  const captionOf = (src) => squash((src.match(/data-testid="stage-caption">\s*([^<]+?)\s*<\/p>/) || [])[1] || '')
+  // --- the words around the screens (packages/seo/interviewer-copy.js), run
+  if (copy) {
+    check(copy.captionFor(true) === copy.CAPTION_WITH_CLIPS && copy.captionFor(false) === copy.CAPTION_WITHOUT_CLIPS && copy.CAPTION_WITH_CLIPS !== copy.CAPTION_WITHOUT_CLIPS, 'the note under the screen depends on whether there are recordings')
+    check(/^A recording made in advance\./.test(copy.CAPTION_WITH_CLIPS) && !/recording/i.test(copy.CAPTION_WITHOUT_CLIPS), 'the note says "a recording" only when a recording can be played, and never otherwise')
+    check(/^An example opening line\./.test(copy.CAPTION_WITHOUT_CLIPS), 'with no recording the note says the screen shows an example opening line')
+    for (const text of [copy.CAPTION_WITH_CLIPS, copy.CAPTION_WITHOUT_CLIPS]) {
+      check(/The interviewers are AI\./.test(text) && /A real interview is live, follows up on your own answers and takes the nine interviewers in turn; the face shows when the video service is on\.$/.test(text), 'the note says the interviewers are AI, and what a real interview is: live, built on your own answers, with the nine in turn, and the face only when the video service is on')
+      check(!/drawn|cartoon|illustrat|stylis|device|browser/i.test(text), 'the note says nothing about drawn faces or the visitor\'s own voice: the faces are real and the voice is the interviewer\'s own')
+    }
+    const who = { name: 'Amara O.', line: 'Hi, I\'m Amara. A line.' }
+    check(copy.spokenStatus({ person: who, speaking: false }) === '' && copy.spokenStatus({ person: null, speaking: true }) === '', 'nothing is announced to a screen reader while nothing plays')
+    check(copy.spokenStatus({ person: who, speaking: true }) === 'Amara O. is asking an example question.' && !copy.spokenStatus({ person: who, speaking: true }).includes(who.line), 'while a recording plays, a screen reader is told who is asking, not the line (the recording says it)')
+    check(copy.spokenStatus({ person: who, speaking: false, failed: true }) === copy.CLIP_FAILED_TEXT && copy.spokenStatus({ person: who, speaking: true, failed: true }) === 'Amara O. is asking an example question.', 'when a recording could not be played a screen reader is told so (and a recording that plays wins over an old failure)')
+    check(/could not be played/.test(copy.CLIP_FAILED_TEXT) && /as text/.test(copy.CLIP_FAILED_TEXT), 'the failure note says the recording could not be played and that the question is there as text')
+  }
 
-  // what the screens say they are: a preview, with drawn faces and the visitor's own voice, and what a real interview uses instead.
-  // The words are in the view, so the resting screen (what a visitor without scripts, and a search engine, reads) says them too.
-  const STAGE_CAPTION = 'A preview: drawn faces and your device&rsquo;s own voice, made in your browser. A real interview uses our voice and, when the video service is on, a lifelike face, with the nine interviewers in turn.'
-  const HOME_CAPTION = 'A preview: drawn faces and your device&rsquo;s own voice. A real interview uses our voice and, when the video service is on, a lifelike face, with the nine interviewers in turn.'
-  check(captionOf(stageView) === STAGE_CAPTION, 'the interviewer screen says it is a preview with drawn faces and the visitor\'s own voice, and what a real interview uses instead', captionOf(stageView))
-  check(captionOf(homeView) === HOME_CAPTION, 'the home page scene says the same under its video tile', captionOf(homeView))
-  check(![stage, homeScene, lazyStage, lazyHome].some((src) => /data-testid="stage-caption"/.test(src)), 'the caption is written once per screen, in its view (the live and the resting screens cannot say different things)')
-  for (const [name, view, live, lazy] of [['the interviewer screen', stageView, stage, lazyStage], ['the home page scene', homeView, homeScene, lazyHome]]) {
-    check(view.length > 0 && /AI interviewer<\/span>|· AI interviewer/.test(view) && />Example</.test(view), `${name}: calls the interviewer an AI interviewer and marks the spoken line as an example`)
-    check(view.length > 0 && !/aria-live/.test(view + live + lazy) && !/aria-pressed/.test(view + live + lazy), `${name}: the question is not a live region, and the button that changes its own label has no pressed state`)
-    check(/<p role="status" className="sr-only" data-testid="stage-status">\{spokenStatus\(\{ person, speaking, sound, noVoice \}\)\}<\/p>/.test(view), `${name}: a hidden status line tells a screen reader who is asking`)
-    check(/\{!sound && <p [^>]*data-testid="stage-no-sound">/.test(view) && /\{sound && noVoice && <p [^>]*data-testid="stage-no-voice">/.test(view), `${name}: says so when this browser cannot speak, and when no voice on the device played the question`)
-    check(/= useInterviewerVoice\(/.test(live) && /<InterviewerPicker /.test(live) && /<InternalInterviewerFace\b/.test(live), `${name}: the live screen uses the shared interviewer logic, the nine portraits and the in-house face`)
-    check(/\{ready \? /.test(view), `${name}: the buttons appear once the page's scripts run (nobody sees a button that does nothing)`)
-    check(view.length > 0 && !/\buse(State|Effect|Ref|Memo|Callback)\b|useInterviewerVoice|InternalInterviewerFace|speechSynthesis|rig\.js|looks\.js|lipsync/.test(view), `${name}: the view holds no state and knows nothing about faces or speech, so it stays light`)
+  // --- the pieces of the screens, read as code with the comments taken out, so a comment that mentions a word cannot stand in for the code
+  const PIECES = [
+    'packages/seo/InterviewerStage.jsx', 'packages/seo/HomeInterviewer.jsx', 'packages/seo/InterviewerStageSlot.jsx',
+    'packages/seo/InterviewerFace.jsx', 'packages/seo/InterviewerPicker.jsx', 'packages/seo/InterviewerInitials.jsx', 'packages/seo/InterviewerLine.jsx',
+    'packages/seo/useInterviewerClip.js', 'packages/seo/useInView.js', 'packages/seo/interviewer-copy.js', 'packages/seo/interviewer-clips.js',
+  ]
+  check(PIECES.every((file) => exists(file)) && SCREEN_FILES.every((file) => exists(file)), 'every piece of the interviewer screen exists')
+  const [stage, homeScene, slot, face, picker, initials, lineBox, hook, inViewSrc, copySrc] = PIECES.map((file) => code(file) || '')
+  const screens = [['the interviewer screen', stage, 'people'], ['the home page scene', homeScene, 'PEOPLE']]
+  const everything = PIECES.map((file) => code(file) || '').join('\n')
+  const homePage = code('app/page.jsx') || ''
+  const hasNone = (src, re) => !re.test(src)
+
+  // what the screens say they are
+  for (const [name, src, list] of screens) {
+    check(/<p [^>]*data-testid="stage-caption">\{captionFor\(hasClips\)\}<\/p>/.test(src) && (src.match(/data-testid="stage-caption"/g) || []).length === 1, `${name}: the note under it is written once, by captionFor(hasClips), so it can only describe what the screen really has`)
+    check(/AI interviewer<\/span>/.test(src) && />Example</.test(src), `${name}: calls the interviewer an AI interviewer and marks the line as an example`)
+    check(hasNone(src, /aria-live/) && hasNone(src, /aria-pressed/), `${name}: the line is not a live region, and the button that changes its own label has no pressed state`)
+    check(/<p role="status" className="sr-only" data-testid="stage-status">\{spokenStatus\(\{ person, speaking, failed \}\)\}<\/p>/.test(src), `${name}: a hidden status line tells a screen reader who is asking, and when a recording could not be played`)
+    check(/\{ready \? /.test(src), `${name}: the buttons appear once the page's scripts run (nobody sees a button that does nothing)`)
+    check(/\{person\.clip && \(/.test(src) && /data-testid="stage-speak"/.test(src), `${name}: the play button is there only for an interviewer who has a recording`)
+    check(/\{failed && <p [^>]*data-testid="stage-failed">\{CLIP_FAILED_TEXT\}<\/p>\}/.test(src), `${name}: says so when a recording could not be played`)
+    check(/= useInterviewerClip\(\{ people/.test(src) && /<InterviewerFace\b/.test(src) && new RegExp(`<InterviewerPicker people=\\{${list}\\} selected=\\{selected\\} onPick=\\{play\\}`).test(src) && /withVideo=\{hasClips\}/.test(src) && /canPlay=\{canPlay\}/.test(src) && /onTap=\{toggle\}/.test(src), `${name}: uses the shared recording logic, the real face, and the nine small pictures; the video exists only where there are recordings`)
+    check(/\{busy \? 'Stop' : `Hear \$\{person\.firstName\} ask a question`\}/.test(src), `${name}: the button says "Hear <first name> ask a question" and turns into "Stop" while a recording plays or loads`)
+    check(src.includes(`<span className="block">{person.name}</span>{' '}<span className="block`) && /whitespace-nowrap[^"]*"\s+data-testid="stage-name"/.test(src), `${name}: the name and "AI interviewer" are on two rows that do not wrap, whatever the name`)
+    check(new RegExp(`<InterviewerLine person=\\{person\\} lines=\\{${list}\\.map\\(\\(p\\) => p\\.line\\)\\} className="[^"]*" />`).test(src) && !/data-testid="stage-line"/.test(src), `${name}: the line sits in the box that is as tall as the tallest of the nine lines, with no height guessed for it`)
+    // (and the classes given to that box set no height of their own, whatever they are called: not h-, not min-h-, not max-h-, at any width)
+    const lineBoxClasses = (src.match(/<InterviewerLine\b[\s\S]*?className="([^"]*)"\s*\/>/) || [])[1]
+    check(typeof lineBoxClasses === 'string' && lineBoxClasses.length > 0 && !/(^|[\s:])(min-|max-)?h-/.test(lineBoxClasses), `${name}: the classes given to the line box set no height (it is as tall as its tallest line and no taller)`, lineBoxClasses)
   }
   check(!/\bchoos(e|ing|en)\b/i.test(everything), 'no screen offers the visitor a choice of who interviews them: a real interview brings the nine in turn')
+  check(/hasClips \? 'min-h-\[11\.75rem\]' : 'min-h-\[8\.25rem\]'/.test(stage) && /hasClips \? 'min-h-\[13rem\]' : 'min-h-\[8\.5rem\]'/.test(homeScene), 'the space for the buttons is held until the scripts run, and is smaller when there is no play button to hold it for')
+  check(/min-h-\[3\.75rem\] min-\[360px\]:min-h-11/.test(stage), 'the main button of the interviewer screen is two rows tall on a narrow screen, where its words need two rows for some names, so turning into "Stop" moves nothing')
+  check(/export const STAGE_FACE_CLASS = 'h-full w-auto aspect-square'/.test(stage) && /className=\{STAGE_FACE_CLASS\}/.test(stage) && /export const HOME_TILE_CLASS = 'h-full w-full'/.test(homeScene) && /className=\{HOME_TILE_CLASS\}/.test(homeScene), 'each screen gives the face one fixed frame')
 
-  // the resting screen and the live one are the same view, so nothing changes size or moves when the live one takes over
-  check(/<InterviewerStageView\b/.test(lazyStage) && /<InterviewerStageView\b/.test(stage) && /\bSTAGE_FACE_CLASS\b/.test(lazyStage) && /className=\{STAGE_FACE_CLASS\}/.test(stage), 'the interviewer screen at rest and the live one are the same view, with the face in the same frame')
-  check(/<HomeInterviewerView\b/.test(lazyHome) && /<HomeInterviewerView\b/.test(homeScene) && /\bHOME_TILE_CLASS\b/.test(lazyHome) && /className=\{HOME_TILE_CLASS\}/.test(homeScene), 'the home page scene at rest and the live one are the same view, with the face in the same frame')
-  check(/ready=\{false\}/.test(lazyStage) && /ready=\{false\}/.test(lazyHome) && /picker=\{null\}/.test(lazyStage) && /picker=\{null\}/.test(lazyHome), 'at rest there are no buttons and no portraits (the space for them is held by the view)')
-
-  // Nothing below the line may move when another interviewer is chosen. The nine lines wrap onto different numbers of rows on a narrow screen, in a
-  // different font, or after an edit, so no fixed height is right: the line sits in a box that is as tall as the tallest of the nine (every line is
-  // laid in the same cell of a grid, the others invisible and drawn from an attribute so they are not text in the page). The name and "AI
-  // interviewer" are always on two rows, so a name that wraps for one interviewer and not for another cannot move things either, and the main
-  // button keeps its height when it turns into "Stop".
+  // the line box (nothing below the line may move when another interviewer is chosen)
   check(/export function InterviewerLine\(\{ person, lines = \[\], className = '' \}\)/.test(lineBox) && /<p className="col-start-1 row-start-1 text-foreground\/85" data-testid="stage-line">\{person\.line\}<\/p>/.test(lineBox) && /className=\{`grid \$\{className\}`\}/.test(lineBox), 'the line box shows the interviewer\'s line as a paragraph, always on the screen as text, in a grid')
   check(/<span key=\{line\} aria-hidden="true" data-line=\{line\} className="invisible col-start-1 row-start-1 before:content-\[attr\(data-line\)\]" \/>/.test(lineBox) && (lineBox.match(/data-testid="stage-line"/g) || []).length === 1, 'the other lines are held in the same cell, invisible and empty (drawn from an attribute, so they are not text for a screen reader or a search engine), and only the line shown is marked as the line')
-  for (const [name, view, live, lazy] of [['the interviewer screen', stageView, stage, lazyStage], ['the home page scene', homeView, homeScene, lazyHome]]) {
-    check(/<InterviewerLine person=\{person\} lines=\{lines\} className="[^"]*" \/>/.test(view) && !/data-testid="stage-line"/.test(view) && !/min-h-\[[\d.]+rem\]/.test((view.match(/<InterviewerLine [^>]*>/) || [''])[0]), `${name}: the line sits in the box that is as tall as the tallest of the nine, with no height guessed for it`)
-    check(/lines=\{people\.map\(\(p\) => p\.line\)\}/.test(live) && /lines=\{(lines|people\.map\(\(p\) => p\.line\))\}/.test(lazy), `${name}: the live screen and the resting screen are both given all nine lines`)
-    check(view.includes(`<span className="block">{person.name}</span>{' '}<span className="block`) && /AI interviewer<\/span>/.test(view) && /whitespace-nowrap[^"]*"\s+data-testid="stage-name"/.test(view), `${name}: the name and "AI interviewer" are on two rows that do not wrap, whatever the name`)
-  }
-  check(/lines = \[\]/.test(lazyStage) && /<Resting person=\{person\} lines=\{lines\} stillHtml=\{stillHtml\} \/>/.test(lazyStage), 'the resting interviewer screen passes the nine lines it was given (by the server slot) to the view')
-  check(/min-h-\[3\.75rem\] min-\[360px\]:min-h-11/.test(stageView), 'the main button of the interviewer screen is two rows tall on a narrow screen, where its words need two rows for some names, so turning into "Stop" moves nothing')
 
-  // the live screen is fetched on its own, once the visitor has come near, and the resting screen stays if it cannot be fetched
-  for (const [name, src, target, tag] of [
-    ['the interviewer screen', lazyStage, '@/packages/seo/InterviewerStage', 'LiveStage'],
-    ['the home page scene', lazyHome, '@/packages/seo/HomeInterviewer', 'LiveHome'],
-  ]) {
-    check(src.includes(`const ${tag} = lazy(() => import('${target}'))`), `${name}: the live screen is a separate piece, loaded on demand`)
-    check(/useNear\(rootRef\)/.test(src) && src.includes(`{near ? <Suspense fallback={resting}><${tag} /></Suspense> : resting}`), `${name}: the live screen is asked for only once the visitor has come near, and the resting screen is what shows while it downloads`)
-    check(/<Guard fallback=\{resting\}>/.test(src) && /getDerivedStateFromError/.test(src) && (src.match(/<Suspense\b/g) || []).length === 1, `${name}: if the live screen cannot be fetched, the resting screen stays (and the waiting boundary exists only once the visitor is near, so no hidden second copy is left behind)`)
-    check(new RegExp(`componentDidCatch\\(error\\) \\{ try \\{ window\\.Sentry\\?\\.captureException\\?\\.\\(error, \\{ tags: \\{ area: 'lazy-interviewer-screen', screen: '${tag === 'LiveStage' ? 'stage' : 'home'}' \\} \\}\\) \\} catch \\{`).test(src), `${name}: a failure to load or draw the live screen is reported to the error monitor when there is one (a boundary hides it from the browser's own error handler), tagged so that a flaky connection can be told from a fault, not only hidden`)
-  }
-  const dynamicImports = [...everything.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]).sort()
-  check(JSON.stringify(dynamicImports) === JSON.stringify(['@/packages/seo/HomeInterviewer', '@/packages/seo/InterviewerStage']), 'the only thing the screens fetch later is their own live screen, from this site', dynamicImports.join(', '))
-  check(/useNear\(rootRef\)/.test(lazyStage) && /useNear\(rootRef\)/.test(lazyHome) && /export function useNear\(/.test(inViewSrc) && /typeof IntersectionObserver === 'undefined'\) \{ setNear\(true\)/.test(inViewSrc) && /observer\.disconnect\(\)/.test(inViewSrc), 'near is decided by the browser\'s own observer (a browser without one loads the screen straight away), and stays true once reached')
+  // the face: always a real picture, the recording laid over it
+  check(/<img\b/.test(face) && /src=\{person\.still\}/.test(face) && /alt=\{person\.alt\}/.test(face) && /width=\{PHOTO_SIZE\}/.test(face) && /height=\{PHOTO_SIZE\}/.test(face) && /loading="lazy"/.test(face) && /data-testid="stage-photo"/.test(face), 'the face is always a real picture in the page itself, described by the interviewer\'s name, with its size given and loaded lazily')
+  // (each of these is read from the element it belongs to: the video and the button over the face both carry aria-hidden and tabIndex, so a
+  // word found anywhere in the file could be the other one's)
+  const videoTag = (face.match(/<video\b[\s\S]*?\/>/) || [''])[0]
+  const tapTag = (face.match(/<button\b[^>]*\/>/) || [''])[0]
+  check(videoTag !== '' && tapTag !== '', 'the face has one video and one button laid over the picture (so the checks below read the right elements)')
+  check(/\{withVideo && \(\s*<video\b/.test(face) && /\bpreload="none"/.test(videoTag) && /\bplaysInline\b/.test(videoTag) && /\baria-hidden="true"/.test(videoTag) && /\btabIndex=\{-1\}/.test(videoTag) && hasNone(face, /<video[^>]*\ssrc=/) && hasNone(face, /autoPlay|autoplay|\bloop\b|\bcontrols\b|\bmuted\b/), 'the recording is a video with no source until a press gives it one, that downloads nothing in advance, plays inline, never by itself, and with its own sound; it is hidden from a screen reader and out of the tab order (the question is on the screen as text)')
+  check(/speaking \? 'opacity-100' : 'opacity-0'/.test(face) && /transition-opacity/.test(face), 'the recording is laid over the picture and shows only while it plays, so the face never goes blank')
+  const badgeTag = (face.match(/<span\b[^>]*data-testid="stage-play-badge"[^>]*>/) || [''])[0]
+  check(badgeTag !== '' && /\baria-hidden="true"/.test(badgeTag) && /\bpointer-events-none\b/.test(badgeTag), 'the "Play" badge over the face is for the eye only: hidden from a screen reader (the button under it says it) and out of the way of a press')
+  check(/onError=\{\(\) => setBrokenFor\(person\.id\)\}/.test(face) && /<InterviewerInitials name=\{person\.name\} \/>/.test(face) && /image\.complete && image\.naturalWidth === 0/.test(face), 'if a picture cannot be loaded (even before the page\'s scripts ran), two letters on a plain tile stand in for it, not a broken-image mark')
+  check(/\bdata-testid="stage-face-tap"/.test(tapTag) && /\baria-hidden="true"/.test(tapTag) && /\btabIndex=\{-1\}/.test(tapTag) && /\bonClick=\{onTap\}/.test(tapTag) && /\{canPlay && onTap && \(/.test(face), 'pressing the face does what the button does, for a finger that lands there first; a keyboard or screen reader uses the button, so the face\'s own is out of their way (its own button is hidden from them and out of the tab order)')
 
-  // the server slot: the first interviewer is drawn on the server, so the pages carry the picture but not the code that makes it
-  check(!isClientFile('packages/seo/InterviewerStageSlot.jsx') && /const people = videoInterviewers\(\)/.test(slot) && /const person = people\[0\]/.test(slot) && /renderAvatarSvg\(look, \{ idPrefix: `ncj-first-\$\{person\.id\}` \}\)/.test(slot) && /<LazyInterviewerStage person=\{person\} lines=\{people\.map\(\(p\) => p\.line\)\} stillHtml=\{stillHtml\} \/>/.test(slot), 'the server slot draws the first interviewer on the server and hands the picture and the nine lines to the screen')
-  check(/const people = useMemo\(\(\) => videoInterviewers\(\), \[\]\)/.test(lazyHome) && /const person = people\[0\]/.test(lazyHome) && /<InterviewerInitials\b/.test(lazyHome), 'the home page scene shows the first interviewer on a plain tile until the live one is there')
+  // the logic: sound only after a press, one recording at a time, and it stops when the visitor moves on
+  check(/const started = el\.play\(\)/.test(hook) && /el\.setAttribute\('src', who\.clip\.src\)/.test(hook) && hasNone(hook, /useEffect\(\(\) => \{[^}]*\.play\(\)/), 'a recording is started inside the press itself (Safari allows sound only from the press that asked for it), never by an effect')
+  check(/error\.name === 'AbortError'/.test(hook) && /setFailed\(true\)/.test(hook) && /onError: \(\) => \{[^}]*setFailed\(true\)/.test(hook), 'a press that replaced another is not an error, and a recording that cannot be played is reported on the screen')
+  check(/let stopThePlayingOne = null/.test(hook) && /stopThePlayingOne\(\)/.test(hook) && /stopThePlayingOne === halt/.test(hook), 'only one recording plays on a page at a time')
+  check(/addEventListener\('visibilitychange'/.test(hook) && /document\.hidden/.test(hook) && /removeEventListener\('visibilitychange'/.test(hook), 'a recording stops when the tab is hidden')
+  check(/useInView\(rootRef, \{ rootMargin: '240px 0px', initial: true \}\)/.test(hook) && /if \(!inView\) halt\(\)/.test(hook) && /return \(\) => \{[^}]*el\.pause\(\)/.test(hook), 'a recording stops once the screen is scrolled out of view, and when the visitor leaves the page')
+  check(/event\.currentTarget\.paused === false/.test(hook), 'a pause that belongs to a recording another press already replaced does not clear the new one')
+  check(/export function useInView\(ref, \{ rootMargin = '240px 0px', initial = true \} = \{\}\)/.test(inViewSrc) && /if \(!element \|\| typeof IntersectionObserver === 'undefined'\) \{ setInView\(true\); return undefined \}/.test(inViewSrc) && /observer\.disconnect\(\)/.test(inViewSrc) && hasNone(inViewSrc, /useNear/), 'useInView answers true at once where there is no observer to ask, and lets go of the observer when done; the old "fetch when near" helper is gone')
+  check(/const hasClips = useMemo\(\(\) => people\.some\(\(p\) => p\.clip\), \[people\]\)/.test(hook), 'whether the screen has recordings is read from the nine interviewers it is given')
 
-  // what the browser must wait for: for every page that shows an interviewer screen, nothing sent with it carries the code that draws, animates
-  // or speaks. (The pages are walked the way the build walks them; see clientPieces.) That code belongs to the live screens, fetched on their own.
-  const VOICE_PROVIDER = 'packages/voice/browser-provider.js'
-  const HEAVY = [
+  // the nine small pictures
+  check(/role="group"/.test(picker) && /aria-label=\{withSound \? 'Hear an example question from each interviewer' : 'Meet each interviewer'\}/.test(picker) && /aria-pressed=\{chosen\}/.test(picker) && /aria-label=\{p\.clip \? `Hear a question from \$\{p\.name\}, /.test(picker) && /`Show \$\{p\.name\}, /.test(picker), 'the interviewers are a labelled group of buttons, each named for what it does (play, or just show), and the one selected is marked as pressed')
+  check(/grid-cols-5/.test(picker) && /grid-cols-4/.test(picker) && /FIRST_ROW = 5/.test(picker) && hasNone(picker, /flex-wrap/), 'the nine small pictures are two rows (5 and 4) that share the width they are given, so they cannot run out of a small card')
+  check(/<img src=\{p\.thumb\} alt="" width=\{THUMB_SIZE\} height=\{THUMB_SIZE\} loading="lazy"/.test(picker) && /if \(!ready\) return null/.test(picker), 'each small picture is the interviewer\'s own, with its size given, and the row appears only once the scripts run')
+
+  // nothing here draws a face any more
+  check(hasNone(everything, /getInternalLook|renderAvatarSvg|InternalInterviewerFace|avatar\/internal|\bsvg\b|<canvas|speechSynthesis|createBrowserVoiceProvider/i), 'no piece of the interviewer screens draws a face or speaks with the device voice: the faces are real pictures and the voice is the interviewer\'s own recording')
+
+  // the server slot, and how the pages place the screens
+  check(!isClientFile('packages/seo/InterviewerStageSlot.jsx') && /import InterviewerStage from '@\/packages\/seo\/InterviewerStage'/.test(slot) && /import \{ videoInterviewers \} from '@\/packages\/seo\/video-interviewers'/.test(slot) && /return <InterviewerStage people=\{videoInterviewers\(\)\} \/>/.test(slot), 'the server slot works out the nine interviewers on the server and hands them to the screen as plain data')
+  check(isClientFile('packages/seo/InterviewerStage.jsx') && isClientFile('packages/seo/HomeInterviewer.jsx') && isClientFile('packages/seo/useInterviewerClip.js'), 'the screens and their logic are client files')
+  check(/import HomeInterviewer from '@\/packages\/seo\/HomeInterviewer'/.test(homePage) && /<HomeInterviewer \/>/.test(homePage) && !/Lazy(Home)?Interviewer/.test(homePage) && !/See the interviewer listen/.test(homePage), 'the home page shows the interviewer scene in place of the purple orb')
+  check(hasNone(homeScene, /\bLazy\w*Interviewer|\blazy\(/) && hasNone(stage, /\bLazy\w*Interviewer|\blazy\(/) && !exists('packages/seo/LazyHomeInterviewer.jsx') && !exists('packages/seo/LazyInterviewerStage.jsx') && !exists('packages/seo/InterviewerStageView.jsx') && !exists('packages/seo/HomeInterviewerView.jsx') && !exists('packages/seo/useInterviewerVoice.js'), 'the lazy wrappers, the views and the device-voice logic of the old drawn screens are gone')
+
+  // what is sent to the browser with each page: no drawing code anywhere, and on the two server pages not even the roster
+  const DRAWING = [
     'services/interview/avatar/internal/rig.js', 'services/interview/avatar/internal/looks.js', 'services/interview/avatar/internal/lipsync.js',
     'services/interview/avatar/internal/face-driver.js', 'services/interview/avatar/internal/animator.js', 'services/interview/avatar/internal/voice-profile.js',
     'packages/ui/interview/InternalInterviewerFace.jsx',
-    'packages/seo/useInterviewerVoice.js', 'packages/seo/InterviewerPicker.jsx', 'packages/seo/InterviewerStage.jsx', 'packages/seo/HomeInterviewer.jsx',
   ]
-  check([...HEAVY, VOICE_PROVIDER].every((file) => exists(file)), 'the files named as heavy exist (so the checks below cannot pass on a wrong path)')
-  // The home page already carries the device voice for its assistant (Nova), so the voice provider cannot be told apart there; on the two other
-  // pages, which have no assistant, it is one more thing that must not come with the page.
-  for (const [pageFile, heavy] of [['app/page.jsx', HEAVY], ['app/pricing/page.jsx', [...HEAVY, VOICE_PROVIDER]], ['app/video-interview/page.jsx', [...HEAVY, VOICE_PROVIDER]]]) {
+  const ROSTER = 'services/interview/interviewer-persona.js'
+  const VOICE_PROVIDER = 'packages/voice/browser-provider.js'
+  check([...DRAWING, ROSTER, VOICE_PROVIDER].every((file) => exists(file)), 'the files named as heavy exist (so the checks below cannot pass on a wrong path)')
+  for (const [pageFile, heavy] of [['app/page.jsx', DRAWING], ['app/pricing/page.jsx', [...DRAWING, ROSTER, VOICE_PROVIDER, 'packages/seo/video-interviewers.js']], ['app/video-interview/page.jsx', [...DRAWING, ROSTER, VOICE_PROVIDER, 'packages/seo/video-interviewers.js']]]) {
     const pieces = clientPieces(pageFile)
     const carried = [...pieces.values()].flatMap((files) => [...files].filter((file) => heavy.includes(file)))
-    check(pieces.size > 0 && carried.length === 0, `${pageFile}: nothing sent with the page carries the code that draws, animates or speaks (it is fetched when the visitor gets near)`, carried.join(', '))
+    check(pieces.size > 0 && carried.length === 0, `${pageFile}: nothing sent with the page draws a face${pageFile === 'app/page.jsx' ? '' : ', carries the roster of interviewers or speaks with the device voice (the server hands the screen its nine interviewers as data)'}`, carried.join(', '))
   }
-  for (const lazyFile of ['packages/seo/LazyInterviewerStage.jsx', 'packages/seo/LazyHomeInterviewer.jsx']) {
-    const carried = [...staticClosure(lazyFile)].filter((file) => HEAVY.includes(file) || file === VOICE_PROVIDER)
-    check(carried.length === 0, `${lazyFile}: brings in none of the code that draws, animates or speaks`, carried.join(', '))
-  }
-  // the walk must be able to see: from the live screens it does reach the drawing, the animating and the speaking
-  for (const liveFile of ['packages/seo/InterviewerStage.jsx', 'packages/seo/HomeInterviewer.jsx']) {
-    const closure = staticClosure(liveFile)
-    const needed = ['services/interview/avatar/internal/rig.js', 'services/interview/avatar/internal/animator.js', 'services/interview/avatar/internal/lipsync.js', 'packages/voice/browser-provider.js']
-    check(needed.every((file) => closure.has(file)), `${liveFile}: the walk finds the drawing, animating and speaking code from here (so a clean result for the pages means something)`, needed.filter((file) => !closure.has(file)).join(', '))
-  }
-  check(staticClosure('packages/seo/InterviewerStageSlot.jsx').has('services/interview/avatar/internal/rig.js') && !clientPieces('app/video-interview/page.jsx').has('packages/seo/InterviewerStageSlot.jsx'), 'the drawing code is reached from the server slot only, which is not sent to the browser')
-  check(/role="group"/.test(picker) && /aria-label="Hear an example question from each interviewer"/.test(picker) && /aria-pressed=\{p\.id === selected\}/.test(picker) && /aria-label=\{`Hear a question from \$\{p\.name\}, /.test(picker), 'the interviewers are a labelled group of buttons, each named for what it does, and the one selected is marked as pressed')
-  check(/grid-cols-5/.test(picker) && /grid-cols-4/.test(picker) && /FIRST_ROW = 5/.test(picker) && !/flex-wrap/.test(picker), 'the nine portraits are two rows (5 and 4) that share the width they are given, so they cannot run out of a small card')
+  check(staticClosure('packages/seo/InterviewerStageSlot.jsx').has(ROSTER) && !clientPieces('app/video-interview/page.jsx').has('packages/seo/InterviewerStageSlot.jsx') && clientPieces('app/video-interview/page.jsx').has('packages/seo/InterviewerStage.jsx'), 'the roster is reached from the server slot only (which is not sent to the browser), and the screen itself is')
+  check([...staticClosure('packages/seo/InterviewerStage.jsx')].every((file) => !file.startsWith('services/')), 'the interviewer screen brings in no file from the services (only what it is given)')
 
   // nothing leaves the device
-  check(!/\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|getUserMedia|mediaDevices|localStorage|sessionStorage|document\.cookie|new Image\s*\(/.test(everything), 'the interviewer screen sends nothing anywhere and uses no microphone, camera, storage or cookie')
-  check(!/simli|openai|api\/|https?:\/\//i.test(everything), 'the interviewer screen names no outside service and no address')
-  check(/localOnly: true/.test(hook) && /shouldSpeak: \(\) => current\(\) && !gaveUp/.test(hook), 'the interviewer voice is only ever one that runs on the visitor\'s device, so the example line is never sent to a browser maker\'s servers, and a line the visitor already stopped is withdrawn before it is spoken')
-  check(/v\.localService === true/.test(providerSrc) && /if \(opts\.localOnly && !voice\) return/.test(providerSrc) && /stillWanted\(opts\.shouldSpeak\)/.test(providerSrc), 'the voice provider only trusts a voice that says it runs on the device, says nothing when there is none, and asks whether a line is still wanted once the voice list is in')
-  check(/createBrowserVoiceProvider/.test(hook) && /createSpeechSync/.test(hook), 'the interviewer voice is the product\'s own device voice and speech sync')
-
-  // sound that goes wrong never leaves the screen stuck or silent without a word
-  check(/setTimeout\([^)]*\)\s*,\s*START_WAIT_MS|\},\s*START_WAIT_MS\)/.test(hook) && /Math\.max\(CAP_MIN_MS, estimateSpeechMs\(who\.line\) \* 2 \+ CAP_EXTRA_MS\)/.test(hook), 'a voice that never starts is given up on after a few seconds, and one that never ends is stopped after twice the expected time')
-  check(/setNoVoice\(true\)/.test(hook) && /carryOnSilently\(estimateSpeechMs\(who\.line\) - \(Date\.now\(\) - began\)\)/.test(hook), 'when no voice played, the face carries on for the rest of the estimated time and the screen says so')
-  check(/addEventListener\('visibilitychange'/.test(hook) && /document\.hidden/.test(hook) && /removeEventListener\('visibilitychange'/.test(hook), 'a line stops being spoken when the tab is hidden')
-  check(/useInView\(rootRef, \{ initial: false \}\)/.test(stage) && /useInView\(rootRef, \{ initial: false \}\)/.test(homeScene) && /!inView && speaking/.test(stage) && /!inView && speaking/.test(homeScene) && /new IntersectionObserver/.test(inViewSrc), 'a line stops, and the live face is swapped for a still drawing, once the screen has been scrolled out of view')
-  // The live screens are never drawn on the server, so they start "not in view" (no moving face is built for a screen that is near but not yet on
-  // it, only to be swapped for a still one); a browser without the observer, or with no element to watch, says "in view" straight away so the face still moves.
-  check(/export function useInView\(ref, \{ rootMargin = '240px 0px', initial = true \} = \{\}\)/.test(inViewSrc) && /useState\(initial\)/.test(inViewSrc) && /if \(!element \|\| typeof IntersectionObserver === 'undefined'\) \{ setInView\(true\); return undefined \}/.test(inViewSrc), 'useInView: starts as asked (true unless a component that is never drawn on the server says false), and answers true at once where there is no observer to ask')
-  check(/activeRef/.test(hook) && /if \(wasActive\) cancelEngine\(\)/.test(hook) && /if \(activeRef\.current\) cancelEngine\(\)/.test(hook), 'the speech engine is only stopped when the line being spoken is ours (the page may speak elsewhere)')
+  const withoutManifest = PIECES.filter((file) => file !== 'packages/seo/interviewer-clips.js').map((file) => code(file) || '').join('\n')
+  check(hasNone(withoutManifest, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|getUserMedia|mediaDevices|localStorage|sessionStorage|document\.cookie|new Image\s*\(/), 'the interviewer screen sends nothing anywhere and uses no microphone, camera, storage or cookie')
+  check(hasNone(withoutManifest, /simli|openai|api\/|https?:\/\//i) && hasNone(code('packages/seo/interviewer-clips.js') || '', /https?:\/\//i), 'the interviewer screen names no outside service and no address: pictures and recordings come from this site')
 
   // the home page scene
-  check(/data-testid="home-interviewer"/.test(homeView) && /<LazyHomeInterviewer\s*\/>/.test(homePage) && /import LazyHomeInterviewer from '@\/packages\/seo\/LazyHomeInterviewer'/.test(homePage) && !/<HomeInterviewer\b/.test(homePage) && !/packages\/seo\/HomeInterviewer'/.test(homePage) && !/See the interviewer listen/.test(homePage), 'the home page scene shows the interviewer (through the lazy wrapper, never the live screen itself) in place of the purple orb')
-  check(/import \{[^}]*useReducedMotion[^}]*\} from 'framer-motion'/.test(homeView) && /const reduce = !!useReducedMotion\(\)/.test(homeView) && /speaking && !reduce/.test(homeView), 'the home page scene respects the visitor\'s reduced-motion setting')
-  // The tile has no entrance animation. It is replaced when the live scene takes over (and again when a visitor lands on the scene by a link), so a
-  // tile that faded in each time would flicker; and a start state that depends on the reduced-motion setting is not the same on the server as in
-  // the browser, which React reports as a hydration error. What moves here is only the rings and the bars, and only while a line is spoken.
-  // The only start state allowed is `initial={false}` ("start in the state you are in"): the rings and the 28 bars are sent already drawn at rest
-  // (without it they are drawn at rest only after the scripts run, so the outer ring flashes at full strength and fades down, on every swap).
-  check(!/\binitial=\{(?!false\})/.test(homeView) && (homeView.match(/\binitial=\{false\}/g) || []).length === 3 && !/\bwhileInView=\{/.test(homeView) && !/\bviewport=\{/.test(homeView), 'the home page scene: the rings and the bars start where they are (initial={false}) and nothing has an entrance or any other start state (no flicker when the live scene takes over, no mismatch between the server and the browser)')
-  // What the animation does at rest does not depend on the reduced-motion setting (that is what makes `initial={false}` the same on the server and
-  // in the browser), and nothing keeps repeating once the line has ended: a repeat that outlives the line would keep the bars (and the rings) moving.
-  check((homeView.match(/repeat: speaking && !reduce \? Infinity : 0/g) || []).length === 2 && (homeView.match(/repeat: Infinity/g) || []).length === 1 && /speaking \? \{ duration: 0\.7 \+ \(i % 5\) \* 0\.15, repeat: Infinity, delay: \(i % 14\) \* 0\.04 \} : \{ duration: 0\.3 \}/.test(homeView), 'the home page scene: the rings and the bars repeat only while a line is spoken, and settle on their own when it ends')
-  check(/animate=\{\{ height: speaking \? \(reduce \? 8 \+ \(i % 9\) \* 3 : \[6, 20 \+ \(i % 9\) \* 4, 6\]\) : 5 \}\}/.test(homeView) && /animate=\{\{ scale: speaking && !reduce \? \[1, 1\.06, 1\] : 1 \}\}/.test(homeView) && /opacity: speaking \? \(reduce \? 0\.6 : \[0\.6, 0, 0\.6\]\) : 0\.35 \}\}/.test(homeView), 'the home page scene: at rest the bars are 5px, the rings are not scaled and the outer one is faint, whatever the reduced-motion setting')
+  check(/data-testid="home-interviewer"/.test(homeScene) && /import \{[^}]*useReducedMotion[^}]*\} from 'framer-motion'/.test(homeScene) && /const reduce = !!useReducedMotion\(\)/.test(homeScene) && /speaking && !reduce/.test(homeScene), 'the home page scene respects the visitor\'s reduced-motion setting')
+  // The tile has no entrance animation. A start state that depends on the reduced-motion setting is not the same on the server as in the browser,
+  // which React reports as a hydration error. What moves here is only the rings and the bars, and only while a recording plays. The only start
+  // state allowed is `initial={false}` ("start in the state you are in"): the rings and the 28 bars are sent already drawn at rest.
+  check(!/\binitial=\{(?!false\})/.test(homeScene) && (homeScene.match(/\binitial=\{false\}/g) || []).length === 3 && !/\bwhileInView=\{/.test(homeScene) && !/\bviewport=\{/.test(homeScene), 'the home page scene: the rings and the bars start where they are (initial={false}) and nothing has an entrance or any other start state (no mismatch between the server and the browser)')
+  check((homeScene.match(/repeat: speaking && !reduce \? Infinity : 0/g) || []).length === 2 && (homeScene.match(/repeat: Infinity/g) || []).length === 1 && /speaking \? \{ duration: 0\.7 \+ \(i % 5\) \* 0\.15, repeat: Infinity, delay: \(i % 14\) \* 0\.04 \} : \{ duration: 0\.3 \}/.test(homeScene), 'the home page scene: the rings and the bars repeat only while a recording plays, and settle on their own when it ends')
+  check(/animate=\{\{ height: speaking \? \(reduce \? 8 \+ \(i % 9\) \* 3 : \[6, 20 \+ \(i % 9\) \* 4, 6\]\) : 5 \}\}/.test(homeScene) && /animate=\{\{ scale: speaking && !reduce \? \[1, 1\.06, 1\] : 1 \}\}/.test(homeScene) && /opacity: speaking \? \(reduce \? 0\.6 : \[0\.6, 0, 0\.6\]\) : 0\.35 \}\}/.test(homeScene), 'the home page scene: at rest the bars are 5px, the rings are not scaled and the outer one is faint, whatever the reduced-motion setting')
+
+  // the pictures and the recordings are kept for a year, which is safe because their addresses carry a version or a fingerprint
+  const nextConfig = read('next.config.js') || ''
+  check(/source: '\/\(\.\*\)\\\\\.\(png\|jpg\|jpeg\|webp\|svg\|ico\|woff\|woff2\|mp4\)'/.test(nextConfig) && /max-age=31536000, immutable/.test(nextConfig), 'the pictures and the recordings are cached for a year (their addresses change when they do)')
 
   // the old still picture is gone, and nothing refers to it
   const mentions = (dir, re) => {
@@ -1549,17 +1642,15 @@ section('video interview: the nine interviewers on the screen')
   }
   check(mentions('app', /InterviewMock/).length === 0 && mentions('packages/seo', /InterviewMock/).length === 0, 'nothing refers to the old still picture of the interview screen')
 
-  // what a screen reader is told, and how long the voice may take (the logic itself, run)
-  const hookMod = await load('@/packages/seo/useInterviewerVoice')
-  if (hookMod && people) {
-    const who = people.videoInterviewers()[0]
-    const status = (extra) => hookMod.spokenStatus({ person: who, speaking: true, sound: true, noVoice: false, ...extra })
-    check(hookMod.spokenStatus({ person: who, speaking: false, sound: true, noVoice: false }) === '' && hookMod.spokenStatus({ person: null, speaking: true, sound: true, noVoice: false }) === '', 'nothing is announced to a screen reader while nothing plays')
-    check(status({}) === `${who.name} is asking an example question.` && !status({}).includes(who.line), 'while a voice speaks, a screen reader is told who is asking, not the line (the voice says it)')
-    check(status({ sound: false }).includes(who.line) && status({ noVoice: true }).includes(who.line), 'when no voice is heard, the line itself is announced, so nobody loses it')
-    check(Number.isInteger(hookMod.START_WAIT_MS) && hookMod.START_WAIT_MS >= 2000 && hookMod.START_WAIT_MS <= 6000, `a voice that has not started after ${hookMod.START_WAIT_MS} ms is given up on (between 2 and 6 seconds)`)
-    check(Number.isInteger(hookMod.CAP_MIN_MS) && hookMod.CAP_MIN_MS >= hookMod.START_WAIT_MS && hookMod.CAP_MIN_MS <= 15000, `a voice that never ends is stopped after ${hookMod.CAP_MIN_MS} ms at the soonest`)
-  }
+  // the documents say where the faces and the recordings come from
+  const avatarsDoc = read('docs/interview-avatars.md') || ''
+  check(/\| 1 \| Amara O\. \| Mei \| coral \|/.test(avatarsDoc) && /\| 5 \| Camila R\. \| Sara \| nova \|/.test(avatarsDoc) && !/\| (Lina|Elena) \| nova/.test(avatarsDoc), 'the avatar document lists Mei as interviewer 1 and Sara as interviewer 5, and neither Lina nor Elena')
+  check(/professional/.test(avatarsDoc) && /relaxed look/.test(avatarsDoc) && /watercolour painting/.test(avatarsDoc) && /character-01-amara\.png/.test(avatarsDoc), 'the avatar document says the faces were chosen to look professional, names the one relaxed look, says why Elena was not used and points to the custom face for Amara')
+  check(/### The same faces on the public pages/.test(avatarsDoc) && /\*\*Licence\.\*\*/.test(avatarsDoc) && /in writing/.test(avatarsDoc), 'the avatar document says where the pictures on the pages come from and that Simli should confirm their use in writing')
+  const clipsDoc = read('docs/interviewer-clips.md') || ''
+  check(/\/admin\/interviewer-clips/.test(clipsDoc) && /ingest-clips\.mjs/.test(clipsDoc) && /27 starts in any 24 hours/.test(clipsDoc) && /do not release while a set is being made/i.test(clipsDoc) && /confirm in writing/i.test(clipsDoc), 'the recordings document says how they are made and put on the site, the daily limit, what a restart does, and that Simli should confirm the use of the faces in writing')
+  const packageScripts = (() => { try { return JSON.parse(read('package.json') || '{}').scripts || {} } catch { return {} } })()
+  check(/clip-maker\.mjs/.test(packageScripts['test:interviewer-clips'] || '') && /ingest-clips\.mjs/.test(packageScripts['test:interviewer-clips'] || '') && /test:interviewer-clips/.test(packageScripts['test:avatars'] || ''), 'the recordings\' tests are among the project\'s test commands (test:interviewer-clips, which test:avatars runs)')
 }
 
 console.log(`\npolicy-content: ${passed} passed, ${failed} failed${STRICT ? ' (strict)' : ''}`)

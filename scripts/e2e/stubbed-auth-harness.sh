@@ -15,6 +15,9 @@
 # Env:   E2E_PORT (default 3100)
 #        E2E_FAKE_SIMLI=1  also swap the `simli-client` package for scripts/e2e/stubs/simli-client.js (again inside the copy
 #                          only), so the video interview's live-interviewer path runs in the browser without a picture service
+#        E2E_FAKE_CLIPS=1  also give the throwaway copy nine stand-in recordings of the interviewers (scripts/e2e/stubs/make-fake-clips.mjs),
+#                          so the interviewer screens' play button, Stop and failure notice exist to be tested; without it the copy has
+#                          the repo's own list of recordings (none, until they have been made with the admin clip maker)
 #        E2E_DEV_LOG=<file>  copy the throwaway dev server's output to this file when the run ends (compile errors land there)
 set -euo pipefail
 
@@ -53,6 +56,10 @@ if [ "${E2E_FAKE_SIMLI:-}" = "1" ]; then
   # stand-in draws a plain silhouette instead.
   PORTRAIT="$ROOT/services/interview/avatar/reference-portraits/character-01-amara.png"
   if [ -f "$PORTRAIT" ]; then mkdir -p "$WORK/public/__e2e" && cp "$PORTRAIT" "$WORK/public/__e2e/portrait.png"; fi
+fi
+
+if [ "${E2E_FAKE_CLIPS:-}" = "1" ]; then
+  node "$ROOT/scripts/e2e/stubs/make-fake-clips.mjs" "$WORK"
 fi
 
 echo "==> swapping Clerk (and, with E2E_FAKE_SIMLI=1, the picture service) for the stubs inside the copy only"

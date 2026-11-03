@@ -219,8 +219,9 @@ const nextConfig = {
         ],
       },
       {
-        // Long-cache immutable static assets
-        source: '/(.*)\\.(png|jpg|jpeg|webp|svg|ico|woff|woff2)',
+        // Long-cache immutable static assets. The interviewer recordings (public/interviewers/clips/*.mp4) are in the list: their address carries
+        // a fingerprint of the file (packages/seo/video-interviewers.js), so a recording that is made again is fetched afresh.
+        source: '/(.*)\\.(png|jpg|jpeg|webp|svg|ico|woff|woff2|mp4)',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
       },
     ]

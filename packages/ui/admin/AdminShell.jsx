@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { LayoutDashboard, Bug, Brain, ThumbsUp, Gauge, Users, CreditCard, Plug, HeartPulse, ScrollText, Settings, Shield, Command, BarChart3, Rocket, Search, TrendingUp, Briefcase, DollarSign } from 'lucide-react'
+import { LayoutDashboard, Bug, Brain, ThumbsUp, Gauge, Users, CreditCard, Plug, HeartPulse, ScrollText, Settings, Shield, Command, BarChart3, Rocket, Search, TrendingUp, Briefcase, DollarSign, Video } from 'lucide-react'
 import { cn } from '@/packages/utils/cn'
 
 export const ADMIN_NAV = [
@@ -20,6 +20,7 @@ export const ADMIN_NAV = [
   // each module's own GET /:module/config, write via the existing
   // POST /api/admin/config KV endpoint — see packages/ui/admin/primitives.jsx.
   { key: 'interview-config',    label: 'Interview Config',    icon: Brain,              href: '/admin/interview-config' },
+  { key: 'interviewer-clips',   label: 'Interviewer Clips',   icon: Video,              href: '/admin/interviewer-clips' },
   { key: 'applications-config', label: 'Applications Config', icon: Briefcase,          href: '/admin/applications-config' },
   { key: 'offers-config',       label: 'Offers Config',       icon: DollarSign,         href: '/admin/offers-config' },
   { key: 'errors',      label: 'Errors',          icon: Bug,             href: '/admin/errors' },

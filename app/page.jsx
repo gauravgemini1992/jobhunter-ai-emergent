@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { motion, AnimatePresence, useMotionValue, animate, useScroll, useTransform } from 'framer-motion'
 import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion } from '@/components/ds'
 import { SiteFooter } from '@/packages/seo/SiteFooter'
-import LazyHomeInterviewer from '@/packages/seo/LazyHomeInterviewer'
+import HomeInterviewer from '@/packages/seo/HomeInterviewer'
 import { EXTRA_VIDEO, FREE_HAS_VIDEO, paymentsSoonNote, videoPlans } from '@/packages/seo/video-interview'
 import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant' // eslint-disable-line no-unused-vars -- kept for backward compat, no longer rendered on marketing
 import {
@@ -701,10 +701,10 @@ export default function HomePage() {
 
           {/* Studio layout */}
           <div className="mt-10 md:mt-14 grid gap-6 md:gap-8 lg:grid-cols-[0.8fr_1.2fr_0.8fr] lg:items-center">
-            {/* CENTER — the interviewer: a moving video tile, nine to hear from, and a button that makes the selected one ask an example question
-                (rendered first on mobile so the face and the button are the anchor) */}
+            {/* CENTER — the interviewer: a real face on a video tile, nine to choose from, and a button that plays the selected one asking an example
+                question (a recording, once it has been made; rendered first on mobile so the face and the button are the anchor) */}
             <div className="order-1 lg:order-2 flex flex-col items-center">
-              <LazyHomeInterviewer />
+              <HomeInterviewer />
             </div>
 
             {/* LEFT — an example conversation (the caption says so) */}

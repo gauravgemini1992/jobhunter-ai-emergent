@@ -192,7 +192,8 @@ t.section('4. cancelling and failing')
 }
 
 // ---------------------------------------------------------------------------------------------------
-// The two options the public pages use (packages/seo/useInterviewerVoice.js): `shouldSpeak`, so a line the visitor already stopped is not heard
+// The two options for a caller that must not leave a line playing after the visitor moved on, or send it to an online voice. (The public pages used them
+// for their preview until release 13 replaced it with recordings; the options stay.) `shouldSpeak`, so a line the visitor already stopped is not heard
 // afterwards, and `localOnly`, so the example line never leaves the device (a "network" voice sends its text to the browser maker).
 t.section('5. only while it is still wanted, and only with a voice that runs on this device')
 {

@@ -25,12 +25,29 @@
 // (it needs SIMLI_API_KEY and an image that matches the character's `visual` brief, e.g.
 // reference-portraits/character-01-amara.png).
 //
-// Honest gaps in the match, because the presets are a fixed set of 19:
-//   - Leila H. (7) is described with a hijab; no preset face wears one. Zahra is the closest in age and
-//     look. A custom face is the way to get the described look.
-//   - Amara O. (1): Sara is the closest preset; a reference portrait for a custom Amara already exists.
-//   - Rajiv M. (2) has no glasses on the preset, Daniel K. (8) none either, and Peter H. (4) looks
-//     younger than described. Differences like these only show in the picture, never in anything said.
+// Which of the presets: the ones that look like a professional interviewer. Simli's gallery holds 28 faces
+// (3 Nov 2026) and most of them are casual (a knitted jumper, a T-shirt), in costume (a chef, a Roman, a
+// mountain gorilla) or drawn (a watercolour, two cartoons). The nine below are the photo-style faces in a blazer,
+// a smart shirt or a blouse, with a mix of ages from about 28 to about 58, so the people a candidate meets
+// look like people who interview. The same nine are shown on the home page, /video-interview and /pricing
+// (public/interviewers/, packages/seo/video-interviewers.js), so a face changed here is changed there: run
+// scripts/interviewers/make-photos.mjs, which reads this table, and raise INTERVIEWER_ASSET_VERSION.
+//
+// The first interviewer is the one every page shows first and the one a candidate meets in their first
+// interview, so the most formal face (Mei: black blazer, glass-walled office) plays interviewer 1.
+//
+// Honest gaps in the match, because the roster's descriptions are more specific than a fixed gallery:
+//   - Amara O. (1) is described as a Black woman with short natural curls in a charcoal blazer. No ready-made
+//     face is both that and professional, so Mei, who wears a black blazer over a white top and has short dark
+//     hair, plays her. A reference portrait for the exact Amara already exists in the repo
+//     (reference-portraits/character-01-amara.png); a custom face made from it is the way to get her.
+//   - Camila R. (5) is described with long dark wavy hair and a blazer. Sara has the curls and is the only
+//     photo-style Black woman in the gallery, but she wears a knitted jumper, not a blazer: she is the one
+//     relaxed look of the nine, kept for that reason, and the first thing a custom face would replace.
+//   - Leila H. (7) is described with a hijab; no preset face wears one. Zahra is the closest in look.
+//   - Smaller differences: Rajiv M. (2) is described in a navy suit and wire-frame glasses, and Victor wears a dark
+//     jumper without glasses; Peter H. (4) is described as 50 to 55 and Hank looks nearer 40. Differences like
+//     these show only in the picture, never in anything said.
 import { INTERVIEWER_CHARACTERS } from '../interviewer-persona.js'
 import { getInternalLook } from './internal/looks.js'
 import { internalFaceId } from './internal/internal-provider.js'
@@ -40,11 +57,11 @@ import { internalFaceId } from './internal/internal-provider.js'
  * Simli's gallery, kept so the pairing can be checked by eye.
  */
 export const SIMLI_PRESET_FACES = Object.freeze({
-  1: Object.freeze({ name: 'Sara', id: 'f735e62c-dce7-4c0b-8e85-1c7e21774c45' }),
+  1: Object.freeze({ name: 'Mei', id: '084479bf-de7c-4df0-8d9c-5484193ecd27' }),
   2: Object.freeze({ name: 'Victor', id: '3bad681f-1b4a-4507-bc54-fbc675c191b7' }),
   3: Object.freeze({ name: 'Tina', id: '66d1f5af-9b9b-49e2-a97f-6f5f3d59a2d5' }),
   4: Object.freeze({ name: 'Hank', id: '9fcd5739-bf66-49a5-b525-d02d7f0bc2fc' }),
-  5: Object.freeze({ name: 'Elena', id: '80459b57-2d66-4ca7-8682-59e1c649bc53' }),
+  5: Object.freeze({ name: 'Sara', id: 'f735e62c-dce7-4c0b-8e85-1c7e21774c45' }),
   6: Object.freeze({ name: 'Jordan', id: '3dcb9c78-8822-4e6e-913f-b629c602524a' }),
   7: Object.freeze({ name: 'Zahra', id: 'a6d08e06-038a-4b32-84ae-b02e0f0f1140' }),
   8: Object.freeze({ name: 'Daniel', id: '03ce3ee8-db97-4150-a333-8f643d48fee9' }),

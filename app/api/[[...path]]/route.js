@@ -1718,6 +1718,14 @@ async function handler(request, { params }) {
         if (billingOp.audit) await auditLog({ userId, action: billingOp.audit.action, resource: billingOp.audit.resource, details: billingOp.audit.details, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
         return cors(NextResponse.json(billingOp.body, { status: billingOp.status }))
       }
+      // ---- Admin: the interviewer clip maker (the nine short talking videos shown on the home, Video interview and Pricing pages) ----
+      // Behind the guard above; the actor is always the signed-in admin. Returns null for any route that is not one of these.
+      const { adminClipRoute } = await import('@/services/interview/avatar/clip-admin')
+      const clipOp = await adminClipRoute({ route, method, url: request.url, readBody: () => request.json(), actor: userId })
+      if (clipOp) {
+        if (clipOp.audit) await auditLog({ userId, action: clipOp.audit.action, resource: clipOp.audit.resource, details: clipOp.audit.details, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json(clipOp.body, { status: clipOp.status }))
+      }
       // ---- Admin users management (super_admin only) ----
       if (route === '/admin/users/list' && method === 'GET') return cors(NextResponse.json({ items: await adminUsersService.list() }))
       if (route === '/admin/users/add' && method === 'POST') { const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
