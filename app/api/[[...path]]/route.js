@@ -10,8 +10,9 @@ import { companiesService } from '@/services/companies/companies.service'
 import { coachService } from '@/services/coach/coach.service'
 import { analyticsService } from '@/services/analytics/analytics.service'
 import { reportsService } from '@/services/reports/reports.service'
-import { pricingService, subscriptionService, isAdmin } from '@/services/billing/pricing.service'
-import { isAdminUser, adminUsersService } from '@/services/admin/admin-users.service'
+import { pricingService, subscriptionService } from '@/services/billing/pricing.service'
+import { adminUsersService } from '@/services/admin/admin-users.service'
+import { canOpenAdmin, canManageAdmins, describeAdminAccess } from '@/services/admin/admin-access'
 import { renderAtsReportPdf, renderCareerReportPdf, renderCoverLetterPdf, renderResumePdf } from '@/services/pdf/pdf.service.jsx'
 import { successProbabilityService } from '@/services/intelligence/success-probability.service'
 import { coverLetterService } from '@/services/intelligence/cover-letter.service'
@@ -1702,9 +1703,11 @@ async function handler(request, { params }) {
 
     // ---- Admin (pricing + usage) ----
     if (route.startsWith('/admin/')) {
-      const user = await currentUser()
-      const email = user?.emailAddresses?.[0]?.emailAddress
-      const allowed = await isAdminUser({ userId, email }) || isAdmin({ userId, email })
+      // Identity is only ever the signed-in Clerk id and that same person's Clerk user (see services/admin/admin-access.js: a verified
+      // PRIMARY e-mail address only). If the Clerk lookup fails the user is treated as unknown, which can only deny, never open.
+      let user = null
+      try { user = await currentUser() } catch { user = null }
+      const allowed = await canOpenAdmin({ userId, user })
       if (!allowed) return cors(NextResponse.json({ error: 'Forbidden' }, { status: 403 }))
       // The `admin` bucket has existed in lib/rate-limit.js's LIMITS since
       // before this round but was never actually applied to any /admin/*
@@ -1743,12 +1746,20 @@ async function handler(request, { params }) {
         }
         return cors(NextResponse.json(userDataOp.body, { status: userDataOp.status }))
       }
-      // ---- Admin users management (super_admin only) ----
+      // ---- Admin users management (the owner, or a super admin when the saved list is in use) ----
+      // Only the owner (named in the Render settings) or, when the saved list is in use, a saved super admin may change who is on the
+      // list. A plain admin cannot add anyone or promote anyone. A refusal is written to the audit log.
+      const rosterGate = async () => {
+        if (await canManageAdmins({ userId, user })) return null
+        await auditLog({ userId, action: 'admin.roster_denied', resource: route, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        return cors(NextResponse.json({ error: 'Only a super admin can change who has admin access.' }, { status: 403 }))
+      }
+      if (route === '/admin/access-report' && method === 'GET') return cors(NextResponse.json(await describeAdminAccess({ userId, user })))
       if (route === '/admin/users/list' && method === 'GET') return cors(NextResponse.json({ items: await adminUsersService.list() }))
-      if (route === '/admin/users/add' && method === 'POST') { const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
+      if (route === '/admin/users/add' && method === 'POST') { const denied = await rosterGate(); if (denied) return denied; const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
       const admatch = route.match(/^\/admin\/users\/([^/]+)$/)
-      if (admatch && method === 'DELETE') { await auditLog({ userId, action: 'admin.remove', resource: admatch[1], ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.remove(admatch[1], userId))) }
-      if (admatch && method === 'PATCH') { const b = await request.json(); await auditLog({ userId, action: 'admin.role_change', resource: admatch[1], details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.setRole(admatch[1], b.role, userId))) }
+      if (admatch && method === 'DELETE') { const denied = await rosterGate(); if (denied) return denied; await auditLog({ userId, action: 'admin.remove', resource: admatch[1], ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.remove(admatch[1], userId))) }
+      if (admatch && method === 'PATCH') { const denied = await rosterGate(); if (denied) return denied; const b = await request.json(); await auditLog({ userId, action: 'admin.role_change', resource: admatch[1], details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.setRole(admatch[1], b.role, userId))) }
       if (route === '/admin/pricing' && method === 'GET') return cors(NextResponse.json({ items: await pricingService.list({ activeOnly: false }) }))
       if (route === '/admin/pricing' && method === 'POST') return cors(NextResponse.json(await pricingService.upsert(await request.json())))
       const rmp = route.match(/^\/admin\/pricing\/([^/]+)$/)
@@ -2079,10 +2090,9 @@ async function handler(request, { params }) {
 
     // ---- Me ----
     if (route === '/me/is-admin' && method === 'GET') {
-      const user = await currentUser()
-      const email = user?.emailAddresses?.[0]?.emailAddress
-      const dbAdmin = await isAdminUser({ userId, email })
-      return cors(NextResponse.json({ is_admin: dbAdmin || isAdmin({ userId, email }) }))
+      let user = null
+      try { user = await currentUser() } catch { user = null }
+      return cors(NextResponse.json({ is_admin: await canOpenAdmin({ userId, user }) }))
     }
     // The person's own details: the welcome step, the Settings card and the offers switch (see services/users/me-profile-route.js).
     // The id is always the verified session's; nothing in the body is read as an id, an e-mail address, a plan or an admin flag.

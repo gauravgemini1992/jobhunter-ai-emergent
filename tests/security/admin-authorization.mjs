@@ -54,6 +54,20 @@
 //   (8) non-admin role → denied                 -> F
 //   (9) missing admin configuration → denied    -> E1
 //
+// Nov 2026 "only the owner is ever an admin" lockdown (M-Q below). The audit behind it found four ways somebody other than
+// the owner could, in principle, end up with admin:
+//   W1) the e-mail match accepted ANY address on the person's account (the gate read `emailAddresses[0]`, whatever its state),
+//       so an address that was never confirmed could match the allowlist. Now only the VERIFIED PRIMARY address counts.
+//   W2) anybody who was an admin could add another admin (or promote one to super admin) through /admin/users/add and
+//       PATCH /admin/users/:id. Now only the owner (named in the Render settings) or, if the in-app list is switched on,
+//       a super admin can change the list, and while the Render settings name the owner the in-app list grants nothing.
+//   W3) a record saved because the settings list once named someone ("source: env") kept granting access after that person
+//       was taken OFF the settings list. Such records are now inert, and are never written over a hand-made one.
+//   W4) old records carried over from earlier test accounts (admin_users is migrated verbatim) still granted admin.
+//       While ADMIN_USER_IDS / ADMIN_EMAILS name the owner, no saved record can grant anything.
+// Sections:  M) verified primary address only   N) the settings list rules and saved records   O) who may change the list
+//            P) static: no admin route outside the guard, no bypass flags, no other admin page/route   Q) the access report
+//
 // Run with: node tests/security/admin-authorization.mjs
 
 import { readFileSync } from 'node:fs'
@@ -74,7 +88,20 @@ function assert(cond, label) {
 class FakeAdminUsersCollection {
   constructor(seed = []) { this.docs = seed.map(d => ({ ...d })) }
   async findOne(query) { return this.docs.find(d => Object.entries(query).every(([k, v]) => d[k] === v)) || null }
-  async countDocuments(query = {}) { return this.docs.filter(d => Object.entries(query).every(([k, v]) => d[k] === v)).length }
+  async countDocuments(query = {}) {
+    // Supports plain equality and the one operator the service uses ({ userId: { $ne: x } }).
+    return this.docs.filter(d => Object.entries(query).every(([k, v]) => (v && typeof v === 'object' && '$ne' in v) ? d[k] !== v.$ne : d[k] === v)).length
+  }
+  async deleteOne(query) {
+    const i = this.docs.findIndex(d => Object.entries(query).every(([k, v]) => d[k] === v))
+    if (i >= 0) this.docs.splice(i, 1)
+    return { deletedCount: i >= 0 ? 1 : 0 }
+  }
+  find() {
+    const rows = this.docs.map(d => ({ ...d }))
+    const chain = { sort() { return chain }, project() { return chain }, async toArray() { return rows } }
+    return chain
+  }
   async updateOne(query, update, opts = {}) {
     let doc = this.docs.find(d => Object.entries(query).every(([k, v]) => d[k] === v))
     if (!doc) {
@@ -110,7 +137,7 @@ function reseed(docs) {
 // Save/restore the real env — these vars are read fresh on every call (not
 // cached at import time), so toggling them per-test is safe and each test
 // starts from a clean slate.
-const ENV_KEYS = ['ADMIN_USER_IDS', 'ADMIN_EMAILS', 'ADMIN_BOOTSTRAP_ENABLED']
+const ENV_KEYS = ['ADMIN_USER_IDS', 'ADMIN_EMAILS', 'ADMIN_BOOTSTRAP_ENABLED', 'ADMIN_ALLOW_DB_ROSTER']
 const savedEnv = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]))
 function setEnv(vals) {
   for (const k of ENV_KEYS) {
@@ -127,6 +154,8 @@ function restoreEnv() {
 
 const { isAdminUser } = await import('../../services/admin/admin-users.service.js')
 const { isAdmin } = await import('../../services/billing/pricing.service.js')
+const { adminUsersService } = await import('../../services/admin/admin-users.service.js')
+const { verifiedPrimaryEmail, canOpenAdmin, canManageAdmins, describeAdminAccess } = await import('../../services/admin/admin-access.js')
 const { getVisibleNavGroups } = await import('../../packages/config/navigation.js')
 
 // The EXACT expression route.js:1531 and admin/layout.jsx:15-16 both use to
@@ -183,10 +212,10 @@ async function run() {
   const layoutSrc = readFileSync(new URL('../../app/(dashboard)/admin/layout.jsx', import.meta.url), 'utf8')
   const adminSvcSrc = readFileSync(new URL('../../services/admin/admin-users.service.js', import.meta.url), 'utf8')
   assert(routeSrc.includes("const { userId } = await auth()"), "D2: route.js still derives userId from Clerk's auth(), not the request body")
-  assert(routeSrc.includes('const allowed = await isAdminUser({ userId, email }) || isAdmin({ userId, email })'), "D3: route.js's admin gate still calls isAdminUser/isAdmin with the bare {userId,email} identifiers, not a spread of any request-derived object")
+  assert(routeSrc.includes('const allowed = await canOpenAdmin({ userId, user })'), "D3: route.js's admin gate calls canOpenAdmin with the bare Clerk userId and the Clerk user object, not a spread of any request-derived object")
   assert(layoutSrc.includes("const { userId } = await auth()"), "D4: admin/layout.jsx still derives userId from Clerk's auth(), not the request body")
-  assert(layoutSrc.includes('const dbAdmin = await isAdminUser({ userId, email })'), "D5: admin/layout.jsx's gate still calls isAdminUser with the bare {userId,email} identifiers")
-  assert(layoutSrc.includes("if (!dbAdmin && !isAdmin({ userId, email })) redirect('/dashboard')"), 'D6: admin/layout.jsx still redirects to /dashboard when neither check passes')
+  assert(layoutSrc.includes('await canOpenAdmin({ userId, user: u })'), "D5: admin/layout.jsx's gate calls canOpenAdmin with the bare Clerk userId and the Clerk user object")
+  assert(layoutSrc.includes("if (!(await canOpenAdmin({ userId, user: u }))) redirect('/dashboard')"), 'D6: admin/layout.jsx still redirects to /dashboard when the check does not pass')
   assert(adminSvcSrc.includes('export async function isAdminUser({ userId, email }) {'), 'D7: isAdminUser() still only ever destructures {userId,email} from its argument — no other client-suppliable field (e.g. a forged "role" or "isAdmin" flag) is even readable inside it')
 
   // ============== E: missing admin configuration denies access ==============
@@ -272,6 +301,310 @@ async function run() {
   assert(adminItemVisible(getVisibleNavGroups({ isAdmin: true })) === true, 'L3: a genuine admin (isAdmin:true) still gets the "admin" nav item — the fix does not regress the real admin\'s own navigation')
   const settingsStillThere = getVisibleNavGroups({ isAdmin: false }).some(g => g.items.some(i => i.key === 'settings'))
   assert(settingsStillThere === true, 'L4: filtering out the admin-only item never removes unrelated, non-gated items (e.g. Settings) from the same group')
+
+  // ============================================================================================================
+  // M: only the VERIFIED PRIMARY e-mail address can match the allowlist (W1)
+  // ============================================================================================================
+  // These objects have the shape of Clerk's backend `User` (primaryEmailAddressId, emailAddresses[] with a
+  // `verification` that is null or { status }, and the primaryEmailAddress getter).
+  const em = (id, emailAddress, status) => ({ id, emailAddress, verification: status === null ? null : { status, strategy: 'email_code' } })
+  const clerkUser = ({ id = 'user_x', primary = 'idn_1', emails } = {}) => {
+    const list = emails || [em('idn_1', 'someone@ncj.example', 'verified')]
+    return { id, primaryEmailAddressId: primary, emailAddresses: list, primaryEmailAddress: list.find(e => e.id === primary) || null }
+  }
+
+  setEnv({ ADMIN_EMAILS: 'boss@ncj.example' })
+  reseed([])
+  const verifiedBoss = clerkUser({ id: 'user_boss', emails: [em('idn_1', 'boss@ncj.example', 'verified')] })
+  assert(verifiedPrimaryEmail(verifiedBoss) === 'boss@ncj.example', 'M1: a verified primary address is returned')
+  assert(await canOpenAdmin({ userId: 'user_boss', user: verifiedBoss }) === true, 'M2: the owner, with a verified primary address on the settings list, can open Admin')
+  for (const status of ['unverified', 'transferable', 'failed', 'expired']) {
+    const u = clerkUser({ id: 'user_imp', emails: [em('idn_1', 'boss@ncj.example', status)] })
+    assert(verifiedPrimaryEmail(u) === '' && await canOpenAdmin({ userId: 'user_imp', user: u }) === false, `M3: a primary address in state "${status}" is never used, so it cannot match the allowlist`)
+  }
+  const noVerification = clerkUser({ id: 'user_imp2', emails: [em('idn_1', 'boss@ncj.example', null)] })
+  assert(verifiedPrimaryEmail(noVerification) === '' && await canOpenAdmin({ userId: 'user_imp2', user: noVerification }) === false, 'M4: an address with no verification record at all is never used')
+  const secondaryOnly = clerkUser({ id: 'user_sec', primary: 'idn_2', emails: [em('idn_1', 'boss@ncj.example', 'verified'), em('idn_2', 'own@elsewhere.example', 'verified')] })
+  assert(verifiedPrimaryEmail(secondaryOnly) === 'own@elsewhere.example', 'M5a: the PRIMARY address is the one used, not the first in the list')
+  assert(await canOpenAdmin({ userId: 'user_sec', user: secondaryOnly }) === false, 'M5b: a verified but NON-primary address that is on the allowlist does not open Admin')
+  const sneaky = clerkUser({ id: 'user_sneaky', primary: 'idn_2', emails: [em('idn_1', 'boss@ncj.example', 'unverified'), em('idn_2', 'sneaky@evil.example', 'verified')] })
+  assert(await canOpenAdmin({ userId: 'user_sneaky', user: sneaky }) === false, 'M6: an unconfirmed allowlisted address sitting FIRST in the list (what emailAddresses[0] used to read) does not open Admin while the primary address is someone else\'s')
+
+  setEnv({ ADMIN_USER_IDS: 'user_owner' })
+  const ownerUnverified = clerkUser({ id: 'user_owner', emails: [em('idn_1', 'o@ncj.example', 'unverified')] })
+  assert(await canOpenAdmin({ userId: 'user_owner', user: ownerUnverified }) === true, 'M7a: the user-id allowlist does not depend on e-mail verification (a Clerk id cannot be typed in by someone else)')
+  assert(await canOpenAdmin({ userId: 'user_owner', user: null }) === true, 'M7b: ... nor on the Clerk user lookup succeeding')
+
+  setEnv({ ADMIN_EMAILS: '  Gaurav.Gemini1992@Gmail.com ' })
+  const gaurav = clerkUser({ id: 'user_g', emails: [em('idn_1', 'GAURAV.GEMINI1992@gmail.com', 'verified')] })
+  assert(await canOpenAdmin({ userId: 'user_g', user: gaurav }) === true, 'M8: matching stays case- and whitespace-insensitive on both sides (exact match otherwise)')
+  const lookalike = clerkUser({ id: 'user_g2', emails: [em('idn_1', 'gaurav.gemini1992@gmail.com.evil.example', 'verified')] })
+  assert(await canOpenAdmin({ userId: 'user_g2', user: lookalike }) === false, 'M8b: a look-alike address is denied (no prefix or suffix matching)')
+
+  assert(await canOpenAdmin({}) === false && await canOpenAdmin() === false, 'M9a: no identity at all is denied')
+  assert(await canOpenAdmin({ userId: '', user: gaurav }) === false, 'M9b: an empty userId is denied even with a matching verified address')
+  assert(await canOpenAdmin({ userId: 'user_g3', user: null }) === false, 'M9c: a signed-in id with no user record and no id on the list is denied')
+
+  const noGetter = { id: 'user_boss', primaryEmailAddressId: 'idn_9', emailAddresses: [em('idn_9', 'boss@ncj.example', 'verified')] }
+  assert(verifiedPrimaryEmail(noGetter) === 'boss@ncj.example', 'M10a: the primary address is found by id when the primaryEmailAddress getter is absent')
+  const noPrimary = { id: 'user_boss', primaryEmailAddressId: null, primaryEmailAddress: null, emailAddresses: [em('idn_1', 'boss@ncj.example', 'verified')] }
+  assert(verifiedPrimaryEmail(noPrimary) === '', 'M10b: with no primary address set, nothing is used (there is no fall-back to the first address)')
+  setEnv({ ADMIN_EMAILS: 'boss@ncj.example' })
+  assert(await canOpenAdmin({ userId: 'user_attacker', user: verifiedBoss }) === false, 'M11: a Clerk user object that belongs to a DIFFERENT id than the signed-in one is not used (identity mismatch ignores the address)')
+
+  // ============================================================================================================
+  // N: the settings list rules and saved records (W3, W4)
+  // ============================================================================================================
+  setEnv({ ADMIN_EMAILS: 'boss@ncj.example' })
+  reseed([{ userId: 'user_stray', email: 'stray@ncj.example', role: 'super_admin', active: true }]) // an old record: no `source`
+  assert(await allowed({ userId: 'user_stray', email: 'stray@ncj.example' }) === false, 'N1: while the settings list names the owner, an OLD saved super-admin record for someone else grants nothing')
+  reseed([{ userId: 'user_manual', email: 'manual@ncj.example', role: 'admin', active: true, source: 'manual', addedBy: 'user_somebody' }])
+  assert(await allowed({ userId: 'user_manual', email: 'manual@ncj.example' }) === false, 'N2: ... and neither does a hand-added record')
+  assert(await allowed({ userId: 'user_boss', email: 'boss@ncj.example' }) === true, 'N2b: the owner on the settings list still gets in, with those records present')
+
+  setEnv({ ADMIN_EMAILS: 'boss@ncj.example', ADMIN_ALLOW_DB_ROSTER: 'true' })
+  reseed([
+    { userId: 'user_manual', role: 'admin', active: true, source: 'manual' },
+    { userId: 'user_mirror', role: 'super_admin', active: true, source: 'env' },
+    { userId: 'user_off', role: 'admin', active: false, source: 'manual' },
+    { userId: 'user_foreign', role: 'support', active: true, source: 'manual' },
+  ])
+  assert(await allowed({ userId: 'user_manual', email: '' }) === true, 'N3a: with the in-app list explicitly switched on (ADMIN_ALLOW_DB_ROSTER=true) a hand-added record grants access')
+  assert(await allowed({ userId: 'user_mirror', email: '' }) === false, 'N3b: ... but a record that only mirrors the settings list (source env) never grants access on its own')
+  assert(await allowed({ userId: 'user_off', email: '' }) === false, 'N3c: ... an inactive record is denied')
+  assert(await allowed({ userId: 'user_foreign', email: '' }) === false, 'N3d: ... a record with a foreign role is denied')
+  setEnv({ ADMIN_EMAILS: 'boss@ncj.example', ADMIN_ALLOW_DB_ROSTER: 'yes' })
+  assert(await allowed({ userId: 'user_manual', email: '' }) === false, 'N3e: only the exact word "true" switches the in-app list on')
+
+  setEnv({})
+  reseed([
+    { userId: 'user_legacy', role: 'admin', active: true },
+    { userId: 'user_mirror', role: 'super_admin', active: true, source: 'env' },
+  ])
+  assert(await allowed({ userId: 'user_legacy', email: '' }) === true, 'N4a: with NO settings list configured at all, records still work as they always have (nobody is locked out of an unconfigured site)')
+  assert(await allowed({ userId: 'user_mirror', email: '' }) === false, 'N4b: ... except records that only mirror a settings list, which is no longer there')
+
+  setEnv({ ADMIN_USER_IDS: 'user_boss' })
+  reseed([{ userId: 'user_boss', email: 'boss@ncj.example', role: 'admin', active: true, source: 'manual', addedBy: 'user_x' }])
+  assert(await allowed({ userId: 'user_boss', email: '' }) === true, 'N5a: a person who is on the settings list gets in')
+  const keptDoc = fakeCol.docs.find(d => d.userId === 'user_boss')
+  assert(keptDoc.role === 'admin' && keptDoc.source === 'manual' && keptDoc.addedBy === 'user_x', 'N5b: letting them in does not overwrite their existing record (role/source stay as they were)')
+  reseed([])
+  assert(await allowed({ userId: 'user_boss', email: '' }) === true, 'N5c: first time in, a mirror record is created for the roster view')
+  const mirror = fakeCol.docs.find(d => d.userId === 'user_boss')
+  assert(mirror && mirror.source === 'env' && mirror.role === 'super_admin', 'N5d: ... marked source env')
+  setEnv({ ADMIN_USER_IDS: 'user_other' })
+  assert(await allowed({ userId: 'user_boss', email: '' }) === false, 'N6a: once the person is taken off the settings list, their old mirror record no longer lets them in')
+  setEnv({ ADMIN_USER_IDS: 'user_other', ADMIN_ALLOW_DB_ROSTER: 'true' })
+  assert(await allowed({ userId: 'user_boss', email: '' }) === false, 'N6b: ... even with the in-app list switched on')
+
+  setEnv({ ADMIN_BOOTSTRAP_ENABLED: 'true' })
+  reseed([])
+  assert(await allowed({ userId: 'user_first', email: '' }) === true, 'N7a: bootstrap still works exactly as before on a site with no settings list and an empty roster (explicit opt-in only)')
+  setEnv({ ADMIN_USER_IDS: 'user_boss', ADMIN_BOOTSTRAP_ENABLED: 'true' })
+  reseed([])
+  assert(await allowed({ userId: 'user_first', email: '' }) === false && fakeCol.docs.length === 0, 'N7b: with a settings list, the bootstrap flag does nothing at all: nobody is let in and nothing is written')
+
+  setEnv({ ADMIN_USER_IDS: 'user_boss' })
+  class ThrowingCollection extends FakeAdminUsersCollection { async updateOne() { throw new Error('database down') } async findOne() { throw new Error('database down') } }
+  global[GLOBAL_KEY].db = new FakeDb(new ThrowingCollection())
+  assert(await allowed({ userId: 'user_boss', email: '' }) === true, 'N8a: the owner on the settings list still gets in when the database cannot be written (the record is only for display)')
+  assert(await allowed({ userId: 'user_notboss', email: '' }) === false, 'N8b: ... and a stranger is denied, never let in by an error')
+  reseed([])
+
+  // ============================================================================================================
+  // O: who may change the admin list (W2)
+  // ============================================================================================================
+  const asUser = (id, email) => clerkUser({ id, emails: [em('idn_1', email || `${id}@ncj.example`, 'verified')] })
+  setEnv({ ADMIN_USER_IDS: 'user_owner' })
+  reseed([{ userId: 'user_strayAdmin', role: 'super_admin', active: true, source: 'manual' }, { userId: 'user_plain', role: 'admin', active: true, source: 'manual' }])
+  assert(await canManageAdmins({ userId: 'user_owner', user: asUser('user_owner') }) === true, 'O1a: the owner (settings list) may manage the admin list')
+  assert(await canManageAdmins({ userId: 'user_strayAdmin', user: asUser('user_strayAdmin') }) === false, 'O1b: while the settings list names the owner, a saved SUPER ADMIN record cannot manage the list')
+  assert(await canManageAdmins({ userId: 'user_plain', user: asUser('user_plain') }) === false, 'O1c: ... nor can a saved plain admin record')
+  assert(await canManageAdmins({ userId: 'user_nobody', user: asUser('user_nobody') }) === false, 'O1d: ... nor an ordinary user')
+  const addLocked = await adminUsersService.add({ userId: 'user_new', email: 'new@ncj.example', role: 'super_admin', addedBy: 'user_owner' })
+  assert(addLocked.ok === false && addLocked.reason === 'roster_locked' && !fakeCol.docs.some(d => d.userId === 'user_new'), 'O1e: adding someone to the list is refused (roster_locked) and writes nothing while the settings list rules')
+  const roleLocked = await adminUsersService.setRole('user_plain', 'super_admin', 'user_owner')
+  assert(roleLocked.ok === false && roleLocked.reason === 'roster_locked' && fakeCol.docs.find(d => d.userId === 'user_plain').role === 'admin', 'O1f: promoting someone is refused (roster_locked) and changes nothing')
+  const removed = await adminUsersService.remove('user_strayAdmin', 'user_owner')
+  assert(removed.ok === true && !fakeCol.docs.some(d => d.userId === 'user_strayAdmin'), 'O1g: the owner can still REMOVE an old record (taking access away is always allowed)')
+
+  setEnv({ ADMIN_USER_IDS: 'user_owner', ADMIN_ALLOW_DB_ROSTER: 'true' })
+  reseed([
+    { userId: 'user_superManual', role: 'super_admin', active: true, source: 'manual' },
+    { userId: 'user_plain', role: 'admin', active: true, source: 'manual' },
+    { userId: 'user_mirrorSuper', role: 'super_admin', active: true, source: 'env' },
+    { userId: 'user_offSuper', role: 'super_admin', active: false, source: 'manual' },
+  ])
+  assert(await canManageAdmins({ userId: 'user_owner', user: asUser('user_owner') }) === true, 'O2a: with the in-app list switched on, the owner may manage it')
+  assert(await canManageAdmins({ userId: 'user_superManual', user: asUser('user_superManual') }) === true, 'O2b: ... and so may a hand-added super admin')
+  assert(await canOpenAdmin({ userId: 'user_plain', user: asUser('user_plain') }) === true && await canManageAdmins({ userId: 'user_plain', user: asUser('user_plain') }) === false, 'O2c: a plain admin can open Admin but cannot change the list (no self-promotion, no adding friends)')
+  assert(await canManageAdmins({ userId: 'user_mirrorSuper', user: asUser('user_mirrorSuper') }) === false, 'O2d: a leftover mirror record of someone no longer on the settings list cannot manage the list')
+  assert(await canManageAdmins({ userId: 'user_offSuper', user: asUser('user_offSuper') }) === false, 'O2e: an inactive super admin cannot manage the list')
+  assert(await canManageAdmins({ userId: 'user_nobody', user: asUser('user_nobody') }) === false, 'O2f: an ordinary user cannot')
+  const addOk = await adminUsersService.add({ userId: 'user_new', email: 'new@ncj.example', role: 'admin', addedBy: 'user_owner' })
+  assert(addOk.ok === true && fakeCol.docs.some(d => d.userId === 'user_new' && d.source === 'manual' && d.role === 'admin'), 'O2g: with the in-app list switched on, adding works and is stored as a hand-made record')
+
+  setEnv({})
+  reseed([{ userId: 'user_superManual', role: 'super_admin', active: true, source: 'manual' }, { userId: 'user_plain', role: 'admin', active: true, source: 'manual' }])
+  assert(await canManageAdmins({ userId: 'user_superManual', user: asUser('user_superManual') }) === true, 'O3a: with no settings list at all, a super admin record may manage the list (as before)')
+  assert(await canManageAdmins({ userId: 'user_plain', user: asUser('user_plain') }) === false, 'O3b: ... and a plain admin record may not')
+  assert(await canManageAdmins({}) === false, 'O3c: no identity, no management')
+
+  // ============================================================================================================
+  // P: static checks. Nothing admin can sit outside the guard, no bypass switch, no second door.
+  // ============================================================================================================
+  const lines = routeSrc.split('\n')
+  const guardAt = lines.findIndex(l => l === "    if (route.startsWith('/admin/')) {")
+  assert(guardAt > 0, 'P1a: the single admin guard block exists in route.js')
+  let guardEnd = -1
+  for (let i = guardAt + 1; i < lines.length; i++) if (lines[i] === '    }') { guardEnd = i; break }
+  assert(guardEnd - guardAt > 200, `P1b: the guard block is the large one that holds the admin routes (${guardEnd - guardAt} lines)`)
+  const outside = []
+  lines.forEach((l, i) => { if ((i < guardAt || i > guardEnd) && /['"`]\/admin(\/|['"`])/.test(l)) outside.push(i + 1) })
+  assert(outside.length === 0, `P1c: no '/admin...' route literal exists outside the guard block${outside.length ? ' (lines ' + outside.join(', ') + ')' : ''}`)
+  const guardHead = lines.slice(guardAt, guardAt + 12).join('\n')
+  assert(/canOpenAdmin\(\{ userId, user \}\)/.test(guardHead) && /Forbidden/.test(guardHead) && /status: 403/.test(guardHead), 'P2: the first thing the guard does is canOpenAdmin and a 403 on no')
+  const beforeGate = lines.slice(guardAt + 1, guardAt + 12).join('\n')
+  assert(!/return cors\(NextResponse\.json\(\s*await/.test(beforeGate.split('Forbidden')[0] || ''), 'P2b: nothing is served before the check')
+  assert(/rosterGate/.test(routeSrc) && /Only a super admin can change who has admin access\./.test(routeSrc), 'P3a: route.js has the roster gate with the plain-words refusal')
+  for (const needle of ["route === '/admin/users/add'", "admatch && method === 'DELETE'", "admatch && method === 'PATCH'"]) {
+    const line = lines.find(l => l.includes(needle)) || ''
+    assert(/rosterGate\(\)/.test(line) && line.indexOf('rosterGate()') < line.indexOf('adminUsersService'), `P3b: ${needle} asks rosterGate() before it touches the list`)
+  }
+  assert(lines.some(l => l.includes("route === '/admin/access-report'") && l.includes('describeAdminAccess')), 'P3c: the owner-only access report route exists inside the guard')
+  const meBlock = routeSrc.slice(routeSrc.indexOf("route === '/me/is-admin'"), routeSrc.indexOf("route === '/me/is-admin'") + 400)
+  assert(/canOpenAdmin\(\{ userId, user \}\)/.test(meBlock), 'P4: /me/is-admin (what shows the Admin link) uses the same canOpenAdmin check')
+  assert(!/emailAddresses\??\.\[0\]/.test(routeSrc), 'P5a: route.js no longer reads emailAddresses[0] anywhere')
+  assert(!/emailAddresses\??\.\[0\]/.test(layoutSrc) && !/emailAddresses\??\.\[0\]/.test(adminSvcSrc), 'P5b: neither the admin layout nor the admin service reads emailAddresses[0]')
+  assert(!/isAdmin\(\{ userId, email \}\)/.test(routeSrc) && !/isAdmin\(\{ userId, email \}\)/.test(layoutSrc), 'P5c: the old gate expression is gone from the route and the layout')
+
+  const { readdirSync, statSync } = await import('node:fs')
+  const walk = (dir, out = []) => {
+    for (const name of readdirSync(dir)) {
+      if (name === 'node_modules' || name === '.next' || name === '.git') continue
+      const full = dir + '/' + name
+      const st = statSync(full)
+      if (st.isDirectory()) walk(full, out); else out.push(full)
+    }
+    return out
+  }
+  const root = new URL('../../', import.meta.url).pathname.replace(/\/$/, '')
+  const appFiles = walk(root + '/app').map(f => f.slice(root.length + 1))
+  const adminDirs = new Set(appFiles.map(f => f.split('/')).filter(parts => parts.slice(0, -1).includes('admin')).map(parts => parts.slice(0, parts.indexOf('admin') + 1).join('/')))
+  assert([...adminDirs].every(d => d === 'app/(dashboard)/admin'), `P6a: every page folder named admin lives under app/(dashboard)/admin, behind its layout (found: ${[...adminDirs].join(', ')})`)
+  assert(!appFiles.some(f => /^app\/\(dashboard\)\/admin\/.*\/?route\.(js|ts|mjs)$/.test(f)), 'P6b: no route handler lives inside the admin pages folder (it would skip the layout gate)')
+  assert(appFiles.includes('app/(dashboard)/admin/layout.jsx') && /canOpenAdmin/.test(layoutSrc), 'P6c: the admin layout exists and uses canOpenAdmin')
+  assert(appFiles.filter(f => /^app\/api\//.test(f) && /\/admin\//.test(f)).length === 0, 'P6d: there is no second API folder for admin; every admin API goes through the guarded catch-all')
+  const mwSrc = readFileSync(new URL('../../middleware.js', import.meta.url), 'utf8')
+  assert(mwSrc.includes("'/admin',") && mwSrc.includes("'/admin/:path*'"), 'P7: the sign-in middleware protects /admin and everything under it')
+  const bypass = /E2E_AUTH_BYPASS|AUTH_BYPASS|SKIP_AUTH|DISABLE_AUTH|NO_AUTH|BYPASS_AUTH|ADMIN_OVERRIDE|FORCE_ADMIN|IS_ADMIN_OVERRIDE/
+  const scanned = []
+  for (const dir of ['app', 'lib', 'services', 'packages', 'repositories', 'components', 'hooks']) {
+    for (const f of walk(root + '/' + dir)) {
+      if (!/\.(js|jsx|mjs|ts|tsx)$/.test(f)) continue
+      scanned.push(f)
+      if (bypass.test(readFileSync(f, 'utf8'))) assert(false, `P8: no auth-bypass or admin-override switch in application code (${f.slice(root.length + 1)})`)
+    }
+  }
+  assert(scanned.length > 300 && !bypass.test(mwSrc) && !bypass.test(routeSrc), `P8: no auth-bypass or admin-override switch anywhere in ${scanned.length} application files, the middleware or the route`)
+  const accessSrc = readFileSync(new URL('../../services/admin/admin-access.js', import.meta.url), 'utf8')
+  assert(!/process\.env\.(?!ADMIN_)/.test(accessSrc) && !/request|body|searchParams|headers/.test(accessSrc.replace(/\/\/.*$/gm, '')), 'P9: the access module reads only ADMIN_* settings and never anything from a request')
+
+  // P10 / P11: the older, weaker helper is not wired into anything, and the admin settings are read in exactly one place.
+  const importsLegacy = []
+  const readsSettings = []
+  for (const f of scanned) {
+    const text = readFileSync(f, 'utf8')
+    if (/import\s*\{[^}]*\bisAdmin\b[^}]*\}\s*from\s*['"][^'"]*pricing\.service/.test(text) || /\{[^}]*\bisAdmin\b[^}]*\}\s*=\s*await\s+import\(\s*['"][^'"]*pricing\.service/.test(text)) importsLegacy.push(f.slice(root.length + 1))
+    if (/\benv\.ADMIN_(USER_IDS|EMAILS)\b/.test(text)) readsSettings.push(f.slice(root.length + 1))
+  }
+  assert(importsLegacy.length === 0, `P10: no application file imports the legacy isAdmin helper from pricing.service${importsLegacy.length ? ' (' + importsLegacy.join(', ') + ')' : ''}`)
+  assert(readsSettings.sort().join(',') === 'services/admin/admin-users.service.js,services/billing/pricing.service.js', `P11: the Render admin list is read only by the one settings reader (and the unused legacy helper): ${readsSettings.join(', ')}`)
+
+  // ============================================================================================================
+  // Q: the access report the owner reads to check that only they can get in
+  // ============================================================================================================
+  setEnv({ ADMIN_EMAILS: 'gaurav.gemini1992@gmail.com', ADMIN_USER_IDS: 'user_2abcdefghijklmnop9xyz' })
+  reseed([
+    { userId: 'user_stray_1234567890', email: 'stray.person@example.com', role: 'super_admin', active: true, createdAt: '2026-09-01T00:00:00.000Z' },
+    { userId: 'user_2abcdefghijklmnop9xyz', email: 'gaurav.gemini1992@gmail.com', role: 'super_admin', active: true, source: 'env', createdAt: '2026-09-02T00:00:00.000Z' },
+  ])
+  const owner = clerkUser({ id: 'user_2abcdefghijklmnop9xyz', emails: [em('idn_1', 'gaurav.gemini1992@gmail.com', 'verified')] })
+  const report = await describeAdminAccess({ userId: 'user_2abcdefghijklmnop9xyz', user: owner })
+  const reportJson = JSON.stringify(report)
+  assert(report.mode === 'settings_only', 'Q1: with the settings list naming the owner, the access mode is settings_only')
+  assert(report.you.can_open_admin === true && report.you.via === 'settings_user_id' && report.you.email_verified === true, 'Q2: the report says how the reader got in (settings user id) and that the address is verified')
+  const stray = report.list.entries.find(e => e.source === 'older record')
+  assert(stray && stray.grants_access === false && /ignored/i.test(stray.note), 'Q3: an old super-admin record is listed and clearly marked as granting NOTHING')
+  assert(report.list.entries.filter(e => e.grants_access).length === 0, 'Q4: no saved record grants access in this mode')
+  assert(!reportJson.includes('gaurav.gemini1992') && !reportJson.includes('stray.person') && !reportJson.includes('user_2abcdefghijklmnop9xyz') && !reportJson.includes('user_stray_1234567890'), 'Q5: the report masks every address and id (it can be looked at over a shoulder)')
+  assert(report.settings.email_count === 1 && report.settings.user_id_count === 1 && report.settings.masked.some(m => /^ga\*+92@gmail\.com$/.test(m)), 'Q6: the report shows how many people the settings name, masked (ga***92@gmail.com)')
+  assert(report.findings.some(f => /ignored/i.test(f.message)) && !report.findings.some(f => f.severity === 'critical'), 'Q7: the one stray record is reported as an ignored leftover, and nothing critical is raised')
+
+  setEnv({})
+  reseed([{ userId: 'user_legacy', role: 'admin', active: true }])
+  const open = await describeAdminAccess({ userId: 'user_legacy', user: clerkUser({ id: 'user_legacy' }) })
+  assert(open.mode === 'list_only_no_settings' && open.findings.some(f => f.severity === 'critical' && /ADMIN_EMAILS|ADMIN_USER_IDS/.test(f.message)), 'Q8: with no settings list the report says so loudly (critical) and tells the owner which settings to fill in')
+  assert(open.you.via === 'saved_record' && open.list.entries[0].grants_access === true, 'Q9: ... and shows which saved record is the one letting people in')
+
+  setEnv({ ADMIN_USER_IDS: 'user_boss', ADMIN_BOOTSTRAP_ENABLED: 'true' })
+  reseed([])
+  const boot = await describeAdminAccess({ userId: 'user_boss', user: clerkUser({ id: 'user_boss' }) })
+  assert(boot.findings.some(f => f.severity === 'high' && /ADMIN_BOOTSTRAP_ENABLED/.test(f.message)), 'Q10: a bootstrap flag left switched on is reported as a high finding')
+
+  setEnv({ ADMIN_EMAILS: 'boss@ncj.example' })
+  const unverifiedBoss = clerkUser({ id: 'user_boss', emails: [em('idn_1', 'boss@ncj.example', 'unverified')] })
+  const lockedOut = await describeAdminAccess({ userId: 'user_boss', user: unverifiedBoss })
+  assert(lockedOut.you.can_open_admin === false && lockedOut.you.email_verified === false && lockedOut.findings.some(f => /verif/i.test(f.message)), 'Q11: a person whose address is on the list but not confirmed is told that is the reason')
+
+  // ============================================================================================================
+  // R: the older security-audit and beta-readiness reports tell the same story as the gate (one settings reader)
+  // ============================================================================================================
+  class FakeAuditCollection {
+    constructor(docs = []) { this.docs = docs }
+    async countDocuments() { return this.docs.length }
+    find() {
+      const rows = this.docs.map((d) => ({ ...d }))
+      const chain = { sort() { return chain }, limit() { return chain }, project() { return chain }, async toArray() { return rows } }
+      return chain
+    }
+  }
+  class FakeAuditDb {
+    constructor(adminDocs) { this.adminDocs = adminDocs }
+    collection(name) { return new FakeAuditCollection(name === 'admin_users' ? this.adminDocs : []) }
+  }
+  const { securityAudit, betaReadiness } = await import('../../services/security/audit.js')
+  const keepDb = global[GLOBAL_KEY].db
+  const withAuditDb = (docs) => { global[GLOBAL_KEY].db = new FakeAuditDb(docs) }
+  const checkNamed = (report, name) => report.checks.find((c) => c.name === name)
+  const REACH = 'At least one admin can reach /admin/*'
+
+  setEnv({ ADMIN_EMAILS: 'boss@ncj.example' })
+  withAuditDb([{ userId: 'user_old', role: 'super_admin', active: true }])
+  const auditStrict = await securityAudit()
+  assert(auditStrict.admin_env_allowlist_configured === true && auditStrict.admin_saved_list_honored === false && auditStrict.admin_roster_granting_count === 0, 'R1: with the Render list set, the audit says the saved list is not in use and that no saved record grants anything')
+  assert(auditStrict.findings.some((f) => /ignored/.test(f.message)) && !auditStrict.findings.some((f) => f.severity === 'critical'), 'R2: ... it reports the old record as an ignored leftover, and nothing critical')
+  const readyStrict = await betaReadiness()
+  assert(checkNamed(readyStrict, REACH).status === 'PASS' && /Render admin list configured/.test(checkNamed(readyStrict, REACH).detail), 'R3: beta readiness passes the "an admin can get in" check because of the Render list')
+
+  setEnv({})
+  withAuditDb([{ userId: 'user_old', role: 'admin', active: true }, { userId: 'user_off', role: 'admin', active: false }])
+  const auditCompat = await securityAudit()
+  assert(auditCompat.admin_env_allowlist_configured === false && auditCompat.admin_saved_list_honored === true && auditCompat.admin_roster_granting_count === 1, 'R4: with no Render list the audit counts only the saved records that can really open Admin (the switched-off one is not counted)')
+  assert(auditCompat.findings.some((f) => f.severity === 'critical' && /ADMIN_EMAILS|ADMIN_USER_IDS/.test(f.message)), 'R5: ... and says loudly, as critical, that the Render list is missing')
+  const readyCompat = await betaReadiness()
+  assert(checkNamed(readyCompat, REACH).status === 'PASS' && /1 saved admin record/.test(checkNamed(readyCompat, REACH).detail) && checkNamed(readyCompat, 'Admin access is limited to the Render list (default-deny posture)').status === 'WARNING', 'R6: beta readiness passes only because of the one working saved record, and warns that the Render list is not set')
+
+  withAuditDb([{ userId: 'user_off', role: 'admin', active: false }, { userId: 'user_mirror', role: 'super_admin', active: true, source: 'env' }])
+  const readyNone = await betaReadiness()
+  assert(checkNamed(readyNone, REACH).status === 'FAIL', 'R7: switched-off records and display mirrors do not count as a way in: with nothing else, the check fails')
+
+  setEnv({ ADMIN_USER_IDS: 'user_boss', ADMIN_BOOTSTRAP_ENABLED: 'true' })
+  withAuditDb([])
+  const auditBoot = await securityAudit()
+  assert(auditBoot.admin_bootstrap_enabled === true && auditBoot.findings.some((f) => f.severity === 'high' && /ADMIN_BOOTSTRAP_ENABLED/.test(f.message)), 'R8: a bootstrap flag left on is reported as a high finding')
+  global[GLOBAL_KEY].db = keepDb
 
   restoreEnv()
   if (failures > 0) {

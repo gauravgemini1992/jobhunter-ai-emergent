@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { LayoutDashboard, Bug, Brain, ThumbsUp, Gauge, Users, CreditCard, Plug, HeartPulse, ScrollText, Settings, Shield, Command, BarChart3, Rocket, Search, TrendingUp, Briefcase, DollarSign, Video } from 'lucide-react'
+import { LayoutDashboard, Bug, Brain, ThumbsUp, Gauge, Users, CreditCard, Plug, HeartPulse, ScrollText, Settings, Shield, ShieldCheck, Command, BarChart3, Rocket, Search, TrendingUp, Briefcase, DollarSign, Video } from 'lucide-react'
 import { cn } from '@/packages/utils/cn'
 
 export const ADMIN_NAV = [
@@ -14,6 +14,7 @@ export const ADMIN_NAV = [
   { key: 'beta-readiness', label: 'Beta Readiness', icon: Gauge,        href: '/admin/beta-readiness' },
   { key: 'waitlist',    label: 'Beta Waitlist',   icon: Users,           href: '/admin/waitlist' },
   { key: 'security-audit', label: 'Security Audit', icon: Shield,       href: '/admin/security-audit' },
+  { key: 'access',      label: 'Admin Access',    icon: ShieldCheck,     href: '/admin/access' },
   { key: 'seo',         label: 'SEO Content',     icon: Search,          href: '/admin/seo' },
   { key: 'roadmap',     label: 'Public Roadmap',  icon: Rocket,          href: '/admin/roadmap' },
   // P0-10 — Admin Config Pages (Interview / Applications / Offers). Read via

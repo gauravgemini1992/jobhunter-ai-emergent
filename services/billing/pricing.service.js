@@ -66,6 +66,10 @@ export const subscriptionService = new SubscriptionService()
 // just one that can't be defeated by whitespace or casing alone.
 function normalizeEmail(e) { return typeof e === 'string' ? e.trim().toLowerCase() : '' }
 
+// LEGACY. Nothing decides admin access with this any more: the admin pages and the admin API both go through canOpenAdmin()
+// (services/admin/admin-access.js), which accepts an address only when it is the person's VERIFIED PRIMARY one. This helper trusts
+// whatever address it is handed, so it must never be used as a gate. A test (tests/security/admin-authorization.mjs, P10 and P11)
+// fails if application code imports it or if anything else starts reading the admin settings.
 export function isAdmin({ userId, email }) {
   const list = (process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean)
   const emails = (process.env.ADMIN_EMAILS || '').split(',').map(s => normalizeEmail(s)).filter(Boolean)

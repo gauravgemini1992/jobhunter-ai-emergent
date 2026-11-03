@@ -11,9 +11,9 @@
 // unchanged — so it proves, for THIS specific surface, both:
 //   (1) structurally, from the real source, that nothing about this phase
 //       moved any of these five routes relative to the admin gate, and
-//   (2) behaviorally, using the same real isAdminUser()/isAdmin() functions
+//   (2) behaviorally, using the same real canOpenAdmin() gate
 //       tests/security/admin-authorization.mjs already proves generically
-//       (33 assertions, sections A-L), that a representative non-admin is
+//       (sections A-Q), that a representative non-admin is
 //       denied and a representative admin is allowed for this exact write
 //       path.
 // This suite deliberately does NOT re-litigate the generic admin-gate
@@ -57,7 +57,7 @@ const idxAdminConfigPost = routeSrc.indexOf("if (route === '/admin/config' && me
 
 assert(idxTopAuth !== -1 && idxAdminGateStart !== -1 && idxForbidden !== -1 && idxAdminConfigGet !== -1 && idxAdminConfigPost !== -1, 'A0: every literal snippet this suite depends on is still present verbatim in app/api/[[...path]]/route.js (fails loudly on a refactor instead of silently testing nothing)')
 assert(idxTopAuth < idxAdminGateStart, 'A1: the admin route block is reached only after the top-level Clerk auth() check (no unauthenticated path into /admin/*)')
-assert(idxAdminGateStart < idxForbidden, "A2: the route.startsWith('/admin/') dispatcher opens with the isAdminUser/isAdmin check before any admin route body runs")
+assert(idxAdminGateStart < idxForbidden, "A2: the route.startsWith('/admin/') dispatcher opens with the single canOpenAdmin check (services/admin/admin-access.js) before any admin route body runs")
 assert(idxForbidden < idxAdminConfigGet && idxForbidden < idxAdminConfigPost, 'A3: BOTH /admin/config GET and POST sit textually after the Forbidden gate — P0-10 added a UI on top of this route, it did not move it in front of the gate')
 // Exactly one definition of each — rules out a second, unguarded handler
 // for the same route+method added anywhere else in the file.
@@ -98,7 +98,7 @@ assert(routeSrc.includes("await auditLog({ userId, action: 'config.set', resourc
 // ============== F: behavioral proof — the REAL gate functions, exercised for this path ==============
 // Mirrors tests/security/admin-authorization.mjs's harness technique
 // exactly (same global['__jobhunter_mongo__'] injection point,
-// isAdminUser()/isAdmin() completely unmodified) rather than
+// canOpenAdmin() completely unmodified) rather than
 // re-implementing the check, so a regression in the real gate fails here
 // too — scoped to representative admin/non-admin identities for THIS
 // route rather than re-running that file's full 33-assertion matrix.
@@ -115,13 +115,17 @@ global.__jobhunter_mongo__ = { client: null, db: new FakeDb(new FakeAdminUsersCo
 delete process.env.ADMIN_USER_IDS
 delete process.env.ADMIN_EMAILS
 
-const { isAdminUser } = await import('../../services/admin/admin-users.service.js')
-const { isAdmin } = await import('../../services/billing/pricing.service.js')
-async function canReachAdminConfig({ userId, email }) { return !!((await isAdminUser({ userId, email })) || isAdmin({ userId, email })) }
+const { canOpenAdmin } = await import('../../services/admin/admin-access.js')
+// The gate takes the signed-in id and the Clerk user object for that same id; a verified primary address is built the way Clerk reports one.
+function clerkUser(userId, email) {
+  if (!email) return null
+  return { id: userId, primaryEmailAddressId: 'idn_1', emailAddresses: [{ id: 'idn_1', emailAddress: email, verification: { status: 'verified' } }] }
+}
+async function canReachAdminConfig({ userId, email }) { return !!(await canOpenAdmin({ userId, user: clerkUser(userId, email) })) }
 
-assert(await canReachAdminConfig({ userId: 'user_real_admin', email: 'admin@ncj.example' }) === true, 'F1: a genuine admin_users record (role=admin, active=true) is granted access to the exact isAdminUser/isAdmin OR the /admin/config route uses')
+assert(await canReachAdminConfig({ userId: 'user_real_admin', email: 'admin@ncj.example' }) === true, 'F1: a genuine admin_users record (role=admin, active=true) is granted access by the exact canOpenAdmin gate the /admin/config route uses (no Render list is set in this test, so saved records work)')
 assert(await canReachAdminConfig({ userId: 'user_random_normal', email: 'normal@ncj.example' }) === false, 'F2: a normal, unlisted user is denied access to the same check — cannot reach POST /admin/config to rewrite interview/applications/offers config')
-assert(await canReachAdminConfig({ userId: 'user_random_normal', email: 'normal@ncj.example', role: 'admin', active: true, isAdmin: true }) === false, 'F3: a non-admin cannot self-grant access by attaching forged admin-shaped fields to the identity object passed in — isAdminUser()/isAdmin() only ever read {userId, email} (see admin-authorization.mjs D7 for the structural proof of this on the function signature itself)')
+assert(await canReachAdminConfig({ userId: 'user_random_normal', email: 'normal@ncj.example', role: 'admin', active: true, isAdmin: true }) === false, 'F3: a non-admin cannot self-grant access by attaching forged admin-shaped fields to the identity object passed in — canOpenAdmin() only ever reads {userId, user} and takes the address only from a verified primary email (see admin-authorization.mjs sections M and P for the structural proof)')
 
 // ============== G: no per-resource ownership field to leak (see file header) ==============
 // Documents, rather than assumes, that a system_config document really has

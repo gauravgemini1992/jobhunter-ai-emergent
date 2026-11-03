@@ -274,7 +274,7 @@ await t.test('the billing routes sit inside the admin guard in route.js, and the
   const call = src.indexOf('adminBillingRoute(')
   t.ok(guard > 0 && call > guard, 'the dispatch comes after the admin check')
   const between = src.slice(guard, call)
-  t.ok(/isAdminUser\(/.test(between) && /Forbidden/.test(between) && /checkLimit\(userId, 'admin'\)/.test(between), 'admin check, 403 and rate limit come first')
+  t.ok(/canOpenAdmin\(/.test(between) && /Forbidden/.test(between) && /checkLimit\(userId, 'admin'\)/.test(between), 'admin check (the single canOpenAdmin gate), 403 and rate limit come first')
   t.eq(src.split('adminBillingRoute(').length - 1, 1, 'one dispatch')
   const block = src.slice(call, call + 900)
   t.ok(/auditLog\(/.test(block) && /actor: userId/.test(block), 'audited, and the actor is the signed-in admin, not anything from the request')

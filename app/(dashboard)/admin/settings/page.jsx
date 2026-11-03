@@ -6,8 +6,10 @@ import { AdminSectionHeader } from '@/packages/ui/admin/primitives'
 import { Badge } from '@/components/ui/badge'
 
 const SETTINGS = [
-  { key: 'ADMIN_USER_IDS', purpose: 'Clerk user IDs allowed into /admin (comma-separated).' },
-  { key: 'ADMIN_EMAILS', purpose: 'Emails allowed into /admin (comma-separated).' },
+  { key: 'ADMIN_USER_IDS', purpose: 'Clerk user IDs allowed into /admin (comma-separated). While this or ADMIN_EMAILS is set, it is the only way in.' },
+  { key: 'ADMIN_EMAILS', purpose: 'Addresses allowed into /admin (comma-separated). Counts only if it is the primary address on the account and the sign-in provider has verified it.' },
+  { key: 'ADMIN_ALLOW_DB_ROSTER', purpose: 'Leave unset. Only the exact value true lets saved admin records open /admin as well. See Admin Access.' },
+  { key: 'ADMIN_BOOTSTRAP_ENABLED', purpose: 'Leave unset. First-set-up switch; only works while no admin list exists. See Admin Access.' },
   { key: 'OPENAI_API_KEY', purpose: 'OpenAI direct key.' },
   { key: 'GEMINI_API_KEY', purpose: 'Gemini direct key.' },
   { key: 'EMBEDDING_MODEL', purpose: 'Embedding model used by Semantic ATS (default text-embedding-3-small).' },
@@ -49,7 +51,7 @@ export default function SettingsPage() {
           <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <div className="text-xs">
             <div className="font-semibold text-amber-300">Settings are managed via environment variables.</div>
-            <div className="text-muted-foreground mt-1">This surface is intentionally read-only — we don't want secrets to be editable from the browser. Update <code className="bg-white/10 px-1 rounded">/app/.env</code> and redeploy.</div>
+            <div className="text-muted-foreground mt-1">This surface is intentionally read-only — we don&apos;t want secrets to be editable from the browser. Update <code className="bg-white/10 px-1 rounded">/app/.env</code> and redeploy.</div>
           </div>
         </div>
 

@@ -26,6 +26,7 @@
 // an actual query result at call time.
 import { getDb } from '@/repositories/mongo/mongo.client.js'
 import { LIMITS } from '@/lib/rate-limit.js'
+import { readAdminEnv, savedListIsHonored, isGrant } from '@/services/admin/admin-users.service.js'
 
 export async function logEncryptionAudit(entry) {
   try {
@@ -73,25 +74,36 @@ export async function securityAudit() {
   const adminActionsByTypeRecent = {}
   for (const a of recentAdminActions) adminActionsByTypeRecent[a.action] = (adminActionsByTypeRecent[a.action] || 0) + 1
 
-  const envAllowlistConfigured = !!(process.env.ADMIN_USER_IDS || process.env.ADMIN_EMAILS)
-  const bootstrapEnabled = process.env.ADMIN_BOOTSTRAP_ENABLED === 'true'
+  // One reading of the admin settings, shared with the gate itself (services/admin/admin-users.service.js), so this report can never
+  // disagree with who is really let in. The fuller, masked view is /admin/access (services/admin/admin-access.js).
+  const adminSettings = readAdminEnv()
+  const savedListHonored = savedListIsHonored(adminSettings)
+  const envAllowlistConfigured = adminSettings.configured
+  const bootstrapEnabled = adminSettings.bootstrap
+  // Saved records can only open Admin while the saved list is in use; otherwise none of them grants anything.
+  const grantingRecords = savedListHonored ? adminRoster.filter(isGrant).length : 0
 
   const findings = []
   if (bootstrapEnabled) {
-    findings.push({ severity: 'high', message: 'ADMIN_BOOTSTRAP_ENABLED=true is currently set. Turn this off once the intended admin has bootstrapped — leaving it on keeps the first-caller-becomes-super_admin path live indefinitely.' })
+    findings.push({ severity: 'high', message: 'ADMIN_BOOTSTRAP_ENABLED=true is currently set. Turn this off: it is only meant for the very first set-up, and it only ever works while no admin list is set in the Render settings.' })
   }
-  if (!envAllowlistConfigured && adminRoster.length === 0) {
-    findings.push({ severity: 'critical', message: 'No admin allowlist (ADMIN_USER_IDS/ADMIN_EMAILS) is set and admin_users is empty — no one can currently pass the admin gate except via bootstrap.' })
+  if (!envAllowlistConfigured) {
+    findings.push({ severity: 'critical', message: 'No admin list (ADMIN_EMAILS or ADMIN_USER_IDS) is set in the Render settings, so admin access depends on saved records, which may include old ones. Set it to your own address.' })
   }
-  if (adminRoster.length > 5) {
-    findings.push({ severity: 'medium', message: `${adminRoster.length} admin accounts exist in admin_users — confirm all are still intended.` })
+  if (savedListHonored && grantingRecords > 5) {
+    findings.push({ severity: 'medium', message: `${grantingRecords} saved admin records can open Admin — confirm all are still intended.` })
+  }
+  if (!savedListHonored && adminRoster.length > 0) {
+    findings.push({ severity: 'medium', message: `${adminRoster.length} saved admin record(s) exist but are ignored, because the Render settings name who can open Admin. They grant nothing.` })
   }
 
   return {
     admin_bootstrap_enabled: bootstrapEnabled,
     admin_env_allowlist_configured: envAllowlistConfigured,
+    admin_saved_list_honored: savedListHonored,
     admin_roster: adminRoster,
     admin_roster_count: adminRoster.length,
+    admin_roster_granting_count: grantingRecords,
     admin_actions_last_7d: adminActionsLast7d,
     admin_actions_last_30d: adminActionsLast30d,
     admin_actions_by_type_recent: adminActionsByTypeRecent,
@@ -129,12 +141,19 @@ export async function betaReadiness() {
   push('At least one AI provider key configured', (hasOpenAI || hasGemini) ? 'PASS' : 'FAIL',
     (hasOpenAI || hasGemini) ? `openai=${hasOpenAI} gemini=${hasGemini}` : 'Neither OPENAI_API_KEY nor GEMINI_API_KEY is set — every AI feature will fail')
 
-  const envAllowlistConfigured = !!(process.env.ADMIN_USER_IDS || process.env.ADMIN_EMAILS)
-  const adminCount = await db.collection('admin_users').countDocuments().catch(() => 0)
+  const adminSettings = readAdminEnv()
+  const envAllowlistConfigured = adminSettings.configured
+  // Only saved records that can actually open Admin count, and only while the saved list is in use at all.
+  const savedRecords = savedListIsHonored(adminSettings)
+    ? await db.collection('admin_users').find({}).project({ _id: 0, role: 1, active: 1, source: 1 }).toArray().catch(() => [])
+    : []
+  const adminCount = savedRecords.filter(isGrant).length
   push('At least one admin can reach /admin/*', (envAllowlistConfigured || adminCount > 0) ? 'PASS' : 'FAIL',
-    envAllowlistConfigured ? 'env allowlist configured' : (adminCount > 0 ? `${adminCount} admin_users record(s)` : 'no allowlist and no admin_users records — admin routes are unreachable without bootstrap'))
+    envAllowlistConfigured ? 'Render admin list configured' : (adminCount > 0 ? `${adminCount} saved admin record(s) can open Admin` : 'no admin list in the Render settings and no saved admin records — admin routes are unreachable without bootstrap'))
+  push('Admin access is limited to the Render list (default-deny posture)', envAllowlistConfigured ? 'PASS' : 'WARNING',
+    envAllowlistConfigured ? '' : 'ADMIN_EMAILS / ADMIN_USER_IDS is not set — admin access depends on saved records. Set it to your own address.')
 
-  const bootstrapEnabled = process.env.ADMIN_BOOTSTRAP_ENABLED === 'true'
+  const bootstrapEnabled = adminSettings.bootstrap
   push('Admin bootstrap is off (default-deny posture)', bootstrapEnabled ? 'WARNING' : 'PASS',
     bootstrapEnabled ? 'ADMIN_BOOTSTRAP_ENABLED=true — turn off once the intended admin has bootstrapped' : '')
 

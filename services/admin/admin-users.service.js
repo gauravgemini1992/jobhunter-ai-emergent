@@ -32,6 +32,18 @@
 // `active` field, e.g. a pre-existing legitimate one, still passes — only an
 // explicit false denies). Every record `ensureRecord` itself creates already
 // satisfies both conditions, so no legitimate admin is affected.
+//
+// SECURITY (Nov 2026, "admin access is only for the owner, however many people sign up"): four further ways somebody other than
+// the owner could, in principle, have ended up with admin were closed. They are described in full in
+// tests/security/admin-authorization.mjs (W1-W4) and docs/admin-access.md. In short:
+//   * While ADMIN_USER_IDS / ADMIN_EMAILS name the owner (the intended production setup) the saved list in `admin_users` grants
+//     NOTHING. Old records carried over from earlier test accounts, hand-added records and bootstrap records are all inert.
+//     The owner can switch the saved list back on with ADMIN_ALLOW_DB_ROSTER=true if a team is ever wanted; only that exact word.
+//   * With NO settings list at all the saved list still works as it always has, so an unconfigured site is never locked out
+//     (the access report raises a critical finding about it).
+//   * A record whose source is "env" only mirrors the settings list so the roster view can show it. It never grants access.
+//   * The e-mail match uses only the VERIFIED PRIMARY address (see admin-access.js).
+//   * Only the owner (settings list) or, with the saved list in use, a super admin may add people or change roles.
 import { getDb } from '@/repositories/mongo/mongo.client'
 
 const ROLES = ['super_admin', 'admin']
@@ -44,32 +56,61 @@ async function col() { const db = await getDb(); return db.collection('admin_use
 // full rationale (same fix, same reasoning, applied here too since this
 // function has its own independent ADMIN_EMAILS comparison).
 function normalizeEmail(e) { return typeof e === 'string' ? e.trim().toLowerCase() : '' }
+function splitList(v) { return String(v || '').split(',').map(s => s.trim()).filter(Boolean) }
 
-// Returns true if the user should have admin access.
-// 1) Static env allowlist wins first (fast path) — the recommended setup.
-// 2) DB-backed `admin_users` collection — explicit prior grants.
-// 3) DEFAULT DENY. Bootstrap (first caller becomes super_admin on an empty
-//    collection) only runs when ADMIN_BOOTSTRAP_ENABLED=true is explicitly
-//    set — never by default, and never silently.
+/** The admin settings exactly as the site reads them from its environment (the Render settings). Read fresh on every call. */
+export function readAdminEnv(env = process.env) {
+  const userIds = splitList(env.ADMIN_USER_IDS)
+  const emails = splitList(env.ADMIN_EMAILS).map(normalizeEmail).filter(Boolean)
+  return {
+    userIds,
+    emails,
+    configured: userIds.length + emails.length > 0,
+    allowSavedList: env.ADMIN_ALLOW_DB_ROSTER === 'true', // only the exact word
+    bootstrap: env.ADMIN_BOOTSTRAP_ENABLED === 'true',
+  }
+}
+
+/** True when this id, or this (already verified) address, is on the settings list. Exact match, no partial matching. */
+export function matchesEnvAllowlist({ userId, email } = {}, settings = readAdminEnv()) {
+  if (!userId || typeof userId !== 'string') return false
+  const e = normalizeEmail(email)
+  return settings.userIds.includes(userId) || (!!e && settings.emails.includes(e))
+}
+
+/** Whether saved records may grant access at all: only when no settings list exists (an unconfigured site is not locked out),
+ *  or when the owner has explicitly switched the saved list on. */
+export function savedListIsHonored(settings = readAdminEnv()) { return !settings.configured || settings.allowSavedList }
+
+/** A saved record that grants access: a real admin role, not switched off, and not merely a mirror of the settings list. */
+export function isGrant(doc) { return !!doc && ROLES.includes(doc.role) && doc.active !== false && doc.source !== 'env' }
+
+const ID_SHAPE = /^[\w-]{3,128}$/
+
+// Returns true if the user should have admin access. `email` must already be a VERIFIED primary address (or '').
+// 1) The settings list (ADMIN_USER_IDS / ADMIN_EMAILS) is checked first and, whenever it exists, is the only thing that counts.
+// 2) Saved records (admin_users) count only when no settings list exists or ADMIN_ALLOW_DB_ROSTER=true.
+// 3) DEFAULT DENY. Bootstrap (first caller becomes super_admin on an empty collection) only runs when ADMIN_BOOTSTRAP_ENABLED=true
+//    is explicitly set AND there is no settings list — never by default, and never silently.
 export async function isAdminUser({ userId, email }) {
-  if (!userId) return false
-  const envIds = (process.env.ADMIN_USER_IDS || '').split(',').map(s => s.trim()).filter(Boolean)
-  const envEmails = (process.env.ADMIN_EMAILS || '').split(',').map(s => normalizeEmail(s)).filter(Boolean)
-  const normalizedEmail = normalizeEmail(email)
-  if (envIds.includes(userId) || (normalizedEmail && envEmails.includes(normalizedEmail))) {
-    await ensureRecord({ userId, email, role: 'super_admin', source: 'env' })
+  if (!userId || typeof userId !== 'string') return false
+  const settings = readAdminEnv()
+  if (matchesEnvAllowlist({ userId, email }, settings)) {
+    await mirrorSettingsMatch({ userId, email })
     return true
   }
+  if (!savedListIsHonored(settings)) return false
   const c = await col()
   const doc = await c.findOne({ userId })
   // A matching record alone is not enough — it must carry a real admin role
-  // (not a legacy/foreign value some other process wrote) and must not be
-  // explicitly deactivated. `active` missing entirely (older, pre-existing
-  // legitimate records) still passes; only `active === false` denies.
-  if (doc && ROLES.includes(doc.role) && doc.active !== false) return true
+  // (not a legacy/foreign value some other process wrote), must not be
+  // explicitly deactivated and must not be a mere mirror of the settings list.
+  // `active` missing entirely (older, pre-existing legitimate records) still
+  // passes; only `active === false` denies.
+  if (isGrant(doc)) return true
 
   // Bootstrap is opt-in only — never the silent default.
-  if (process.env.ADMIN_BOOTSTRAP_ENABLED === 'true') {
+  if (settings.bootstrap && !settings.configured) {
     const total = await c.countDocuments()
     if (total === 0) {
       await ensureRecord({ userId, email, role: 'super_admin', source: 'auto-bootstrap' })
@@ -77,6 +118,30 @@ export async function isAdminUser({ userId, email }) {
     }
   }
   return false
+}
+
+// Whether this person may change who is on the saved list. The owner (settings list) always may; a saved super admin only when
+// the saved list is in use (no settings list, or ADMIN_ALLOW_DB_ROSTER=true). A plain admin never may.
+export async function isSuperAdminUser({ userId, email }) {
+  if (!userId || typeof userId !== 'string') return false
+  const settings = readAdminEnv()
+  if (matchesEnvAllowlist({ userId, email }, settings)) return true
+  if (!savedListIsHonored(settings)) return false
+  const doc = await (await col()).findOne({ userId })
+  return isGrant(doc) && doc.role === 'super_admin'
+}
+
+// Display only: lets the roster view show people the settings list names. Never grants access (see isGrant), never overwrites an
+// existing record, and a failure here must never stop the owner getting in.
+async function mirrorSettingsMatch({ userId, email }) {
+  try {
+    const c = await col()
+    const now = new Date().toISOString()
+    const $set = { updatedAt: now }
+    const $setOnInsert = { role: 'super_admin', source: 'env', createdAt: now, addedBy: null, active: true }
+    if (email) $set.email = email; else $setOnInsert.email = null
+    await c.updateOne({ userId }, { $set, $setOnInsert }, { upsert: true })
+  } catch { /* the record is only for display */ }
 }
 
 async function ensureRecord({ userId, email, role = 'admin', source = 'manual', addedBy = null }) {
@@ -99,16 +164,19 @@ class AdminUsersService {
     return items
   }
   async add({ userId, email, role, addedBy }) {
-    if (!userId) return { ok: false, reason: 'userId_required' }
+    if (typeof userId !== 'string' || !ID_SHAPE.test(userId)) return { ok: false, reason: 'userId_required' }
+    // While the settings list rules, the saved list cannot grant anything, so adding to it would only mislead.
+    if (!savedListIsHonored()) return { ok: false, reason: 'roster_locked' }
     await ensureRecord({ userId, email, role, source: 'manual', addedBy })
     return { ok: true }
   }
   async remove(userId, actorId) {
     if (userId === actorId) return { ok: false, reason: 'cannot_remove_self' }
     const c = await col()
-    // Prevent removing the last super_admin
+    // Prevent removing the last super_admin, but only when the saved list is what lets people in. While the Render settings rule, a
+    // saved record grants nothing, so the owner must be able to clear out any old one (nobody can be locked out by it).
     const target = await c.findOne({ userId })
-    if (target?.role === 'super_admin') {
+    if (target?.role === 'super_admin' && savedListIsHonored()) {
       const remaining = await c.countDocuments({ role: 'super_admin', userId: { $ne: userId } })
       if (remaining === 0) return { ok: false, reason: 'cannot_remove_last_super_admin' }
     }
@@ -117,6 +185,7 @@ class AdminUsersService {
   }
   async setRole(userId, role, actorId) {
     if (!ROLES.includes(role)) return { ok: false, reason: 'invalid_role' }
+    if (!savedListIsHonored()) return { ok: false, reason: 'roster_locked' }
     const c = await col()
     // Prevent demoting last super_admin
     if (role === 'admin') {
