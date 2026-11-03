@@ -87,7 +87,7 @@ Stored in the production secret manager (Vercel/Cloud env, never in git).
 - [ ] Domain DNS backup export saved off-cloud (Google Drive + local)
 - [ ] Clerk backup admin owner is not the primary founder account
 - [ ] Vercel/host account 2FA on both founders
-- [ ] Support inbox forwarding rule reviewed monthly
+- [ ] Zoho mailbox reviewed monthly: the aliases, the folders and the incoming filters (send one test mail to an address per folder and check it lands there)
 
 ---
 
@@ -162,7 +162,7 @@ Action items: <bulleted, owned>
 - **MongoDB** — Atlas continuous backup + daily snapshot; 14-day retention Beta, 30-day GA.
 - **Config** — all env vars stored in secret manager, exported monthly to encrypted local ZIP.
 - **Content registries** — versioned in git (blog / tools / audiences / blueprints / comparisons / courses).
-- **Support inbox** — email host archives kept 5 years.
+- **Support inbox** — lives only in Zoho Mail (Mail Lite, 5 GB). Nothing copies it anywhere else, so export it from Zoho before a plan change or a long break.
 
 ---
 
@@ -184,8 +184,10 @@ Action items: <bulleted, owned>
 
 ## 10 · Support Workflow
 
-- **Inbox:** `hello@notcookedjobs.com` (routing) + `press@notcookedjobs.com` + `partners@notcookedjobs.com` + `ambassadors@notcookedjobs.com`
-- SLA: Beta — 24 business hours. GA — 8 business hours.
+- **Inbox:** one Zoho Mail mailbox, `support@notcookedjobs.com` (Zoho Mail Lite, India data centre; web mail at `mail.zoho.in`, admin console at `mailadmin.zoho.in`). Every other address shown on the site (`billing@`, `privacy@`, `legal@`, `grievance@`, `security@`, `hello@`, `sales@`, `teams@`, `partners@`, `press@`) is an alias of that mailbox, so all mail arrives in one place and a reply goes out from the address the person wrote to. Incoming filters (Zoho Mail, Settings, Filters) sort each message into a folder by the address it was sent to. There is no second account to check. The list of addresses is `BUSINESS.emails` in `packages/seo/business.js`; the Contact page and the policies read it, so a new address is added there and as an alias in Zoho.
+- **Mail DNS (Spaceship):** MX to Zoho India, SPF `include:zoho.in`, DKIM selector `zmail`, DMARC `p=none` with reports to `support@`. Mail the app sends goes through Resend and is not yet signed for our domain (Resend's DKIM and SPF records are still to add), so treat the app's own emails as unverified until then.
+- **Renewal:** Zoho Mail Lite is billed yearly (₹826 including GST) and renews on 3 November 2027. If it lapses, mail to every address on the site stops arriving.
+- **SLA:** the public promises, which live in `BUSINESS.policy` (`packages/seo/business.js`): a first reply to support within 2 working days (Monday to Friday, 09:00 to 19:00 IST), grievances acknowledged within 24 hours and resolved within 15 days, privacy requests answered within 30 days. Change them there and the public pages follow; this line only repeats them, so update it if they change.
 - Every ticket labelled: `bug`, `feature`, `billing`, `access`, `feedback`, `security`.
 - `security` tickets are triaged within 4 hours regardless of SLA.
 - Weekly “voice of user” review — top-5 themes surfaced in the Founder Ops Manual Weekly checklist.
