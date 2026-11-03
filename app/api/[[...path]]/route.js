@@ -1726,6 +1726,23 @@ async function handler(request, { params }) {
         if (clipOp.audit) await auditLog({ userId, action: clipOp.audit.action, resource: clipOp.audit.resource, details: clipOp.audit.details, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
         return cors(NextResponse.json(clipOp.body, { status: clipOp.status }))
       }
+      // ---- Admin: the people who have signed in (the list is served further down; the spreadsheet export and the one-off backfill are here) ----
+      // Behind the guard above; the actor is always the signed-in admin. Returns null for any route that is not one of these.
+      if (route === '/admin/users/export') { const erl = checkLimit(userId, 'admin_export'); if (erl) return cors(erl) }
+      const { adminUserDataRoute } = await import('@/services/users/admin-user-data')
+      const userDataOp = await adminUserDataRoute({
+        route, method, url: request.url, readBody: () => request.json(), actor: userId,
+        ip: clientIp(request), userAgent: request.headers.get('user-agent'),
+        getClerk: async () => { const { clerkClient } = await import('@clerk/nextjs/server'); return typeof clerkClient === 'function' ? await clerkClient() : clerkClient },
+      })
+      if (userDataOp) {
+        if (userDataOp.audit) await auditLog({ userId, action: userDataOp.audit.action, resource: userDataOp.audit.resource, details: userDataOp.audit.details, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
+        if (typeof userDataOp.csv === 'string') {
+          // The export was audited inside the helper (and refused if that failed). The file name is made by the server from fixed parts.
+          return cors(new NextResponse(userDataOp.csv, { status: 200, headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${userDataOp.filename}"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } }))
+        }
+        return cors(NextResponse.json(userDataOp.body, { status: userDataOp.status }))
+      }
       // ---- Admin users management (super_admin only) ----
       if (route === '/admin/users/list' && method === 'GET') return cors(NextResponse.json({ items: await adminUsersService.list() }))
       if (route === '/admin/users/add' && method === 'POST') { const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
@@ -1752,6 +1769,7 @@ async function handler(request, { params }) {
         const u = new URL(request.url)
         return cors(NextResponse.json(await adminService.users({
           q: u.searchParams.get('q') || '',
+          filter: u.searchParams.get('filter') || 'all',
           limit: Math.min(Number(u.searchParams.get('limit') || 50), 200),
           offset: Math.max(Number(u.searchParams.get('offset') || 0), 0),
         })))
@@ -2065,6 +2083,14 @@ async function handler(request, { params }) {
       const email = user?.emailAddresses?.[0]?.emailAddress
       const dbAdmin = await isAdminUser({ userId, email })
       return cors(NextResponse.json({ is_admin: dbAdmin || isAdmin({ userId, email }) }))
+    }
+    // The person's own details: the welcome step, the Settings card and the offers switch (see services/users/me-profile-route.js).
+    // The id is always the verified session's; nothing in the body is read as an id, an e-mail address, a plan or an admin flag.
+    if (route === '/me/profile' || route === '/me/details' || route === '/me/consent') {
+      const prl = checkLimit(userId, 'profile'); if (prl) return cors(prl)
+      const { meProfileRoute, identityFromClerkUser } = await import('@/services/users/me-profile-route')
+      const mine = await meProfileRoute({ route, method, userId, readBody: () => request.json(), identity: async () => identityFromClerkUser(await currentUser()) })
+      if (mine) return cors(NextResponse.json(mine.body, { status: mine.status, headers: { 'Cache-Control': 'no-store' } }))
     }
 
     // ---- Entitlements (v3.1.1a) ----

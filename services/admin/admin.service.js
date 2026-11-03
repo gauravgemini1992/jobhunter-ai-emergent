@@ -4,6 +4,7 @@ import { getDb } from '@/repositories/mongo/mongo.client'
 import { repos } from '@/repositories'
 import { clientErrorsService } from '@/services/log/client-errors.service'
 import { feedbackService } from '@/services/feedback/feedback.service'
+import { listUsers } from '@/services/users/admin-user-data.js'
 
 function bucketBy(rows, keyFn, valueFn = () => 1) {
   const map = new Map()
@@ -76,38 +77,12 @@ export class AdminService {
     }
   }
 
-  /** Users page — paginated list with per-user stats. */
-  async users({ q = '', limit = 50, offset = 0 } = {}) {
-    const db = await getDb()
-    const filter = q ? {
-      $or: [
-        { email: { $regex: String(q).slice(0, 60), $options: 'i' } },
-        { full_name: { $regex: String(q).slice(0, 60), $options: 'i' } },
-        { clerk_id: String(q).slice(0, 60) },
-      ],
-    } : {}
-    const [rows, total] = await Promise.all([
-      db.collection('users').find(filter).sort({ createdAt: -1 }).skip(offset).limit(limit).toArray().catch(() => []),
-      db.collection('users').countDocuments(filter).catch(() => 0),
-    ])
-    // Enrich each user with a resume + ATS + subscription snapshot
-    const enriched = await Promise.all(rows.map(async u => {
-      const userId = u.clerk_id || u.userId || u.id
-      const [rc, ac, appc, sub] = await Promise.all([
-        db.collection('resumes').countDocuments({ userId }).catch(() => 0),
-        db.collection('ats_reports').countDocuments({ userId }).catch(() => 0),
-        db.collection('applications').countDocuments({ userId }).catch(() => 0),
-        db.collection('subscriptions').findOne({ userId, status: 'active' }).catch(() => null),
-      ])
-      return {
-        id: u.id, clerk_id: userId, email: u.email || '(unknown)',
-        full_name: u.full_name || null, tier: u.tier || 'free',
-        createdAt: u.createdAt,
-        resumes: rc, ats_reports: ac, applications: appc,
-        subscription: sub ? { plan: sub.plan, status: sub.status } : null,
-      }
-    }))
-    return { items: enriched, total, limit, offset }
+  /**
+   * Users page: a searchable, paginated list of everyone who has signed in, with their details, consent answers and activity.
+   * The query, the plan lookup and the counts live in services/users/admin-user-data.js (where they are tested); `filter` is all | offers | welcome.
+   */
+  async users({ q = '', filter = 'all', limit = 50, offset = 0 } = {}) {
+    return listUsers({ q, filter, limit, offset })
   }
 
   /** System Health page — DB, AI providers, external APIs, disk. */

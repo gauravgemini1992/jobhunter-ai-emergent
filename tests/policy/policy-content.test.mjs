@@ -229,7 +229,7 @@ if (ready) {
     check(typeof addr === 'string' && addr === `${key}@notcookedjobs.com`, `email ${key}@notcookedjobs.com is defined`, `got ${addr}`)
   }
   check(P.minAge === 18, 'minimum age is 18')
-  check(P.updated === '3 November 2026', 'policies are dated 3 November 2026')
+  check(P.updated === '4 November 2026', 'policies are dated 4 November 2026')
   check(P.refundWindowWorkingDays === 7, 'refund window is 7 working days')
   check(P.lightUsePercent === 10, 'light-use threshold is 10 percent')
   check(P.repeatRefundHours === 48, 'a repeat purchase can be refunded within 48 hours')
@@ -636,6 +636,32 @@ if (ready) {
   has('privacy', /delete a recording|deleting a recording|delete any recording|delete the recording/i, 'says a recording can be deleted on request')
   has('privacy', /Simli/, 'names Simli')
   has('privacy', /OpenAI/, 'names OpenAI')
+
+  // The details asked for at first sign-in (the welcome step), the record of what people agreed to, and the offers choice. Every promise
+  // below is checked against the code that keeps it, so the page cannot say something the app does not do.
+  has('privacy', /Your details\./, 'has a "Your details" entry in what we collect')
+  has('privacy', /full name/i, 'says the app asks for a full name')
+  has('privacy', /mobile number/i, 'says a mobile number can be added')
+  has('privacy', /record of what you agreed to/i, 'says what the person agreed to is recorded')
+  has('privacy', /date and the version of the wording/i, 'says each agreement is recorded with its date and the version of the wording')
+  has('privacy', /offers? (and product news )?by email/i, 'covers offers by email')
+  has('privacy', /never ticked for you/i, 'says the offers box is never ticked for the person')
+  has('privacy', /only if you said yes/i, 'says offers are sent only to people who said yes')
+  has('privacy', /do not use it for offers/i, 'says the mobile number is not used for offers')
+  has('privacy', /Settings, under Profile/, 'says where to change the name, mobile number and offers choice')
+  if (MODS.privacy) {
+    const settings = code('app/(dashboard)/settings/page.jsx') || ''
+    check(/key:\s*'profile',\s*label:\s*'Profile'/.test(settings) && /<YourDetailsCard\s*\/>/.test(settings), 'privacy: Settings has a Profile tab that shows the "Your details" card')
+    const card = code('packages/ui/welcome/YourDetailsCard.jsx') || ''
+    check(/id="details-name"/.test(card) && /id="details-phone"/.test(card) && /id="details-offers"/.test(card), 'privacy: the card lets people change their name, mobile number and offers choice')
+    const gate = code('packages/ui/welcome/WelcomeGate.jsx') || ''
+    check(/id="welcome-name"/.test(gate) && /id="welcome-phone"/.test(gate) && /id="welcome-terms"/.test(gate) && /id="welcome-offers"/.test(gate), 'privacy: the welcome step asks for a name, a mobile number, the Terms tick and the offers tick')
+    check(/useState\(\{[^}]*offers_opt_in:\s*OFFERS_DEFAULT_TICKED/.test(gate), 'privacy: the welcome step starts the offers box from OFFERS_DEFAULT_TICKED')
+    const wording = code('services/users/consent-wording.js') || ''
+    check(/OFFERS_DEFAULT_TICKED\s*=\s*false/.test(wording), 'privacy: the offers box is never ticked for the person (OFFERS_DEFAULT_TICKED is false)')
+    const termsDoc = MODS.terms
+    if (termsDoc) check(/tick a box agreeing to these Terms/i.test(sectionText(termsDoc, 'accounts')) && /Privacy Policy/.test(sectionText(termsDoc, 'accounts')), 'terms: the account section describes the first-sign-in agreement')
+  }
   grievanceBlock('privacy')
   if (MODS.privacy) {
     const providerSection = MODS.privacy.sections.find((s) => s.id === 'service-providers')

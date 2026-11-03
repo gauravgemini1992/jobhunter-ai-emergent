@@ -19,7 +19,7 @@ export const privacy = {
   summary: 'What personal data Not Cooked Jobs collects, why, who handles it, how long we keep it and how to use your rights.',
   updated: P.updated,
   glance: [
-    { icon: 'file', title: 'What we keep', text: 'The text of your resumes, your career profile, tracker, interviews and settings. Not the original resume file.', to: 'data-we-collect' },
+    { icon: 'file', title: 'What we keep', text: 'Your resume text, career profile, tracker, interviews, settings and the details you give us. Not the original resume file.', to: 'data-we-collect' },
     { icon: 'video', title: 'Only video is recorded', text: 'Video interviews are recorded. Text and voice interviews are not.', to: 'audio-video' },
     { icon: 'cookie', title: 'Analytics only if you accept', text: 'The analytics tools load only after you accept them, and you can change your choice from any footer.', to: 'cookies' },
     { icon: 'trash', title: 'Your data, your call', text: `Ask us to show, correct or delete your data. We answer within ${P.privacyRequestReplyDays} days.`, to: 'your-rights' },
@@ -48,6 +48,7 @@ export const privacy = {
           type: 'ul',
           items: [
             '**Sign-in details.** Clerk, our sign-in provider, holds your email address, name, profile picture and sign-in details. We keep your Clerk user ID with your data, and we read your email address from Clerk when we need to send you a message you have asked for.',
+            '**Your details.** The first time you open the app after signing in, we ask for your full name, and you can add a mobile number if you wish. We keep these in our own database, with a copy of your email address and sign-in name from Clerk, the dates of your first and latest visit, and the number of separate visits you have made. We also keep a record of what you agreed to: the Terms of Service and this policy, and your answer about offers by email, each with the date and the version of the wording you saw.',
             '**Resumes.** The text we extract from each resume you upload, with its file name, size, format and page count, the analysis we create, and the versions you save. We do not keep the original file. We read the text while we handle your upload, and only the text is saved.',
             '**Career profile.** A structured profile (roles, skills, education and similar) that AI extracts from your resume, and the target roles and preferences you set.',
             '**Jobs and applications.** The jobs you search for, save or mark as favourites, your saved searches, and the applications and offers you track, with the notes, dates and reminders you add.',
@@ -102,6 +103,8 @@ export const privacy = {
             'send your resume text, job descriptions, answers and messages to the AI providers listed below, so that they can produce your results',
             PASSES ? 'apply the limits of your plan, take payments and process refunds' : 'apply the limits of your plan, take payments and manage renewals and refunds',
             'send the messages you have asked for, such as reminders and notifications, and reply when you write to us',
+            'know who uses the Service and reach you about your account, using your name and email address and, if you gave one, your mobile number',
+            'send you occasional offers and product news by email, but only if you said yes to that',
             'keep the Service secure, prevent abuse and fraud, and find and fix errors',
             'understand in general how the Service is used, so that we can improve it',
             'meet our legal duties',
@@ -109,7 +112,11 @@ export const privacy = {
         },
         {
           type: 'p',
-          text: `**Why we may do this.** We process your personal data because you have given your consent, by creating an account and by choosing to use a feature, and so that we can provide the Service you asked for. You can withdraw your consent at any time by writing to ${mail('privacy')}, and you can withdraw your consent to analytics cookies yourself, at any time, with the "Cookie settings" link at the bottom of every page. If you withdraw your consent to the data we need to run your account, we may no longer be able to provide the parts of the Service that need it.`,
+          text: `**Why we may do this.** We process your personal data because you have given your consent, by agreeing to the Terms of Service and this policy when you first sign in and by choosing to use a feature, and so that we can provide the Service you asked for. We record when you agreed and which version of the text you saw. Offers by email are a separate choice. The box for it is never ticked for you, you can leave it empty and still use the whole Service, and you can turn it off at any time in Settings, under Profile. You can withdraw your other consents at any time by writing to ${mail('privacy')}, and you can withdraw your consent to analytics cookies yourself, at any time, with the "Cookie settings" link at the bottom of every page. If you withdraw your consent to the data we need to run your account, we may no longer be able to provide the parts of the Service that need it.`,
+        },
+        {
+          type: 'p',
+          text: '**Your mobile number.** We use it only to reach you about your account, or when you ask us to. We do not use it for offers or product news. If we ever want to use it for anything else, we will ask you first.',
         },
         {
           type: 'p',
@@ -187,7 +194,7 @@ export const privacy = {
       blocks: [
         {
           type: 'p',
-          text: 'Your account data, which is your resumes, profile, tracker, interviews and settings, is kept until you ask us to delete it. We do not remove accounts automatically when they are inactive.',
+          text: 'Your account data, which is your resumes, profile, tracker, interviews, settings and the details you gave us when you signed in, is kept until you ask us to delete it. We do not remove accounts automatically when they are inactive.',
         },
         { type: 'p', text: 'Some records about how the Service is used are deleted automatically once they are older than the time shown:' },
         {
@@ -205,7 +212,7 @@ export const privacy = {
         },
         {
           type: 'p',
-          text: 'We keep payment and subscription records for as long as we need them for accounting, tax and disputes, and as the law requires. When you ask us to delete your account, we delete your data from our database and close your sign-in account with Clerk, except for records that the law requires us to keep.',
+          text: 'We keep payment and subscription records for as long as we need them for accounting, tax and disputes, and as the law requires. When you ask us to delete your account, we delete your data from our database, including your name, mobile number and the record of what you agreed to, and close your sign-in account with Clerk, except for records that the law requires us to keep.',
         },
       ],
     },
@@ -248,7 +255,7 @@ export const privacy = {
         },
         {
           type: 'p',
-          text: `Write to ${mail('privacy')} from the email address on your account. There is no self-service export or delete button in the app yet, so we handle these requests by hand, and we answer within ${P.privacyRequestReplyDays} days. We may ask you to confirm that you are the account holder first.`,
+          text: `You can change your name, your mobile number and your choice about offers yourself in Settings, under Profile. For anything else, write to ${mail('privacy')} from the email address on your account. There is no self-service export or delete button in the app yet, so we handle these requests by hand, and we answer within ${P.privacyRequestReplyDays} days. We may ask you to confirm that you are the account holder first.`,
         },
         {
           type: 'p',

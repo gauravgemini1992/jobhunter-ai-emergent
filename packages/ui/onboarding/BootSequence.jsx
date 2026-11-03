@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { GoldMandalaLogo, GradientButton } from '@/components/ds'
 import { cn } from '@/packages/utils/cn'
+import { useWelcomeClear } from '@/packages/ui/welcome/useWelcomeClear.js'
 
 const KEY = 'ncj_boot_completed_v1'
 
@@ -207,11 +208,14 @@ export function BootSequence() {
   const [taxonomy, setTaxonomy] = useState({ industries: [], seniorities: [] })
   const [profile, setProfile] = useState({ target_role: '', seniority: '', industry: '', career_goal: '', location: '', work_mode: '' })
   const step = STEPS[i]
+  // First visit: the one-time welcome step (full name, Terms) comes first, so the animation opens only once it is out of the way.
+  // (People who have already done it, or whose welcome step could not be loaded, are not held up: see packages/ui/welcome.)
+  const welcomeClear = useWelcomeClear()
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || !welcomeClear) return
     try { if (!localStorage.getItem(KEY)) setOpen(true) } catch (_) {}
-  }, [])
+  }, [welcomeClear])
 
   // Only fetch the real taxonomy (same lists resume templates use) once the
   // user actually reaches the capture step — no wasted call for returning users.

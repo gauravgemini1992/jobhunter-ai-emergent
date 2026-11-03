@@ -14,6 +14,7 @@ import BillingSection from '@/components/billing/BillingSection'
 import { cn } from '@/packages/utils/cn'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { replayNovaTour } from '@/packages/ui/nova/GuidedTour'
+import { YourDetailsCard } from '@/packages/ui/welcome/YourDetailsCard'
 
 export default function SettingsPage() {
   const { user } = useUser()
@@ -145,6 +146,8 @@ export default function SettingsPage() {
           {tab === 'profile' && (
             <div>
               <h3 className="font-semibold mb-4">Profile</h3>
+              <YourDetailsCard />
+              <h4 className="text-sm font-semibold mb-3">Sign-in and account</h4>
               <UserProfile appearance={{ elements: { rootBox: 'w-full', card: 'shadow-none bg-transparent border-0', navbar: 'hidden' } }} />
             </div>
           )}
@@ -326,7 +329,7 @@ export default function SettingsPage() {
                   these per-category values. */}
               <div className="mt-6 pt-5 border-t border-white/[0.06]">
                 <div className="text-sm font-medium mb-0.5">Reminders & alerts by email</div>
-                <p className="text-xs text-muted-foreground mb-3">Sent only when there's something time-sensitive: a follow-up is due, an interview is coming up, or an offer's response window is closing.</p>
+                <p className="text-xs text-muted-foreground mb-3">Sent only when there&apos;s something time-sensitive: a follow-up is due, an interview is coming up, or an offer&apos;s response window is closing.</p>
                 <div className="space-y-3">
                   {[
                     { k: 'application_reminders', label: 'Application follow-ups', desc: 'Status checks, recruiter follow-ups, and other application reminders' },
@@ -350,6 +353,14 @@ export default function SettingsPage() {
                   })}
                 </div>
               </div>
+
+              {/* Offers and promotional email is its own, recorded choice (users.offers_consent), kept in Profile → Your details.
+                  The switches above do not control it. */}
+              <div className="mt-6 pt-5 border-t border-white/[0.06]" data-testid="offers-pointer">
+                <div className="text-sm font-medium mb-0.5">Offers and product news by email</div>
+                <p className="text-xs text-muted-foreground mb-3">This is a separate choice that you make yourself, and it is recorded with its date. The switches above do not change it. You can turn it on or off at any time under Your details in Profile.</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => setTab('profile')} className="rounded-2xl">Open Your details</Button>
+              </div>
             </div>
           )}
           {tab === 'billing' && <BillingSection />}
@@ -369,7 +380,7 @@ export default function SettingsPage() {
               </div>
               <div className="flex-1">
                 <div className="font-semibold">Guided tour</div>
-                <p className="text-sm text-muted-foreground mt-0.5">Take Nova's 12-step guided walkthrough of the entire platform again — anytime you want a refresher.</p>
+                <p className="text-sm text-muted-foreground mt-0.5">Take Nova&apos;s 12-step guided walkthrough of the entire platform again — anytime you want a refresher.</p>
               </div>
               <Button
                 onClick={() => { replayNovaTour('dashboard-v3'); toast.success('Nova is starting the tour again.') }}

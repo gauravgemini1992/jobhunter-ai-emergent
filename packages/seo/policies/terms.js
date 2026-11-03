@@ -62,6 +62,7 @@ export const terms = {
           text: `You sign up and sign in through Clerk, the sign-in provider we use, with the method you choose there. You are responsible for keeping your sign-in details safe and for everything that is done through your account. Give us accurate information, and tell us at once at ${mail('support')} if you think someone else has used your account.`,
         },
         { type: 'p', text: 'An account is for one person. Do not share it, sell access to it or let other people use your plan.' },
+        { type: 'p', text: 'The first time you open the app after signing in, we ask for your full name and for you to tick a box agreeing to these Terms and our [Privacy Policy](/privacy). We keep a record of when you agreed and which version of the text you saw. If these Terms change in a way that needs your agreement again, we ask you in the same way. Offers by email are a separate, optional choice, and not part of these Terms.' },
       ],
     },
     {
