@@ -29,7 +29,7 @@ export const NEEDS = [
   { key: 'check', label: 'Check my resume', hint: 'See how it matches a job', needs: ['resume_analysis', 'ats_analysis'] },
   { key: 'improve', label: 'Improve my resume', hint: 'Rewrites, cover letters, PDF downloads', needs: ['resume_rewrite', 'cover_letter_generation', 'pdf_export'] },
   { key: 'text', label: 'Practise text interviews', hint: 'Typed questions and answers', needs: ['text_interviews'] },
-  { key: 'voice', label: 'Practise video interviews', hint: 'Face a live AI interviewer on camera', needs: ['voice_interviews'], pack: true },
+  { key: 'voice', label: 'Practise video interviews', hint: 'Answer a live AI interviewer on camera', needs: ['voice_interviews'], pack: true },
   { key: 'coach', label: 'Career coach and LinkedIn review', hint: 'The full set of tools', needs: ['career_coach', 'linkedin_analysis'] },
 ]
 

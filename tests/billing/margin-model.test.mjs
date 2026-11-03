@@ -114,8 +114,11 @@ await t.test('a Free account costs next to nothing: its whole allowance in AI ac
 })
 
 await t.test('the margins match the ones in the approved pricing model (a change here means the model or the catalog moved)', () => {
+  // [margin at the middle cost, margin at the high cost], in percent. The video interview allowances were raised on 3 Nov 2026 (the owner
+  // chose the "Balanced" set: Trial Pass 2, Basic monthly 3, Premium monthly 4, Premium yearly 2, Basic yearly still 1); before that the
+  // figures were 67.3 / 78.6 / 62.9 / 54.6 / 59.0 at the middle cost.
   const want = {
-    trial_pass: [67.3, 57.4], basic_monthly: [78.6, 74.7], premium_monthly: [62.9, 56.3], basic_yearly: [54.6, 45.2], premium_yearly: [59.0, 52.2], voice_pack_1: [44.5, 24.7],
+    trial_pass: [41.1, 21.4], basic_monthly: [57.7, 46.0], premium_monthly: [45.5, 32.4], basic_yearly: [54.6, 45.2], premium_yearly: [41.1, 27.6], voice_pack_1: [44.5, 24.7],
   }
   for (const r of rows) {
     const [mid, high] = want[r.code] || []
@@ -126,20 +129,30 @@ await t.test('the margins match the ones in the approved pricing model (a change
 })
 
 // Allowances start again on the 1st of each UTC month, but a pass starts the day it is bought. A 30-day pass bought mid-month therefore
-// touches two calendar months and, in the worst case, a customer could use a whole month's allowance in each. The 40% rule above is for
-// one month's allowance; this test records what the worst case is, so the number is known rather than guessed. (Anchoring the
-// allowance to the pass start would remove it; see docs/billing.md, "Allowances and passes".)
-await t.test('worst case for a pass that straddles two calendar months: the whole allowance used in both months still earns something', () => {
+// touches two calendar months and, in the worst case, a customer could use a whole month's allowance in each. The same is true of the
+// 7-day Trial Pass bought in the last days of a month. The 40% rule above is for one month's allowance; this test records what the worst
+// case is, so the number is known rather than guessed. (Anchoring the allowance to the pass start would remove it; see docs/billing.md,
+// "Allowances and passes".)
+await t.test('worst case for a pass that straddles two calendar months: the whole allowance used in both months is a known, bounded loss', () => {
   const lines = []
-  for (const p of paid.filter((x) => !x.trial)) {
-    const buckets = p.duration_days >= 300 ? 13 : 2
+  for (const p of paid) {
+    const buckets = p.trial ? 2 : p.duration_days >= 300 ? 13 : 2
     const base = planMargin(p, VIDEO.mid)
     const lim = planLimits(p)
     const cost = (lim.aiActions * ACTION + lim.textInterviews * TEXT_INTERVIEW + lim.voiceInterviews * VIDEO.mid) * buckets
     const fee = FEE_ORDER * base.price // passes are ordinary orders: the lower fee applies
     const margin = (base.net - fee - cost) / base.net
     lines.push(`${p.name.padEnd(18)} ${String(buckets).padStart(2)} buckets  margin ${pct(margin)}  (one bucket: ${pct(base.margin)})`)
-    t.ok(margin > 0, `${p.name} would lose money in the worst case: ${pct(margin)}`)
+    // Known on 3 Nov 2026 (the "Balanced" video interview allowances; see docs/billing.md, "Allowances and passes"): two plans can lose
+    // money in this worst case, and the owner is told so before the plans go live.
+    //   Premium Monthly  about -3.5 percent (about Rs 18 on Rs 600): needs a customer who buys in the middle of a month AND uses every
+    //                    allowance in full in both calendar months of the same 30 days (8 video interviews, 800 AI actions, 30 text interviews).
+    //   Trial Pass       about -15 percent (about Rs 25 on Rs 199): needs a customer who buys in the last days of a month AND does 4 video
+    //                    interviews in the 7 days (2 in each calendar month), plus the other allowances twice.
+    // The floors below keep either from getting worse without somebody noticing: a plan may go under zero only as far as listed here.
+    const KNOWN_WORST_CASE_FLOOR = { premium_monthly: -5 / 100, trial_pass: -17 / 100 }
+    const floor = KNOWN_WORST_CASE_FLOOR[p.code] ?? 0
+    t.ok(margin > floor, `${p.name} would lose more than is accepted in the worst case: ${pct(margin)} (accepted floor ${pct(floor)})`)
   }
   console.log(`\n       ${lines.join('\n       ')}\n`)
 })

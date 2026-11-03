@@ -26,7 +26,7 @@ export function OrganizationJsonLd() {
       // guidelines accept SVG for Organization.logo; point at the file
       // that actually exists.
       logo: `${base}/icon.svg`,
-      description: 'The AI Career Operating System — resume, ATS, jobs, interviews, coaching, roadmap.',
+      description: 'An AI career toolkit for job seekers: live AI video interview practice, resume and ATS checks, job search and application tracking.',
       sameAs: [
         'https://twitter.com/notcookedjobs',
         'https://www.linkedin.com/company/notcookedjobs',

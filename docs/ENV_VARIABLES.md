@@ -44,7 +44,7 @@ On Emergent deployment, `.env` is injected automatically.
 | `RAZORPAY_KEY_ID` | Client-side checkout key. |
 | `RAZORPAY_KEY_SECRET` | Server-side signing. |
 | `RAZORPAY_WEBHOOK_SECRET` | Webhook signature validation. Without it every webhook is refused. |
-| `NEXT_PUBLIC_RAZORPAY_KEY_ID` | Same value as `RAZORPAY_KEY_ID`. The pricing page shows buy buttons only when it is set; it is built into the page, so changing it needs a new deploy. |
+| `NEXT_PUBLIC_RAZORPAY_KEY_ID` | Same value as `RAZORPAY_KEY_ID`. The pricing page shows buy buttons only when it is set; it is built into the site (the `Dockerfile` passes it to the build), so adding, changing or removing it needs the site to be built again: on Render use "Save, rebuild, and deploy", not only a restart. |
 | `RAZORPAY_MODE` | `live` or `test`; only the fallback, a key starting `rzp_live_` or `rzp_test_` decides by itself. |
 | `PAYMENT_PROVIDER` | Leave unset: Razorpay is used as soon as its keys are present, the do-nothing mock provider otherwise. Without keys, checkout answers 503 `PAYMENTS_NOT_CONFIGURED`. |
 | `ENTITLEMENTS_AUTO_SEED` | `0` stops the app seeding at start. By default (`1`) it INSERTS plans and features that are missing, fills in fields a stored plan lacks, and switches the five old plan codes off; it never rewrites the price or allowances of a stored plan. Moving stored plans to a new catalog is a deliberate step: `scripts/billing/upgrade-plans.mjs` or the admin route (checkout refuses to sell a plan whose stored row is older than the catalog until that is done). `NCJ_APPLY_CATALOG_AT_BOOT=on` restores upgrade-at-start. See `docs/billing.md`, section 11, for exactly what a deploy does. |

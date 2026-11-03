@@ -2,7 +2,7 @@
 
 How Not Cooked Jobs charges, limits and refunds, written for the person who runs the product. Nothing here charges anyone yet. On
 2 Nov 2026 the billing code is deployed but switched off (no Razorpay keys, interview limits off); the passes, the new prices and
-the two-day Free plan (catalog version 4), the video-first Pricing page and the policy changes described below come with the
+the two-day Free plan (catalog version 4), the larger video interview allowances (catalog version 5), the video-first Pricing page and the policy changes described below come with the
 next push. Each step of "Putting it live" (section 11) needs the owner's fresh yes.
 
 The short version. Every paid plan has a monthly allowance of AI actions, typed interviews and video interviews (the video
@@ -45,11 +45,13 @@ independent review of the first version and are the parts that matter most when 
 | 18 | Every download of a resume (Word or PDF), a cover letter (Word) or an ATS report (PDF) needs a plan with PDF export and counts against its monthly limit; the ATS report PDF used to be open to everyone | DONE+TESTED | `export-gate` test |
 | 19 | One place for the refund and support numbers (`packages/seo/business.js`): 7 working days for a first purchase, 48 hours for a plan bought again; the public policy pages and the pricing page follow the billing mode | DONE+TESTED | `tests/policy/policy-content.test.mjs` (run once in each mode), `tests/policy/site-copy.test.mjs`, `policy-pages` spec |
 | 20 | "Founding Member · Beta" is now "Early Member" in the app and in the picture shown when a link is shared; the site footer has a "Cookie settings" button that reopens the cookie choices, and the home page, which has no site chrome, ends with a small footer linking to Pricing, Terms, Privacy, Refunds, Delivery, Contact and Cookies | DONE+TESTED | `policy-content` test, `policy-pages` spec |
-| 21 | New prices (catalog version 4): Trial Pass Rs 199 for 7 days, now with 1 video interview included; Basic Rs 499 a month or Rs 2,500 a year; Premium Rs 600 a month or Rs 3,500 a year; the extra video interview stays Rs 99 (code `voice_pack_1`; renamed in every sentence a person reads); the allowances of Basic and Premium did not change | DONE+TESTED | `catalog`, `margin-model`, `seed-upgrade`, `catalog-upgrade`, `plan-sync` tests |
+| 21 | New prices (catalog version 4): Trial Pass Rs 199 for 7 days, now with video interviews included (2 after item 26); Basic Rs 499 a month or Rs 2,500 a year; Premium Rs 600 a month or Rs 3,500 a year; the extra video interview stays Rs 99 (code `voice_pack_1`; renamed in every sentence a person reads); the AI-action and text-interview allowances of Basic and Premium did not change | DONE+TESTED | `catalog`, `margin-model`, `seed-upgrade`, `catalog-upgrade`, `plan-sync` tests |
 | 22 | The Free window (`services/entitlements/free-window.js`): a person's two days start at the LATER of the day the account was opened and the day the plan update was applied (so people who already have an account also get 2 days, from the day the switch is turned on); the Free allowances are counted over those two days, not by calendar month; afterwards every tool is off except the analytics dashboard and nothing saved is deleted (402 `FREE_WINDOW_ENDED`); an extra video interview can still be bought and used; the rule is switched on only by the explicit plan update | DONE+TESTED (the resume builder and the job tracker are not yet gated by a route, section 2) | `free-window` test (15 checks), `engine`, `interview-gate` tests |
-| 23 | A video-first Pricing page: the video interview with a live AI interviewer leads the page and every paid plan card, the Trial Pass card says that 1 video interview is included, the page has a section of its own for it (`#video-interview`) and a "Video interviews" row in the compare table, and the extra pack is called "Extra video interview" everywhere a person reads | DONE+TESTED | `policy-content`, `site-copy` tests; `policy-pages` spec |
+| 23 | A video-first Pricing page: the video interview with a live AI interviewer leads the page and every paid plan card, the Trial Pass card says how many video interviews it includes (the number comes from the catalog), the page has a section of its own for it (`#video-interview`) and a "Video interviews" row in the compare table, and the extra pack is called "Extra video interview" everywhere a person reads | DONE+TESTED | `policy-content`, `site-copy` tests; `policy-pages` spec |
 | 24 | Quick answers inside each plan card: two or three questions a card ("What does the Free plan include?", "What is the Trial Pass?", "Does this plan renew automatically?", "Can I get a refund?") that open and close with a slide, a turning arrow and a sweep of light, one open at a time per card; each answer is in the page without JavaScript and links to the longer answer lower on the page; the words come from the catalog (`app/pricing/tile-questions.js`), so a card cannot disagree with its plan | DONE+TESTED | `policy-content` test; `policy-pages` spec (10 browser tests of the dropdowns) |
 | 25 | This document | DONE | |
+| 26 | More video interviews in the paid plans (owner's choice "Balanced", 3 Nov 2026, because 1 video interview did not feel like enough for the money): Trial Pass 2, Basic Monthly 3 a month, Premium Monthly 4 a month, Premium Yearly 2 a month, Basic Yearly still 1 a month. This is catalog version 5: version 4 had already been released with smaller numbers, and a stored plan row may already carry the stamp 4 with them, so the new numbers went into a new version (a stored plan with the old numbers is outdated, and checkout refuses it until the plan update is applied). Each plan still earns at least 40 percent at the middle cost with its whole allowance used (section 4). The yearly plans cannot carry as many as their monthly twins: Basic Yearly has 1 against Basic Monthly's 3, and the Pricing page, its FAQ and the plan cards say so plainly (a sentence that said "the same monthly allowances" would now be false, so the sentences are written from the numbers) | DONE+TESTED (sandbox only until the plan update is applied) | `catalog`, `margin-model`, `engine`, `interview-gate`, `free-window`, `seed-upgrade`, `billing-summary` tests; `policy-content` test |
+| 27 | The video interview is promoted: on the home page (a section with the plans that include it), in the footer of every page, in the first quick answer of every plan card on Pricing, on a page of its own (`/video-interview`, with FAQ markup, listed in the sitemap), and in the site title and description. All of it reads `packages/seo/video-interview.js`, which reads the plan catalog, so a number, a price or a day count is never typed twice. A "Start free" button next to a video promise always says what the Free plan does and does not include (the Free plan has no video interview). The set-up steps, the recording answer and the browser note repeat the real interview screen and the Privacy Policy, and tests compare them with those files | DONE+TESTED | `policy-content`, `site-copy` tests; `policy-pages` and `video-interview` specs |
 
 ## 2. NOT DONE, and things to know before relying on it
 
@@ -103,7 +105,9 @@ independent review of the first version and are the parts that matter most when 
   Internal planning notes in `ops/` and `marketing/` still say "Free during Beta"; they are not shown to anyone.
 * Allowances are counted in calendar months, not from the day of payment (the Free plan's two days are the exception). A 30-day
   pass bought in the middle of a month sees two allowance months, and in the worst case that pulls the margin below the 40
-  percent rule: Premium Monthly falls to 31.3 percent, and no plan loses money. The figures, and what could be done, are under
+  percent rule. Since the video interview allowances were raised on 3 Nov 2026 two plans can lose a little in that worst case:
+  Premium Monthly about 3.5 percent (about Rs 18 on Rs 600) and the Trial Pass about 15 percent (about Rs 25 on Rs 199). It needs
+  a customer who buys near the end of a month and uses every allowance in full, twice. The figures, and what could be done, are under
   "Allowances and passes" in section 13.
 * Pre-existing, not touched: the Settings page wrapper (`Room`) is about 8 px wider than a 390 px phone, and
   `app/(dashboard)/settings/page.jsx` has 3 `react/no-unescaped-entities` lint errors that are identical at the last commit.
@@ -132,16 +136,16 @@ independent review of the first version and are the parts that matter most when 
 | Operator routes | `services/payments/admin-billing.js` | The admin tools in section 7. |
 | Page parts | `components/billing/BillingSection.jsx`, `LimitReachedNotice.jsx`, `razorpay-checkout-button.jsx`, `app/pricing/PlanCta.jsx`, `lib/billing/limit-error.js` | What people see. |
 
-## 4. Allowances (approved 1 Nov 2026; Free, prices and the Free window changed on 2 Nov 2026)
+## 4. Allowances (approved 1 Nov 2026; Free, prices and the Free window changed on 2 Nov 2026; video interviews raised on 3 Nov 2026)
 
 | Plan | Price | AI actions / month | Typed interviews | Video interviews | Job searches | Word and PDF downloads |
 | --- | --- | --- | --- | --- | --- | --- |
 | Free (2 days from sign-up) | free | 4 in the 2 days (2 resume checks, 2 ATS matches) | 0 | 0 | 5 in the 2 days | 0 |
-| Trial Pass (7 days, one payment) | Rs 199 | 20 | 2 | 1 | 20 | 5 |
-| Basic monthly (30 days) | Rs 499 | 150 | 5 | 1 | 200 | 50 |
-| Premium monthly (30 days) | Rs 600 | 400 | 15 | 2 | unlimited | unlimited |
+| Trial Pass (7 days, one payment) | Rs 199 | 20 | 2 | 2 | 20 | 5 |
+| Basic monthly (30 days) | Rs 499 | 150 | 5 | 3 | 200 | 50 |
+| Premium monthly (30 days) | Rs 600 | 400 | 15 | 4 | unlimited | unlimited |
 | Basic yearly | Rs 2,500 | 150 | 5 | 1 | 200 | 50 |
-| Premium yearly | Rs 3,500 | 250 | 8 | 1 | unlimited | unlimited |
+| Premium yearly | Rs 3,500 | 250 | 8 | 2 | unlimited | unlimited |
 
 Extra video interview: Rs 99, one credit, never expires, no cash value (the code is still `voice_pack_1` and the feature key
 `voice_interviews`). Audio-only and video interviews both count as video interviews. The allowances of the paid plans start again
@@ -155,13 +159,16 @@ or PDF), cover letter (Word) or ATS report (PDF) the person saves to their devic
 Margins at these prices are checked by `tests/billing/margin-model.test.mjs`: every paid plan and the extra video interview earn
 at least 40 percent after GST, Razorpay fees and the cost of the whole allowance used (a middle cost of about Rs 44 for each
 video interview, speech and the Simli face together, at Rs 95.09 to the dollar). At the middle cost the margins are: Trial Pass
-67.3 percent, Basic Monthly 78.6, Premium Monthly 62.9, Basic Yearly 54.6, Premium Yearly 59.0 and the extra video interview
-44.5. At the top of the cost range (about Rs 61 an interview) they are 57.4, 74.7, 56.3, 45.2, 52.2 and 24.7. The test prints
+41.1 percent, Basic Monthly 57.7, Premium Monthly 45.5, Basic Yearly 54.6, Premium Yearly 41.1 and the extra video interview
+44.5 (before the video allowances were raised on 3 Nov 2026 they were 67.3, 78.6, 62.9, 54.6, 59.0 and 44.5). At the top of the
+cost range (about Rs 61 an interview) they are 21.4, 46.0, 32.4, 45.2, 27.6 and 24.7. The test prints
 the extra video interview's top-range figure as a labelled warning, not a failure, because it says "look at the price or
 allowance again if the real bill comes in that high" (the price that gives exactly 40 percent is Rs 91.2 at the middle cost and
-Rs 125.4 at the top, against the Rs 99 pack). Its one-month figures use the fee for a renewing plan (3.528 percent), the cautious
+Rs 125.4 at the top, against the Rs 99 pack). The same warning is printed for the Trial Pass, Premium Monthly and Premium Yearly
+now, because their margin at the top of the range is under 40 percent: the video interview is the one cost that moves, and these
+plans carry the most of them. Its one-month figures use the fee for a renewing plan (3.528 percent), the cautious
 case; a pass is an ordinary order that pays 2.36 percent, so a pass earns a little more. Simli, the video service, costs a flat
-Rs 951 a month on its Hobby plan (about 10 dollars) on top of that: three sales of the paid plan that leaves the least cover it,
+Rs 951 a month on its Hobby plan (about 10 dollars) on top of that: five sales of the paid plan that leaves the least cover it,
 one sale of the one that leaves the most. The Free plan has no cost line to protect: its whole allowance of 4 AI actions costs
 under one rupee, and it has no interviews.
 
@@ -264,7 +271,7 @@ admin's signed-in session.
 | `RAZORPAY_KEY_ID` | unset | Razorpay key id. Unset means payments are not set up: the server answers 503 `PAYMENTS_NOT_CONFIGURED` and `/pricing` shows "Payments opening soon". |
 | `RAZORPAY_KEY_SECRET` | unset | Its secret. Server only. Also checks the browser's payment proof. |
 | `RAZORPAY_WEBHOOK_SECRET` | unset | The secret typed into Razorpay's webhook screen. Without it every webhook is refused. |
-| `NEXT_PUBLIC_RAZORPAY_KEY_ID` | unset | Same value as `RAZORPAY_KEY_ID`; the pricing page only shows buy buttons when it is set. It is baked in at build time, so a change needs a new deploy. |
+| `NEXT_PUBLIC_RAZORPAY_KEY_ID` | unset | Same value as `RAZORPAY_KEY_ID`; the pricing page only shows buy buttons when it is set. It is baked in at build time, so a change needs the site to be built again, not only restarted: on Render use "Save, rebuild, and deploy" when you add, change or remove it (the `Dockerfile` passes it to the build as an argument, `ARG NEXT_PUBLIC_RAZORPAY_KEY_ID`, because a Render dashboard value reaches a Docker build only that way). While it is unset, the pages that quote a price or name a paid plan say "Payments are opening soon": `/pricing` and `/video-interview` (read on every request), and the footer, the home page's video section and the FAQ answer about video interviews (`paymentsSoonNote()` in `packages/seo/video-interview.js`, read when the site is built). Setting it removes all of those lines once the rebuild is done. |
 | `RAZORPAY_MODE` | `test` | `live` or `test`. A key that starts with `rzp_live_` or `rzp_test_` decides by itself; this is only the fallback. |
 | `PAYMENT_PROVIDER` | unset | Which provider checkout uses. Leave it unset: Razorpay is used as soon as its keys are present, and the do-nothing mock provider (payments off) otherwise. |
 | `NCJ_BILLING_MODE` | passes | How the four paid plans (Basic and Premium, monthly and yearly) are sold. Unset, empty or any other word: `passes`, one payment per period, nothing renews. Exactly `subscriptions` (any case): they renew through Razorpay Subscriptions, which needs that product switched on in the Razorpay account. The Trial Pass and the extra video interview are one payment in both modes. The Pricing page and Settings, then Billing follow it when the server restarts. The public policy pages are built when the app is built, so after changing it the app needs a full rebuild and deploy ("Save, rebuild, and deploy" on Render), not only a restart. |
@@ -389,8 +396,8 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
    every plan and what would change, including any Razorpay plan id it would clear), then apply (or use the admin route).
    Do this BEFORE step 3: until it is applied, checkout refuses to sell any plan whose stored row is older than the catalog
    (503 `CHECKOUT_UNAVAILABLE`, with an error line in the log naming the plan and saying what to run), so nobody can be charged
-   an old price. Plans that did not exist before are inserted at the current version and are not held back. Applying version 4
-   sets the new prices and the Trial Pass's included video interview, and it is also what switches the Free window on (section
+   an old price. Plans that did not exist before are inserted at the current version and are not held back. Applying the current catalog (version 5)
+   sets the new prices, the larger video interview allowances and the Trial Pass's included video interviews, and it is also what switches the Free window on (section
    4): it stamps `access_window_from` on the stored Free plan with the day it is applied. From that moment Free people lose the
    Word and PDF downloads, the resume rewrite and the other tools Free no longer includes, and everyone who already has an account
    gets two days from that day (see "What could hurt existing users" below). Close the gaps listed in section 2 (resume check, job
@@ -511,24 +518,31 @@ back with no code change (see the end of this section).
 
 Allowances are counted in calendar months (UTC): they start again on the first day of each month, whatever day the payment was
 made. A pass starts the day it is paid for. So a 30-day pass bought on the 20th of a month sees that month's allowance for ten
-days and the next month's for twenty, and a yearly pass can see thirteen months. This is deliberate and the public pages say
-"each calendar month". What it costs: in the worst case, a customer who uses every allowance in full in both months costs us two
-months of allowances for one price.
+days and the next month's for twenty, a yearly pass can see thirteen months, and the 7-day Trial Pass bought in the last days of a
+month sees two months of allowances in its 7 days. This is deliberate and the public pages say "each calendar month" (the Trial
+Pass says "during the 7 days", which is what one month's allowance gives; a customer who straddles a month end can use more).
+What it costs: in the worst case, a customer who uses every allowance in full in both months costs us two months of allowances
+for one price.
 
 | Plan | Allowance months in one pass (worst case) | Margin if every allowance is used in full in each of them | Margin when one month's allowance is used |
 | --- | --- | --- | --- |
-| Basic Monthly | 2 | 62.8% | 78.6% |
-| Premium Monthly | 2 | 31.3% | 62.9% |
+| Trial Pass | 2 | -15.1% | 41.1% |
+| Basic Monthly | 2 | 21.0% | 57.7% |
+| Premium Monthly | 2 | -3.5% | 45.5% |
 | Basic Yearly | 13 instead of 12 | 52.6% | 54.6% |
-| Premium Yearly | 13 instead of 12 | 57.3% | 59.0% |
+| Premium Yearly | 13 instead of 12 | 37.9% | 41.1% |
 
-(From `tests/billing/margin-model.test.mjs`, at the middle video interview cost, after GST and Razorpay's fee. No plan loses
-money even in the worst case, but the 40 percent rule holds when an allowance is used once, not twice; only Premium Monthly, at
-31.3 percent, falls below it.) Options if this matters once real usage
-is known: (1) leave it, since it needs a customer who buys in the middle of a month and also uses every allowance to its limit
-in both months; (2) count each allowance from the day the pass starts instead of the calendar month, which removes the double
-month but gives every customer a different reset date and needs different wording on every page, and is not built; (3) lower the
-Premium Monthly allowances or raise its price.
+(From `tests/billing/margin-model.test.mjs`, at the middle video interview cost, after GST and Razorpay's fee. The 40 percent rule
+holds when an allowance is used once, not twice. Two plans can LOSE money in the worst case: Premium Monthly by about 3.5 percent
+(about Rs 18 on Rs 600; 8 video interviews, 800 AI actions and 30 text interviews in 30 days) and the Trial Pass by about 15
+percent (about Rs 25 on Rs 199; 4 video interviews in 7 days). The test fails if either gets worse than that: its floors are -5
+and -17 percent.) These losses appeared when the video allowances were raised on 3 Nov 2026 (before that, the worst case for
+Premium Monthly was 31.3 percent and nothing lost money). Options if this matters once real usage is known: (1) leave it, since it
+needs a customer who buys near the end of a month and also uses every allowance to its limit in both months (roughly one purchase in
+five of a Trial Pass lands across a month end, and few people use every allowance); (2) count each allowance from the day the pass
+starts instead of the calendar month, which removes the double month, makes "2 during the 7 days" exactly true, and gives every
+customer a different reset date, but needs different wording on every page and is not built; (3) lower the Premium Monthly or Trial
+Pass video allowance by one, or raise their prices.
 
 ### What the pages say
 

@@ -1,6 +1,7 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BUSINESS } from '@/packages/seo/business'
-import { FREE_DAYS_TEXT, FROM_PRICE, TRIAL_DAYS, TRIAL_PRICE, VOICE_PACK_PRICE } from '@/packages/seo/pricing-copy'
+import { FREE_DAYS_TEXT, FROM_PRICE, TRIAL_DAYS, TRIAL_PRICE } from '@/packages/seo/pricing-copy'
+import { videoOfferAnswer } from '@/packages/seo/video-interview'
 import { QA } from './QA'
 export const metadata = { title: 'FAQ · Not Cooked Jobs' }
 
@@ -18,7 +19,7 @@ const FAQ = [
   { q: 'Which AI models do you use?',                                a: 'We route to leading commercial models depending on task and cost — see Trust Center → How the AI Works.' },
   { q: 'How does the ATS score work?',                               a: 'Fully deterministic. Given your resume + a target job description, our rule engine emits a 0–100 score with explainable sub-scores.' },
   { q: 'Can I use my own AI provider or key?',                       a: 'You can choose your default AI provider under Settings → AI Provider. Using your own API key is not supported.' },
-  { q: 'Do you offer video interviews?',                             a: `Yes, it is the heart of the product. You practise with a live AI interviewer on video: it asks, listens and follows up, and you answer out loud. You can also choose a voice-only or a typed interview. One video interview is included in the Trial Pass (${TRIAL_PRICE} for ${TRIAL_DAYS} days), the Basic and Premium plans include some every month, and on any plan you can add one extra video interview for ${VOICE_PACK_PRICE}. The Free plan has none, and it has no typed interviews either. The Pricing page has the numbers.` },
+  { q: 'Do you offer video interviews?',                             a: videoOfferAnswer() },
   { q: 'What is a Founding Member?',                                 a: 'A permanent recognition for early users, with early access to new features and a direct say in the roadmap.' },
   { q: 'How do I cancel a paid plan?',                               a: 'Open Settings → Billing and choose Cancel renewal. You keep your plan until the end of the period you paid for. Our Refund and Cancellation Policy has the details.' },
   { q: 'How do I delete my account?',                                a: `Email ${emails.privacy} from the address on your account and ask us to delete it. We reply within ${policy.privacyRequestReplyDays} days. Deleting your account removes your data and cannot be undone, apart from payment records the law requires us to keep.` },

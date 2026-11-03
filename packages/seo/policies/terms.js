@@ -4,10 +4,14 @@
 // Inline markup is limited to **bold** and [label](href); see markup.js.
 
 import { SEED_PLANS, planPriceLabel } from '@/services/entitlements/plan.catalog'
-import { B, P, PASSES, AHEAD_LIMIT_TEXT, FREE_DAYS_TEXT, TRIAL_DAYS, VOICE_PRICE, price, mail, billingNote, operatorSentence, operatorFacts, grievanceBlocks } from './_shared'
+import { B, P, PASSES, AHEAD_LIMIT_TEXT, FREE_DAYS_TEXT, TRIAL_DAYS, VOICE_PRICE, price, mail, billingNote, operatorSentence, operatorFacts, grievanceBlocks, countOf, planByCode, planLimits } from './_shared'
 
 // The price AND how long one payment lasts ("Free", or a price "for 7 days", "for 30 days", "for a year"), whichever way it is billed.
 const planRows = SEED_PLANS.map((plan) => [plan.name, planPriceLabel(plan), billingNote(plan)])
+
+// How many video interviews the Trial Pass includes, from the catalog ("2 video interviews"), so this text follows the plan.
+const TRIAL_VIDEOS = planLimits(planByCode('trial_pass')).voiceInterviews
+const trialIncludes = TRIAL_VIDEOS ? `, including ${countOf(TRIAL_VIDEOS, 'video interview')}` : ''
 
 export const terms = {
   slug: 'terms',
@@ -173,7 +177,7 @@ export const terms = {
         },
         {
           type: 'p',
-          text: `**Trial Pass.** The Trial Pass is a one-time payment of ${price('trial_pass')} for ${TRIAL_DAYS} days of paid-plan features, including one video interview, with the allowances shown on the Pricing page. It does not renew. When the ${TRIAL_DAYS} days end, your account goes back to the Free plan, whose tools stay locked if your free days are already over.`,
+          text: `**Trial Pass.** The Trial Pass is a one-time payment of ${price('trial_pass')} for ${TRIAL_DAYS} days of paid-plan features${trialIncludes}, with the allowances shown on the Pricing page. It does not renew. When the ${TRIAL_DAYS} days end, your account goes back to the Free plan, whose tools stay locked if your free days are already over.`,
         },
         {
           type: 'p',

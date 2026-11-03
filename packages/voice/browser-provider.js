@@ -21,6 +21,13 @@
 //   onStart(info)  info = { voiceKey, rate, pitch, lang } -- which voice is really speaking
 //   onBoundary(e)  every word boundary the browser reports (e.charIndex is where the word starts),
 //                  so a face can move its mouth in time with the voice
+//   shouldSpeak()  asked once the voice list is loaded, just before anything is spoken; false means the caller has moved on
+//                  in the meantime (another press, Stop, the page was left) and nothing is spoken. The voice list can take a
+//                  moment on the first call (Chrome fills it in asynchronously), so a late line must be able to stand down.
+//   localOnly      speak only with a voice that runs on this device (voice.localService === true). A "network" voice (the Google
+//                  voices in Chrome, the "Online" voices in Edge) sends the text to the browser maker's servers to be turned into
+//                  sound. When no local voice can say it, nothing is spoken (onStart never fires), and the browser's own default
+//                  voice is never used either, because that one may be a network voice too.
 // An explicit `voice`, `rate` or `pitch` always wins over the profile.
 import { resolveSpeechVoice } from './voice-selection.js'
 
@@ -66,6 +73,12 @@ function safely(fn, ...args) {
   try { fn(...args) } catch { /* ignore: a UI bug must not stop the interview from speaking */ }
 }
 
+// The caller's "should this still be spoken?" check. Anything but a clear `false` (including a check that throws) means yes.
+function stillWanted(fn) {
+  if (typeof fn !== 'function') return true
+  try { return fn() !== false } catch { return true }
+}
+
 // ────────────────────────────────────────────────────────────────
 // Voice selection — pick the most natural voice available on device.
 // Preference order: en-* neural voices > en-US Google/Alex > any en-* > default.
@@ -98,13 +111,19 @@ async function loadVoicesAsync() {
   if (!hasSynthesis()) return []
   const list = window.speechSynthesis.getVoices() || []
   if (list.length) return list
-  // Chrome fires voiceschanged asynchronously the first time.
+  // Chrome fires voiceschanged asynchronously the first time. Whichever comes first (the event, or 900 ms) ends the wait, and the other is
+  // withdrawn: a browser that never fires the event (or has no voice at all) would otherwise be left with one more listener on the speech
+  // engine for every line asked for.
   return new Promise((resolve) => {
-    const t = setTimeout(() => resolve(window.speechSynthesis.getVoices() || []), 900)
-    window.speechSynthesis.addEventListener('voiceschanged', () => {
-      clearTimeout(t)
-      resolve(window.speechSynthesis.getVoices() || [])
-    }, { once: true })
+    const synth = window.speechSynthesis
+    let timer = null
+    const done = () => {
+      clearTimeout(timer)
+      synth.removeEventListener?.('voiceschanged', done)
+      resolve(synth.getVoices() || [])
+    }
+    timer = setTimeout(done, 900)
+    synth.addEventListener('voiceschanged', done, { once: true })
   })
 }
 
@@ -144,12 +163,17 @@ export function createBrowserVoiceProvider() {
       if (!text || !String(text).trim()) return
       // Cancel anything already speaking so we never stack.
       this.cancelSpeak()
-      const voices = await loadVoicesAsync()
+      const installed = await loadVoicesAsync()
+      // The voice list may have taken a moment; whoever asked may have moved on since (see shouldSpeak above).
+      if (!stillWanted(opts.shouldSpeak)) return
+      const voices = opts.localOnly ? installed.filter((v) => v && v.localService === true) : installed
       // Speaking as a particular interviewer: the profile picks the voice (and its pitch and rate).
       const profile = opts.voiceProfile && typeof opts.voiceProfile === 'object' ? opts.voiceProfile : null
       const resolved = profile ? resolveSpeechVoice(voices, profile, { localeHint: localeHint() }) : null
       const named = opts.voice ? voices.find((v) => v.voiceURI === opts.voice || v.name === opts.voice) : null
       const voice = named || (resolved ? resolved.voice : bestVoice(voices, opts.voice))
+      // Local voices only, and none can say it: stay silent rather than let the browser pick its default voice (which may be online).
+      if (opts.localOnly && !voice) return
       return new Promise((resolve, reject) => {
         try {
           const u = new window.SpeechSynthesisUtterance(String(text))

@@ -192,13 +192,157 @@ t.section('4. cancelling and failing')
 }
 
 // ---------------------------------------------------------------------------------------------------
-t.section('5. the browser does not support speech')
+// The two options the public pages use (packages/seo/useInterviewerVoice.js): `shouldSpeak`, so a line the visitor already stopped is not heard
+// afterwards, and `localOnly`, so the example line never leaves the device (a "network" voice sends its text to the browser maker).
+t.section('5. only while it is still wanted, and only with a voice that runs on this device')
+{
+  const p = createBrowserVoiceProvider()
+  const isLocal = (u) => !!u && !!u.voice && u.voice.localService === true
+  const locals = VOICES.filter((v) => v.localService === true)
+  const onlineVoices = VOICES.filter((v) => v.localService === false)
+  // The browser's voice list can arrive late (Chrome). This engine holds the provider's wait until the test says the list is in.
+  const lateEngine = () => {
+    const engine = installEngine({ voices: [] })
+    const wait = { fire: null }
+    engine.addEventListener = (type, fn) => { if (type === 'voiceschanged') wait.fire = fn }
+    return { engine, wait, deliver: (list) => { engine.voices = list; wait.fire?.() } }
+  }
+  // An engine whose (empty) voice list is final: the provider does not wait the full nine tenths of a second for it.
+  const bareEngine = (voices) => {
+    const engine = installEngine({ voices })
+    engine.addEventListener = (type, fn) => { if (type === 'voiceschanged') fn() }
+    return engine
+  }
+
+  // --- shouldSpeak
+  const late = lateEngine()
+  let wanted = true
+  let startedLate = 0
+  const waiting = p.speak('A line nobody wants any more.', { shouldSpeak: () => wanted, onStart: () => { startedLate++ } })
+  await tick(5)
+  t.ok(typeof late.wait.fire === 'function', 'with no voice list yet, the provider waits for the browser to fill it in')
+  wanted = false // the visitor pressed Stop, or another interviewer, while the list was still on its way
+  late.deliver(VOICES)
+  await waiting
+  t.eq(late.engine.spoken.length, 0, 'a line withdrawn while the voice list was loading is never spoken (shouldSpeak is asked once the list is in)')
+  t.eq(startedLate, 0, 'and it never reports that it started')
+
+  const late2 = lateEngine()
+  const still = p.speak('A line that is still wanted.', { shouldSpeak: () => true, localOnly: true, voiceProfile: voiceProfileForCharacter(2) })
+  await tick(5)
+  late2.deliver(VOICES)
+  await still
+  t.eq(late2.engine.spoken.length, 1, 'a line that is still wanted is spoken once the list arrives')
+  t.ok(isLocal(late2.engine.spoken[0]), 'and, with localOnly, by a voice on this device', late2.engine.spoken[0]?.voice?.name)
+
+  const e1 = installEngine()
+  let asked = 0
+  await p.speak('Counting the questions.', { shouldSpeak: () => { asked++; return true } })
+  t.eq([asked, e1.spoken.length], [1, 1], 'shouldSpeak is asked once for a line')
+  asked = 0
+  await p.speak('   ', { shouldSpeak: () => { asked++; return true } })
+  t.eq(asked, 0, 'a blank line is dropped before anyone is asked')
+
+  const e2 = installEngine()
+  await p.speak('The check is broken.', { shouldSpeak: () => { throw new Error('page bug') } })
+  t.eq(e2.spoken.length, 1, 'a shouldSpeak that throws never silences the interview: only a clear false does')
+  const e3 = installEngine()
+  await p.speak('The check says nothing.', { shouldSpeak: () => undefined })
+  t.eq(e3.spoken.length, 1, 'and neither does one that answers with nothing')
+
+  // --- the wait for the voice list leaves nothing behind (a browser that never reports its voices must not collect a listener for every line)
+  {
+    const quiet = installEngine({ voices: [] })
+    const added = []; const removed = []
+    quiet.addEventListener = (type, fn) => { added.push({ type, fn }) }
+    quiet.removeEventListener = (type, fn) => { removed.push({ type, fn }) }
+    const began = Date.now()
+    await p.speak('A device with no voices at all.', { localOnly: true })
+    t.ok(Date.now() - began >= 800 && Date.now() - began < 3000, 'a browser that never reports its voices is waited for about nine tenths of a second, and no longer')
+    t.eq(added.map((a) => a.type), ['voiceschanged'], 'one listener is added to hear when the voice list arrives')
+    t.eq(removed.length === 1 && removed[0].type === 'voiceschanged' && removed[0].fn === added[0].fn, true, 'and that same listener is taken away when the wait ends, so asking for many lines leaves none behind')
+    t.eq(quiet.spoken.length, 0, 'with no voice on the device, nothing is spoken')
+
+    const arrives = lateEngine()
+    const removedEarly = []
+    arrives.engine.removeEventListener = (type, fn) => { removedEarly.push({ type, fn }) }
+    const pending = p.speak('The list arrives in time.', { localOnly: true })
+    await tick(5)
+    const listener = arrives.wait.fire
+    arrives.deliver(VOICES)
+    await pending
+    t.eq(removedEarly.length === 1 && removedEarly[0].fn === listener, true, 'when the voice list arrives first, the listener is taken away too (and the timer is cleared)')
+    t.eq(arrives.engine.spoken.length, 1, 'and the line is spoken')
+  }
+
+  // --- localOnly
+  const open = installEngine()
+  await p.speak('No restriction.', {})
+  t.ok(open.spoken[0].voice && open.spoken[0].voice.localService === false, 'without localOnly, the best-ranked voice in this list is an online one (so the checks below are not vacuous)', open.spoken[0].voice?.name)
+
+  for (let id = 1; id <= 9; id++) {
+    const engine = installEngine()
+    const profile = voiceProfileForCharacter(id)
+    const expected = resolveSpeechVoice(locals, profile, { localeHint: 'en-US' })
+    let info = null
+    await p.speak(`Hello, I am interviewer number ${id}.`, { voiceProfile: profile, localOnly: true, onStart: (i) => { info = i } })
+    const u = engine.spoken[0]
+    t.ok(isLocal(u), `character ${id}: a voice that runs on this device speaks`, u?.voice?.name)
+    t.eq(u?.voice?.voiceURI, expected.voice?.voiceURI, `character ${id}: it is the voice chosen from the ones on this device`)
+    t.eq([u?.pitch, u?.rate], [expected.pitch, expected.rate], `character ${id}: with the profile's pitch and rate`)
+    t.eq(info?.voiceKey, expected.voiceKey, `character ${id}: onStart names that voice`)
+  }
+
+  const only = installEngine()
+  await p.speak('Local only.', { localOnly: true })
+  t.ok(isLocal(only.spoken[0]), 'with localOnly and no profile, a voice on this device is picked although an online one ranks higher', only.spoken[0]?.voice?.name)
+
+  const named = installEngine()
+  await p.speak('Asked for an online voice by name.', { localOnly: true, voice: 'Microsoft Aria Online (Natural) - English (United States)' })
+  t.ok(isLocal(named.spoken[0]), 'an online voice asked for by name is not used', named.spoken[0]?.voice?.name)
+
+  const localNamed = installEngine()
+  await p.speak('Asked for a local voice by name.', { localOnly: true, voice: 'Daniel' })
+  t.eq(localNamed.spoken[0]?.voice?.name, 'Daniel', 'a voice on this device asked for by name is used')
+
+  const e5 = installEngine({ voices: onlineVoices })
+  let started5 = 0
+  let ended5 = 0
+  const settled5 = await p.speak('Only online voices here.', { localOnly: true, voiceProfile: voiceProfileForCharacter(4), onStart: () => { started5++ }, onEnd: () => { ended5++ } })
+  t.eq(e5.spoken.length, 0, 'with only online voices installed, nothing is spoken (the line would leave the device)')
+  t.eq([started5, ended5, settled5], [0, 0, undefined], 'and the caller is told nothing started, and the call still settles quietly')
+
+  const e6 = bareEngine([])
+  await p.speak('No voices at all.', { localOnly: true })
+  t.eq(e6.spoken.length, 0, 'with no voices listed, localOnly does not fall back to the browser\'s default voice (it could be an online one)')
+
+  const e7 = bareEngine([{ name: 'Mystery', lang: 'en-US', voiceURI: 'Mystery' }])
+  await p.speak('A voice that does not say where it runs.', { localOnly: true })
+  t.eq(e7.spoken.length, 0, 'a voice that does not say it runs on this device is not trusted to')
+
+  // the line before it is always cut off, silent or not
+  const e8 = installEngine({ autoEnd: false })
+  const before = p.speak('The earlier line.')
+  await tick()
+  e8.voices = onlineVoices
+  await p.speak('A later line with no local voice.', { localOnly: true })
+  await before
+  t.eq([e8.spoken.length, e8.speaking], [1, false], 'a silent localOnly line still cuts off the one that was playing')
+}
+
+// ---------------------------------------------------------------------------------------------------
+t.section('6. the browser does not support speech')
 {
   delete globalThis.window
   const p = createBrowserVoiceProvider()
   let err = null
   try { await p.speak('hello', { voiceProfile: voiceProfileForCharacter(1) }) } catch (e) { err = e }
   t.eq(err?.message, 'speech-synthesis-unavailable', 'it says so, exactly as before')
+
+  let asked = 0
+  let err2 = null
+  try { await p.speak('hello', { localOnly: true, shouldSpeak: () => { asked++; return true } }) } catch (e) { err2 = e }
+  t.eq([err2?.message, asked], ['speech-synthesis-unavailable', 0], 'also with the new options, and nobody is asked whether to speak')
 }
 
 t.finish()

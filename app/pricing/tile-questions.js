@@ -4,6 +4,9 @@
 // _shared.js and plan-text.js), so an answer in a card cannot disagree with the plan it sits in. How a plan is paid for follows
 // NCJ_BILLING_MODE like the rest of the page (one payment per period, or renewing until cancelled).
 //
+// The video interview is what Not Cooked Jobs is built around, so every card has a question about it, first: what it is and how many the
+// plan includes (or, for a plan that has none, the quickest way to get one). The page about it is /video-interview.
+//
 // An answer is a list of blocks in the same format as the policy text ({ type: 'p', text }), drawn by PolicyBlock, so the only
 // inline markup is **bold** and [label](href). Each question is { key, question, blocks }; the card turns `key` into the id
 // "tq-<plan code>-<key>". The longer answers to the same questions are in the "Pricing questions" section further down the page,
@@ -19,6 +22,7 @@ const texts = (n) => countOf(n, 'text interview')
 const jobs = (n) => countOf(n, 'job search', 'job searches')
 const pdfs = (n) => countOf(n, 'PDF export')
 const p = (text) => ({ type: 'p', text })
+const VIDEO_LINK = 'Read how a [video interview works](/video-interview).'
 
 // What the Free plan leaves out that the Trial Pass adds, in words ("the resume rewrite, cover letters and PDF export").
 function trialAdds(free) {
@@ -45,7 +49,18 @@ function freeQuestions(plan) {
   const adds = trialAdds(plan)
   const whatYouGet = `${usable} AI actions${tools.length ? ` (${joinNames(tools)})` : ''} and ${jobs(l.jobSearches)}, plus the resume builder, the job tracker and the analytics dashboard`
   const trial = `The Trial Pass (${price('trial_pass')} for ${TRIAL_DAYS} days, with ${videos(planLimits(planByCode('trial_pass')).voiceInterviews)})`
+  const trialVideos = planLimits(planByCode('trial_pass')).voiceInterviews
   const out = [
+    {
+      key: 'video',
+      question: l.voiceInterviews ? 'How many video interviews do I get?' : 'Does the Free plan include a video interview?',
+      blocks: [
+        p(l.voiceInterviews
+          ? `Yes. The Free plan includes ${videos(l.voiceInterviews)}${windowed ? ` during the ${FREE_DAYS_TEXT}` : ' a month'}. A video interview is a live interview with an AI interviewer, on camera. A voice-only interview uses the same allowance.`
+          : `No. A video interview is a live interview with an AI interviewer, on camera, and the Free plan is for checking your resume. The Trial Pass (${price('trial_pass')} for ${TRIAL_DAYS} days) includes ${videos(trialVideos)}, and you can add one on its own for ${VOICE_PRICE}.`),
+        p(VIDEO_LINK),
+      ],
+    },
     {
       key: 'includes',
       question: 'What does the Free plan include?',
@@ -74,6 +89,14 @@ function trialQuestions(plan) {
   const l = planLimits(plan)
   const usable = usableAiActions(plan)
   return [
+    {
+      key: 'video',
+      question: 'What is the video interview in the Trial Pass?',
+      blocks: [
+        p(`A live interview with an AI interviewer, on camera. The questions are built from your resume and what you choose when you set it up, the interviewer usually follows up when an answer is thin, and you get a scored report afterwards. You can do it by voice only if you prefer, and that uses the same allowance. The Trial Pass includes ${videos(l.voiceInterviews)}, and you can add another for ${VOICE_PRICE}.`),
+        p(VIDEO_LINK),
+      ],
+    },
     {
       key: 'what',
       question: 'What is the Trial Pass?',
@@ -116,8 +139,16 @@ function refundBlocks(plan) {
   ]
 }
 
+function videoBlocks(plan) {
+  const n = planLimits(plan).voiceInterviews
+  return [
+    p(`${plan.name} includes ${videos(n)} a month. A video interview is a live interview with an AI interviewer, on camera, and a voice-only interview uses the same allowance. It starts again on the first day of each month, and if you need another before then you can add one for ${VOICE_PRICE}.`),
+    p(VIDEO_LINK),
+  ]
+}
+
 function paidQuestions(plan, plans) {
-  const out = []
+  const out = [{ key: 'video', question: 'How many video interviews do I get?', blocks: videoBlocks(plan) }]
   const notes = yearlyNotes(plan, plans)
   if (notes.length) {
     const twin = plans.find((x) => x.code === plan.code.replace(/_yearly$/, '_monthly'))

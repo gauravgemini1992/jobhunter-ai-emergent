@@ -74,7 +74,7 @@ export const privacy = {
         },
         {
           type: 'p',
-          text: '**Video interviews.** If you choose a video interview and allow your browser to use your camera and microphone, the app records your camera and microphone for the whole interview and also makes a separate audio-only copy. When the interview ends, both are uploaded to our servers. We send the audio (or, if there is no separate audio copy, the recording itself) to OpenAI to make a transcript. The transcript is saved in our database in encrypted form, and you can read it in your interview report.',
+          text: "**Video interviews.** If you choose a video interview and allow your browser to use your camera and microphone, the app records your camera and microphone for the whole interview and also makes a separate audio-only copy. When the interview ends, both are uploaded to our servers. We send the audio (or, if there is no separate audio copy, the recording itself) to OpenAI to make a transcript. The transcript is saved in our database in encrypted form, and you can read it in your interview report. While you answer, your browser also turns your speech into text, as in a voice interview, and some browsers do this with a service run by the browser's maker, under its own privacy terms.",
         },
         {
           type: 'p',

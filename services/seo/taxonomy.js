@@ -425,6 +425,8 @@ export function enumerateSeoUrls(baseUrl = '') {
     '/search', '/refer', '/accessibility',
     '/design-system'])
     push(p, p === '/' ? 1.0 : 0.6)
+  // The page about the video interview, the product's headline feature: second only to the home page in the sitemap.
+  push('/video-interview', 0.9)
 
   // Blog, tools, use-cases, blueprints, comparisons \u2014 loaded lazily via require to avoid circular imports
   try {

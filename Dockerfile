@@ -120,12 +120,21 @@ ARG NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=/dashboard
 ARG CORS_ORIGINS
 ARG NEXT_ALLOWED_ORIGINS
 ARG ALLOW_IFRAME_EMBED
+# The public Razorpay key id (the publishable half; the key SECRET is never a build arg) decides whether the
+# pages that sell the plans say "Payments are opening soon": the footer on every page, the home page and the
+# FAQ. Those three are built into the site (packages/seo/video-interview.js: paymentsEnabledAtBuild), so the
+# value has to reach `next build`, or the pages could say one thing while the Pricing pages (which read the
+# key on each request) say another. When the key is added to, or removed from, the Render dashboard, the
+# site has to be built again ("Save, rebuild, and deploy"), not only restarted. Unset gives an empty string,
+# which counts as "no key", exactly as an unset variable does.
+ARG NEXT_PUBLIC_RAZORPAY_KEY_ID
 ENV NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY \
     NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL \
     NEXT_PUBLIC_CLERK_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_SIGN_IN_URL \
     NEXT_PUBLIC_CLERK_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_SIGN_UP_URL \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL \
+    NEXT_PUBLIC_RAZORPAY_KEY_ID=$NEXT_PUBLIC_RAZORPAY_KEY_ID \
     CORS_ORIGINS=$CORS_ORIGINS \
     NEXT_ALLOWED_ORIGINS=$NEXT_ALLOWED_ORIGINS \
     ALLOW_IFRAME_EMBED=$ALLOW_IFRAME_EMBED

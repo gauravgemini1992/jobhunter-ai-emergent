@@ -82,7 +82,10 @@ export function cardLines(plan) {
   return lines
 }
 
-// The yearly plans are compared with their monthly twin in plain words, because Premium Yearly has lower monthly limits.
+// The yearly plans are compared with their monthly twin in plain words. A yearly plan can have lower monthly limits on every line
+// (Premium Yearly) or on only some of them (Basic Yearly has fewer video interviews a month than Basic Monthly), and the note says which,
+// so it never claims "the same limits" when one of them is lower. tests/policy/policy-content.test.mjs and the Pricing page spec check
+// each case against the catalog.
 export function yearlyNotes(plan, plans) {
   if (plan.duration_days !== 365) return []
   const twin = plans.find((p) => p.code === plan.code.replace(/_yearly$/, '_monthly'))
@@ -93,13 +96,17 @@ export function yearlyNotes(plan, plans) {
 
   const mine = planLimits(plan)
   const theirs = planLimits(twin)
-  const metrics = [
-    { mine: usableAiActions(plan), theirs: usableAiActions(twin), say: (n) => `${n} AI actions` },
-    { mine: mine.textInterviews, theirs: theirs.textInterviews, say: (n) => countOf(n, 'text interview') },
-    { mine: mine.voiceInterviews, theirs: theirs.voiceInterviews, say: (n) => countOf(n, 'video interview') },
-  ].filter((m) => m.mine !== m.theirs)
+  const counted = (n, singular, plural) => (n === UNLIMITED ? `unlimited ${plural}` : countOf(n, singular, plural))
+  const lines = [
+    { mine: usableAiActions(plan), theirs: usableAiActions(twin), plural: 'AI actions', say: (n) => counted(n, 'AI action', 'AI actions') },
+    { mine: mine.textInterviews, theirs: theirs.textInterviews, plural: 'text interviews', say: (n) => counted(n, 'text interview', 'text interviews') },
+    { mine: mine.voiceInterviews, theirs: theirs.voiceInterviews, plural: 'video interviews', say: (n) => counted(n, 'video interview', 'video interviews') },
+  ]
+  const metrics = lines.filter((m) => m.mine !== m.theirs)
+  const lower = metrics.every((m) => orInfinity(m.mine) < orInfinity(m.theirs))
   if (!metrics.length) notes.push(`Same monthly limits as ${twin.name}.`)
-  else if (metrics.every((m) => orInfinity(m.mine) < orInfinity(m.theirs))) notes.push(`Lower monthly limits than ${twin.name}, which has ${joinNames(metrics.map((m) => m.say(m.theirs)))} a month.`)
+  else if (lower && metrics.length === lines.length) notes.push(`Lower monthly limits than ${twin.name}, which has ${joinNames(metrics.map((m) => m.say(m.theirs)))} a month.`)
+  else if (lower) notes.push(`Fewer ${joinNames(metrics.map((m) => m.plural))} a month than ${twin.name}, which has ${joinNames(metrics.map((m) => m.say(m.theirs)))}. The other monthly limits are the same.`)
   else notes.push(`The monthly limits differ from ${twin.name}. The comparison table below has the details.`)
   return notes
 }

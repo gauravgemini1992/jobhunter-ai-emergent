@@ -133,7 +133,9 @@ section('the FAQ says only what the app does')
 const faqSrc = fs.readFileSync(path.join(ROOT, 'app/faq/page.jsx'), 'utf8')
 check(/emails\.privacy/.test(faqSrc) && /privacyRequestReplyDays/.test(faqSrc), 'FAQ sends data requests to the privacy address and quotes the reply time from business.js')
 check(!/post-Beta/i.test(faqSrc), 'FAQ does not push video interviews into a post-Beta roadmap')
-check(/video interviews/i.test(faqSrc) && /voice-only/i.test(faqSrc), 'FAQ says video interviews exist, and that voice only is a choice')
+// The answer is written in packages/seo/video-interview.js from the plans (so its numbers cannot drift), and the FAQ page calls it.
+const videoOffer = (await import('@/packages/seo/video-interview')).videoOfferAnswer()
+check(/videoOfferAnswer\(\)/.test(faqSrc) && /video interviews/i.test(videoOffer) && /voice-only/i.test(videoOffer), 'FAQ says video interviews exist, and that voice only is a choice')
 check(/Cancel renewal/.test(faqSrc), 'FAQ tells people where to cancel (Settings, Billing, Cancel renewal)')
 
 // ---------------------------------------------------------------------------------------------------------------------

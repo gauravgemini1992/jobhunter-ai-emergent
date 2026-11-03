@@ -7,12 +7,19 @@ import Link from 'next/link'
 import { motion, AnimatePresence, useMotionValue, animate, useScroll, useTransform } from 'framer-motion'
 import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion } from '@/components/ds'
 import { SiteFooter } from '@/packages/seo/SiteFooter'
+import LazyHomeInterviewer from '@/packages/seo/LazyHomeInterviewer'
+import { EXTRA_VIDEO, FREE_HAS_VIDEO, paymentsSoonNote, videoPlans } from '@/packages/seo/video-interview'
 import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant' // eslint-disable-line no-unused-vars -- kept for backward compat, no longer rendered on marketing
 import {
-  Sparkles, Brain, Target, Rocket, LineChart, Send, ArrowRight, Mic, Star,
+  Sparkles, Brain, Target, Rocket, LineChart, Send, ArrowRight, Star,
   FileText, MapPin, Trophy, Compass, GraduationCap, TrendingUp, CheckCircle2,
   Building2, MessageSquare, Zap, Volume2, Wand2, Radio, ChevronRight, Bell,
 } from 'lucide-react'
+
+// The star fields and the ring of satellites are placed with Math.sin and Math.cos. The last digits of those differ a little between the
+// server and the browser, and React then reports (in development) that the server's HTML did not match what the browser drew. Rounded to
+// two decimals the server and the browser write the same number, and nobody can see a hundredth of a unit.
+const tidy = (n) => Math.round(n * 100) / 100
 
 /* ---------------------------------- Hooks --------------------------------- */
 function useTyped(text, speed = 26, startDelay = 0) {
@@ -107,7 +114,6 @@ export default function HomePage() {
   const [thinking, setThinking]   = useState(false)
   const [roadmapReady, setRoadmapReady] = useState(false)
   const [atsScore, setAtsScore]   = useState(46)
-  const [interviewOn, setInterviewOn] = useState(false)
 
   // Scene 1 choreography
   useEffect(() => {
@@ -141,8 +147,8 @@ export default function HomePage() {
             {/* drifting gold particles */}
             <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" aria-hidden>
               {Array.from({ length: 64 }).map((_, i) => {
-                const x = (Math.sin(i * 13.3) * 0.5 + 0.5) * 1000
-                const y = (Math.cos(i * 9.7) * 0.5 + 0.5) * 1000
+                const x = tidy((Math.sin(i * 13.3) * 0.5 + 0.5) * 1000)
+                const y = tidy((Math.cos(i * 9.7) * 0.5 + 0.5) * 1000)
                 const r = 0.4 + (i % 5) * 0.35
                 return (
                   <circle key={i} cx={x} cy={y} r={r} fill="#F5C97B" opacity={0.55}>
@@ -201,12 +207,13 @@ export default function HomePage() {
             <GoldMandalaLogo size={30} animated={false} />
             <div className="text-sm font-medium whitespace-nowrap">Not <span className="font-display italic">Cooked</span> Jobs</div>
           </div>
-          <div className="hidden md:flex items-center gap-8 text-[12px] uppercase tracking-[0.22em] text-foreground/60">
+          <div className="hidden lg:flex items-center gap-5 xl:gap-8 whitespace-nowrap text-[11px] xl:text-[12px] uppercase tracking-[0.14em] xl:tracking-[0.22em] text-foreground/60">
             <a href="#s3" className="hover:text-foreground transition">Choose</a>
             <a href="#s5" className="hover:text-foreground transition">Opportunities</a>
             <a href="#s6" className="hover:text-foreground transition">Resume</a>
-            <a href="#s7" className="hover:text-foreground transition">Interview</a>
+            <a href="#s7" className="hover:text-foreground transition">Video interview</a>
             <a href="#s9" className="hover:text-foreground transition">Career OS</a>
+            <Link href="/pricing" className="hover:text-foreground transition">Pricing</Link>
           </div>
           <Link href="/sign-up" className="shrink-0">
             <GradientButton variant="gold" size="sm" icon={ArrowRight}>
@@ -234,8 +241,8 @@ export default function HomePage() {
           {/* tiny stars */}
           <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1600 900" aria-hidden>
             {Array.from({ length: 30 }).map((_, i) => {
-              const x = (Math.sin(i * 5.7) * 0.5 + 0.5) * 1600
-              const y = (Math.cos(i * 3.3) * 0.5 + 0.5) * 500
+              const x = tidy((Math.sin(i * 5.7) * 0.5 + 0.5) * 1600)
+              const y = tidy((Math.cos(i * 3.3) * 0.5 + 0.5) * 500)
               return (
                 <circle key={i} cx={x} cy={y} r={0.6 + (i % 3) * 0.3} fill="#FFE4A8" opacity={0.35}>
                   <animate attributeName="opacity" values="0.05;0.6;0.05" dur={`${4 + (i % 5)}s`} repeatCount="indefinite" />
@@ -683,78 +690,53 @@ export default function HomePage() {
       >
         <div className="container mx-auto max-w-6xl px-4 sm:px-6">
           <div className="flex flex-col items-center text-center">
-            <Chapter n="06" title="Interview Studio" tone="purple" />
+            <Chapter n="06" title="Video Interview" tone="purple" />
             <h3 className="mt-8 max-w-3xl font-display leading-[1.02] text-[clamp(2rem,8vw,4rem)] md:text-6xl md:leading-[0.98]">
-              <span className="text-purple-gradient">Rehearse</span> until the <span className="italic">panel</span> feels easy.
+              <span className="text-purple-gradient">Rehearse</span> on camera until the <span className="italic">real thing</span> feels easier.
             </h3>
+            <p className="mt-5 max-w-2xl text-[15px] leading-relaxed text-muted-foreground">
+              A live AI interviewer asks the question, listens and follows up on what you said. Do it on video, by voice only or as text, and read a scored report when you finish.
+            </p>
           </div>
 
           {/* Studio layout */}
           <div className="mt-10 md:mt-14 grid gap-6 md:gap-8 lg:grid-cols-[0.8fr_1.2fr_0.8fr] lg:items-center">
-            {/* CENTER — Coach avatar + waveform (rendered first on mobile so orb+CTA are the anchor) */}
-            <div className="order-1 lg:order-2 flex flex-col items-center gap-5 md:gap-8">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.9 }} whileInView={{ opacity: 1, scale: 1 }} viewport={{ once: true }}
-                transition={{ duration: 0.9 }}
-                className="relative aspect-square w-28 sm:w-36 md:w-40"
-              >
-                <div className="absolute inset-0 rounded-full"
-                     style={{ background: 'radial-gradient(circle at 40% 35%, #E9DDFF 0%, #A88BFA 40%, #4C1E80 100%)',
-                              boxShadow: '0 0 60px rgba(168,139,250,0.6), inset 0 0 40px rgba(255,255,255,0.15)' }} />
-                <motion.div
-                  animate={{ scale: interviewOn ? [1, 1.15, 1] : 1 }}
-                  transition={{ duration: 1.4, repeat: interviewOn ? Infinity : 0 }}
-                  className="absolute -inset-3 rounded-full border border-secondary/30"
-                />
-                <motion.div
-                  animate={{ scale: interviewOn ? [1, 1.35, 1] : 1, opacity: interviewOn ? [0.6, 0, 0.6] : 0.35 }}
-                  transition={{ duration: 2, repeat: interviewOn ? Infinity : 0 }}
-                  className="absolute -inset-8 rounded-full border border-secondary/25"
-                />
-                <div className="absolute inset-0 grid place-items-center font-display text-2xl sm:text-3xl italic text-white/95">AI</div>
-              </motion.div>
-              {/* Waveform */}
-              <div className="flex h-16 sm:h-20 md:h-24 w-full max-w-sm md:max-w-md items-center justify-center gap-[3px] sm:gap-1 md:gap-1.5 overflow-hidden">
-                {Array.from({ length: 28 }).map((_, i) => (
-                  <motion.div
-                    key={i}
-                    className="w-1 md:w-1.5 rounded-full bg-gradient-to-t from-secondary to-primary"
-                    animate={{ height: interviewOn ? [6, 22 + (i % 9) * 6, 6] : 5 }}
-                    transition={{ duration: 0.7 + (i % 5) * 0.15, repeat: Infinity, delay: (i % 14) * 0.04 }}
-                  />
-                ))}
-              </div>
-              <GradientButton variant="purple" size="lg" icon={Mic} onClick={() => setInterviewOn((v) => !v)}>
-                {interviewOn ? 'Coach listening…' : 'Start voice mock'}
-              </GradientButton>
+            {/* CENTER — the interviewer: a moving video tile, nine to hear from, and a button that makes the selected one ask an example question
+                (rendered first on mobile so the face and the button are the anchor) */}
+            <div className="order-1 lg:order-2 flex flex-col items-center">
+              <LazyHomeInterviewer />
             </div>
 
-            {/* LEFT — live transcript */}
-            <div className="order-2 lg:order-1 space-y-2.5">
+            {/* LEFT — an example conversation (the caption says so) */}
+            <div className="order-2 lg:order-1">
+            <div className="space-y-2.5">
               {[
-                { who: 'Coach', t: 'Walk me through a product you shipped end-to-end.' },
-                { who: 'You',   t: 'At Ramp, I owned the onboarding funnel…' },
-                { who: 'Coach', t: 'Great. What was the metric you moved?' },
+                { who: 'Interviewer', t: 'Walk me through a product you shipped end-to-end.' },
+                { who: 'You',         t: 'At Ramp, I owned the onboarding funnel…' },
+                { who: 'Interviewer', t: 'Great. What was the metric you moved?' },
               ].map((m, i) => (
                 <motion.div
                   key={i}
                   initial={{ opacity: 0, x: -12 }} whileInView={{ opacity: 1, x: 0 }} viewport={{ once: true }}
                   transition={{ delay: 0.3 + i * 0.4 }}
-                  className={`rounded-2xl px-3.5 py-2.5 text-[12.5px] leading-relaxed ${m.who === 'Coach' ? 'glass border-secondary/25' : 'bg-secondary/10 border border-secondary/30 ml-6'}`}
+                  className={`rounded-2xl px-3.5 py-2.5 text-[12.5px] leading-relaxed ${m.who === 'Interviewer' ? 'glass border-secondary/25' : 'bg-secondary/10 border border-secondary/30 ml-6'}`}
                 >
-                  <div className={`mb-1 text-[9px] uppercase tracking-[0.24em] ${m.who === 'Coach' ? 'text-secondary/80' : 'text-primary/80'}`}>{m.who}</div>
+                  <div className={`mb-1 text-[9px] uppercase tracking-[0.24em] ${m.who === 'Interviewer' ? 'text-secondary/80' : 'text-primary/80'}`}>{m.who}</div>
                   <div className="text-foreground/90">{m.t}</div>
                 </motion.div>
               ))}
             </div>
+            <p className="mt-3 text-center text-[10px] uppercase tracking-[0.22em] text-muted-foreground/80">Example conversation</p>
+            </div>
 
-            {/* RIGHT — rubric mini-rings */}
-            <div className="order-3 lg:order-3 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5 md:gap-3">
+            {/* RIGHT — rubric mini-rings (the numbers are an example, and the caption says so) */}
+            <div className="order-3 lg:order-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5 md:gap-3">
               {[
                 { l: 'STAR', v: 87, c: '#F5C97B' },
                 { l: 'Comms', v: 92, c: '#A88BFA' },
                 { l: 'Impact', v: 79, c: '#F5C97B' },
-                { l: 'Depth', v: 84, c: '#A88BFA' },
+                { l: 'Structure', v: 84, c: '#A88BFA' },
               ].map((r, i) => (
                 <motion.div
                   key={r.l}
@@ -767,10 +749,39 @@ export default function HomePage() {
                 </motion.div>
               ))}
             </div>
+            <p className="mt-3 text-center text-[10px] uppercase tracking-[0.22em] text-muted-foreground/80">Example report scores</p>
+            </div>
+          </div>
+
+          {/* Which plans include it, and how to start. The numbers are read from the plans (packages/seo/video-interview.js). */}
+          <div className="mx-auto mt-10 max-w-3xl text-center md:mt-14">
+            <div className="text-[10px] uppercase tracking-[0.3em] text-secondary/80">Video interviews in each plan</div>
+            <ul aria-label="Video interviews in each plan" className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              {videoPlans().map((plan) => (
+                <li key={plan.code} className="rounded-full border border-white/12 bg-white/[0.04] px-3.5 py-1.5 text-[12px] text-muted-foreground">
+                  <span className="font-medium text-foreground/90">{plan.name}</span> · {plan.text}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-[12.5px] leading-relaxed text-muted-foreground">
+              {FREE_HAS_VIDEO ? 'The Free plan includes one too.' : 'The Free plan does not include one.'} An extra video interview is {EXTRA_VIDEO.priceLabel} on any plan.
+              {paymentsSoonNote() ? <>{' '}<span data-testid="home-payments-note">{paymentsSoonNote()}</span></> : null}
+            </p>
+            <div className="mt-6 flex flex-col items-center justify-center gap-3 sm:flex-row">
+              <Link href="/sign-up">
+                <GradientButton variant="gold" size="lg" icon={ArrowRight}>Start free</GradientButton>
+              </Link>
+              <Link href="/video-interview" className="inline-flex items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.04] px-6 py-3 text-sm font-medium tracking-tight text-foreground transition hover:border-secondary/50 hover:bg-secondary/10">
+                How a video interview works
+              </Link>
+              <Link href="/pricing#video-interview" className="inline-flex items-center justify-center gap-2 rounded-full px-4 py-3 text-sm tracking-tight text-muted-foreground underline underline-offset-4 transition hover:text-foreground">
+                See the plans
+              </Link>
+            </div>
           </div>
 
           <div className="mt-10 md:mt-14 flex justify-center">
-            <Narrator text="Nine rubrics. Scored deterministically. So every rep counts." tone="purple" />
+            <Narrator text="A live AI interviewer. A scored report. So every practice counts." tone="purple" />
           </div>
         </div>
       </Scene>
@@ -834,8 +845,8 @@ export default function HomePage() {
                style={{ background: 'radial-gradient(circle at center, rgba(168,139,250,0.22) 0%, transparent 55%), radial-gradient(circle at 20% 30%, rgba(245,201,123,0.18) 0%, transparent 45%), radial-gradient(circle at 82% 70%, rgba(76,201,240,0.12) 0%, transparent 45%)' }} />
           <svg className="absolute inset-0 h-full w-full opacity-50" viewBox="0 0 1000 800" aria-hidden>
             {Array.from({ length: 90 }).map((_, i) => {
-              const x = (Math.sin(i * 11.3) * 0.5 + 0.5) * 1000
-              const y = (Math.cos(i * 7.7) * 0.5 + 0.5) * 800
+              const x = tidy((Math.sin(i * 11.3) * 0.5 + 0.5) * 1000)
+              const y = tidy((Math.cos(i * 7.7) * 0.5 + 0.5) * 800)
               const c = i % 3 === 0 ? '#F5C97B' : i % 3 === 1 ? '#A88BFA' : '#4CC9F0'
               return (
                 <circle key={i} cx={x} cy={y} r={0.5 + (i % 4) * 0.35} fill={c} opacity={0.55}>
@@ -874,8 +885,8 @@ export default function HomePage() {
                style={{ background: 'radial-gradient(35% 60% at 50% 55%, rgba(245,201,123,0.16) 0%, transparent 65%)' }} />
           <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1600 900" aria-hidden>
             {Array.from({ length: 18 }).map((_, i) => {
-              const x = (Math.sin(i * 2.1) * 0.5 + 0.5) * 1600
-              const y = (Math.cos(i * 1.7) * 0.5 + 0.5) * 900
+              const x = tidy((Math.sin(i * 2.1) * 0.5 + 0.5) * 1600)
+              const y = tidy((Math.cos(i * 1.7) * 0.5 + 0.5) * 900)
               return (
                 <circle key={i} cx={x} cy={y} r={0.6} fill="#F5C97B" opacity={0.5}>
                   <animate attributeName="opacity" values="0.1;0.7;0.1" dur={`${8 + (i % 5)}s`} repeatCount="indefinite" />
@@ -1197,8 +1208,8 @@ function CareerOrbit() {
       {satellites.map((s, i) => {
         const rad = (s.angle * Math.PI) / 180
         const r = 42
-        const x = 50 + Math.cos(rad) * r
-        const y = 50 + Math.sin(rad) * r
+        const x = tidy(50 + Math.cos(rad) * r)
+        const y = tidy(50 + Math.sin(rad) * r)
         return (
           <motion.div
             key={s.l}

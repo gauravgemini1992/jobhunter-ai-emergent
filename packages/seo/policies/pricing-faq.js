@@ -5,7 +5,7 @@
 // the catalog's entitlements, never typed here. How the paid plans are sold (one payment per period, or renewing) follows
 // NCJ_BILLING_MODE, see _shared.js.
 
-import { SEED_PLANS, accessDays } from '@/services/entitlements/plan.catalog'
+import { SEED_PLANS, UNLIMITED, accessDays } from '@/services/entitlements/plan.catalog'
 import {
   P, PASSES, AHEAD_LIMIT_TEXT, WORKING_DAY_NOTE, VOICE_PRICE, TRIAL_DAYS, FREE_DAYS_TEXT, price, planByCode, planLimits, countOf, joinNames, usableAiActions, cappedTools, notIncluded,
 } from './_shared'
@@ -14,12 +14,52 @@ const limitsOf = (code) => planLimits(planByCode(code))
 const freePlan = planByCode('free')
 const free = limitsOf('free')
 const trial = limitsOf('trial_pass')
-const basicYearly = limitsOf('basic_yearly')
-const premiumMonthly = limitsOf('premium_monthly')
-const premiumYearly = limitsOf('premium_yearly')
 
-const texts = (n) => countOf(n, 'text interview')
-const videos = (n) => countOf(n, 'video interview')
+const texts = (n) => (n === UNLIMITED ? 'unlimited text interviews' : countOf(n, 'text interview'))
+const videos = (n) => (n === UNLIMITED ? 'unlimited video interviews' : countOf(n, 'video interview'))
+const actions = (n) => (n === UNLIMITED ? 'unlimited AI actions' : countOf(n, 'AI action'))
+
+// How a yearly plan compares with its monthly twin, month by month. Every number is read from the catalog, and the sentence follows what
+// the numbers say: the same allowances, lower on some lines (Basic Yearly has fewer video interviews a month than Basic Monthly) or lower
+// on every line (Premium Yearly). A plan that changes can therefore never leave a false sentence behind. Where a yearly plan is higher on
+// any line the answer simply says the allowances differ and shows both sets.
+const LINES = [
+  { key: 'aiActions', noun: 'AI action', say: actions },
+  { key: 'textInterviews', noun: 'text interview', say: texts },
+  { key: 'voiceInterviews', noun: 'video interview', say: videos },
+]
+const rank = (n) => (n === UNLIMITED ? Infinity : n)
+const allowanceSet = (limits) => joinNames(LINES.map((line) => line.say(limits[line.key])))
+
+function yearlyAnswer(yearlyCode, monthlyCode) {
+  const yearly = planByCode(yearlyCode)
+  const monthly = planByCode(monthlyCode)
+  const y = planLimits(yearly)
+  const m = planLimits(monthly)
+  const differing = LINES.filter((line) => y[line.key] !== m[line.key])
+  const lowerLines = differing.filter((line) => rank(y[line.key]) < rank(m[line.key]))
+  const onlyLower = differing.length > 0 && lowerLines.length === differing.length
+  const cheaper = yearly.price_paise < monthly.price_paise * 12
+  const sets = `${yearly.name} gives ${allowanceSet(y)} every month. ${monthly.name} gives ${allowanceSet(m)} every month.`
+
+  if (!differing.length) {
+    return `${yearly.name} has the same monthly allowances as ${monthly.name}: ${allowanceSet(y)} every month. It costs ${price(yearlyCode)} for the year${cheaper ? `, which is less than twelve ${monthly.name} payments` : ''}.`
+  }
+  if (!onlyLower) {
+    return `${yearly.name} and ${monthly.name} have different monthly allowances. ${sets} ${yearly.name} costs ${price(yearlyCode)} for the year.`
+  }
+  const everyLine = lowerLines.length === LINES.length
+  const nouns = joinNames(lowerLines.map((line) => line.noun))
+  const one = lowerLines.length === 1
+  const heading = everyLine
+    ? `${yearly.name} has lower monthly allowances than ${monthly.name}.`
+    : `${yearly.name} has ${one ? 'a lower' : 'lower'} ${nouns} ${one ? 'allowance' : 'allowances'} than ${monthly.name}.`
+  const reason = everyLine ? 'the allowances are lower' : `the ${nouns} ${one ? 'allowance is' : 'allowances are'} lower`
+  const priceSentence = cheaper
+    ? `The yearly price of ${price(yearlyCode)} is less than twelve ${monthly.name} payments, and ${reason}.`
+    : `The yearly price is ${price(yearlyCode)}, and ${reason}.`
+  return `**${heading}** ${sets} ${priceSentence} If you need the higher ${everyLine || !one ? 'allowances' : 'allowance'}, choose ${monthly.name}.`
+}
 
 // The Free plan, in words, from the catalog: the AI tools it allows (with their own small numbers), its job searches, what is unlimited
 // and what is left out.
@@ -93,14 +133,8 @@ export const pricingFaq = {
       id: 'yearly-vs-monthly',
       heading: 'How do the yearly plans compare with the monthly plans?',
       blocks: [
-        {
-          type: 'p',
-          text: `Basic Yearly has the same monthly allowances as Basic Monthly: ${basicYearly.aiActions} AI actions, ${texts(basicYearly.textInterviews)} and ${videos(basicYearly.voiceInterviews)} every month. It costs ${price('basic_yearly')} for the year, which is less than twelve Basic Monthly payments.`,
-        },
-        {
-          type: 'p',
-          text: `**Premium Yearly has lower monthly allowances than Premium Monthly.** Premium Yearly gives ${premiumYearly.aiActions} AI actions, ${texts(premiumYearly.textInterviews)} and ${videos(premiumYearly.voiceInterviews)} every month. Premium Monthly gives ${premiumMonthly.aiActions} AI actions, ${texts(premiumMonthly.textInterviews)} and ${videos(premiumMonthly.voiceInterviews)} every month. The yearly price of ${price('premium_yearly')} is less than twelve Premium Monthly payments, and the allowances are lower. If you need the higher allowances, choose Premium Monthly.`,
-        },
+        { type: 'p', text: yearlyAnswer('basic_yearly', 'basic_monthly') },
+        { type: 'p', text: yearlyAnswer('premium_yearly', 'premium_monthly') },
       ],
     },
     {

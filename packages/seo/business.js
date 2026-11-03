@@ -55,7 +55,7 @@ export const BUSINESS = {
   // Numbers the policies promise. Every "within N days / hours" in the public text is one of these.
   // "Working day" always means Monday to Friday, excluding public holidays in India (the text says so where it first matters).
   policy: {
-    updated: '2 November 2026',
+    updated: '3 November 2026', // the Terms and the Pricing answers now describe the video interview allowances of the plans
     minAge: 18, // under 18 is a child under the Digital Personal Data Protection Act, 2023, so we do not offer the service to them
     refundWindowWorkingDays: 7, // first purchase of a paid plan, and an unused extra video interview: ask within this many working days of paying
     lightUsePercent: 10, // at most this share of the plan's AI actions used, and no interview started, to qualify for the first-purchase refund

@@ -10,16 +10,17 @@
 import { useId, useState } from 'react'
 import Link from 'next/link'
 import { SignedIn, SignedOut } from '@clerk/nextjs'
-import { ArrowRight, ArrowUp, ChevronDown, Clock, FileSearch, Gift, Info, Kanban, Mail, Mic, Radar, Sparkles, Trash2 } from 'lucide-react'
+import { ArrowRight, ArrowUp, ChevronDown, Clock, FileSearch, Gift, Info, Kanban, Mail, Radar, Sparkles, Trash2, Video } from 'lucide-react'
 import { GoldMandalaLogo } from '@/components/ds'
 import { BUSINESS } from '@/packages/seo/business'
+import { VIDEO_PILLAR_TEXT, freePlanPromise, paymentsSoonNote, startFreeNote } from '@/packages/seo/video-interview'
 import { openCookieSettings } from '@/packages/ui/consent/CookieConsent'
 import { CopyButton, Spotlight, TopButton, useMediaQuery } from '@/packages/seo/PageChrome'
 
 const COLUMNS = [
   {
     title: 'Product',
-    links: [['Live Demo', '/demo'], ['How It Works', '/how-it-works'], ['Plans and pricing', '/pricing'], ['Product Story', '/product-story'], ['Roadmap', '/product-roadmap'], ['Design System', '/design-system'], ['Sign up', '/sign-up']],
+    links: [['Video interviews', '/video-interview'], ['Live Demo', '/demo'], ['How It Works', '/how-it-works'], ['Plans and pricing', '/pricing'], ['Product Story', '/product-story'], ['Roadmap', '/product-roadmap'], ['Design System', '/design-system'], ['Sign up', '/sign-up']],
   },
   {
     title: 'Learn',
@@ -43,15 +44,17 @@ const COLUMNS = [
   },
 ]
 
+// The video interview leads: it is what Not Cooked Jobs is built around. Its words are shared with the home page and the video interview
+// page (packages/seo/video-interview.js), which read the plans, so they cannot say something the plans do not.
 const PILLARS = [
-  { icon: FileSearch, title: 'Check your resume', text: 'See how hiring software reads it and what to fix, against a real job description.' },
-  { icon: Mic, title: 'Practise interviews', text: 'Typed or spoken, with an AI interviewer that asks questions to fit your field and experience.' },
+  { icon: Video, title: 'Practise on video', text: VIDEO_PILLAR_TEXT, href: '/video-interview', more: 'How a video interview works' },
+  { icon: FileSearch, title: 'Check your resume', text: 'An ATS-style score against a real job description, and what to fix.' },
   { icon: Radar, title: 'Find openings', text: 'Jobs collected from company career pages and job boards, searchable in one place.' },
   { icon: Kanban, title: 'Track every application', text: 'One tracker for stages, reminders, documents and offers, so nothing slips.' },
 ]
 
 const PROMISES = [
-  { icon: Gift, title: 'A free plan', text: 'Start without paying. Paid plans only add higher limits.' },
+  { icon: Gift, title: 'A free plan', text: freePlanPromise() },
   { icon: Clock, title: `A reply in ${BUSINESS.policy.supportReplyWorkingDays} working days`, text: 'Real people read the support inbox.' },
   { icon: Trash2, title: 'Your data, your call', text: 'Ask us to correct or delete it at any time.' },
   { icon: Info, title: 'Honest about AI', text: 'It is practice and advice. We never promise a job.' },
@@ -137,15 +140,17 @@ export function SiteFooter({ variant = 'page' }) {
               <span className="italic text-foreground/95">prepared.</span>
             </p>
             <p className="mt-4 max-w-xl text-[14px] leading-relaxed text-muted-foreground">
-              Check your resume the way hiring software reads it, practise with an AI interviewer, and keep every application in one place. The Free plan needs no payment.
+              Practise on camera with a live AI interviewer, check your resume against a job description, and keep every application in one place. {startFreeNote()}
+              {paymentsSoonNote() ? <>{' '}<span data-testid="footer-payments-note">{paymentsSoonNote()}</span></> : null}
             </p>
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
               <SignedOut>
                 <Link href="/sign-up" className={GOLD_PILL}>Start free <ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
               </SignedOut>
               <SignedIn>
                 <Link href="/dashboard" className={GOLD_PILL}>Open your dashboard <ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
               </SignedIn>
+              <Link href="/video-interview" className={GHOST_PILL}>See the video interview</Link>
               <Link href="/pricing" className={GHOST_PILL}>See plans and pricing</Link>
             </div>
           </div>
@@ -163,9 +168,9 @@ export function SiteFooter({ variant = 'page' }) {
             </div>
             <h2 id="footer-about-heading" className="mt-6 font-display text-2xl leading-tight text-foreground/95 md:text-3xl">What is Not Cooked Jobs?</h2>
             <p className="mt-3 max-w-md text-[13.5px] leading-relaxed text-muted-foreground">
-              A career toolkit for job seekers, built in India. It reads your resume the way hiring software does, matches it to a job description,
-              lets you practise interviews with an AI interviewer, collects openings from company career pages, and keeps every application,
-              reminder and offer in one tracker.
+              A career toolkit for job seekers, built in India. It lets you practise interviews on video with a live AI interviewer, checks your
+              resume against a job description with an ATS-style score, collects openings from company career pages, and keeps every
+              application, reminder and offer in one tracker.
             </p>
             <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-3">
               <Link href="/how-it-works" className="group inline-flex items-center gap-1.5 text-[12px] uppercase tracking-[0.2em] text-primary transition hover:text-foreground">
@@ -191,13 +196,18 @@ export function SiteFooter({ variant = 'page' }) {
           </section>
 
           <Spotlight as="ul" aria-label="What Not Cooked Jobs does" className="grid gap-3 sm:grid-cols-2">
-            {PILLARS.map(({ icon: Icon, title, text }) => (
+            {PILLARS.map(({ icon: Icon, title, text, href, more }) => (
               <li key={title} className="spot glass group rounded-3xl p-5 transition duration-300 hover:border-primary/35">
                 <div className="grid h-10 w-10 place-items-center rounded-2xl border border-primary/25 bg-primary/10 transition duration-300 group-hover:scale-105 group-hover:bg-primary/15">
                   <Icon className="h-[18px] w-[18px] text-primary" aria-hidden="true" />
                 </div>
                 <div className="mt-4 font-display text-xl leading-tight text-foreground/95">{title}</div>
                 <p className="mt-1.5 text-[12.5px] leading-relaxed text-muted-foreground">{text}</p>
+                {href ? (
+                  <Link href={href} className="mt-3 inline-flex items-center gap-1.5 text-[11px] uppercase tracking-[0.18em] text-primary transition hover:text-foreground">
+                    {more} <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                  </Link>
+                ) : null}
               </li>
             ))}
           </Spotlight>

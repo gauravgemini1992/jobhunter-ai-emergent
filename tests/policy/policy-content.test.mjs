@@ -40,6 +40,80 @@ async function load(spec) {
 }
 function read(rel) { try { return fs.readFileSync(path.join(ROOT, rel), 'utf8') } catch { return null } }
 function exists(rel) { return fs.existsSync(path.join(ROOT, rel)) }
+// A file's code without its comments (block comments, also the ones inside JSX braces, and // line comments), so a check that looks for a
+// word in the code cannot be satisfied by a comment that mentions it. The file is read from left to right, so whatever comes first wins:
+// text in quotes is kept as it is (a quoted "//" or "/*" is not a comment), a "/*" inside a // comment belongs to that comment and does not
+// open a block (a path such as "internal/*" in a comment used to swallow the imports below it), and a "//" right after a colon is part of an
+// address written in plain text (https://), not a comment.
+function stripComments(src) {
+  return String(src || '').replace(
+    /('(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|(?<![:\\])\/\/[^\n]*/g,
+    (match, quoted) => quoted || '',
+  )
+}
+function code(rel) { const src = read(rel); return src === null ? null : stripComments(src) }
+const squash = (text) => String(text || '').replace(/\s+/g, ' ')
+
+// The files the interviewer screens are made of. The section "video interview: the nine interviewers on the screen" reads them one by one;
+// the "promoted" section only needs to know that none of them quotes a price.
+const SCREEN_FILES = [
+  'packages/seo/InterviewerStageView.jsx', 'packages/seo/HomeInterviewerView.jsx',
+  'packages/seo/InterviewerStage.jsx', 'packages/seo/HomeInterviewer.jsx',
+  'packages/seo/LazyInterviewerStage.jsx', 'packages/seo/LazyHomeInterviewer.jsx', 'packages/seo/InterviewerStageSlot.jsx',
+  'packages/seo/InterviewerInitials.jsx', 'packages/seo/InterviewerPicker.jsx', 'packages/seo/useInterviewerVoice.js', 'packages/seo/useInView.js',
+  'packages/seo/InterviewerLine.jsx',
+]
+
+// What a file imports with a plain `import ... from '...'` (or `export ... from '...'`), as paths under the project. A dynamic import(...) is NOT
+// followed: it is a separate piece that the browser fetches later, which is exactly what the checks that use this want to tell apart. Packages
+// (react, framer-motion) are not followed either; only our own files are.
+function staticImports(rel) {
+  const src = stripComments(read(rel) || '')
+  const specs = []
+  for (const re of [
+    /^[ \t]*import\s+(?:[\w$]+\s*,?\s*)?(?:\*\s*as\s+[\w$]+\s*|\{[^}]*\}\s*)?(?:from\s*)?['"]([^'"]+)['"]/gm,
+    /^[ \t]*export\s+(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*['"]([^'"]+)['"]/gm,
+  ]) for (const match of src.matchAll(re)) specs.push(match[1])
+  const out = []
+  for (const spec of specs) {
+    let base = null
+    if (spec.startsWith('@/')) base = spec.slice(2)
+    else if (spec.startsWith('.')) base = path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec))
+    if (!base) continue
+    const tries = [base, ...['.js', '.jsx', '.mjs'].map((ext) => base + ext), `${base}/index.js`, `${base}/index.jsx`]
+    const hit = tries.find((candidate) => { try { return fs.statSync(path.join(ROOT, candidate)).isFile() } catch { return false } })
+    if (hit) out.push(hit)
+  }
+  return out
+}
+// Everything a file brings in through plain imports, itself included.
+function staticClosure(entry) {
+  const seen = new Set()
+  const queue = [entry]
+  while (queue.length) {
+    const rel = queue.pop()
+    if (seen.has(rel)) continue
+    seen.add(rel)
+    for (const next of staticImports(rel)) if (!seen.has(next)) queue.push(next)
+  }
+  return seen
+}
+const isClientFile = (rel) => /^(['"])use client\1/.test(stripComments(read(rel) || '').trimStart())
+// The pieces of a page that are sent to the browser, found the way the build finds them: from the page down through files that run on the server,
+// stopping at each file marked 'use client'; everything such a file imports is sent with it. Returns the file and everything it brings.
+function clientPieces(page) {
+  const pieces = new Map()
+  const seen = new Set()
+  const queue = [page]
+  while (queue.length) {
+    const rel = queue.pop()
+    if (seen.has(rel)) continue
+    seen.add(rel)
+    if (isClientFile(rel)) { pieces.set(rel, staticClosure(rel)); continue }
+    for (const next of staticImports(rel)) queue.push(next)
+  }
+  return pieces
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Load everything under test. A missing module is reported as a failure and its checks are skipped.
@@ -156,7 +230,7 @@ if (ready) {
     check(typeof addr === 'string' && addr === `${key}@notcookedjobs.com`, `email ${key}@notcookedjobs.com is defined`, `got ${addr}`)
   }
   check(P.minAge === 18, 'minimum age is 18')
-  check(P.updated === '2 November 2026', 'policies are dated 2 November 2026')
+  check(P.updated === '3 November 2026', 'policies are dated 3 November 2026')
   check(P.refundWindowWorkingDays === 7, 'refund window is 7 working days')
   check(P.lightUsePercent === 10, 'light-use threshold is 10 percent')
   check(P.repeatRefundHours === 48, 'a repeat purchase can be refunded within 48 hours')
@@ -192,8 +266,10 @@ if (ready) {
   }
   const hasNum = (line, n) => new RegExp(`(^|[^\\d])${n}([^\\d]|$)`).test(line)
   const bm = limits('basic_monthly'); const by = limits('basic_yearly'); const pm = limits('premium_monthly'); const py = limits('premium_yearly')
-  check(by.aiActions === bm.aiActions && by.textInterviews === bm.textInterviews && by.voiceInterviews === bm.voiceInterviews, 'Basic Yearly has the same monthly limits as Basic Monthly')
-  check(py.aiActions < pm.aiActions && py.textInterviews < pm.textInterviews && py.voiceInterviews < pm.voiceInterviews, 'Premium Yearly has lower monthly limits than Premium Monthly')
+  // Basic Yearly matches Basic Monthly on AI actions and text interviews but has FEWER video interviews a month, and every page must say so
+  // (the Pricing FAQ and the plan card are checked below against these same numbers).
+  check(by.aiActions === bm.aiActions && by.textInterviews === bm.textInterviews && by.voiceInterviews < bm.voiceInterviews, 'Basic Yearly matches Basic Monthly on AI actions and text interviews and has fewer video interviews a month')
+  check(py.aiActions < pm.aiActions && py.textInterviews < pm.textInterviews && py.voiceInterviews < pm.voiceInterviews, 'Premium Yearly has lower monthly limits than Premium Monthly, on every line')
   check(planOf('basic_yearly').price_paise < 12 * planOf('basic_monthly').price_paise, 'Basic Yearly costs less than twelve Basic Monthly payments')
   check(planOf('premium_yearly').price_paise < 12 * planOf('premium_monthly').price_paise, 'Premium Yearly costs less than twelve Premium Monthly payments')
   const fl = limits('free')
@@ -202,7 +278,10 @@ if (ready) {
   // The Free plan is a few days from sign-up, then the tools lock (the owner asked for 2 days); no other plan has such a window.
   check(catalog.accessDays(planOf('free')) === 2, 'the Free plan works for 2 days from sign-up')
   for (const p of plans.filter((x) => x.code !== 'free')) check(!catalog.accessDays(p), `${p.code} has no access window (only the Free plan is a few days)`)
-  check(catalog.planLimits(planOf('trial_pass')).voiceInterviews === 1, 'the Trial Pass includes one video interview')
+  // The approved video interview allowances ("Balanced" owner choice): Trial Pass 2, Basic Monthly 3, Premium Monthly 4 a month, Premium Yearly 2 a
+  // month, Basic Yearly 1 a month. A change to the catalog has to be a decision, so it has to break this line.
+  const APPROVED_VIDEO = { trial_pass: 2, basic_monthly: 3, premium_monthly: 4, basic_yearly: 1, premium_yearly: 2 }
+  for (const [code, n] of Object.entries(APPROVED_VIDEO)) check(limits(code).voiceInterviews === n, `${code} includes the approved ${n} video interview${n === 1 ? '' : 's'}`, `got ${limits(code).voiceInterviews}`)
   check(plans.filter((x) => x.price_paise > 0).every((x) => catalog.planLimits(x).voiceInterviews >= 1), 'every paid plan includes at least one video interview (the pages say video interviews lead every paid plan)')
 
   // The pages follow the billing mode, so every check below that depends on it asks the same helper the pages ask.
@@ -635,6 +714,34 @@ if (ready) {
     const yv = sectionText(doc, 'yearly-vs-monthly')
     for (const n of [py.aiActions, py.textInterviews, py.voiceInterviews, pm.aiActions, pm.textInterviews, pm.voiceInterviews, by.aiActions, by.textInterviews, by.voiceInterviews]) check(yv.includes(String(n)), `pricing FAQ: yearly-vs-monthly quotes ${n}`)
     check(/lower/i.test(yv) && /Premium Yearly/.test(yv), 'pricing FAQ: says Premium Yearly has lower limits, plainly')
+    // Each yearly plan is compared with its monthly twin the way the numbers really compare. "The same" next to a lower line, or "lower" when
+    // everything is equal, would be a false sentence on a pricing page. A heading that names the lines names exactly the lines that differ.
+    {
+      const KEYS = ['aiActions', 'textInterviews', 'voiceInterviews']
+      const NOUN = { aiActions: 'AI action', textInterviews: 'text interview', voiceInterviews: 'video interview' }
+      const paras = (doc.sections.find((x) => x.id === 'yearly-vs-monthly')?.blocks || []).map((b) => markup.stripInline(b.text))
+      for (const [yc, mc] of [['basic_yearly', 'basic_monthly'], ['premium_yearly', 'premium_monthly']]) {
+        const yl = limits(yc); const ml = limits(mc)
+        const para = paras.find((t) => t.startsWith(planOf(yc).name)) || ''
+        const first = para.split('. ')[0]
+        const differing = KEYS.filter((k) => yl[k] !== ml[k])
+        const allLower = differing.every((k) => yl[k] < ml[k])
+        check(!!para, `pricing FAQ: has a paragraph about ${planOf(yc).name}`)
+        if (!para) continue
+        if (!differing.length) {
+          check(/has the same monthly allowances as/.test(first) && !/lower/i.test(para), `pricing FAQ: ${planOf(yc).name} is said to match ${planOf(mc).name} (it does)`, para)
+        } else if (allLower && differing.length === KEYS.length) {
+          check(/has lower monthly allowances than/.test(first) && !/same monthly allowances/.test(para), `pricing FAQ: ${planOf(yc).name} is said to be lower than ${planOf(mc).name} on every line (it is)`, para)
+        } else if (allLower) {
+          check(/has (a )?lower/.test(first) && !/same monthly allowances|lower monthly allowances/.test(para), `pricing FAQ: ${planOf(yc).name} is said to be lower only where it is`, para)
+          for (const k of KEYS) check(first.includes(NOUN[k]) === differing.includes(k), `pricing FAQ: the ${planOf(yc).name} heading ${differing.includes(k) ? 'names' : 'does not name'} ${NOUN[k]}s`, first)
+        } else {
+          check(/different monthly allowances/.test(para), `pricing FAQ: ${planOf(yc).name} is said to differ from ${planOf(mc).name}`, para)
+        }
+        check(para.includes(planOf(mc).name) && /every month/.test(para), `pricing FAQ: ${planOf(yc).name} is set against ${planOf(mc).name}, month by month`)
+        if (differing.length && allLower) check(para.includes(`choose ${planOf(mc).name}`), `pricing FAQ: ${planOf(yc).name} points the person who needs more to ${planOf(mc).name}`)
+      }
+    }
     check(/less than (twelve|12) /i.test(yv), 'pricing FAQ: says the yearly plans cost less than twelve monthly payments')
     const r = sectionText(doc, 'renewals')
     if (PASSES) {
@@ -830,7 +937,7 @@ if (ready) {
       for (const plan of shown) {
         const items = tq.tileQuestions(plan, shown)
         const tag = `card questions, ${plan.name}`
-        check(Array.isArray(items) && items.length >= 1 && items.length <= 3, `${tag}: one to three questions`, `got ${items?.length}`)
+        check(Array.isArray(items) && items.length >= 1 && items.length <= 4, `${tag}: one to four questions`, `got ${items?.length}`)
         check(new Set(items.map((i) => i.key)).size === items.length, `${tag}: every question has its own key`)
         const plainAll = items.map((i) => `${i.question}\n${i.blocks.map((b) => markup.stripInline(b.text)).join('\n')}`).join('\n')
         check(!/undefined|NaN|\bnull\b|\[object|\{\{|\$\{/.test(plainAll), `${tag}: shows no broken value`)
@@ -857,6 +964,17 @@ if (ready) {
         // what each plan's questions must say (all worked out from the catalog, so a changed catalog changes the words)
         const say = (key) => { const q = items.find((i) => i.key === key); return q ? q.blocks.map((b) => markup.stripInline(b.text)).join('\n') : '' }
         const l = catalog.planLimits(plan)
+        // the video interview comes first on every card, and says what this plan gives
+        check(items[0]?.key === 'video', `${tag}: the first question is about the video interview`)
+        const vid = say('video')
+        if (l.voiceInterviews > 0) {
+          const one = l.voiceInterviews === 1 ? '1 video interview' : `${l.voiceInterviews} video interviews`
+          check(vid.includes(one), `${tag}: the video answer gives the plan's own number (${one})`)
+        } else {
+          const trialLimits = catalog.planLimits(planOf('trial_pass'))
+          check(vid.includes(fmt(planOf('trial_pass').price_paise)) && vid.includes(fmt(catalog.VOICE_PACK.price_paise)) && hasNum(vid, trialLimits.voiceInterviews), `${tag}: a plan with no video interview points to the Trial Pass and the extra video interview, with their catalog prices`)
+        }
+        check(/\(\/video-interview\)/.test(items.find((i) => i.key === 'video')?.blocks.map((b) => b.text).join(' ') || ''), `${tag}: the video answer links to the video interview page`)
         if (!plan.price_paise) {
           const inc = say('includes')
           check(items.some((i) => i.key === 'includes'), `${tag}: asks what the plan includes`)
@@ -870,7 +988,8 @@ if (ready) {
           }
         } else if (plan.trial) {
           const what = say('what')
-          check(what.includes(fmt(plan.price_paise)) && what.includes(`${plan.duration_days} days`) && /1 video interview/.test(what), `${tag}: says what it costs, how long it lasts and that it includes a video interview`)
+          const trialVideoWords = l.voiceInterviews === 1 ? '1 video interview' : `${l.voiceInterviews} video interviews`
+          check(what.includes(fmt(plan.price_paise)) && what.includes(`${plan.duration_days} days`) && what.includes(trialVideoWords), `${tag}: says what it costs, how long it lasts and that it includes ${trialVideoWords}`)
           check(hasNum(what, l.aiActions) && hasNum(what, l.textInterviews) && hasNum(what, l.jobSearches) && hasNum(what, l.pdfExports), `${tag}: gives the numbers of the plan`)
           const renew = say('renew')
           check(/^No\./.test(renew) && /nothing to cancel/i.test(renew) && /not refundable/i.test(renew), `${tag}: says it does not renew, and that it is not refundable once it has started`)
@@ -1003,6 +1122,444 @@ if (ready) {
   const tax = read('services/seo/taxonomy.js')
   check(!!tax && /'\/shipping'/.test(tax), 'sitemap list includes /shipping')
   check(!!tax && /'\/refund'/.test(tax), 'sitemap list still includes /refund')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The video interview is what the product is built around: it must be said where a visitor looks (home page, every footer, the plan
+// cards, a page of its own, Google's title), and every number in it must be the catalog's.
+// ---------------------------------------------------------------------------------------------------------------------
+section('video interview: promoted where a visitor looks')
+{
+  const vi = await load('@/packages/seo/video-interview')
+  const textMod = await load('@/app/pricing/plan-text')
+  if (vi && textMod && ready && shared) {
+    const shown = textMod.shownPlans()
+    const fmt = catalog.formatInr
+    const planOf = (code) => shown.find((p) => p.code === code)
+    // the numbers come from the catalog, and the words are the ones the Pricing table uses
+    const withVideo = shown.filter((p) => catalog.planLimits(p).voiceInterviews !== 0)
+    const listed = vi.videoPlans()
+    check(listed.length === withVideo.length && listed.every((x, i) => x.code === withVideo[i].code && x.count === catalog.planLimits(withVideo[i]).voiceInterviews), 'video-interview.js: lists exactly the plans that include a video interview, in the order of the Pricing page')
+    for (const plan of shown) {
+      const n = catalog.planLimits(plan).voiceInterviews
+      const text = vi.videoAllowanceText(plan)
+      const days = catalog.accessDays(plan)
+      const want = n === 0 ? 'Not included' : plan.trial ? `${n} during the ${plan.duration_days} days` : days ? `${n} during the ${days} ${days === 1 ? 'day' : 'days'}` : `${n} a month`
+      check(text === want, `video-interview.js: ${plan.name}: "${text}" is how the Pricing table counts it ("${want}")`)
+    }
+    check(vi.everyPaidPlanHasVideo() === shown.filter((p) => p.price_paise > 0).every((p) => catalog.planLimits(p).voiceInterviews !== 0), 'video-interview.js: says whether every paid plan includes a video interview, as the catalog does')
+    check(vi.EXTRA_VIDEO.priceLabel === fmt(catalog.VOICE_PACK.price_paise) && vi.EXTRA_VIDEO.credits === catalog.VOICE_PACK.credits, 'video-interview.js: the extra video interview is priced from the catalog')
+    const promise = vi.freePlanPromise()
+    check(promise.includes(shared.FREE_DAYS_TEXT) && (!vi.everyPaidPlanHasVideo() || /Video interviews come with every paid plan/.test(promise)), 'video-interview.js: the free-plan promise says how many free days there are, and that video interviews come with every paid plan')
+    // a "Start free" button must never suggest that the Free plan includes a video interview when it does not
+    const startNote = vi.startFreeNote()
+    check(vi.FREE_HAS_VIDEO ? /includes a video interview/.test(startNote) : /needs no payment/.test(startNote) && /Video interviews come with every paid plan/.test(startNote) && !/Free plan includes a video interview/.test(startNote), 'video-interview.js: the note beside a "Start free" button says what Free costs and where the video interview starts')
+    check(!/higher limits/i.test(promise), 'video-interview.js: the free-plan promise no longer says paid plans only add higher limits')
+    check(vi.VIDEO_POINTS.length === 4 && vi.VIDEO_POINTS.every((p) => p.icon && p.title && p.text), 'video-interview.js: four points, each with an icon name, a title and a sentence')
+    check(vi.VIDEO_STEPS.length === 4 && vi.VIDEO_STEPS.every((p) => p.title && p.text), 'video-interview.js: four steps, each with a title and a sentence')
+
+    // the questions: well formed, only catalog prices, links that go somewhere real
+    const sections = vi.videoFaqSections()
+    check(sections.length >= 5 && new Set(sections.map((x) => x.id)).size === sections.length, 'the video interview questions: at least five, each with its own id')
+    const priceOk = new Set([...shown.map((x) => fmt(x.price_paise)), fmt(catalog.VOICE_PACK.price_paise)])
+    for (const sec of sections) {
+      const raw = [sec.heading, ...sec.blocks.flatMap((b) => (b.type === 'p' ? [b.text] : b.items || []))]
+      const plain = raw.map((t) => markup.stripInline(t)).join('\n')
+      check(sec.heading.endsWith('?') && sec.blocks.length >= 1, `video question ${sec.id}: a question with an answer`)
+      check(!/undefined|NaN|\bnull\b|\[object|\{\{|\$\{/.test(plain) && !/Founding|JobHunter|\bTBD\b/i.test(plain) && !/\p{Extended_Pictographic}/u.test(plain), `video question ${sec.id}: no broken value, placeholder word or emoji`)
+      // an amount ends on a digit, so the comma in "for ₹99, which" is not part of it
+      for (const m of plain.match(/₹\s?\d(?:[\d,]*\d)?/g) || []) check(priceOk.has(m.replace(/\s/g, '')), `video question ${sec.id}: ${m} is a catalog price`)
+      for (const t of raw) {
+        for (const { href } of markup.extractLinks(t)) {
+          if (href.startsWith('mailto:')) {
+            check(Object.values(BUSINESS.emails).includes(href.slice('mailto:'.length)), `video question ${sec.id}: ${href} is one of our own addresses (business.js)`)
+            continue
+          }
+          const [pathPart, frag] = href.split('#')
+          check(href.startsWith('/') && routeExists(pathPart || '/'), `video question ${sec.id}: ${href} points to a page that exists`)
+          if (frag && pathPart === '/privacy') check(sectionIds(MODS.privacy || {}).includes(frag), `video question ${sec.id}: ${href} points to a real section of the Privacy Policy`)
+          if (frag && pathPart === '/pricing') check(['plans', 'video-interview', 'extra-voice-interview', 'compare', 'faq'].includes(frag), `video question ${sec.id}: ${href} points to a section of the Pricing page`)
+        }
+      }
+    }
+    // what is said about recording is what the Privacy Policy says
+    const rec = sections.find((x) => x.id === 'recorded')
+    const recText = rec ? rec.blocks.map((b) => markup.stripInline(b.text)).join('\n') : ''
+    check(/Only video interviews are recorded/.test(recText) && /Privacy Policy/.test(recText), 'the video interview questions: say that only video interviews are recorded and point to the Privacy Policy')
+    // ... and in the Privacy Policy's own words: these are the facts the question repeats, so the policy has to say them too
+    const privacyAv = MODS.privacy ? sectionText(MODS.privacy, 'audio-video') : ''
+    for (const wanted of ['separate audio-only copy', 'held in the memory of our application servers', 'encrypted form', 'Text and voice interviews', 'your browser turns your speech into text and sends us the text of your answer', "Some browsers do this with a service run by the browser's maker, under its own privacy terms"]) {
+      check(privacyAv.includes(wanted), `the Privacy Policy says "${wanted}"`)
+    }
+    // a video interview uses the same speech-to-text as a voice one, so the policy says so in its video paragraph as well
+    const policyVideoPara = (MODS.privacy?.sections?.find((s) => s.id === 'audio-video')?.blocks || []).map((b) => b.text || '').find((t) => t.startsWith('**Video interviews.**')) || ''
+    check(/While you answer, your browser also turns your speech into text, as in a voice interview, and some browsers do this with a service run by the browser's maker, under its own privacy terms\./.test(policyVideoPara), 'the Privacy Policy says, in its video interview paragraph, that the browser turns speech into text there too, and that some browsers use a service run by the browser\'s maker')
+    check(/separate audio-only copy/.test(recText) && /memory of our application servers/.test(recText) && /encrypted form/.test(recText) && /Text and voice interviews are not/.test(recText), 'the video interview questions: the recording answer repeats the Privacy Policy (audio-only copy, server memory, encrypted transcript, text and voice not recorded)')
+    check(new RegExp(BUSINESS.emails.privacy.replace('.', '\\.')).test(rec ? rec.blocks.map((b) => b.text).join(' ') : ''), 'the video interview questions: the recording answer gives the privacy address from business.js')
+    // "only video interviews are recorded" must not leave anyone thinking a voice interview never reaches a third party: the browser turns speech into
+    // text in a voice and a video interview, and some browsers use a service run by the browser's maker. Both answers that talk about recording say so.
+    const camText = sections.find((x) => x.id === 'camera')?.blocks.map((b) => markup.stripInline(b.text)).join('\n') || ''
+    const makerSentence = "Some browsers do this with a service run by the browser's maker, under its own privacy terms."
+    check(/Only video interviews are recorded\./.test(camText) && /your browser turns your speech into text, and some browsers do this with a service run by the browser's maker, under its own privacy terms\./.test(camText), 'the video interview questions: "Do I have to be on camera?" says that in a voice interview the browser turns speech into text, and that some browsers use a service run by the browser\'s maker')
+    check(recText.includes('in a voice or a video interview your browser turns your speech into text and sends us the text of your answer. ' + makerSentence) && recText.includes('A text interview uses only the text you type.'), 'the video interview questions: "What is recorded?" says the same, in the Privacy Policy\'s words, apart from the recording')
+    // the set-up steps are the real set-up screen (app/(dashboard)/interview/page.jsx), not a guess
+    const interviewPage = read('app/(dashboard)/interview/page.jsx') || ''
+    const setup = vi.VIDEO_STEPS[0]?.text || ''
+    check(['Behavioral', 'Technical', 'HR', 'Scenario'].every((t) => interviewPage.includes(`label: '${t}'`)) && /behavioral, technical, HR or scenario/.test(setup), 'the set-up step names the four interview types the interview page offers')
+    check(/<SelectItem value="easy">/.test(interviewPage) && /<SelectItem value="medium">/.test(interviewPage) && /<SelectItem value="hard">/.test(interviewPage) && /easy, medium or hard/.test(setup), 'the set-up step names the three levels the interview page offers')
+    check(/\[3, 5, 7, 10\]/.test(interviewPage) && /3, 5, 7 or 10 questions/.test(setup), 'the set-up step gives the numbers of questions the interview page offers')
+    check(/placeholder="Target role \(optional\)"/.test(interviewPage) && /placeholder="Target company \(optional\)"/.test(interviewPage) && /role and company if you like/.test(setup), 'the set-up step says the role and company are optional, as the interview page does')
+    check(/Try Chrome, Edge, or Safari 14\.5\+/.test(interviewPage) && /Chrome, Edge or Safari 14\.5 or later/.test(sections.find((x) => x.id === 'what-you-need')?.blocks.map((b) => b.text).join(' ') || ''), 'the "what do I need" answer names the browsers the interview page names, for speech recognition')
+    // nothing says or implies more than the product does
+    const copyOfVideo = [
+      sections.flatMap((x) => [x.heading, ...x.blocks.flatMap((b) => (b.type === 'p' ? [b.text] : b.items || []))]).join('\n'),
+      vi.videoFaqSections({ paymentsEnabled: false }).flatMap((x) => [x.heading, ...x.blocks.flatMap((b) => (b.type === 'p' ? [b.text] : b.items || []))]).join('\n'),
+      vi.VIDEO_POINTS.map((x) => `${x.title}. ${x.text}`).join('\n'),
+      vi.VIDEO_STEPS.map((x) => `${x.title}. ${x.text}`).join('\n'),
+      vi.VIDEO_INTRO, vi.VIDEO_PILLAR_TEXT, vi.VIDEO_TAGLINE, vi.PAYMENTS_SOON_NOTE, vi.videoOfferAnswer(),
+    ].join('\n')
+    check(!/\bbuy\b/i.test(copyOfVideo), 'the video interview copy never says "buy" (payments open later; the Pricing page shows the live state)')
+    check(!/\bon a live call\b/i.test(copyOfVideo) && !/\bpanel\b/i.test(copyOfVideo), 'the video interview copy does not suggest a human on a call or a panel of interviewers')
+    check(!/(or typed|a typed interview|typed interviews?)\b/i.test(copyOfVideo), 'the video interview copy calls the written interview a "text" interview, as the plans and the interview page do')
+    check(!/changes how you sound|guarantee|you will (get|land|pass)/i.test(copyOfVideo + (read('app/video-interview/page.jsx') || '')), 'the video interview copy makes no promise about the outcome')
+    check(/usually/.test(vi.VIDEO_POINTS[1].text) && /usually/.test(vi.VIDEO_STEPS[2].text), 'the follow-up is said to happen "usually", because only a thin answer gets one')
+    const realPerson = sections.find((x) => x.id === 'real-person')?.blocks.map((b) => b.text).join(' ') || ''
+    check(/AI, not a person/.test(realPerson) && /synthetic voice/.test(realPerson) && /a face moves with the voice when our video service is available/.test(realPerson) && /carries on with the voice alone/.test(realPerson) && /never promise a job/.test(realPerson) && !/\bhuman\b/i.test(realPerson), 'the "is it a real person" answer says it is an AI with a synthetic voice, that a face only moves when the video service is available (the voice alone otherwise), and that no job is promised')
+    // while payments are off the answer to "can I try one" says so (the page decides the same way the Pricing page does); once they are on it does not
+    const tryIt = (flag) => vi.videoFaqSections({ paymentsEnabled: flag }).find((x) => x.id === 'try-it')?.blocks.map((b) => b.text).join(' ') || ''
+    check(/Payments are opening soon/.test(tryIt(false)) && /cannot be bought yet/.test(tryIt(false)) && /Free plan is available now/.test(tryIt(false)) && !/Payments are opening soon/.test(tryIt(true)), 'the "can I try one" answer says payments are opening soon only while they are off')
+    const paymentsLine = vi.videoFaqSections({ paymentsEnabled: false }).find((x) => x.id === 'try-it')?.blocks.map((b) => b.text).find((text) => /Payments are opening soon/.test(text)) || ''
+    check(paymentsLine.length > 0 && !/₹|\d/.test(paymentsLine) && !/\bbuy\b/i.test(paymentsLine), 'the payments sentence quotes no price and offers nothing to buy')
+    check(paymentsLine === `${vi.PAYMENTS_SOON_NOTE} The Free plan is available now.`, 'the "can I try one" answer says it with the same words as every other page that carries the payments note, then says the Free plan is available now', paymentsLine)
+    // the words around the site: no "the way hiring software reads it" promise, and a "Start free" button never sits beside a free video interview
+    for (const [name, file] of [['the footer', 'packages/seo/SiteFooter.jsx'], ['the site description', 'app/layout.js'], ['the structured data', 'packages/seo/JsonLd.jsx'], ['the home page', 'app/page.jsx']]) {
+      check(exists(file) && !/the way hiring software (reads|does)/i.test(read(file)), `${name}: exists and does not promise to read a resume "the way hiring software" does`)
+    }
+    check(/startFreeNote\(\)/.test(code('packages/seo/SiteFooter.jsx') || '') && /startFreeNote\(\)/.test(code('app/video-interview/VideoCta.jsx') || ''), 'the footer and the video interview buttons say what the Free plan does and does not include, next to "Start free"')
+    const homeSrc = code('app/page.jsx') || ''
+    check(/Example conversation/.test(homeSrc) && /Example report scores/.test(homeSrc), 'the home page: the sample conversation and the sample scores are labelled as examples')
+    check(homeSrc.length > 0 && !/italic">panel</.test(homeSrc) && !/Preview a live interview/.test(homeSrc), 'the home page: no "panel" of interviewers, and no button that promises a live preview it does not give')
+    // the other places that quote the Trial Pass's video allowance read it from the plans
+    const trialVideoN = catalog.planLimits(planOf('trial_pass')).voiceInterviews
+    const termsText = MODS.terms ? sectionText(MODS.terms, 'plans-and-payments') : ''
+    check(termsText.includes(trialVideoN === 1 ? 'including 1 video interview' : `including ${trialVideoN} video interviews`), `the Terms say the Trial Pass includes ${trialVideoN} video interview${trialVideoN === 1 ? '' : 's'}, as the catalog does`)
+    const siteFaq = read('app/faq/page.jsx') || ''
+    check(/videoOfferAnswer\(\)/.test(siteFaq) && !/One video interview is included/.test(siteFaq), 'the site FAQ reads its video interview answer from the plans')
+    const offer = vi.videoOfferAnswer()
+    check(offer.includes(trialVideoN === 1 ? '1 video interview' : `${trialVideoN} video interviews`) && offer.includes(vi.EXTRA_VIDEO.priceLabel) && /Free plan does not include a video interview/.test(offer), 'the site FAQ answer gives the Trial Pass count, the extra video interview price, and says the Free plan has none')
+    // The footer, the home page and the site FAQ are built once, and each of them quotes a price or names a paid plan. While no payment key is set
+    // (the same public key the Pricing page reads) they say that the paid plans cannot be bought yet; once it is set they say nothing about it.
+    {
+      const keyWas = process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID
+      const withKey = (value) => { if (value === undefined) delete process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID; else process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = value }
+      let off; let on; let blank
+      try {
+        withKey(undefined); off = { soon: vi.paymentsSoonNote(), offer: vi.videoOfferAnswer(), start: vi.startFreeNote(), enabled: vi.paymentsEnabledAtBuild() }
+        withKey('rzp_test_policyCheck0001'); on = { soon: vi.paymentsSoonNote(), offer: vi.videoOfferAnswer(), start: vi.startFreeNote(), enabled: vi.paymentsEnabledAtBuild() }
+        withKey('   '); blank = { soon: vi.paymentsSoonNote(), enabled: vi.paymentsEnabledAtBuild() }
+      } finally { withKey(keyWas) }
+      const note = vi.PAYMENTS_SOON_NOTE
+      check(typeof note === 'string' && /^Payments are opening soon, so the paid plans and the extra video interview cannot be bought yet\.$/.test(note) && !/₹|\d/.test(note) && !/\bbuy\b/i.test(note), 'the payments note: says payments are opening soon and what cannot be bought yet, quotes no price and offers nothing to buy')
+      check(off.enabled === false && off.soon === note && on.enabled === true && on.soon === '' && blank.enabled === false && blank.soon === note, 'the payments note: shown while no payment key is set (a blank key counts as none, as on the Pricing page) and left out once one is set')
+      check(off.offer.includes(`${note} The Pricing page has the numbers.`) && !/Payments are opening soon/.test(on.offer) && off.offer.replace(` ${note}`, '') === on.offer, 'the site FAQ answer about video interviews: carries the payments note, before it points to the Pricing page, only while no payment key is set')
+      check(!/Payments are opening soon/.test(off.start) && !/Payments are opening soon/.test(on.start), 'the note beside "Start free" buttons does not carry the payments note itself (the video interview page has its own, so it would be said twice)')
+      const viCode = code('packages/seo/video-interview.js') || ''
+      check(/process\.env\.NEXT_PUBLIC_RAZORPAY_KEY_ID/.test(viCode) && !/process\.env\[/.test(viCode), 'video-interview.js: reads the public payment key by its full name (a build puts a public variable into the browser only when it is written that way)')
+      // The three pages that are built once only agree with the Pricing pages (which read the key on every request) if the key reaches `next build`.
+      // On Render a Docker service gets a dashboard variable at build time only through a matching ARG, so the Dockerfile must declare it in the
+      // stage that runs the build and put it into that stage's environment. Only the public key id: no payment secret is ever a build argument.
+      const dockerfile = (read('Dockerfile') || '').split('\n').filter((line) => !/^\s*#/.test(line)).join('\n')
+      const builderAt = dockerfile.indexOf('AS builder')
+      const buildAt = dockerfile.indexOf('RUN yarn build')
+      const builderStage = builderAt >= 0 && buildAt > builderAt ? dockerfile.slice(builderAt, buildAt) : ''
+      check(builderStage.length > 0 && /^ARG NEXT_PUBLIC_RAZORPAY_KEY_ID\s*$/m.test(builderStage) && /\bNEXT_PUBLIC_RAZORPAY_KEY_ID=\$NEXT_PUBLIC_RAZORPAY_KEY_ID\b/.test(builderStage), 'the Dockerfile: the stage that builds the site is given the public payment key (an ARG, passed on to the build), so the footer, the home page and the FAQ agree with the Pricing pages after a rebuild')
+      check(dockerfile.length > 0 && !/RAZORPAY_KEY_SECRET|RAZORPAY_WEBHOOK_SECRET|RAZORPAY_KEY_ID=\$RAZORPAY_KEY_ID/.test(dockerfile) && !/^ARG RAZORPAY_/m.test(dockerfile), 'the Dockerfile: no payment secret (and not even the server-side key) is a build argument; only the public key id is')
+      // the people who change the key are told it needs a rebuild, in the two places they look
+      const billingDoc = squash(read('docs/billing.md'))
+      const envDoc = squash(read('docs/ENV_VARIABLES.md'))
+      check(/NEXT_PUBLIC_RAZORPAY_KEY_ID[^|]*\|[^|]*\|[^|]*Save, rebuild, and deploy/.test(billingDoc), 'docs/billing.md: the public payment key row says the site has to be rebuilt ("Save, rebuild, and deploy" on Render), not only restarted')
+      check(/NEXT_PUBLIC_RAZORPAY_KEY_ID[^|]*\|[^|]*Save, rebuild, and deploy/.test(envDoc), 'docs/ENV_VARIABLES.md: the public payment key row says the same')
+      const footerSrc = code('packages/seo/SiteFooter.jsx') || ''
+      const freeNoteAt = footerSrc.indexOf('{startFreeNote()}')
+      const footerNoteAt = footerSrc.indexOf('data-testid="footer-payments-note"')
+      check(/import \{[^}]*\bpaymentsSoonNote\b[^}]*\} from '@\/packages\/seo\/video-interview'/.test(footerSrc) && freeNoteAt > 0 && footerNoteAt > freeNoteAt && /\{paymentsSoonNote\(\) \? </.test(footerSrc), 'the footer: says payments are opening soon right after what the Free plan includes, while no payment key is set')
+      const homeSrcNow = code('app/page.jsx') || ''
+      const priceAt = homeSrcNow.indexOf('An extra video interview is {EXTRA_VIDEO.priceLabel} on any plan.')
+      const homeNoteAt = homeSrcNow.indexOf('data-testid="home-payments-note"')
+      const startAt = homeSrcNow.indexOf('<Link href="/sign-up">', priceAt)
+      check(/import \{[^}]*\bpaymentsSoonNote\b[^}]*\} from '@\/packages\/seo\/video-interview'/.test(homeSrcNow) && priceAt > 0 && homeNoteAt > priceAt && startAt > homeNoteAt && /\{paymentsSoonNote\(\) \? </.test(homeSrcNow), 'the home page: says payments are opening soon right after the extra video interview price and before the Start free button, while no payment key is set')
+    }
+    // the note under a yearly plan card says how its monthly limits compare, line by line, the way the numbers compare
+    for (const yearly of shown.filter((p) => p.duration_days === 365)) {
+      const twin = shown.find((p) => p.code === yearly.code.replace(/_yearly$/, '_monthly'))
+      if (!twin) continue
+      const note = textMod.yearlyNotes(yearly, shown).join(' ')
+      const yl = catalog.planLimits(yearly); const ml = catalog.planLimits(twin)
+      const lines = [shared.usableAiActions(yearly) !== shared.usableAiActions(twin), yl.textInterviews !== ml.textInterviews, yl.voiceInterviews !== ml.voiceInterviews]
+      const count = lines.filter(Boolean).length
+      if (count === 0) check(/Same monthly limits as/.test(note), `${yearly.name} card: says it has the same monthly limits as ${twin.name} (it does)`, note)
+      else if (count === 3) check(/Lower monthly limits than/.test(note) && !/Same monthly limits/.test(note), `${yearly.name} card: says its monthly limits are lower than ${twin.name} (every line is)`, note)
+      else check(/^.*Fewer /.test(note) && /The other monthly limits are the same\./.test(note) && !/Same monthly limits|Lower monthly limits/.test(note), `${yearly.name} card: names only the lines that are lower than ${twin.name}`, note)
+      if (lines[2] && yl.voiceInterviews < ml.voiceInterviews) check(note.includes('video interviews') && note.includes(`${ml.voiceInterviews} video interviews`), `${yearly.name} card: says ${twin.name} has ${ml.voiceInterviews} video interviews a month`, note)
+      if (!lines[0]) check(!/AI actions/.test(note), `${yearly.name} card: does not call the AI actions lower when they are equal`, note)
+    }
+    const glance = (MODS.privacy?.glance || []).map((g) => g.text).join(' ')
+    check(/Video interviews are recorded\. Text and voice interviews are not\./.test(glance), 'the Privacy Policy still says that only video interviews are recorded (the video interview page repeats it)')
+
+    // the places: home page, footer, Pricing page, the page itself, sitemap, title. The pages are read as code with their comments taken
+    // out, so a comment that mentions a link or a word cannot stand in for the link or the word.
+    const home = code('app/page.jsx') || ''
+    // the video scene of the home page (#s7), up to the next scene: its links and its plan list are looked for there and nowhere else
+    const sceneStart = home.indexOf('id="s7"')
+    const sceneEnd = home.indexOf('id="s8"')
+    const scene = sceneStart >= 0 && sceneEnd > sceneStart ? home.slice(sceneStart, sceneEnd) : ''
+    check(scene.length > 1000, 'the home page has a video scene (#s7) that is followed by another scene (#s8)')
+    check(/live AI interviewer/i.test(scene) && /Video interviews in each plan/.test(scene) && /videoPlans\(\)/.test(scene) && /<LazyHomeInterviewer\s*\/>/.test(scene), 'the home page: the video scene has the interviewer (fetched when the visitor gets near), the words "live AI interviewer" and the plans that include a video interview')
+    check(/<Link href="\/sign-up">/.test(scene) && /<Link href="\/video-interview"/.test(scene) && /<Link href="\/pricing#video-interview"/.test(scene), 'the home page: the video scene links to sign-up, to the video interview page and to the plans')
+    check(/<a href="#s7"[^>]*>Video interview<\/a>/.test(home), 'the home page: the top menu has a link to the video scene')
+    // the only rupee figures on the home page are sample salaries on the demo job cards ("₹65–85 LPA"); those are not plan prices
+    const homeWithoutSalaries = home.replace(/₹\s?\d+(?:\s?[–-]\s?\d+)?\s?LPA/g, '')
+    check(home.length > 0 && !/₹\s?\d/.test(homeWithoutSalaries), 'the home page: no hard-coded plan price (the sample salaries on the demo job cards are not prices)')
+    check(home.length > 0 && !/Start voice mock|Nine rubrics/.test(home), 'the home page: no longer calls the interview a voice mock')
+    const footer = code('packages/seo/SiteFooter.jsx') || ''
+    check(/freePlanPromise\(\)/.test(footer) && !/higher limits/i.test(footer), 'the footer: reads the free-plan promise from the plans, and no longer says paid plans only add higher limits')
+    check(/title: 'Practise on video', text: VIDEO_PILLAR_TEXT, href: '\/video-interview'/.test(footer) && /<Link href="\/video-interview"/.test(footer), 'the footer: leads with a "Practise on video" block that links to the video interview page')
+    check(/\['Video interviews', '\/video-interview'\]/.test(footer), 'the footer: has a link to the video interview page in the Product column')
+    const page = code('app/video-interview/page.jsx') || ''
+    const pricingText = code('app/pricing/page.jsx') || ''
+    check(/FAQJsonLd/.test(page) && /BreadcrumbJsonLd/.test(page) && /videoFaqSections\(\{ paymentsEnabled \}\)/.test(page) && /policyMetadata\(/.test(page), 'the video interview page: has FAQ and breadcrumb markup, answers that follow whether payments are on, and its own title and description')
+    // payments: the page decides the way the Pricing page does (the same public key, read by name when the page is drawn, on every request)
+    const keyVar = (src) => (src.match(/const PAYMENT_KEY_VAR = '([A-Z0-9_]+)'/) || [])[1]
+    check(keyVar(page) === 'NEXT_PUBLIC_RAZORPAY_KEY_ID' && keyVar(page) === keyVar(pricingText), 'the video interview page and the Pricing page decide whether payments are on from the same public key')
+    check(/process\.env\[PAYMENT_KEY_VAR\]/.test(page) && /export const dynamic = 'force-dynamic'/.test(page) && /export const dynamic = 'force-dynamic'/.test(pricingText), 'both pages read that key by name when they are drawn, on every request, so setting it is enough')
+    check(/\{!paymentsEnabled \? \(\s*<p role="status" data-testid="video-payments-note"/.test(page) && /Payments are opening soon, so the paid plans and the extra video interview cannot be bought yet\. The Free plan is available now\./.test(squash(page)), 'the video interview page says payments are opening soon, and that the Free plan is available, while they are off')
+    const noRupee = ['app/video-interview/page.jsx', 'packages/seo/video-interview.js', 'packages/seo/video-interviewers.js', ...SCREEN_FILES]
+    check(noRupee.every((file) => exists(file) && !/₹\s?\d/.test(read(file))), 'the video interview page, its text module and every piece of the interviewer screens have no hard-coded rupee amount')
+    check(/id="plans"/.test(page) && /id="faq"/.test(page) && /id="how-it-works"/.test(page) && /<VideoCta\b/.test(page), 'the video interview page: has its steps, plans and questions, and the start buttons')
+    check(routeExists('/video-interview'), 'the route /video-interview exists')
+    // the search result: the words people look for come first, and the title and description are short enough to be shown whole
+    const pageMeta = vi.VIDEO_PAGE
+    // the tab title is the page's title and the site name the root layout adds ("%s · Not Cooked Jobs"): that whole line is what a search result shows
+    const layoutSrc = code('app/layout.js') || ''
+    const titleSuffix = (layoutSrc.match(/template: '%s([^']*)'/) || [])[1] || ''
+    const tabTitle = `${pageMeta.title}${titleSuffix}`
+    check(titleSuffix === ` · ${BUSINESS.brand}` && /video interviews?/i.test(pageMeta.title) && tabTitle.length <= 60, `the video interview page title says "video interview" and, with the site name the layout adds, is at most 60 characters (${tabTitle.length}: "${tabTitle}")`)
+    check(/twitter: \{ card: 'summary_large_image', title: `\$\{policy\.title\} · \$\{BUSINESS\.brand\}`, description: text \}/.test(code('packages/seo/PolicyPage.jsx') || ''), 'every page made with policyMetadata (the video interview page too) has its own card for X, not the home page\'s')
+    check(/video interviews?/i.test(pageMeta.description) && pageMeta.description.length >= 80 && pageMeta.description.length <= 160, `the video interview page description says "video interview" and is 80 to 160 characters (${pageMeta.description.length})`)
+    const videoCta = code('app/video-interview/VideoCta.jsx') || ''
+    check(/href="\/sign-up"/.test(videoCta) && /href="\/interview"/.test(videoCta) && /href="\/pricing#video-interview"/.test(videoCta), 'the video interview buttons lead to sign-up (signed out), the interview page (signed in) and the plans')
+    const tax = code('services/seo/taxonomy.js') || ''
+    check(/push\('\/video-interview'/.test(tax), 'the sitemap list includes /video-interview')
+    const layout = code('app/layout.js') || ''
+    check(/default: '[^']*video interview[^']*'/i.test(layout) && /description: '[^']*video[^']*'/i.test(layout), 'the site title and description say video interviews')
+    check(/<Link href="\/video-interview"/.test(pricingText) && /VIDEO_POINTS\.map\(/.test(pricingText) && /<InterviewerStageSlot\s*\/>/.test(pricingText), 'the Pricing page links to the video interview page and shares its four points and the interviewer screen')
+    check(/<InterviewerStageSlot\s*\/>/.test(page), 'the video interview page shows the interviewer screen')
+    // both pages place the screen through the server slot (the first interviewer, drawn on the server, then the live screen when the visitor is near),
+    // never the live screen itself, which would send the code that draws and speaks with the page
+    for (const [name, src] of [['the video interview page', page], ['the Pricing page', pricingText]]) {
+      check(/import InterviewerStageSlot from '@\/packages\/seo\/InterviewerStageSlot'/.test(src) && !/<InterviewerStage\b/.test(src) && !/packages\/seo\/InterviewerStage'/.test(src), `${name}: places the interviewer screen through the server slot, not the live screen`)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The interviewer screen (packages/seo/InterviewerStage.jsx): nine moving, pickable interviewers on /video-interview and /pricing.
+// The people are the product's own roster, and what they say there is an EXAMPLE line each, so every line is held to the same rules as the
+// rest of the page: no claim to be a person, no promise about the outcome, no figure, short enough to be spoken in a few seconds. The screen
+// must also say what it is (an illustration, an AI interviewer, an example) and must send nothing anywhere.
+// ---------------------------------------------------------------------------------------------------------------------
+section('video interview: the nine interviewers on the screen')
+{
+  const roster = await load('@/services/interview/interviewer-persona')
+  const people = await load('@/packages/seo/video-interviewers')
+  const looksMod = await load('@/services/interview/avatar/internal/looks')
+  const voices = await load('@/services/interview/avatar/internal/voice-profile')
+  if (roster && people && looksMod && voices) {
+    const all = people.videoInterviewers()
+    const characters = roster.INTERVIEWER_CHARACTERS
+    check(all.length === 9 && all.length === characters.length, 'the interviewer screen has nine interviewers, the whole roster')
+    check(all.every((p, i) => p.id === characters[i].id) && new Set(all.map((p) => p.id)).size === all.length, 'the interviewers come in roster order, each once')
+    check(all.every((p, i) => p.name === characters[i].displayName), 'each interviewer is shown under the name the roster gives them (nobody is invented)')
+    for (const p of all) {
+      const character = characters.find((c) => c.id === p.id)
+      const words = p.line.trim().split(/\s+/).length
+      const tag = `interviewer ${p.id} (${p.name})`
+      check(p.firstName && p.name.startsWith(p.firstName) && !/\s/.test(p.firstName) && !p.firstName.endsWith('.'), `${tag}: the first name is the first word of the name, without the initial's full stop`, p.firstName)
+      check(new RegExp(`\\bI['’]m ${p.firstName}\\b`).test(p.line), `${tag}: the example line greets by the first name`, p.line)
+      check(/^(Hi|Hello|Hey|Good day), I['’]m /.test(p.line), `${tag}: the example line opens with a greeting and the name, as an interviewer opens`, p.line)
+      check(words >= 8 && words <= 25, `${tag}: the example line is between 8 and 25 words (${words})`)
+      check(/[?.]$/.test(p.line) && (/\?/.test(p.line) || /\b(tell me|describe|please give|walk me through)\b/i.test(p.line)), `${tag}: the example line ends cleanly and asks for an answer (a question, or "tell me", "describe", "please give")`, p.line)
+      check(!/\d|₹|%/.test(p.line), `${tag}: the example line has no figure`)
+      check(!/\b(human|real person|a person|recruiter|hiring manager|guarantee|promise|you will (get|land|pass)|job offer)\b/i.test(p.line), `${tag}: the example line makes no claim to be a person and no promise about the outcome`, p.line)
+      check(!/\p{Extended_Pictographic}/u.test(p.line), `${tag}: the example line has no emoji`)
+      check(p.manner && /^[A-Z]/.test(p.manner) && !p.manner.includes('—') && p.manner.length <= 80, `${tag}: the manner is the roster's short description, capitalised`, p.manner)
+      check(character.personality.baseCommunicationStyle.toLowerCase().startsWith(p.manner.toLowerCase()), `${tag}: the manner is read from the roster, not typed again`)
+      check(!!looksMod.getInternalLook(p.id), `${tag}: has a drawn face`)
+      check(!!voices.voiceProfileForCharacter(p.id), `${tag}: has a voice profile`)
+    }
+    check(new Set(all.map((p) => p.line)).size === all.length, 'the nine example lines are all different')
+    check(people.estimateSpeechMs('') === 2500 && all.every((p) => { const ms = people.estimateSpeechMs(p.line); return ms >= 2500 && ms <= 12000 }), 'the silent timer gives every line between 2.5 and 12 seconds, and an empty line the minimum')
+  }
+
+  // The pieces of the screens. Each screen (the one on /video-interview and /pricing, and the centre of the home page's video scene) is made of
+  //   - a VIEW: what it looks like, from what it is given; it holds no state and knows nothing about speech, so it is light;
+  //   - the LIVE screen: the view with the moving face, the nine small portraits and the buttons (and the logic they share: which interviewer,
+  //     the speech, the timing, in useInterviewerVoice.js);
+  //   - a LAZY wrapper: the same view, at rest (the first interviewer, still, no buttons), which fetches the live screen only when the visitor
+  //     gets near it, so the code that draws and speaks is not part of what the rest of the page waits for;
+  //   - for the two pages that are drawn on the server, a SLOT that works out the first interviewer's drawing there.
+  // They are read as code with the comments taken out, so a comment that mentions a word cannot stand in for the code that does the thing.
+  check(SCREEN_FILES.every((file) => exists(file)), 'every piece of the interviewer screen exists')
+  const [stageView, homeView, stage, homeScene, lazyStage, lazyHome, slot, initials, picker, hook, inViewSrc, lineBox] = SCREEN_FILES.map((file) => code(file) || '')
+  const everything = [stageView, homeView, stage, homeScene, lazyStage, lazyHome, slot, initials, picker, hook, inViewSrc, lineBox].join('\n')
+  const providerSrc = code('packages/voice/browser-provider.js') || ''
+  const homePage = code('app/page.jsx') || ''
+  const captionOf = (src) => squash((src.match(/data-testid="stage-caption">\s*([^<]+?)\s*<\/p>/) || [])[1] || '')
+
+  // what the screens say they are: a preview, with drawn faces and the visitor's own voice, and what a real interview uses instead.
+  // The words are in the view, so the resting screen (what a visitor without scripts, and a search engine, reads) says them too.
+  const STAGE_CAPTION = 'A preview: drawn faces and your device&rsquo;s own voice, made in your browser. A real interview uses our voice and, when the video service is on, a lifelike face, with the nine interviewers in turn.'
+  const HOME_CAPTION = 'A preview: drawn faces and your device&rsquo;s own voice. A real interview uses our voice and, when the video service is on, a lifelike face, with the nine interviewers in turn.'
+  check(captionOf(stageView) === STAGE_CAPTION, 'the interviewer screen says it is a preview with drawn faces and the visitor\'s own voice, and what a real interview uses instead', captionOf(stageView))
+  check(captionOf(homeView) === HOME_CAPTION, 'the home page scene says the same under its video tile', captionOf(homeView))
+  check(![stage, homeScene, lazyStage, lazyHome].some((src) => /data-testid="stage-caption"/.test(src)), 'the caption is written once per screen, in its view (the live and the resting screens cannot say different things)')
+  for (const [name, view, live, lazy] of [['the interviewer screen', stageView, stage, lazyStage], ['the home page scene', homeView, homeScene, lazyHome]]) {
+    check(view.length > 0 && /AI interviewer<\/span>|· AI interviewer/.test(view) && />Example</.test(view), `${name}: calls the interviewer an AI interviewer and marks the spoken line as an example`)
+    check(view.length > 0 && !/aria-live/.test(view + live + lazy) && !/aria-pressed/.test(view + live + lazy), `${name}: the question is not a live region, and the button that changes its own label has no pressed state`)
+    check(/<p role="status" className="sr-only" data-testid="stage-status">\{spokenStatus\(\{ person, speaking, sound, noVoice \}\)\}<\/p>/.test(view), `${name}: a hidden status line tells a screen reader who is asking`)
+    check(/\{!sound && <p [^>]*data-testid="stage-no-sound">/.test(view) && /\{sound && noVoice && <p [^>]*data-testid="stage-no-voice">/.test(view), `${name}: says so when this browser cannot speak, and when no voice on the device played the question`)
+    check(/= useInterviewerVoice\(/.test(live) && /<InterviewerPicker /.test(live) && /<InternalInterviewerFace\b/.test(live), `${name}: the live screen uses the shared interviewer logic, the nine portraits and the in-house face`)
+    check(/\{ready \? /.test(view), `${name}: the buttons appear once the page's scripts run (nobody sees a button that does nothing)`)
+    check(view.length > 0 && !/\buse(State|Effect|Ref|Memo|Callback)\b|useInterviewerVoice|InternalInterviewerFace|speechSynthesis|rig\.js|looks\.js|lipsync/.test(view), `${name}: the view holds no state and knows nothing about faces or speech, so it stays light`)
+  }
+  check(!/\bchoos(e|ing|en)\b/i.test(everything), 'no screen offers the visitor a choice of who interviews them: a real interview brings the nine in turn')
+
+  // the resting screen and the live one are the same view, so nothing changes size or moves when the live one takes over
+  check(/<InterviewerStageView\b/.test(lazyStage) && /<InterviewerStageView\b/.test(stage) && /\bSTAGE_FACE_CLASS\b/.test(lazyStage) && /className=\{STAGE_FACE_CLASS\}/.test(stage), 'the interviewer screen at rest and the live one are the same view, with the face in the same frame')
+  check(/<HomeInterviewerView\b/.test(lazyHome) && /<HomeInterviewerView\b/.test(homeScene) && /\bHOME_TILE_CLASS\b/.test(lazyHome) && /className=\{HOME_TILE_CLASS\}/.test(homeScene), 'the home page scene at rest and the live one are the same view, with the face in the same frame')
+  check(/ready=\{false\}/.test(lazyStage) && /ready=\{false\}/.test(lazyHome) && /picker=\{null\}/.test(lazyStage) && /picker=\{null\}/.test(lazyHome), 'at rest there are no buttons and no portraits (the space for them is held by the view)')
+
+  // Nothing below the line may move when another interviewer is chosen. The nine lines wrap onto different numbers of rows on a narrow screen, in a
+  // different font, or after an edit, so no fixed height is right: the line sits in a box that is as tall as the tallest of the nine (every line is
+  // laid in the same cell of a grid, the others invisible and drawn from an attribute so they are not text in the page). The name and "AI
+  // interviewer" are always on two rows, so a name that wraps for one interviewer and not for another cannot move things either, and the main
+  // button keeps its height when it turns into "Stop".
+  check(/export function InterviewerLine\(\{ person, lines = \[\], className = '' \}\)/.test(lineBox) && /<p className="col-start-1 row-start-1 text-foreground\/85" data-testid="stage-line">\{person\.line\}<\/p>/.test(lineBox) && /className=\{`grid \$\{className\}`\}/.test(lineBox), 'the line box shows the interviewer\'s line as a paragraph, always on the screen as text, in a grid')
+  check(/<span key=\{line\} aria-hidden="true" data-line=\{line\} className="invisible col-start-1 row-start-1 before:content-\[attr\(data-line\)\]" \/>/.test(lineBox) && (lineBox.match(/data-testid="stage-line"/g) || []).length === 1, 'the other lines are held in the same cell, invisible and empty (drawn from an attribute, so they are not text for a screen reader or a search engine), and only the line shown is marked as the line')
+  for (const [name, view, live, lazy] of [['the interviewer screen', stageView, stage, lazyStage], ['the home page scene', homeView, homeScene, lazyHome]]) {
+    check(/<InterviewerLine person=\{person\} lines=\{lines\} className="[^"]*" \/>/.test(view) && !/data-testid="stage-line"/.test(view) && !/min-h-\[[\d.]+rem\]/.test((view.match(/<InterviewerLine [^>]*>/) || [''])[0]), `${name}: the line sits in the box that is as tall as the tallest of the nine, with no height guessed for it`)
+    check(/lines=\{people\.map\(\(p\) => p\.line\)\}/.test(live) && /lines=\{(lines|people\.map\(\(p\) => p\.line\))\}/.test(lazy), `${name}: the live screen and the resting screen are both given all nine lines`)
+    check(view.includes(`<span className="block">{person.name}</span>{' '}<span className="block`) && /AI interviewer<\/span>/.test(view) && /whitespace-nowrap[^"]*"\s+data-testid="stage-name"/.test(view), `${name}: the name and "AI interviewer" are on two rows that do not wrap, whatever the name`)
+  }
+  check(/lines = \[\]/.test(lazyStage) && /<Resting person=\{person\} lines=\{lines\} stillHtml=\{stillHtml\} \/>/.test(lazyStage), 'the resting interviewer screen passes the nine lines it was given (by the server slot) to the view')
+  check(/min-h-\[3\.75rem\] min-\[360px\]:min-h-11/.test(stageView), 'the main button of the interviewer screen is two rows tall on a narrow screen, where its words need two rows for some names, so turning into "Stop" moves nothing')
+
+  // the live screen is fetched on its own, once the visitor has come near, and the resting screen stays if it cannot be fetched
+  for (const [name, src, target, tag] of [
+    ['the interviewer screen', lazyStage, '@/packages/seo/InterviewerStage', 'LiveStage'],
+    ['the home page scene', lazyHome, '@/packages/seo/HomeInterviewer', 'LiveHome'],
+  ]) {
+    check(src.includes(`const ${tag} = lazy(() => import('${target}'))`), `${name}: the live screen is a separate piece, loaded on demand`)
+    check(/useNear\(rootRef\)/.test(src) && src.includes(`{near ? <Suspense fallback={resting}><${tag} /></Suspense> : resting}`), `${name}: the live screen is asked for only once the visitor has come near, and the resting screen is what shows while it downloads`)
+    check(/<Guard fallback=\{resting\}>/.test(src) && /getDerivedStateFromError/.test(src) && (src.match(/<Suspense\b/g) || []).length === 1, `${name}: if the live screen cannot be fetched, the resting screen stays (and the waiting boundary exists only once the visitor is near, so no hidden second copy is left behind)`)
+    check(new RegExp(`componentDidCatch\\(error\\) \\{ try \\{ window\\.Sentry\\?\\.captureException\\?\\.\\(error, \\{ tags: \\{ area: 'lazy-interviewer-screen', screen: '${tag === 'LiveStage' ? 'stage' : 'home'}' \\} \\}\\) \\} catch \\{`).test(src), `${name}: a failure to load or draw the live screen is reported to the error monitor when there is one (a boundary hides it from the browser's own error handler), tagged so that a flaky connection can be told from a fault, not only hidden`)
+  }
+  const dynamicImports = [...everything.matchAll(/\bimport\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]).sort()
+  check(JSON.stringify(dynamicImports) === JSON.stringify(['@/packages/seo/HomeInterviewer', '@/packages/seo/InterviewerStage']), 'the only thing the screens fetch later is their own live screen, from this site', dynamicImports.join(', '))
+  check(/useNear\(rootRef\)/.test(lazyStage) && /useNear\(rootRef\)/.test(lazyHome) && /export function useNear\(/.test(inViewSrc) && /typeof IntersectionObserver === 'undefined'\) \{ setNear\(true\)/.test(inViewSrc) && /observer\.disconnect\(\)/.test(inViewSrc), 'near is decided by the browser\'s own observer (a browser without one loads the screen straight away), and stays true once reached')
+
+  // the server slot: the first interviewer is drawn on the server, so the pages carry the picture but not the code that makes it
+  check(!isClientFile('packages/seo/InterviewerStageSlot.jsx') && /const people = videoInterviewers\(\)/.test(slot) && /const person = people\[0\]/.test(slot) && /renderAvatarSvg\(look, \{ idPrefix: `ncj-first-\$\{person\.id\}` \}\)/.test(slot) && /<LazyInterviewerStage person=\{person\} lines=\{people\.map\(\(p\) => p\.line\)\} stillHtml=\{stillHtml\} \/>/.test(slot), 'the server slot draws the first interviewer on the server and hands the picture and the nine lines to the screen')
+  check(/const people = useMemo\(\(\) => videoInterviewers\(\), \[\]\)/.test(lazyHome) && /const person = people\[0\]/.test(lazyHome) && /<InterviewerInitials\b/.test(lazyHome), 'the home page scene shows the first interviewer on a plain tile until the live one is there')
+
+  // what the browser must wait for: for every page that shows an interviewer screen, nothing sent with it carries the code that draws, animates
+  // or speaks. (The pages are walked the way the build walks them; see clientPieces.) That code belongs to the live screens, fetched on their own.
+  const VOICE_PROVIDER = 'packages/voice/browser-provider.js'
+  const HEAVY = [
+    'services/interview/avatar/internal/rig.js', 'services/interview/avatar/internal/looks.js', 'services/interview/avatar/internal/lipsync.js',
+    'services/interview/avatar/internal/face-driver.js', 'services/interview/avatar/internal/animator.js', 'services/interview/avatar/internal/voice-profile.js',
+    'packages/ui/interview/InternalInterviewerFace.jsx',
+    'packages/seo/useInterviewerVoice.js', 'packages/seo/InterviewerPicker.jsx', 'packages/seo/InterviewerStage.jsx', 'packages/seo/HomeInterviewer.jsx',
+  ]
+  check([...HEAVY, VOICE_PROVIDER].every((file) => exists(file)), 'the files named as heavy exist (so the checks below cannot pass on a wrong path)')
+  // The home page already carries the device voice for its assistant (Nova), so the voice provider cannot be told apart there; on the two other
+  // pages, which have no assistant, it is one more thing that must not come with the page.
+  for (const [pageFile, heavy] of [['app/page.jsx', HEAVY], ['app/pricing/page.jsx', [...HEAVY, VOICE_PROVIDER]], ['app/video-interview/page.jsx', [...HEAVY, VOICE_PROVIDER]]]) {
+    const pieces = clientPieces(pageFile)
+    const carried = [...pieces.values()].flatMap((files) => [...files].filter((file) => heavy.includes(file)))
+    check(pieces.size > 0 && carried.length === 0, `${pageFile}: nothing sent with the page carries the code that draws, animates or speaks (it is fetched when the visitor gets near)`, carried.join(', '))
+  }
+  for (const lazyFile of ['packages/seo/LazyInterviewerStage.jsx', 'packages/seo/LazyHomeInterviewer.jsx']) {
+    const carried = [...staticClosure(lazyFile)].filter((file) => HEAVY.includes(file) || file === VOICE_PROVIDER)
+    check(carried.length === 0, `${lazyFile}: brings in none of the code that draws, animates or speaks`, carried.join(', '))
+  }
+  // the walk must be able to see: from the live screens it does reach the drawing, the animating and the speaking
+  for (const liveFile of ['packages/seo/InterviewerStage.jsx', 'packages/seo/HomeInterviewer.jsx']) {
+    const closure = staticClosure(liveFile)
+    const needed = ['services/interview/avatar/internal/rig.js', 'services/interview/avatar/internal/animator.js', 'services/interview/avatar/internal/lipsync.js', 'packages/voice/browser-provider.js']
+    check(needed.every((file) => closure.has(file)), `${liveFile}: the walk finds the drawing, animating and speaking code from here (so a clean result for the pages means something)`, needed.filter((file) => !closure.has(file)).join(', '))
+  }
+  check(staticClosure('packages/seo/InterviewerStageSlot.jsx').has('services/interview/avatar/internal/rig.js') && !clientPieces('app/video-interview/page.jsx').has('packages/seo/InterviewerStageSlot.jsx'), 'the drawing code is reached from the server slot only, which is not sent to the browser')
+  check(/role="group"/.test(picker) && /aria-label="Hear an example question from each interviewer"/.test(picker) && /aria-pressed=\{p\.id === selected\}/.test(picker) && /aria-label=\{`Hear a question from \$\{p\.name\}, /.test(picker), 'the interviewers are a labelled group of buttons, each named for what it does, and the one selected is marked as pressed')
+  check(/grid-cols-5/.test(picker) && /grid-cols-4/.test(picker) && /FIRST_ROW = 5/.test(picker) && !/flex-wrap/.test(picker), 'the nine portraits are two rows (5 and 4) that share the width they are given, so they cannot run out of a small card')
+
+  // nothing leaves the device
+  check(!/\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|getUserMedia|mediaDevices|localStorage|sessionStorage|document\.cookie|new Image\s*\(/.test(everything), 'the interviewer screen sends nothing anywhere and uses no microphone, camera, storage or cookie')
+  check(!/simli|openai|api\/|https?:\/\//i.test(everything), 'the interviewer screen names no outside service and no address')
+  check(/localOnly: true/.test(hook) && /shouldSpeak: \(\) => current\(\) && !gaveUp/.test(hook), 'the interviewer voice is only ever one that runs on the visitor\'s device, so the example line is never sent to a browser maker\'s servers, and a line the visitor already stopped is withdrawn before it is spoken')
+  check(/v\.localService === true/.test(providerSrc) && /if \(opts\.localOnly && !voice\) return/.test(providerSrc) && /stillWanted\(opts\.shouldSpeak\)/.test(providerSrc), 'the voice provider only trusts a voice that says it runs on the device, says nothing when there is none, and asks whether a line is still wanted once the voice list is in')
+  check(/createBrowserVoiceProvider/.test(hook) && /createSpeechSync/.test(hook), 'the interviewer voice is the product\'s own device voice and speech sync')
+
+  // sound that goes wrong never leaves the screen stuck or silent without a word
+  check(/setTimeout\([^)]*\)\s*,\s*START_WAIT_MS|\},\s*START_WAIT_MS\)/.test(hook) && /Math\.max\(CAP_MIN_MS, estimateSpeechMs\(who\.line\) \* 2 \+ CAP_EXTRA_MS\)/.test(hook), 'a voice that never starts is given up on after a few seconds, and one that never ends is stopped after twice the expected time')
+  check(/setNoVoice\(true\)/.test(hook) && /carryOnSilently\(estimateSpeechMs\(who\.line\) - \(Date\.now\(\) - began\)\)/.test(hook), 'when no voice played, the face carries on for the rest of the estimated time and the screen says so')
+  check(/addEventListener\('visibilitychange'/.test(hook) && /document\.hidden/.test(hook) && /removeEventListener\('visibilitychange'/.test(hook), 'a line stops being spoken when the tab is hidden')
+  check(/useInView\(rootRef, \{ initial: false \}\)/.test(stage) && /useInView\(rootRef, \{ initial: false \}\)/.test(homeScene) && /!inView && speaking/.test(stage) && /!inView && speaking/.test(homeScene) && /new IntersectionObserver/.test(inViewSrc), 'a line stops, and the live face is swapped for a still drawing, once the screen has been scrolled out of view')
+  // The live screens are never drawn on the server, so they start "not in view" (no moving face is built for a screen that is near but not yet on
+  // it, only to be swapped for a still one); a browser without the observer, or with no element to watch, says "in view" straight away so the face still moves.
+  check(/export function useInView\(ref, \{ rootMargin = '240px 0px', initial = true \} = \{\}\)/.test(inViewSrc) && /useState\(initial\)/.test(inViewSrc) && /if \(!element \|\| typeof IntersectionObserver === 'undefined'\) \{ setInView\(true\); return undefined \}/.test(inViewSrc), 'useInView: starts as asked (true unless a component that is never drawn on the server says false), and answers true at once where there is no observer to ask')
+  check(/activeRef/.test(hook) && /if \(wasActive\) cancelEngine\(\)/.test(hook) && /if \(activeRef\.current\) cancelEngine\(\)/.test(hook), 'the speech engine is only stopped when the line being spoken is ours (the page may speak elsewhere)')
+
+  // the home page scene
+  check(/data-testid="home-interviewer"/.test(homeView) && /<LazyHomeInterviewer\s*\/>/.test(homePage) && /import LazyHomeInterviewer from '@\/packages\/seo\/LazyHomeInterviewer'/.test(homePage) && !/<HomeInterviewer\b/.test(homePage) && !/packages\/seo\/HomeInterviewer'/.test(homePage) && !/See the interviewer listen/.test(homePage), 'the home page scene shows the interviewer (through the lazy wrapper, never the live screen itself) in place of the purple orb')
+  check(/import \{[^}]*useReducedMotion[^}]*\} from 'framer-motion'/.test(homeView) && /const reduce = !!useReducedMotion\(\)/.test(homeView) && /speaking && !reduce/.test(homeView), 'the home page scene respects the visitor\'s reduced-motion setting')
+  // The tile has no entrance animation. It is replaced when the live scene takes over (and again when a visitor lands on the scene by a link), so a
+  // tile that faded in each time would flicker; and a start state that depends on the reduced-motion setting is not the same on the server as in
+  // the browser, which React reports as a hydration error. What moves here is only the rings and the bars, and only while a line is spoken.
+  // The only start state allowed is `initial={false}` ("start in the state you are in"): the rings and the 28 bars are sent already drawn at rest
+  // (without it they are drawn at rest only after the scripts run, so the outer ring flashes at full strength and fades down, on every swap).
+  check(!/\binitial=\{(?!false\})/.test(homeView) && (homeView.match(/\binitial=\{false\}/g) || []).length === 3 && !/\bwhileInView=\{/.test(homeView) && !/\bviewport=\{/.test(homeView), 'the home page scene: the rings and the bars start where they are (initial={false}) and nothing has an entrance or any other start state (no flicker when the live scene takes over, no mismatch between the server and the browser)')
+  // What the animation does at rest does not depend on the reduced-motion setting (that is what makes `initial={false}` the same on the server and
+  // in the browser), and nothing keeps repeating once the line has ended: a repeat that outlives the line would keep the bars (and the rings) moving.
+  check((homeView.match(/repeat: speaking && !reduce \? Infinity : 0/g) || []).length === 2 && (homeView.match(/repeat: Infinity/g) || []).length === 1 && /speaking \? \{ duration: 0\.7 \+ \(i % 5\) \* 0\.15, repeat: Infinity, delay: \(i % 14\) \* 0\.04 \} : \{ duration: 0\.3 \}/.test(homeView), 'the home page scene: the rings and the bars repeat only while a line is spoken, and settle on their own when it ends')
+  check(/animate=\{\{ height: speaking \? \(reduce \? 8 \+ \(i % 9\) \* 3 : \[6, 20 \+ \(i % 9\) \* 4, 6\]\) : 5 \}\}/.test(homeView) && /animate=\{\{ scale: speaking && !reduce \? \[1, 1\.06, 1\] : 1 \}\}/.test(homeView) && /opacity: speaking \? \(reduce \? 0\.6 : \[0\.6, 0, 0\.6\]\) : 0\.35 \}\}/.test(homeView), 'the home page scene: at rest the bars are 5px, the rings are not scaled and the outer one is faint, whatever the reduced-motion setting')
+
+  // the old still picture is gone, and nothing refers to it
+  const mentions = (dir, re) => {
+    const hits = []
+    const walk = (rel) => {
+      for (const ent of fs.readdirSync(path.join(ROOT, rel), { withFileTypes: true })) {
+        const next = `${rel}/${ent.name}`
+        if (ent.isDirectory()) walk(next)
+        else if (/\.(jsx?|mjs)$/.test(ent.name) && re.test(read(next) || '')) hits.push(next)
+      }
+    }
+    walk(dir)
+    return hits
+  }
+  check(mentions('app', /InterviewMock/).length === 0 && mentions('packages/seo', /InterviewMock/).length === 0, 'nothing refers to the old still picture of the interview screen')
+
+  // what a screen reader is told, and how long the voice may take (the logic itself, run)
+  const hookMod = await load('@/packages/seo/useInterviewerVoice')
+  if (hookMod && people) {
+    const who = people.videoInterviewers()[0]
+    const status = (extra) => hookMod.spokenStatus({ person: who, speaking: true, sound: true, noVoice: false, ...extra })
+    check(hookMod.spokenStatus({ person: who, speaking: false, sound: true, noVoice: false }) === '' && hookMod.spokenStatus({ person: null, speaking: true, sound: true, noVoice: false }) === '', 'nothing is announced to a screen reader while nothing plays')
+    check(status({}) === `${who.name} is asking an example question.` && !status({}).includes(who.line), 'while a voice speaks, a screen reader is told who is asking, not the line (the voice says it)')
+    check(status({ sound: false }).includes(who.line) && status({ noVoice: true }).includes(who.line), 'when no voice is heard, the line itself is announced, so nobody loses it')
+    check(Number.isInteger(hookMod.START_WAIT_MS) && hookMod.START_WAIT_MS >= 2000 && hookMod.START_WAIT_MS <= 6000, `a voice that has not started after ${hookMod.START_WAIT_MS} ms is given up on (between 2 and 6 seconds)`)
+    check(Number.isInteger(hookMod.CAP_MIN_MS) && hookMod.CAP_MIN_MS >= hookMod.START_WAIT_MS && hookMod.CAP_MIN_MS <= 15000, `a voice that never ends is stopped after ${hookMod.CAP_MIN_MS} ms at the soonest`)
+  }
 }
 
 console.log(`\npolicy-content: ${passed} passed, ${failed} failed${STRICT ? ' (strict)' : ''}`)

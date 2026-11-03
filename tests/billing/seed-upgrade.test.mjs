@@ -10,6 +10,8 @@ const catalog = await import('@/services/entitlements/plan.catalog')
 const plans = db.collection('pricing_plans')
 const byCode = async (code) => { const d = await plans.findOne({ code }); if (d) delete d._id; return d }
 const V = catalog.PLAN_CATALOG_VERSION
+// Basic Monthly's interview allowances, read from the catalog (the approved numbers are pinned in catalog.test.mjs).
+const BASIC = catalog.planLimits(catalog.catalogPlan('basic_monthly'))
 
 // What a database that predates this change looks like: no catalog_version, old limits, the old fair-usage numbers.
 async function oldPlan(code, patch = {}) {
@@ -47,7 +49,7 @@ await t.test('an older stored plan is upgraded once: limits and fair-usage numbe
   t.eq(r.upgraded, 1)
   const d = await byCode('basic_monthly')
   t.eq(d.fair_usage_monthly, 150)
-  t.eq([d.entitlements.text_interviews.quota, d.entitlements.voice_interviews.quota], [5, 1])
+  t.eq([d.entitlements.text_interviews.quota, d.entitlements.voice_interviews.quota], [BASIC.textInterviews, BASIC.voiceInterviews])
   t.eq(d.entitlements.resume_analysis.unlimited, true, 'paid AI features are now "unlimited within the pool"')
   t.eq(d.catalog_version, V)
   t.eq(d.createdAt, '2026-09-01T00:00:00.000Z', 'createdAt is not rewritten')
@@ -137,7 +139,7 @@ await t.test('the visible, active list holds the catalog plans in display order 
 await t.test('getPlanByCode fills in catalog features a not-yet-upgraded stored plan lacks (safe if auto-seed is off)', async () => {
   await oldPlan('basic_monthly')
   const p = await registry.getPlanByCode('basic_monthly')
-  t.eq([p.entitlements.text_interviews.quota, p.entitlements.voice_interviews.quota], [5, 1], 'text and voice interviews available even before the upgrade runs')
+  t.eq([p.entitlements.text_interviews.quota, p.entitlements.voice_interviews.quota], [BASIC.textInterviews, BASIC.voiceInterviews], 'text and voice interviews available even before the upgrade runs')
   t.eq(p.fair_usage_monthly, 200, 'stored numbers are not rewritten by a read')
   t.eq(registry.planFeatureLimit(p, 'text_interviews'), 5)
 })

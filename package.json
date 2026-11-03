@@ -144,6 +144,7 @@
         "test:e2e:interview-limit-notice": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/interview-limit-notice.spec.js",
         "test:e2e:pricing-checkout": "NEXT_PUBLIC_RAZORPAY_KEY_ID=rzp_test_e2e bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/pricing-checkout.spec.js",
         "test:e2e:policy-pages": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/policy-pages.spec.js",
+        "test:e2e:video-interview": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/video-interview.spec.js",
         "test:avatar-provider": "node --import ./scripts/lib/register-at-alias.mjs scripts/smoke-test-avatar-provider.mjs",
         "test:internal-avatar": "node --no-warnings tests/interview/internal-avatar-lipsync.mjs && node --no-warnings tests/interview/internal-avatar-voice.mjs && node --no-warnings tests/interview/internal-avatar-animator.mjs && node --no-warnings tests/interview/internal-avatar-looks.mjs && node --no-warnings tests/interview/internal-avatar-rig.mjs && node --no-warnings tests/interview/internal-avatar-speech.mjs && node --no-warnings --import ./scripts/lib/register-at-alias.mjs tests/interview/internal-avatar-provider.mjs && node --no-warnings tests/interview/internal-avatar-driver.mjs && node --no-warnings tests/interview/internal-avatar-client.mjs && node --no-warnings tests/interview/internal-avatar-gallery.mjs",
         "build:avatar-gallery": "node scripts/avatar/build-internal-avatar-gallery.mjs",

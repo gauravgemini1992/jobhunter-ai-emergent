@@ -30,6 +30,8 @@ import { faqFromSections, stripInline } from '@/packages/seo/policies/markup'
 import pricingFaq from '@/packages/seo/policies/pricing-faq'
 import { FREE_DAYS_TEXT, PASSES, billingNote, countOf, usableAiActions } from '@/packages/seo/policies/_shared'
 import { VOICE_PACK, accessDays, formatInr, planLimits, UNLIMITED } from '@/services/entitlements/plan.catalog'
+import InterviewerStageSlot from '@/packages/seo/InterviewerStageSlot'
+import { VIDEO_POINTS } from '@/packages/seo/video-interview'
 import { PlanCta } from './PlanCta'
 import { PlanFinder } from './PlanFinder'
 import { PricingJsonLd } from './PricingJsonLd'
@@ -194,57 +196,9 @@ const BARS = [0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.05, 1.2]
 // The video interview
 // ---------------------------------------------------------------------------------------------------------------------
 
-// What the interview does, in four short points. Every one is something the product really does: the questions come from the person's
-// own resume and the role they pick (the interviewer cannot start without a resume), a thin answer gets a follow-up, a report with scores
-// follows, and the camera is a choice.
-const VIDEO_POINTS = [
-  { icon: ListChecks, title: 'Built around you', text: 'The questions come from your own resume and the role you pick, and match how experienced you are.' },
-  { icon: MessagesSquare, title: 'It follows up', text: 'A thin answer gets a follow-up question, the way it does in a real interview.' },
-  { icon: ClipboardCheck, title: 'A report afterwards', text: 'Scores for things like communication and answer structure, your strengths and what to practise next.' },
-  { icon: Camera, title: 'The camera is your choice', text: 'Do it on video, voice only, or typed. Voice only uses the same allowance as video.' },
-]
-
-// A picture of the interview screen: a face that speaks, the person in a corner, and what the interviewer is saying. Drawn with plain
-// shapes (no photo of anyone), hidden from screen readers, and labelled as an illustration.
-function InterviewMock() {
-  return (
-    <div className="relative mx-auto w-full max-w-md">
-      <div aria-hidden="true" className="rounded-[1.75rem] border border-white/12 bg-[#0b0912]/90 p-3 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.85)]">
-        <div className="flex items-center justify-between px-2 pb-2.5 pt-1 text-[10px] font-medium uppercase tracking-[0.2em] text-muted-foreground">
-          <span className="inline-flex items-center gap-2">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-60" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
-            </span>
-            Live interview
-          </span>
-          <span>Camera on</span>
-        </div>
-        <div
-          className="relative aspect-[4/3] overflow-hidden rounded-2xl"
-          style={{ background: 'radial-gradient(70% 80% at 50% 28%, rgba(168,139,250,0.3) 0%, rgba(11,9,18,0) 70%), linear-gradient(180deg, #17122a 0%, #0b0912 100%)' }}
-        >
-          <span className="ncj-pulse-ring absolute left-1/2 top-[10%] h-[34%] w-[24%] -translate-x-1/2 rounded-full border border-primary/40" />
-          <div className="absolute left-1/2 top-[15%] h-[27%] w-[19%] -translate-x-1/2 rounded-full" style={{ background: 'linear-gradient(160deg, #F7E3B8 0%, #D9A85A 100%)' }} />
-          <div className="absolute left-1/2 top-[46%] h-[62%] w-[50%] -translate-x-1/2 rounded-t-[999px]" style={{ background: 'linear-gradient(180deg, #6C4CE0 0%, #2a1f5c 100%)' }} />
-          <div className="absolute bottom-3 right-3 h-[34%] w-[27%] overflow-hidden rounded-xl border border-white/20 bg-[#1d1738]">
-            <div className="absolute left-1/2 top-[18%] h-[30%] w-[32%] -translate-x-1/2 rounded-full bg-white/35" />
-            <div className="absolute left-1/2 top-[56%] h-[62%] w-[68%] -translate-x-1/2 rounded-t-[999px] bg-white/25" />
-            <span className="absolute bottom-1 left-1.5 text-[9px] uppercase tracking-[0.18em] text-white/75">You</span>
-          </div>
-          <div className="ncj-eq absolute bottom-3 left-4 flex h-6 items-end gap-1">
-            {BARS.slice(0, 7).map((delay) => <span key={delay} className="w-1 rounded-full bg-primary/70" style={{ '--d': `${delay}s` }} />)}
-          </div>
-        </div>
-        <div className="mt-3 rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-3">
-          <div className="text-[10px] font-medium uppercase tracking-[0.2em] text-primary/80">Interviewer</div>
-          <p className="mt-1 text-[12.5px] leading-relaxed text-foreground/85">You said you led the move to the new system. What would you do differently if you ran it again?</p>
-        </div>
-      </div>
-      <p className="mt-3 text-center text-[11px] text-muted-foreground">An illustration of the interview screen</p>
-    </div>
-  )
-}
+// The icon of each of the four points about the interview (the words are in packages/seo/video-interview.js, shared with the home page and
+// the video interview page, so the three never say different things).
+const POINT_ICON = { list: ListChecks, messages: MessagesSquare, clipboard: ClipboardCheck, camera: Camera }
 
 export default function PricingPage() {
   const plans = shownPlans()
@@ -339,17 +293,20 @@ export default function PricingPage() {
                       Reading about interviews is not the same as answering out loud. Pick a role, switch on your camera and talk to an interviewer that asks the question, listens and follows up on what you said. It is the heart of Not Cooked Jobs.
                     </p>
                     <ul className="mt-6 grid gap-3 sm:grid-cols-2">
-                      {VIDEO_POINTS.map(({ icon: Icon, title, text }) => (
-                        <li key={title} className="flex items-start gap-3 rounded-2xl border border-white/10 bg-black/20 p-4 transition duration-300 hover:border-primary/30">
-                          <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-primary/25 bg-primary/10">
-                            <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
-                          </span>
-                          <span>
-                            <span className="block text-[13.5px] font-medium text-foreground">{title}</span>
-                            <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted-foreground">{text}</span>
-                          </span>
-                        </li>
-                      ))}
+                      {VIDEO_POINTS.map(({ icon, title, text }) => {
+                        const Icon = POINT_ICON[icon]
+                        return (
+                          <li key={title} className="flex items-start gap-3 rounded-2xl border border-white/10 bg-black/20 p-4 transition duration-300 hover:border-primary/30">
+                            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-primary/25 bg-primary/10">
+                              <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
+                            </span>
+                            <span>
+                              <span className="block text-[13.5px] font-medium text-foreground">{title}</span>
+                              <span className="mt-0.5 block text-[12.5px] leading-relaxed text-muted-foreground">{text}</span>
+                            </span>
+                          </li>
+                        )
+                      })}
                     </ul>
                     <div className="mt-6">
                       <div className="mb-2.5 text-[10px] font-medium uppercase tracking-[0.28em] text-primary/80">Video interviews in each plan</div>
@@ -362,11 +319,11 @@ export default function PricingPage() {
                         ))}
                       </ul>
                       <p className="mt-3 text-[12.5px] leading-relaxed text-muted-foreground">
-                        Need another one? <a href="#extra-voice-interview" className="underline underline-offset-4 hover:text-foreground">Buy a single extra video interview</a> on any plan. What is recorded, and what is not, is in the <Link href="/privacy#audio-video" className="underline underline-offset-4 hover:text-foreground">Privacy Policy</Link>.
+                        Need another one? <a href="#extra-voice-interview" className="underline underline-offset-4 hover:text-foreground">Buy a single extra video interview</a> on any plan. Want the detail? <Link href="/video-interview" className="underline underline-offset-4 hover:text-foreground">See how a video interview works</Link>. What is recorded, and what is not, is in the <Link href="/privacy#audio-video" className="underline underline-offset-4 hover:text-foreground">Privacy Policy</Link>.
                       </p>
                     </div>
                   </div>
-                  <InterviewMock />
+                  <InterviewerStageSlot />
                 </div>
               </div>
             </Spotlight>

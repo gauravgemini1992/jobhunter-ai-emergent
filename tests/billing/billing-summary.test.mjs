@@ -38,7 +38,7 @@ await t.test('a renewing plan shows its renewal date and offers the cancel contr
   t.eq([s.plan.code, s.plan.price_label, s.status, s.subscription.can_cancel, s.subscription.cancel_at_cycle_end], ['basic_monthly', `${formatInr(catalogPlan('basic_monthly').price_paise)} a month`, 'active', true, false])
   t.ok(s.subscription.renews_at && s.subscription.ends_at, 'renewal date given')
   const m = meters(s)
-  t.eq([m.ai_actions.limit, m.text_interviews.limit, m.voice_interviews.limit], [150, 5, 1])
+  t.eq([m.ai_actions.limit, m.text_interviews.limit, m.voice_interviews.limit], [150, 5, 3])
 })
 
 await t.test('after "cancel renewal" the plan shows it ends on a date, with no cancel control and no next payment', async () => {

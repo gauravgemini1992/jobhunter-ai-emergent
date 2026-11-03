@@ -12,23 +12,23 @@ const instrument = Instrument_Serif({ subsets: ['latin'], weight: ['400'], style
 
 export const metadata = {
   title: {
-    default: 'Not Cooked Jobs — Your AI Career OS',
+    default: 'Not Cooked Jobs — AI video interviews and resume checks',
     template: '%s · Not Cooked Jobs',
   },
-  description: 'Not Cooked Jobs is a Career Operating System. One dashboard for resumes, ATS, job search, applications, interview prep, roadmaps and coaching.',
+  description: 'Practise interviews on video with a live AI interviewer, check your resume with an ATS-style score, find jobs and track every application.',
   applicationName: 'Not Cooked Jobs',
-  keywords: ['careers', 'jobs', 'ATS', 'resume', 'AI career coach', 'Career OS', 'Not Cooked Jobs'],
+  keywords: ['AI mock interview', 'video interview practice', 'interview practice', 'ATS resume checker', 'resume checker', 'job tracker', 'careers', 'jobs', 'AI career coach', 'Not Cooked Jobs'],
   authors: [{ name: 'Not Cooked Jobs' }],
   openGraph: {
-    title: 'Not Cooked Jobs — Your AI Career OS',
-    description: 'The Career Operating System that keeps your resume, ATS, applications, interviews and roadmap in sync.',
+    title: 'Not Cooked Jobs — AI video interviews and resume checks',
+    description: 'Practise on camera with a live AI interviewer, check your resume with an ATS-style score, find jobs and track every application in one place.',
     siteName: 'Not Cooked Jobs',
     type: 'website',
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Not Cooked Jobs — Career OS',
-    description: 'The Career Operating System for resumes, ATS, jobs, interviews and offers.',
+    title: 'Not Cooked Jobs — AI video interviews and resume checks',
+    description: 'Practise on camera with a live AI interviewer, check your resume with an ATS-style score, find jobs and track every application.',
   },
   // ROUND 6 SEO FIX: this `verification.google` field used to duplicate the
   // hardcoded <meta name="google-site-verification"> tag below in <head> —

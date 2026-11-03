@@ -12,7 +12,12 @@ const { voiceCredits } = await import('@/services/entitlements/voice-credits.ser
 const { usageService } = await import('@/services/usage/usage.service')
 const { parseLimitError } = await import('@/lib/billing/limit-error')
 const { normalizeInterviewMode } = await import('@/services/interview/video-session-model')
-const { catalogPlan, planPriceLabel } = await import('@/services/entitlements/plan.catalog')
+const { catalogPlan, planPriceLabel, planLimits } = await import('@/services/entitlements/plan.catalog')
+// The mechanics below (the atomic limit, the plan-then-credit order, giving a charge back) are clearest on a plan with exactly ONE video
+// interview a month, which is Basic Yearly. The approved numbers are pinned in catalog.test.mjs; the first test below says plainly what to
+// do if no plan with exactly one is left. A second set of tests runs the same gate on a plan with several (Basic Monthly), from the catalog.
+const ONE_VIDEO_PLAN = 'basic_yearly'
+const videoOf = (code) => planLimits(catalogPlan(code)).voiceInterviews
 await seedPlans(); await seedFeatureRegistry()
 
 const charges = db.collection('interview_charges')
@@ -80,9 +85,40 @@ await t.test('Free: voice and video are not included; the 402 offers the Rs 99 i
   t.eq(await count(u, 'voice_interviews'), 0)
 })
 
-await t.test('Basic: one voice interview a month, audio and video share it; the next one is a 402', async () => {
-  const u = uid('basic')
+await t.test('the plan these tests use has exactly one video interview a month (if the catalog changes that, pick another plan with one)', () => {
+  t.eq(videoOf(ONE_VIDEO_PLAN), 1, `${ONE_VIDEO_PLAN} includes exactly one video interview a month`)
+})
+
+await t.test('a plan with several video interviews a month: audio and video share them, then the next one is a 402', async () => {
+  const N = videoOf('basic_monthly')
+  t.ok(N > 1, 'Basic Monthly includes more than one video interview a month')
+  const u = uid('several')
   await giveSubscription(u, 'basic_monthly')
+  for (let i = 0; i < N; i++) {
+    const r = await gate.runInterviewStart({ userId: u, mode: i % 2 ? 'audio' : 'video' }, make())
+    t.eq(r.denied, false, `interview ${i + 1} of ${N} is allowed`)
+  }
+  t.eq(await count(u, 'voice_interviews'), N)
+  const over = await gate.runInterviewStart({ userId: u, mode: 'video' }, make())
+  t.eq([over.denied, over.body.code, over.body.used, over.body.limit, over.body.can_buy_voice_pack], [true, 'QUOTA_EXCEEDED', N, N, true])
+  t.eq(await count(u, 'voice_interviews'), N, 'the refusal took nothing')
+  const c = await gate.runInterviewStart({ userId: u, mode: 'text' }, make())
+  t.eq(c.denied, false, 'a text interview has its own allowance')
+})
+
+await t.test('several starts at once on a plan with several video interviews create exactly as many sessions as the allowance', async () => {
+  const N = videoOf('basic_monthly')
+  const u = uid('several-parallel')
+  await giveSubscription(u, 'basic_monthly')
+  let created = 0
+  const rs = await Promise.all(Array.from({ length: N + 4 }, () => gate.runInterviewStart({ userId: u, mode: 'video' }, async () => { created++; await new Promise((r) => setTimeout(r, 30)); return { id: sid() } })))
+  t.eq([created, rs.filter((r) => !r.denied).length, rs.filter((r) => r.denied).length], [N, N, 4])
+  t.eq(await count(u, 'voice_interviews'), N)
+})
+
+await t.test('a plan with one video interview a month: audio and video share it; the next one is a 402', async () => {
+  const u = uid('basic')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   const a = await gate.runInterviewStart({ userId: u, mode: 'video' }, make())
   t.eq(a.denied, false)
   const b = await gate.runInterviewStart({ userId: u, mode: 'audio' }, make())
@@ -95,7 +131,7 @@ await t.test('Basic: one voice interview a month, audio and video share it; the 
 
 await t.test('plan allowance first, then an extra voice interview credit, then a 402', async () => {
   const u = uid('plan-then-credit')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   await voiceCredits.adminGrant(u, { credits: 1, reason: 'test', actor: 'a' })
   const s1 = sid(), s2 = sid()
   await gate.runInterviewStart({ userId: u, mode: 'audio' }, make(s1))
@@ -119,7 +155,7 @@ await t.test('Free with a bought credit can run one voice interview', async () =
 
 await t.test('if creating the session fails, the allowance or credit comes back and the error reaches the caller untouched', async () => {
   const u = uid('fail')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   await voiceCredits.adminGrant(u, { credits: 1, reason: 'test', actor: 'a' })
   const boom = Object.assign(new Error('Upload a resume first'), { code: 'NO_RESUME' })
   for (let i = 0; i < 3; i++) {
@@ -141,7 +177,7 @@ await t.test('if creating the session fails, the allowance or credit comes back 
 
 await t.test('five starts at once on a plan with one voice interview create exactly one session', async () => {
   const u = uid('parallel')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   let created = 0
   const rs = await Promise.all(Array.from({ length: 5 }, () => gate.runInterviewStart({ userId: u, mode: 'video' }, async () => { created++; await new Promise((r) => setTimeout(r, 30)); return { id: sid() } })))
   t.eq([created, rs.filter((r) => !r.denied).length, rs.filter((r) => r.denied).length], [1, 1, 4])
@@ -150,7 +186,7 @@ await t.test('five starts at once on a plan with one voice interview create exac
 
 await t.test('an interview lost to a technical fault is given back, once, to wherever it came from', async () => {
   const u = uid('fault')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   await voiceCredits.adminGrant(u, { credits: 1, reason: 'test', actor: 'a' })
   const s1 = sid(), s2 = sid()
   await gate.runInterviewStart({ userId: u, mode: 'video' }, make(s1))
@@ -171,7 +207,7 @@ await t.test('an interview lost to a technical fault is given back, once, to whe
 
 await t.test('a start that died halfway (charge never committed) is released by the next start, so nobody pays for nothing', async () => {
   const u = uid('stale')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   const first = await gate.reserveInterview(u, { mode: 'video', via: 'test' })
   t.eq(first.ok, true)
   t.eq((await gate.reserveInterview(u, { mode: 'video' })).ok, false, 'while the first is in flight the allowance is taken')
@@ -184,7 +220,7 @@ await t.test('a start that died halfway (charge never committed) is released by 
 
 await t.test('committing twice or releasing a committed charge does nothing', async () => {
   const u = uid('idem')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   const r = await gate.reserveInterview(u, { mode: 'audio' })
   await gate.commitInterview(r.charge.id, 'sess_idem')
   await gate.commitInterview(r.charge.id, 'sess_idem')
@@ -216,7 +252,7 @@ await t.test('the 402 body and the page-side parser agree', async () => {
   t.eq([lim.kind, lim.code, lim.canBuyVoicePack, lim.voicePack.priceLabel, lim.upgradeUrl], ['voice', 'VOICE_NOT_INCLUDED', true, '₹99', '/pricing'])
   t.ok(/not part of your plan/i.test(lim.headline))
   const b = uid('contract-basic')
-  await giveSubscription(b, 'basic_monthly')
+  await giveSubscription(b, ONE_VIDEO_PLAN)
   await gate.runInterviewStart({ userId: b, mode: 'audio' }, make())
   const denied = await gate.runInterviewStart({ userId: b, mode: 'audio' }, make())
   const lim2 = parseLimitError(denied.body, 402)
@@ -255,7 +291,7 @@ function breakGiveBack(times = 1) {
 
 await t.test('a give-back that fails leaves the charge open, so the next try returns the allowance exactly once', async () => {
   const u = uid('giveback-retry')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   const r = await gate.reserveInterview(u, { mode: 'video', via: 'test' })
   t.eq(await count(u, 'voice_interviews'), 1)
   const undo = breakGiveBack(1)
@@ -274,7 +310,7 @@ await t.test('a give-back that fails leaves the charge open, so the next try ret
 
 await t.test('the sweep that runs before the next start finishes a give-back that failed', async () => {
   const u = uid('giveback-sweep')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   const r = await gate.reserveInterview(u, { mode: 'audio' })
   const undo = breakGiveBack(1)
   try { await gate.releaseInterview(r.charge.id, { reason: 'start failed' }) } finally { undo() }
@@ -287,7 +323,7 @@ await t.test('the sweep that runs before the next start finishes a give-back tha
 
 await t.test('restoring a lost interview that fails halfway can be run again, and gives back once', async () => {
   const u = uid('restore-retry')
-  await giveSubscription(u, 'basic_monthly')
+  await giveSubscription(u, ONE_VIDEO_PLAN)
   const s = sid()
   await gate.runInterviewStart({ userId: u, mode: 'video' }, make(s))
   t.eq(await count(u, 'voice_interviews'), 1)
@@ -305,7 +341,7 @@ await t.test('restoring a lost interview that fails halfway can be run again, an
 
 await t.test('giving the same charge back many times at once returns one allowance, never someone else\'s', async () => {
   const u = uid('giveback-race')
-  await giveSubscription(u, 'premium_monthly') // two voice interviews a month
+  await giveSubscription(u, 'premium_monthly') // several voice interviews a month
   const a = await gate.reserveInterview(u, { mode: 'audio' })
   const b = await gate.reserveInterview(u, { mode: 'audio' })
   t.eq([a.ok, b.ok, await count(u, 'voice_interviews')], [true, true, 2])

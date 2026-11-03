@@ -12,7 +12,8 @@ const t = suite('free-window')
 const db = await dbSetup()
 const { seedPlans, applyCatalogToStored, getPlanByCode } = await import('@/services/entitlements/plan.registry')
 const { seedFeatureRegistry } = await import('@/services/entitlements/feature.registry')
-const { SEED_PLANS, catalogPlan } = await import('@/services/entitlements/plan.catalog')
+const catalog = await import('@/services/entitlements/plan.catalog')
+const { SEED_PLANS, catalogPlan } = catalog
 const { entitlementEngine: engine } = await import('@/services/entitlements/entitlement.engine')
 const { voiceCredits } = await import('@/services/entitlements/voice-credits.service')
 const { upgradeCatalog, previewCatalogUpgrade } = await import('@/services/entitlements/catalog-upgrade')
@@ -230,7 +231,7 @@ await t.test('a person with a paid plan never meets the window; when the plan en
   t.eq([after.ok, after.code], [false, 'FREE_WINDOW_ENDED'])
 })
 
-await t.test('the Trial Pass opens everything again for a locked person, including its one video interview', async () => {
+await t.test('the Trial Pass opens everything again for a locked person, including its video interviews, and no more than it includes', async () => {
   const u = uid('pass')
   await stampAt(Date.now() - 30 * DAY)
   await openedAt(u, Date.now() - 20 * DAY)
@@ -238,11 +239,15 @@ await t.test('the Trial Pass opens everything again for a locked person, includi
   await giveSubscription(u, 'trial_pass', { daysLeft: 6 })
   const pdf = await engine.canUseFeature(u, 'pdf_export')
   t.eq([pdf.ok, pdf.plan], [true, 'trial_pass'])
+  // the number the Trial Pass includes is read from the catalog (the approved number is pinned in catalog.test.mjs)
+  const N = catalog.planLimits(catalog.catalogPlan('trial_pass')).voiceInterviews
   const v = await engine.canUseFeature(u, 'voice_interviews')
-  t.eq([v.ok, v.source, v.limit, v.remaining], [true, 'plan', 1, 1], 'the Trial Pass includes one video interview')
-  const t1 = await engine.reserveUsage(u, 'voice_interviews')
-  t.eq([t1.ok, t1.source], [true, 'plan'])
-  t.eq((await engine.canUseFeature(u, 'voice_interviews')).code, 'QUOTA_EXCEEDED', 'only one')
+  t.eq([v.ok, v.source, v.limit, v.remaining], [true, 'plan', N, N], `the Trial Pass includes ${N} video interviews`)
+  for (let i = 0; i < N; i++) {
+    const r = await engine.reserveUsage(u, 'voice_interviews')
+    t.eq([r.ok, r.source], [true, 'plan'], `video interview ${i + 1} of ${N}`)
+  }
+  t.eq((await engine.canUseFeature(u, 'voice_interviews')).code, 'QUOTA_EXCEEDED', 'and no more than that')
 })
 
 // ------------------------------------------------------------------------------------------------------------------ the account clock

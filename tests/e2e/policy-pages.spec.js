@@ -659,6 +659,30 @@ function usableAiActions(plan) {
 const has = (plan, ...codes) => codes.every((code) => plan.entitlements[code] && plan.entitlements[code].enabled)
 const planNamed = (code) => SEED_PLANS.find((p) => p.code === code)
 
+// What a yearly plan's card says about its monthly limits next to its monthly twin, worked out here from the catalog (not read from
+// app/pricing/plan-text.js). Four cases: every limit the same; every one of the three limits lower; only some lower (the note names
+// them and says the others are the same); or a mix that goes both ways. It returns the start of the sentence, so the test does not depend
+// on how the twin's numbers are spelled out after it.
+function monthlyLimitsNote(plan, twin) {
+  const mine = planLimits(plan)
+  const theirs = planLimits(twin)
+  const lines = [
+    { mine: usableAiActions(plan), theirs: usableAiActions(twin), plural: 'AI actions' },
+    { mine: mine.textInterviews, theirs: theirs.textInterviews, plural: 'text interviews' },
+    { mine: mine.voiceInterviews, theirs: theirs.voiceInterviews, plural: 'video interviews' },
+  ]
+  const orInfinity = (n) => (n === UNLIMITED ? Infinity : n)
+  const differing = lines.filter((line) => line.mine !== line.theirs)
+  const names = differing.map((line) => line.plural)
+  const joined = names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  if (!differing.length) return { text: `Same monthly limits as ${twin.name}.`, kind: 'same' }
+  if (differing.every((line) => orInfinity(line.mine) < orInfinity(line.theirs))) {
+    if (differing.length === lines.length) return { text: `Lower monthly limits than ${twin.name}`, kind: 'lower' }
+    return { text: `Fewer ${joined} a month than ${twin.name}`, kind: 'fewer', others: 'The other monthly limits are the same.' }
+  }
+  return { text: `The monthly limits differ from ${twin.name}`, kind: 'differ' }
+}
+
 for (const vp of VIEWPORTS) {
   test.describe(`pricing page @ ${vp.name} ${vp.width}px`, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } })
@@ -673,8 +697,9 @@ for (const vp of VIEWPORTS) {
       // every section the other pages link to
       for (const id of ['plans', 'video-interview', 'extra-voice-interview', 'compare', 'faq']) await expect.soft(page.locator(`#${id}`), `${where}: #${id} exists`).toBeAttached()
 
-      // the payment state, whichever way this run was started
-      const notice = page.getByRole('status')
+      // the payment state, whichever way this run was started. The notice is the page's own status message; the interviewer screen on this page
+      // has a hidden status message of its own (it says who is asking while a line is spoken), so the notice is found by what it says.
+      const notice = page.getByRole('status').filter({ hasText: 'Payments are opening soon' })
       const buttons = page.locator('article[data-plan]:not([data-plan="free"]) button, #extra-voice-interview button')
       const paidCount = SEED_PLANS.filter((p) => p.price_paise > 0).length + 1 // the paid plans and the extra video interview
       await expect.soft(buttons, `${where}: one button per paid item`).toHaveCount(paidCount)
@@ -685,7 +710,8 @@ for (const vp of VIEWPORTS) {
         }
         await expect.soft(page.locator('#extra-voice-interview').getByRole('button', { name: `Buy for ${formatInr(VOICE_PACK.price_paise)}` }), `${where}: the extra video interview offers checkout`).toBeEnabled()
       } else {
-        await expect.soft(notice, `${where}: says payments are opening soon`).toContainText('Payments are opening soon')
+        await expect.soft(notice, `${where}: says payments are opening soon, once`).toHaveCount(1)
+        await expect.soft(notice, `${where}: and that the Free plan is available now`).toContainText('The Free plan is available now')
         for (let i = 0; i < paidCount; i += 1) {
           await expect.soft(buttons.nth(i), `${where}: paid button ${i + 1} is disabled`).toBeDisabled()
           await expect.soft(buttons.nth(i), `${where}: paid button ${i + 1} says why`).toHaveText('Payments opening soon')
@@ -782,9 +808,11 @@ test.describe('pricing page: what it says (desktop)', () => {
         const compare = card.locator(`details#tq-${plan.code}-yearly`)
         await expect.soft(compare.locator('summary'), `${plan.name}: the first question compares it with ${twin.name}`).toContainText(`How does it compare with ${twin.name}?`)
         await expect.soft(compare, `${plan.name}: saving against twelve monthly payments`).toContainText(`Costs ${formatInr(twin.price_paise * 12 - plan.price_paise)} less than twelve ${twin.name} payments.`)
-        const lt = planLimits(twin)
-        const same = usableAiActions(twin) === usable && lt.textInterviews === l.textInterviews && lt.voiceInterviews === l.voiceInterviews
-        await expect.soft(compare, `${plan.name}: compares its limits with ${twin.name}`).toContainText(same ? `Same monthly limits as ${twin.name}.` : `Lower monthly limits than ${twin.name}`)
+        const note = monthlyLimitsNote(plan, twin)
+        await expect.soft(compare, `${plan.name}: compares its limits with ${twin.name} (${note.kind})`).toContainText(note.text)
+        if (note.others) await expect.soft(compare, `${plan.name}: and says the other limits are the same`).toContainText(note.others)
+        // it never claims the same limits when one is lower
+        if (note.kind !== 'same') await expect.soft(compare, `${plan.name}: does not say "Same monthly limits" when they differ`).not.toContainText('Same monthly limits')
       } else {
         await expect.soft(card.locator(`details#tq-${plan.code}-yearly`), `${plan.name}: a plan that is not yearly has no comparison question`).toHaveCount(0)
       }
@@ -971,8 +999,10 @@ test.describe('pricing page: it reacts to the reader (desktop)', () => {
     await expect(marked.locator('.pick-badge')).toContainText('Our suggestion')
     await expect(page.locator('article[data-plan="free"] .pick-badge'), 'a plan that is not suggested carries no tag').toBeHidden()
     expect.soft(await sizes(), 'marking a plan moves or resizes no card').toEqual(before)
-    // the suggestion is not announced as a status message: the payments notice is the only one on the page
-    await expect.soft(page.getByRole('status'), 'the helper adds no status message').toHaveCount(PAYMENTS_ON ? 0 : 1)
+    // the suggestion is not announced as a status message: the payments notice is the only one the page itself has (the interviewer screen's
+    // hidden status message, which says who is asking while a line is spoken, is not the helper's), and the helper holds none
+    await expect.soft(page.locator('[role="status"]:not([data-testid="stage-status"])'), 'the helper adds no status message').toHaveCount(PAYMENTS_ON ? 0 : 1)
+    await expect.soft(finder.getByRole('status'), 'and none is inside the helper itself').toHaveCount(0)
     await shot(page, 'pricing-finder-desktop')
 
     // "See ... below" takes the reader to the card, under the header and the section bar
@@ -1042,8 +1072,9 @@ test.describe('pricing page: it reacts to the reader (desktop)', () => {
     const twin = planNamed('premium_monthly')
     await expect(marked, 'a year with the coach: Premium Yearly').toHaveAttribute('data-plan', 'premium_yearly')
     await expect(finder, 'says what it saves').toContainText(`Costs ${formatInr(twin.price_paise * 12 - yearly.price_paise)} less than twelve ${twin.name} payments.`)
-    const same = usableAiActions(twin) === usableAiActions(yearly) && planLimits(twin).textInterviews === planLimits(yearly).textInterviews && planLimits(twin).voiceInterviews === planLimits(yearly).voiceInterviews
-    await expect(finder, 'says how its monthly limits compare').toContainText(same ? `Same monthly limits as ${twin.name}.` : `Lower monthly limits than ${twin.name}`)
+    const note = monthlyLimitsNote(yearly, twin)
+    await expect(finder, `says how its monthly limits compare (${note.kind})`).toContainText(note.text)
+    if (note.kind !== 'same') await expect(finder, 'and never says the limits are the same when they are not').not.toContainText('Same monthly limits')
 
     // checking a resume needs nothing a free account lacks
     const free = planNamed('free')
@@ -1309,7 +1340,8 @@ test.describe('pricing page: the quick questions inside the plan cards (desktop)
       await expect.soft(group, `${plan.name}: has its quick answers`).toBeVisible()
       const questions = group.locator('details.tq')
       const n = await questions.count()
-      expect.soft(n >= 1 && n <= 3, `${plan.name}: one to three questions (found ${n})`).toBe(true)
+      // up to four: the video interview question comes first on every card (tests/e2e/video-interview.spec.js checks it), and the yearly cards add a comparison
+      expect.soft(n >= 1 && n <= 4, `${plan.name}: one to four questions (found ${n})`).toBe(true)
       await expect.soft(group.locator('details.tq[open]'), `${plan.name}: every question starts closed`).toHaveCount(0)
       const groups = await questions.evaluateAll((els) => els.map((el) => el.getAttribute('data-group')))
       expect.soft(groups.every((g) => g === plan.code), `${plan.name}: its questions share one group (${JSON.stringify(groups)})`).toBe(true)
@@ -1668,7 +1700,8 @@ test('the Pricing page works without JavaScript: every plan, the table and the q
     await expect.soft(first, 'without JavaScript: a question still opens').toHaveAttribute('open', '')
     await expect.soft(page.locator('#faq summary h3').first(), 'without JavaScript: the questions are readable').toBeVisible()
     // the quick questions inside a card are plain <details> too: their answers are in the page, and a click still opens one
-    const tile = page.locator('article[data-plan="trial_pass"] details.tq').first()
+    // ("What is the Trial Pass?" gives the price; the video question comes first on the card, so the question is picked by name)
+    const tile = page.locator('details#tq-trial_pass-what')
     await expect.soft(tile.locator('.tq-answer'), 'without JavaScript: the answer to a card question is in the page').toContainText(formatInr(planNamed('trial_pass').price_paise))
     await tile.locator('summary').click()
     await expect.soft(tile, 'without JavaScript: a card question still opens').toHaveAttribute('open', '')

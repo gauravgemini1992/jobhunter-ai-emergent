@@ -34,6 +34,9 @@ export function policyMetadata(policy, { description } = {}) {
     description: text,
     alternates: { canonical: path },
     openGraph: { title: `${policy.title} · ${BUSINESS.brand}`, description: text, url: `${base}${path}`, siteName: BUSINESS.brand, type: 'website' },
+    // A page's own object replaces the layout's for each key it sets, and a page that sets no `twitter` shows the home page's card when it is
+    // shared on X. This is the same card as the layout's (no image), with this page's title and description.
+    twitter: { card: 'summary_large_image', title: `${policy.title} · ${BUSINESS.brand}`, description: text },
   }
 }
 
@@ -178,6 +181,7 @@ for (const name of GLANCE_ICONS) {
 
 const HERO_ICON = {
   terms: ScrollText, privacy: ShieldCheck, refund: RotateCcw, shipping: Zap, cookies: Cookie, contact: MessagesSquare, pricing: Sparkles,
+  'video-interview': Video,
 }
 
 // About how long the page takes to read, from its own words.

@@ -1,5 +1,6 @@
 // The plan catalog, the feature registry and the plan registry must agree, and must say what Gaurav approved: the allowances on 1 Nov 2026,
-// and the prices, the 2-day Free window and the video interview in the Trial Pass on 2 Nov 2026 (catalog version 4).
+// and the prices, the 2-day Free window and the video interview in the Trial Pass on 2 Nov 2026 (catalog version 4), and the "Balanced" video
+// interview allowances on 3 Nov 2026 (catalog version 5).
 // No database needed.
 //   node --import ./scripts/lib/register-at-alias.mjs tests/billing/catalog.test.mjs
 import { suite } from './_helpers.mjs'
@@ -27,16 +28,20 @@ await t.test('approved prices, periods and renewal flags', () => {
 
 await t.test('approved monthly allowances: AI actions / text interviews / voice interviews', () => {
   // Free was made lean on 2 Nov 2026 ("i dont want much features to be free"): a taste of the resume tools and no interviews.
-  // The Trial Pass now includes one video interview (2 Nov 2026); the other allowances are as approved on 1 Nov.
-  const want = { free: [4, 0, 0], trial_pass: [20, 2, 1], basic_monthly: [150, 5, 1], premium_monthly: [400, 15, 2], basic_yearly: [150, 5, 1], premium_yearly: [250, 8, 1] }
+  // The video interview is what the product is built around, so the paid plans carry more of them (owner's choice "Balanced", 3 Nov 2026):
+  // Trial Pass 2, Basic Monthly 3 a month, Premium Monthly 4 a month, Premium Yearly 2 a month and Basic Yearly 1 a month. A yearly plan is
+  // priced so low per month that it cannot carry as many as its monthly twin. The AI-action and text-interview numbers are as approved on 1 Nov.
+  const want = { free: [4, 0, 0], trial_pass: [20, 2, 2], basic_monthly: [150, 5, 3], premium_monthly: [400, 15, 4], basic_yearly: [150, 5, 1], premium_yearly: [250, 8, 2] }
   for (const [code, [ai, text, voice]] of Object.entries(want)) {
     const p = plan(code)
     t.eq([p.fair_usage_monthly, quota(p, 'text_interviews'), quota(p, 'voice_interviews')], [ai, text, voice], code)
   }
 })
 
-await t.test('catalog version 4: Free is two days of the resume tools and nothing that costs real money per use', () => {
-  t.eq(catalog.PLAN_CATALOG_VERSION, 4, 'the price and Free changes are a new catalog version, so they reach stored plans only through the explicit upgrade')
+await t.test('catalog version 5: Free is two days of the resume tools and nothing that costs real money per use', () => {
+  // Version 4 (prices, the Free window, the video interview in the Trial Pass) was released with smaller video allowances; raising them is a new
+  // version, so a stored plan that already carries the stamp 4 with the old numbers is outdated and reaches the new ones only through the explicit upgrade.
+  t.eq(catalog.PLAN_CATALOG_VERSION, 5, 'the allowance change is a new catalog version, so it reaches stored plans only through the explicit upgrade')
   t.eq([plan('free').access_days, catalog.accessDays(plan('free'))], [2, 2], 'Free works for 2 days from sign-up')
   for (const p of catalog.SEED_PLANS.filter((x) => x.code !== 'free')) t.eq(catalog.accessDays(p), null, `${p.code} has no access window`)
   const free = plan('free')
@@ -110,7 +115,7 @@ await t.test('the plan registry reads the catalog (one source of truth)', () => 
   t.ok(registry.SEED_PLANS === catalog.SEED_PLANS, 'SEED_PLANS is the catalog array')
   t.eq(registry.UNLIMITED, catalog.UNLIMITED)
   t.eq(registry.DEPRECATED_PLAN_CODES, catalog.DEPRECATED_PLAN_CODES)
-  t.ok(registry.PLAN_CATALOG_VERSION === catalog.PLAN_CATALOG_VERSION && catalog.PLAN_CATALOG_VERSION >= 4)
+  t.ok(registry.PLAN_CATALOG_VERSION === catalog.PLAN_CATALOG_VERSION && catalog.PLAN_CATALOG_VERSION >= 5)
 })
 
 await t.test('feature codes are unique and the two new ones exist', () => {

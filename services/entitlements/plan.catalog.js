@@ -6,15 +6,25 @@
 // Allowances approved on 1 Nov 2026. Free was made lean on 2 Nov 2026 (catalog version 3) because the owner does not want much to
 // be free. Prices, the 2-day Free window and the video interview in the Trial Pass were revised on 2 Nov 2026 (catalog version 4):
 // Free is two days of the resume tools from sign-up and then the tools lock (sign-in and saved results stay), and the Trial Pass is
-// the way in to everything else, now with one video interview.
+// the way in to everything else, now with video interviews.
+//
+// Video interviews (catalog version 5): on 3 Nov 2026 the owner said one video interview felt too small for the money and chose the
+// "Balanced" set below: 2 in the Trial Pass, 3 in Basic monthly, 4 in Premium monthly and 2 in Premium yearly. Basic yearly stays at 1
+// because its price cannot carry more. Version 4 had already been released with the smaller numbers, and a plan row stored in the database
+// may already carry the stamp 4 with them (the boot seeding stamps what it inserts with the current version), so the numbers went into a new
+// version: a stored plan with the old numbers counts as outdated, and checkout refuses it until the explicit plan update is applied. Each video interview costs about ₹44 (middle) to ₹61 (high) in speech and
+// the speaking face, so these numbers are the most that keep every plan at 40% or more when the whole allowance is used at the middle
+// cost (tests/billing/margin-model.test.mjs prints the margins and fails if a change breaks that). One known exception, written down in
+// docs/billing.md ("Allowances and passes"): allowances are counted per calendar month, so a pass bought just before a month ends can
+// use two months of them, and in that worst case Premium monthly (about -3.5%) and the Trial Pass (about -15%) lose a little.
 //
 //   plan              price             AI actions   text interviews   video / voice interviews   (per month)
 //   Free              ₹0, 2 days        4            0                 0                          (2 resume checks + 2 ATS matches, 5 job searches)
-//   Trial Pass        ₹199 / 7 days     20           2                 1                          (for the 7 days)
-//   Basic monthly     ₹499              150          5                 1
-//   Premium monthly   ₹600              400          15                2
+//   Trial Pass        ₹199 / 7 days     20           2                 2                          (for the 7 days)
+//   Basic monthly     ₹499              150          5                 3
+//   Premium monthly   ₹600              400          15                4
 //   Basic yearly      ₹2,500            150          5                 1
-//   Premium yearly    ₹3,500            250          8                 1
+//   Premium yearly    ₹3,500            250          8                 2
 //   Extra video interview pack  ₹99 = 1 video (or voice-only) interview, bought one at a time on any plan.
 //
 // "AI actions" = every call that costs a language-model request: resume check, ATS match, rewrite, cover letter,
@@ -28,7 +38,7 @@
 // plan on its own, and a checkout of a plan whose stored copy is older than this version is refused until the upgrade is applied.
 
 export const UNLIMITED = -1 // sentinel — rendered as "Unlimited" everywhere
-export const PLAN_CATALOG_VERSION = 4
+export const PLAN_CATALOG_VERSION = 5
 
 // How the paid plans are SOLD (the plans themselves and their prices are the same either way).
 //   "passes" (the default)  One ordinary Razorpay payment buys the plan for its period (30 days, a year) and the plan then simply
@@ -87,7 +97,7 @@ export const SEED_PLANS = [
     },
   },
   {
-    code: 'trial_pass', name: 'Trial Pass', description: '7 days of paid-plan access, with one video interview.',
+    code: 'trial_pass', name: 'Trial Pass', description: '7 days of paid-plan access, with two video interviews.',
     price_paise: 19900, currency: 'INR', duration_days: 7, trial: true, renewable: false,
     display_order: 2, visible: true, active: true, priority: 1,
     fair_usage_monthly: 20,
@@ -107,7 +117,7 @@ export const SEED_PLANS = [
       analytics_dashboard:     unl(),
       future_ai_features:      off(),
       text_interviews:         on(2),
-      voice_interviews:        on(1),
+      voice_interviews:        on(2),
     },
   },
   {
@@ -131,7 +141,7 @@ export const SEED_PLANS = [
       analytics_dashboard:     unl(),
       future_ai_features:      off(),
       text_interviews:         on(5),
-      voice_interviews:        on(1),
+      voice_interviews:        on(3),
     },
   },
   {
@@ -155,7 +165,7 @@ export const SEED_PLANS = [
       analytics_dashboard:     unl({ priority: 'high' }),
       future_ai_features:      pooled({ priority: 'high' }),
       text_interviews:         on(15, { priority: 'high' }),
-      voice_interviews:        on(2,  { priority: 'high' }),
+      voice_interviews:        on(4,  { priority: 'high' }),
     },
   },
   {
@@ -203,7 +213,7 @@ export const SEED_PLANS = [
       analytics_dashboard:     unl({ priority: 'high' }),
       future_ai_features:      pooled({ priority: 'high' }),
       text_interviews:         on(8, { priority: 'high' }),
-      voice_interviews:        on(1, { priority: 'high' }),
+      voice_interviews:        on(2, { priority: 'high' }),
     },
   },
 ]
