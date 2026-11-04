@@ -18,6 +18,20 @@ import { ashbyAdapter } from '../../services/jobs/sources/adapters/ashby.adapter
 import { workdayAdapter } from '../../services/jobs/sources/adapters/workday.adapter.js'
 import { smartrecruitersAdapter } from '../../services/jobs/sources/adapters/smartrecruiters.adapter.js'
 import { toLegacySearchShape } from '../../services/jobs/sources/canonical-job.js'
+import { resolveRunLimits } from '../../services/jobs/sources/listing-window.js'
+
+// Release 17: the Workday and SmartRecruiters adapters now page through every
+// role inside the window, so a bare call from this manual spot-check would
+// walk a whole tenant. Keep the check polite: a handful of list pages and at
+// most 3 detail calls per tenant is plenty to prove the adapter still talks to
+// the real API and normalises what it gets back.
+const POLITE_LIMITS = {
+  ...resolveRunLimits(),
+  workdayDetailBudget: 3,
+  smartrecruitersDetailBudget: 3,
+  workdayMaxListings: 60,
+  smartrecruitersMaxListings: 100,
+}
 
 let failures = 0
 function assert(cond, label) {
@@ -30,13 +44,17 @@ function assert(cond, label) {
 const ADAPTER_OWNED_FIELDS = ['title', 'company', 'description', 'location', 'workplace_type', 'employment_type', 'source', 'source_job_id', 'last_verified_at', 'source_metadata']
 
 async function verify(adapter, args, label) {
-  let jobs
+  let out
   try {
-    jobs = await adapter.fetchJobs(args)
+    out = await adapter.fetchJobs(args)
   } catch (e) {
     console.error(`SKIP: ${label} — network/API call failed (${e.message}); not counted as a failure, since this test depends on third-party availability.`)
     return
   }
+  // Greenhouse/Lever/Ashby return the jobs array; Workday and SmartRecruiters
+  // (Release 17) return { jobs, meta } so the service can tell a complete pull
+  // from a partial one. Accept both shapes.
+  const jobs = Array.isArray(out) ? out : out?.jobs
   assert(Array.isArray(jobs) && jobs.length > 0, `${label} returns at least one real job`)
   if (!jobs.length) return
   const job = jobs[0]
@@ -63,11 +81,13 @@ await verify(workdayAdapter, {
   companyName: 'Visa Inc.',
   careersUrl: 'https://visa.wd5.myworkdayjobs.com/Visa',
   company: { tenant: 'visa', wd_shard: 'wd5', site_name: 'Visa' },
+  ctx: { limits: POLITE_LIMITS },
 }, 'Workday/Visa')
 await verify(smartrecruitersAdapter, {
   sourceIdentifier: 'ServiceNow',
   companyName: 'ServiceNow',
   careersUrl: 'https://jobs.smartrecruiters.com/ServiceNow',
+  ctx: { limits: POLITE_LIMITS },
 }, 'SmartRecruiters/ServiceNow')
 
 if (failures > 0) {

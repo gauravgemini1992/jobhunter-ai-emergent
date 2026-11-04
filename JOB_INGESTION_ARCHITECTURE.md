@@ -98,10 +98,10 @@ an empty answer, or a sharp drop (the board had more than 20 roles and now has f
 returns is revived by the normal touch on the next pull, so a wrong closure costs one pull interval at most.
 The old global rule (not seen by any pull for 26 hours) stays only as a **48-hour backstop** for companies that
 are no longer pulled at all.
-- **Capped sources:** Workday and SmartRecruiters list at most 100 roles per company per pull
-  (`WORKDAY_MAX_JOBS_PER_COMPANY`, `SMARTRECRUITERS_MAX_JOBS_PER_COMPANY`; Workday's list also gives only
-  relative dates). A role outside that cap looks "absent" and is closed like any other. These big boards were
-  never completely listed; paging them is separate, later work.
+- **Capped sources (Release 16, superseded in Release 17):** Workday and SmartRecruiters listed at most 100 roles
+  per company per pull, so a role outside that cap looked "absent" and was closed like any other. Release 17
+  pages the whole in-window list instead; a pull closes roles only when it saw that whole list (see the next
+  section: "complete" and "partial" pulls).
 
 **3. Retention: what is deleted.** The hourly housekeeping (`retention.service.js`) deletes (a) any role outside
 the window, whatever its status, and (b) closed (`stale`) roles not seen for more than **2 days** (was 14).
@@ -150,6 +150,79 @@ Tests: `test:job-age-policy`, `test:company-source-window`, `test:company-source
 `test:job-pull-schedule`, `test:job-search-window`, `test:job-search-coverage`, `test:maintenance`,
 `test:cron-ingest-company-jobs-production`, and `test:release16-real-mongo` (the same flows against a real
 MongoDB scratch database; it skips itself when none is running).
+
+## Release 17 (Nov 2026): every role in the window, and a polite client
+
+**Why.** Release 16 read at most 100 roles per Workday / SmartRecruiters company (30 companies of the registry), so
+the roles of a big employer past position 100 never appeared. And a burst of requests to the employers' APIs
+earned HTTP 429 / 5xx / timeouts: some companies failed most runs (Fiserv 11 of the last 18 runs, GM 9, Ingram
+Micro 8, Humana 2, Nike 1). Two changes, two commits: the HTTP client first, then the paging.
+
+**1. A polite, resilient HTTP client** (`services/jobs/sources/http-retry.js`, used by all five adapters).
+- One limiter per host (all Workday tenants of a shard share one): a cap on requests in flight and a minimum gap
+  between starts. Defaults: Workday shard 4 in flight / 100 ms, SmartRecruiters 6 / 40 ms, the one-request
+  boards (Greenhouse, Lever, Ashby) 4 / 0 ms. `COMPANY_SOURCE_HOST_MAX_INFLIGHT` and `COMPANY_SOURCE_HOST_SPACING_MS` override every host.
+- 429, 502, 503, 504 and timeouts are retried (`COMPANY_SOURCE_HTTP_RETRIES`, default 3, `0` = off) with
+  `Retry-After` honoured (seconds or a date, never more than 30 s), otherwise exponential backoff with jitter,
+  and never past the company's deadline.
+- A host that says 429 or 503 puts every other request to it on the same cooldown and gets its spacing doubled (up
+  to 8 x) until it has answered 10 requests in a row cleanly. The company order of a run is interleaved by host,
+  so one shard is not hit by all its tenants at once.
+- Every company result carries `retries`, `rate_limited`, `backoff_ms`; the run has an `http` block and an `ingestion http` log line.
+
+**2. Paging the whole in-window list** (`listing-window.js`, `adapters/workday.adapter.js`, `adapters/smartrecruiters.adapter.js`).
+- Workday lists come 20 per page (its hard limit) with only a day-coarse label ("Posted 5 Days Ago", "30+") and the
+  requisition id; SmartRecruiters lists come 100 per page with an exact `releasedDate`, strictly newest first.
+  The service passes each adapter the roles we already store for the company (one query per run, a few fields
+  per role). A listed role that matches its stored copy (same id, same title, same location, date inside the
+  window) is **not fetched again**: one list entry, no detail call; the pull only stamps it "seen now".
+- Reading stops when the 60-day boundary is behind us, but only when that is **proven**: the order of the list
+  is checked on what was actually read (Workday lists are only mostly newest-first: Adobe's is not, T-Mobile's
+  restarts at "Today" at position 2,000), and then sampled with sentinel pages (the page after the stop point,
+  a third, two thirds, the last one). Any doubt means reading on, up to the listing ceiling.
+- Budgets keep one employer, one run and one pull bounded: new roles fetched in full per company per run
+  (`WORKDAY_DETAIL_BUDGET_PER_RUN`, `SMARTRECRUITERS_DETAIL_BUDGET_PER_RUN`, 150), per run
+  (`COMPANY_SOURCE_DETAIL_BUDGET_PER_RUN`, 2,500), listing ceilings per company
+  (`WORKDAY_MAX_LISTINGS_PER_COMPANY` 2,000, `SMARTRECRUITERS_MAX_LISTINGS_PER_COMPANY` 5,000), time per company
+  (`COMPANY_SOURCE_COMPANY_BUDGET_MS`, 120 s) and per run (`COMPANY_SOURCE_RUN_DEADLINE_MS`, 180 s; the cron's own
+  limit is 280 s). Newest roles are fetched first; the rest wait for the next pull, and the company order rotates
+  every 3 hours so the same ones do not always wait. A role that is stored and unchanged is always kept alive, even
+  when the budget is spent.
+- `WORKDAY_MAX_JOBS_PER_COMPANY` / `SMARTRECRUITERS_MAX_JOBS_PER_COMPANY` still work, as an optional ceiling on the roles
+  stored per company (unset = none).
+- **Storage guard:** `JOB_STORE_MAX_ROWS` (30,000; `0` = off). Atlas M0 holds 512 MB and a stored role is about 7 KB.
+  At the cap new roles are refused (one `STORAGE CAP REACHED` log line per run), roles already stored keep being refreshed.
+
+**3. Complete and partial pulls decide closure.** A paging company's pull is **complete** when it saw its whole in-window
+list. A pull that stopped early (budget, deadline, a 429 that did not clear, a listing ceiling, the storage guard,
+a failed list page) is **partial**: it stores and refreshes what it reached, closes nothing
+(`closure_skipped: "incomplete_pull"`) and does not move `last_complete_sync` in `company_source_sync_state`, so the next
+complete pull compares with the start of the last complete one, never with a partial one. A company that never
+becomes complete (a board larger than its listing ceiling) never closes roles; the 48-hour backstop is then the only net.
+
+**What you can see.** `[company-source] ingestion http {...}`, `ingestion paging {...}` (companies complete / partial,
+`partial_reasons`, list pages, details fetched / skipped / deferred, detail budget used, run deadline, store rows and
+cap), `STORAGE CAP REACHED`; in `job_pull_state.last_summary` the same counters (`http`, `paging`); per company in the
+run result `listings`, `details_fetched`, `details_skipped`, `partial`.
+
+**Known limits (deliberate).**
+- A stored role's description is not read again while its list entry is unchanged (title, location, date): if an
+  employer edits only the description, the stored text stays until the entry changes or the role is stored anew.
+- The first pulls after the deploy catch up in steps (at most 150 new roles per company per pull, 2,500 per run):
+  expect "partial" companies for a few pulls, then "complete".
+- Workday's list label stops at "30+ days", so a listing older than 30 days needs one detail call to learn its exact
+  date. A role found to be older than the window is not stored, so it is looked at again on every pull: a few calls per
+  company at the window boundary, more for a tenant whose list is not in date order (Adobe-like), which spends part of
+  its detail budget. (Remembering the ids of roles already judged too old would remove this cost; not done yet.)
+- For a paging company `jobs_on_board` and `job_count` count the roles seen on the list inside the window (fetched
+  plus already stored), not every listing the employer has.
+- A board with more listings than its ceiling (CVS Health on Workday; Bosch and JYSK on SmartRecruiters may too) never
+  becomes complete.
+
+Tests: `test:http-retry`, `test:listing-window`, `test:company-source-paging`, `test:release17-real-mongo` (the whole
+flow against a real MongoDB scratch database with fake 450-listing Workday and 300-listing SmartRecruiters boards; it
+skips itself when none is running), plus the edited `test:company-source-memory-guard`. `test:company-source-adapters`
+is the manual live check; it is not part of any automated run.
 
 ## Why this is a genuinely different system from what exists today
 

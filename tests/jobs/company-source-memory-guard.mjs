@@ -97,7 +97,10 @@ const MiB = 1024 * 1024
     return { ok: true, status: 200, json: async () => ({ jobPostingInfo: { title: `Role ${n}`, jobDescription: `<p>desc ${n}</p>`, jobReqId: `R${n}`, location: 'NYC', timeType: 'Full time' } }) }
   }
   const company = { company: 'WdCo', tenant: 'wdco', wd_shard: 'wd5', site_name: 'Careers', careers_url: 'https://wdco.example/careers' }
-  const jobs = await workdayAdapter.fetchJobs({ companyName: 'WdCo', careersUrl: company.careers_url, company })
+  // Release 17: the Workday and SmartRecruiters adapters page the whole list and return { jobs, meta } (listing-window.js).
+  // The date the fakes below carry is judged against a pinned "now", so this section needs no wall clock.
+  const NOW17 = Date.parse('2026-09-15T00:00:00Z')
+  const jobs = (await workdayAdapter.fetchJobs({ companyName: 'WdCo', careersUrl: company.careers_url, company, ctx: { nowMs: NOW17 } })).jobs
   assert(jobs.length === 100 && detailCalls === 100, `Workday: all 100 jobs fetched with one detail call each (${jobs.length} jobs, ${detailCalls} detail calls)`)
   assert(maxInFlight <= 3 && maxInFlight >= 2, `Workday: per-job detail requests are capped at the configured 3 in flight, and the pool is genuinely used (max observed = ${maxInFlight}) -- previously all 100 at once`)
   assert(jobs[0].source_job_id === 'R0' && jobs[57].source_job_id === 'R57' && jobs[99].source_job_id === 'R99', 'Workday: output order still matches the list order despite the bounded pool')
@@ -109,7 +112,7 @@ const MiB = 1024 * 1024
     if (String(url).endsWith('Role_2')) throw new Error('network down')
     return { ok: true, status: 200, json: async () => ({ jobPostingInfo: { title: 'T', jobDescription: 'd', jobReqId: 'RX' } }) }
   }
-  const partial = await workdayAdapter.fetchJobs({ companyName: 'WdCo', careersUrl: company.careers_url, company })
+  const partial = (await workdayAdapter.fetchJobs({ companyName: 'WdCo', careersUrl: company.careers_url, company, ctx: { nowMs: NOW17 } })).jobs
   assert(partial.length === 4 && partial[2].description === '' && partial[2].title === 'Role 2', 'Workday: one failing detail call yields a description-less job from the list data and never drops the company')
 
   // ---- SmartRecruiters: list (GET .../postings?limit=100) + detail (GET .../postings/<id>) ----
@@ -125,7 +128,7 @@ const MiB = 1024 * 1024
     const id = u.split('/').pop()
     return { ok: true, status: 200, json: async () => ({ id, name: `Role ${id}`, location: { city: 'Berlin', fullLocation: 'Berlin, DE' }, jobAd: { sections: { jobDescription: { text: `desc ${id}` }, qualifications: { text: 'quals' } } }, applyUrl: `https://x/${id}` }) }
   }
-  const srJobs = await smartrecruitersAdapter.fetchJobs({ sourceIdentifier: 'SrCo', companyName: 'SrCo', careersUrl: 'https://srco.example' })
+  const srJobs = (await smartrecruitersAdapter.fetchJobs({ sourceIdentifier: 'SrCo', companyName: 'SrCo', careersUrl: 'https://srco.example', ctx: { nowMs: NOW17 } })).jobs
   assert(srJobs.length === 100 && detailCalls === 100, `SmartRecruiters: all 100 jobs fetched with one detail call each (${srJobs.length} jobs, ${detailCalls} detail calls)`)
   assert(maxInFlight <= 3 && maxInFlight >= 2, `SmartRecruiters: per-job detail requests are capped at the configured 3 in flight (max observed = ${maxInFlight}) -- previously all 100 at once`)
   assert(srJobs[0].source_job_id === 'sr-0' && srJobs[88].source_job_id === 'sr-88', 'SmartRecruiters: output order matches the list order')
@@ -272,8 +275,12 @@ const MiB = 1024 * 1024
   assert(['before', 'after'].every(k => result.memory[k]?.rss_mb > 0) && result.memory.peak_rss_mb > 0 && result.memory.peak_heap_used_mb > 0 && typeof result.memory.heap_size_limit_mb === 'number',
     'memory block includes before/after/peak readings and the effective V8 heap limit')
   assert(result.writes && result.writes.jobs_total === 0 && result.writes.jobs_rewritten === 0 && result.writes.jobs_unchanged === 0 && result.writes.approx_upload_mb === 0, 'response carries a writes block (all zero for empty boards)')
-  assert(logged.length === 4 && logged[0].includes('[company-source] ingestion memory') && logged[0].includes('MEMORY GUARD SKIPPED') && logged[1].includes('[company-source] ingestion writes') && logged[2].includes('[company-source] ingestion roles') && logged[3].includes('[company-source] ingestion http'),
-    'four greppable log lines are emitted (memory, writes, roles, http -- Release 17), and the memory line loudly flags that the guard skipped companies')
+  // Release 17: a fifth line, `paging`, is added whenever a paging adapter (Workday / SmartRecruiters) ran in this run.
+  const paged = result.paging && result.paging.companies > 0
+  assert(logged.length === (paged ? 5 : 4) && logged[0].includes('[company-source] ingestion memory') && logged[0].includes('MEMORY GUARD SKIPPED') && logged[1].includes('[company-source] ingestion writes') && logged[2].includes('[company-source] ingestion roles') && logged[3].includes('[company-source] ingestion http') && (!paged || logged[4].includes('[company-source] ingestion paging')),
+    'greppable log lines are emitted (memory, writes, roles, http, and paging when a paging adapter ran -- Release 17), and the memory line loudly flags that the guard skipped companies')
+  assert(paged && result.paging.complete === result.paging.companies && result.paging.partial === 0 && result.paging.details_fetched === 0 && typeof result.paging.store.cap === 'number' && result.paging.run_deadline.skipped_companies === 0,
+    'the response carries a paging block (every paging company complete on an empty board, nothing fetched, nobody skipped for the deadline)')
   assert(result.roles && result.roles.window_days === 60 && result.roles.jobs_on_board === 0 && result.roles.jobs_skipped_too_old === 0 && result.roles.jobs_closed === 0 && result.roles.backstop_closed === 0 && result.roles.closure_errors === 0
     && JSON.stringify(result.roles.closure_skipped) === '{}', 'response carries a roles block (60-day window, nothing on any board, nothing skipped or closed) -- Release 16')
 

@@ -142,6 +142,54 @@ own after 45 minutes.
 
 ---
 
+## 5c · Company job listings: every role in the window, and gentle HTTP (Release 17)
+
+What it does: Workday and SmartRecruiters companies (30 of them) used to contribute at most 100 roles each per pull.
+They now page through the whole list and keep every role posted inside the 60-day window; roles we already store are
+not fetched again (one list call, no detail call), so a normal pull costs a few list pages plus only the new roles.
+Separately, every employer API call now retries 429 / 502 / 503 / 504 / timeouts politely (honours `Retry-After`,
+spaces requests per host, slows a host down once it complains) instead of failing the company for the whole run.
+Design notes live in the header comments of `services/jobs/sources/listing-window.js`, `http-retry.js` and the two
+adapters.
+
+| Setting (web service) | Default | Meaning |
+|---|---|---|
+| `WORKDAY_DETAIL_BUDGET_PER_RUN` / `SMARTRECRUITERS_DETAIL_BUDGET_PER_RUN` | 150 / 150 | New roles one company may fetch in full per run. A company with more new roles than that carries on at the next pull (3 h later); roles it has already seen are never re-fetched. |
+| `COMPANY_SOURCE_DETAIL_BUDGET_PER_RUN` | 2500 | The same limit for the whole run, shared by every company. The order of companies rotates each pull, so the same ones are not always the ones that wait. |
+| `WORKDAY_MAX_LISTINGS_PER_COMPANY` / `SMARTRECRUITERS_MAX_LISTINGS_PER_COMPANY` | 2000 / 5000 | The most list entries read for one company in one run (Workday minimum 20, SmartRecruiters minimum 100). Hitting it makes the pull partial. |
+| `WORKDAY_MAX_JOBS_PER_COMPANY` / `SMARTRECRUITERS_MAX_JOBS_PER_COMPANY` | not set | Optional ceiling on the roles stored per company. The old Release 16 value was 100; unset means no ceiling. |
+| `COMPANY_SOURCE_RUN_DEADLINE_MS` | 180000 | After this the run starts no new company and stops detail calls (the cron call itself is cut off at 280 s). Companies not started are logged as `COMPANIES NOT STARTED`; the start of the company order moves every 3 hours, so they are not always the same ones. |
+| `COMPANY_SOURCE_COMPANY_BUDGET_MS` | 120000 | Time one company may use in one run. |
+| `JOB_STORE_MAX_ROWS` | 30000 | Storage guard (Atlas free tier is 512 MB; about 7 KB per stored role). When the stored roles reach it, new roles are refused and roles already stored are still refreshed; one `STORAGE CAP REACHED` line is logged per run. `0` turns the guard off. |
+| `COMPANY_SOURCE_HTTP_RETRIES` | 3 | Retries per request (0-6). `0` turns retrying off. |
+| `COMPANY_SOURCE_HOST_MAX_INFLIGHT` / `COMPANY_SOURCE_HOST_SPACING_MS` | per host | Override the per-host limiter for every host. Built-in: Workday shard 4 in flight / 100 ms, SmartRecruiters 6 / 40 ms, others 4 / 0 ms. For a stricter Workday, set `2` and `150`. |
+| `COMPANY_SOURCE_FETCH_TIMEOUT_MS` / `COMPANY_SOURCE_DETAIL_CONCURRENCY` | 20000 / 20 | One request's time limit, and detail calls in flight for one company (unchanged from before). |
+
+**What a partial pull is.** When a company's pull stops before it saw the whole in-window list (detail budget, run
+deadline, a 429 that did not clear, a listing ceiling, the storage guard) it still stores and refreshes what it
+reached, but it **closes nothing** (`closure_skipped: "incomplete_pull"`) and does not count as "a pull that missed the
+role": the next complete pull compares with the start of the last complete one. After the first deploy expect most
+Workday and SmartRecruiters companies to be partial for a few pulls while their backlog loads (up to 150 new roles per
+company per pull), then complete from then on.
+
+**Checks after a deploy** (Render logs of the web service, or the JSON the hourly cron prints):
+1. `[company-source] ingestion http {...}`: `rate_limited` and `companies_rate_limited` should be far lower than
+   before (Fiserv, GM, Ingram Micro, Humana and Nike used to fail on 429s); `retries` shows the extra attempts.
+2. `[company-source] ingestion paging {...}`: `complete` vs `partial` and `partial_reasons`; `details_fetched`,
+   `details_skipped` (known roles not fetched again), `detail_budget.used` against its limit, `run_deadline.skipped_companies`
+   (should be 0), `store.rows` against `store.cap`.
+3. No `STORAGE CAP REACHED` line. If it appears: raise `JOB_STORE_MAX_ROWS` only after checking Atlas storage
+   (the `[db-usage] report` line), or let the 60-day window and the retention sweep make room.
+4. `[company-source] ingestion roles {...}`: `jobs_closed` stays plausible and `closure_skipped.incomplete_pull`
+   counts the partial companies.
+5. `job_pull_state.last_summary.paging` has the same counters in the state document.
+
+**Roll back / tune without a deploy.** Set `WORKDAY_MAX_JOBS_PER_COMPANY=100` and `SMARTRECRUITERS_MAX_JOBS_PER_COMPANY=100`
+to bring back about the Release 16 caps; `COMPANY_SOURCE_HTTP_RETRIES=0` turns retrying off; lower
+`COMPANY_SOURCE_DETAIL_BUDGET_PER_RUN` if a run gets close to the 180 s deadline or the memory guard speaks up.
+
+---
+
 ## 6 · Monitoring Checklist
 
 | Signal | Target | Alert threshold | Where |

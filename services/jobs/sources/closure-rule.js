@@ -19,6 +19,11 @@
 //   * a pull that failed or was skipped (memory pressure): a failed pull is not evidence about any role.
 //     The caller simply never reaches the closure step, and last_successful_sync does not move, so such a
 //     pull is not counted as "a pull that did not contain the role" either;
+//   * (Release 17) a PARTIAL pull of a paging company (Workday, SmartRecruiters): one that stopped before it
+//     had seen the company's whole in-window list because a detail budget, the run deadline, a 429 give-up, a
+//     listing ceiling or the storage guard ran out. What it did not reach is not "absent". Such a pull does
+//     not advance last_complete_sync either, so the clock a later complete pull compares with is the start of
+//     the last COMPLETE pull (company-source.service.js decides this; this file only holds the two rules);
 //   * the very first successful pull of a company (nothing to compare with);
 //   * an EMPTY answer: far more often a broken response than a company with zero openings;
 //   * a SHARP DROP: the board had more than 20 roles and now has fewer than half of them -- that looks
@@ -28,9 +33,11 @@
 // THE BACKSTOP. Companies that are no longer pulled at all (removed from the registry, a source that has
 // failed for days) never reach the per-company rule, so markStaleJobs() stays as a global net: any active
 // role not seen by ANY pull for 48 hours is closed. 48 h (it was 26 h) because the normal gap between two
-// pulls is now 3 h, and two or three missed ones in a row must not blank a company out. Roles from
-// capped sources (Workday and SmartRecruiters list at most 100 roles per pull) that fall outside the cap
-// simply look "absent" and close under the same rule; they were never reliably listed to begin with.
+// pulls is now 3 h, and two or three missed ones in a row must not blank a company out. (Release 16 capped
+// Workday and SmartRecruiters at 100 roles per pull, so roles beyond the cap looked "absent" and closed under
+// the same rule. Release 17 lifted that cap: those two sources now page through every role in the window, and
+// a pull only counts for closure when it saw all of them. The backstop is also what ends a role of a company
+// whose pulls stay partial for more than two days -- the budgets rotate, so that should not last.)
 //
 // This file is pure (no imports, no clock): the numbers and the two decisions live here so the tests can
 // pin them down without a database.

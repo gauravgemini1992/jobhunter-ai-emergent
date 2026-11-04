@@ -29,12 +29,13 @@ import { workdayAdapter } from './adapters/workday.adapter.js'
 import { smartrecruitersAdapter } from './adapters/smartrecruiters.adapter.js'
 import { canonicalDedupKey } from './canonical-job.js'
 import { mapWithConcurrencyLimit } from './concurrency.js'
-import { createHttpStats, interleavedOrder, hostGroupOfCompany } from './http-retry.js'
+import { createHttpStats, interleavedOrder, hostGroupOfCompany, DeadlineExceededError } from './http-retry.js'
 import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } from './memory-guard.js'
 import { jobContentHash, approxJobBytes } from './job-fingerprint.js'
 import { createJobSearchIndex, resolveSearchIndexConfig } from './job-search-index.js'
 import { classifyIngestedJob, insideWindowFilter, resolveMaxAgeDays, windowCutoffIso, withHonestPostedDate } from './job-age-policy.js'
 import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
+import { createDetailBudget, resolveRunLimits } from './listing-window.js'
 
 // Release 16 (Nov 2026): two rules decide that a role is no longer shown, and both live in their own
 // small files so they can be tested without a database --
@@ -136,6 +137,15 @@ const ADAPTERS = {
   smartrecruiters: smartrecruitersAdapter,
 }
 
+/** The `source` value of a company whose adapter pages the list and skips roles we already store (Workday,
+ * SmartRecruiters), or null for every other adapter. */
+function listAwareSourceOf(company) {
+  const adapter = ADAPTERS[company.ingestion_adapter]
+  return adapter?.supportsKnownJobs === true && typeof adapter.sourceKey === 'function'
+    ? adapter.sourceKey({ company, sourceIdentifier: company.source_identifier })
+    : null
+}
+
 /** Pure, unit-testable source-health classifier (Directive #2 Step 3, Part
  * 11): Healthy / Warning / Failed / Disabled — computed from real sync
  * state only, never invented or inferred from the registry's static claims.
@@ -162,6 +172,68 @@ export function computeSourceHealth({ enabled, hasAttempted, hasError, hasEverSu
   if (!lastJobCount) return 'warning'
   return 'healthy'
 }
+
+/** What an adapter hands back: a plain array of canonical jobs (every adapter before Release 17: the whole list it was
+ * asked for, so the pull counts as complete) or { jobs, meta } (Release 17, the paging adapters): `meta` says which
+ * roles were seen on the list without being re-fetched (seen_ids), which jobs were stored from the list alone because
+ * their detail call failed (detail_failed_ids) and, above all, whether the WHOLE in-window list was seen (complete).
+ * An object without `meta.complete === true` is an incomplete pull: it can store and refresh roles, never close any.
+ * Exported for the tests. */
+export function normalizeAdapterResult(out) {
+  if (Array.isArray(out)) return { jobs: out, meta: null, listed: false }
+  const meta = out && typeof out === 'object' && out.meta && typeof out.meta === 'object' ? out.meta : {}
+  return { jobs: Array.isArray(out?.jobs) ? out.jobs : [], meta, listed: true }
+}
+
+// The few fields of a stored role the paging adapters compare with the list (title, location, date, whether its detail
+// was read); nothing else is read (no description, no raw metadata): a stored row is ~7 KB, this is ~300 bytes.
+const KNOWN_PROJECTION = { _id: 0, source: 1, source_job_id: 1, title: 1, location: 1, posted_at: 1, date_unknown: 1, detail_ok: 1 }
+
+/** The roles we already store for each of `sources`, as Map(source -> Map(source_job_id -> row)). ONE query for the
+ * whole run on purpose: `source` has no index, so a query per company would scan the whole collection 30 times.
+ * Exported for the tests. */
+export async function loadKnownBySource(col, sources) {
+  const bySource = new Map(sources.map(source => [source, new Map()]))
+  if (!sources.length) return bySource
+  const rows = await col.find({ source: { $in: sources } }, { projection: KNOWN_PROJECTION }).toArray()
+  for (const r of rows) bySource.get(r.source)?.set(String(r.source_job_id), r)
+  return bySource
+}
+
+/** What every company of ONE run shares (Release 17): the limits, the time left, the detail budget, the storage guard
+ * and (filled in by ingestAll) the roles we already store. A company ingested on its own gets a run of one. */
+function createRunContext(limits) {
+  const startedAt = Date.now()
+  const store = { cap: limits.storeMaxRows, rows: 0, reserved: 0, refused: 0, counted: false }
+  return {
+    limits,
+    startedAt,
+    deadlineAt: limits.runDeadlineMs > 0 ? startedAt + limits.runDeadlineMs : Infinity,
+    budget: createDetailBudget(limits.globalDetailBudget),
+    knownBySource: null,
+    store,
+    // Called by an adapter once for every NEW role it is about to fetch. false at the storage cap: that role is not added.
+    canAddNew() {
+      if (!store.cap) return true
+      if (store.rows + store.reserved >= store.cap) { store.refused++; return false }
+      store.reserved++
+      return true
+    },
+  }
+}
+
+/** How full the store is: counted once per run. A failed count switches the guard off for the run (it must never stop an ingestion). */
+async function ensureStoreCount(run, col) {
+  const store = run.store
+  if (store.counted || !store.cap) return
+  store.counted = true
+  try { store.rows = typeof col.estimatedDocumentCount === 'function' ? await col.estimatedDocumentCount() : await col.countDocuments({}) } catch { store.cap = 0 }
+}
+
+// Where the start of the company queue moves to from one run to the next, so that when the shared detail budget or the
+// run deadline stops a run, it is not always the same companies at the back of the queue that go without.
+const ROTATE_SLOT_MS = 3 * 60 * 60 * 1000
+const ROTATE_STRIDE = 7
 
 /** Release 16: what must change on the STORED row of a role the ATS gave no date for, so that it looks
  * like a row this release would have written: date_unknown true, and posted_at (only a placeholder, never
@@ -284,20 +356,41 @@ export function createCompanySourceService({
     const guard = createGuard()
     const before = readMemoryMb()
     const sampler = startPeakSampler()
+    // Release 17: what the whole run shares -- the limits (env, read again on every run), the clock it must finish by,
+    // the detail-call budget, the storage guard and the roles we already store. See listing-window.js.
+    const limits = resolveRunLimits()
+    const run = createRunContext(limits)
+    try {
+      const col = await jobsCol()
+      const sources = [...new Set(companies.map(c => listAwareSourceOf(c)).filter(Boolean))]
+      run.knownBySource = await loadKnownBySource(col, sources) // ONE query; a company that does not find its entry reads its own
+      await ensureStoreCount(run, col)
+    } catch { run.knownBySource = null } // never a reason not to ingest
     // Release 17: the registry lists all 15 Workday tenants in a row, so four companies in flight meant four
     // tenants of the same Workday shard hammering it together (the 429s, see http-retry.js). Companies now START
     // in an order that spreads the hosts (round-robin over Workday shard / platform); the results below are still
-    // reported in registry order.
-    const order = interleavedOrder(companies, hostGroupOfCompany)
+    // reported in registry order. The start of that order moves a few places every 3 hours (ROTATE_*), so a run that
+    // is stopped by the detail budget or the deadline does not always leave the same companies for the next one.
+    const spread = interleavedOrder(companies, hostGroupOfCompany)
+    const shift = spread.length ? (Math.floor(windowNow() / ROTATE_SLOT_MS) * ROTATE_STRIDE) % spread.length : 0
+    const order = shift ? [...spread.slice(shift), ...spread.slice(0, shift)] : spread
+    // A company needs a few seconds to get a first answer: past this point none is started (run_deadline).
+    const startMarginMs = Math.min(5_000, Math.floor(limits.runDeadlineMs / 10))
+    const pastDeadline = () => Date.now() >= run.deadlineAt - startMarginMs
+    const skippedForDeadline = c => ({ company: c.company, ok: false, skipped: true, error: 'skipped_run_deadline', reason: 'run_deadline' })
     const ranInOrder = await mapWithConcurrencyLimit(order, COMPANY_SOURCE_INGEST_CONCURRENCY, async (idx) => {
       const c = companies[idx]
+      // No sync-state write for a skipped company (deadline or memory): it keeps its previous health/
+      // last_successful_sync untouched rather than being falsely marked failed.
+      if (pastDeadline()) return skippedForDeadline(c)
       const slot = await guard.admit()
       if (!slot.ok) {
-        // No sync-state write: a skipped company keeps its previous health/
-        // last_successful_sync untouched rather than being falsely marked failed.
         return { company: c.company, ok: false, skipped: true, error: 'skipped_memory_pressure', reason: slot.reason, rss_mb: slot.rss_mb, ceiling_mb: slot.ceiling_mb }
       }
-      try { return await this.ingestOne(c) } finally { slot.release() }
+      try {
+        if (pastDeadline()) return skippedForDeadline(c) // admit() may have waited
+        return await this.ingestOne(c, run)
+      } finally { slot.release() }
     })
     const settled = new Array(companies.length)
     ranInOrder.forEach((r, k) => { settled[order[k]] = r })
@@ -354,6 +447,26 @@ export function createCompanySourceService({
       companies_rate_limited: limited.length,
       top_rate_limited: limited.slice(0, 5).map(r => ({ company: r.company, rate_limited: r.rate_limited })),
     }
+    // Release 17: how the paging adapters (Workday, SmartRecruiters) did. A company is "partial" when its pull did not
+    // see the whole in-window list (detail budget, deadline, 429 give-up, listing ceiling): it stored and refreshed
+    // what it reached, closed nothing, and the next run carries on (known roles cost no detail call).
+    const listedRuns = results.filter(r => r.ok && r.listings !== undefined)
+    const partialReasons = {}
+    for (const r of listedRuns) if (r.partial) partialReasons[r.partial] = (partialReasons[r.partial] || 0) + 1
+    const paging = {
+      companies: listedRuns.length,
+      complete: listedRuns.filter(r => !r.partial).length,
+      partial: listedRuns.filter(r => r.partial).length,
+      partial_reasons: partialReasons,
+      stopped_early: listedRuns.filter(r => r.stopped_early).length,
+      list_pages: sum('list_pages'),
+      details_fetched: sum('details_fetched'),
+      details_skipped: sum('details_skipped'),
+      details_deferred: sum('details_deferred'),
+      detail_budget: { limit: limits.globalDetailBudget, used: run.budget.used },
+      run_deadline: { limit_ms: limits.runDeadlineMs, elapsed_ms: Date.now() - run.startedAt, skipped_companies: results.filter(r => r.error === 'skipped_run_deadline').length },
+      store: { rows: run.store.rows, cap: run.store.cap, new_roles_refused: sum('refused_storage_cap') },
+    }
     // Greppable lines in the web service's own logs as well as in the response
     // body the cron job prints (the memory line says so if the guard had to act).
     try {
@@ -363,11 +476,19 @@ export function createCompanySourceService({
       log(`[company-source] ingestion writes ${JSON.stringify(writes)}`)
       log(`[company-source] ingestion roles ${JSON.stringify(roles)}${roles.closure_errors ? ` -- ${roles.closure_errors} CLOSURE ERRORS (roles kept; see companies[].closure_error)` : ''}`)
       log(`[company-source] ingestion http ${JSON.stringify(http)}${http.rate_limited ? ` -- ${http.rate_limited} HTTP 429 from ${http.companies_rate_limited} companies` : ''}`)
+      if (paging.companies > 0 || paging.run_deadline.skipped_companies > 0) {
+        const pnote = paging.run_deadline.skipped_companies ? ` -- RUN DEADLINE: ${paging.run_deadline.skipped_companies} COMPANIES NOT STARTED`
+          : paging.partial ? ` -- ${paging.partial} of ${paging.companies} companies partial (they carry on next run)` : ''
+        log(`[company-source] ingestion paging ${JSON.stringify(paging)}${pnote}`)
+      }
+      if (paging.store.new_roles_refused > 0) {
+        log(`[company-source] STORAGE CAP REACHED: ${paging.store.rows} stored roles, cap ${paging.store.cap} (JOB_STORE_MAX_ROWS) -- ${paging.store.new_roles_refused} new roles were NOT added this run; roles already stored are still refreshed`)
+      }
     } catch { /* logging must never fail a run */ }
-    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles, http }
+    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles, http, paging }
   },
 
-  async ingestOne(company) {
+  async ingestOne(company, runArg = null) {
     const adapter = ADAPTERS[company.ingestion_adapter]
     const sync = await syncCol()
     const now = new Date().toISOString()
@@ -393,8 +514,29 @@ export function createCompanySourceService({
       ...(http.rate_limited ? { rate_limited: http.rate_limited } : {}),
       ...(http.backoff_ms ? { backoff_ms: http.backoff_ms } : {}),
     })
+    // Release 17: the limits and the clock of the run this company belongs to (ingestAll passes its own; a company
+    // ingested on its own gets a run of one).
+    const limits = runArg?.limits || resolveRunLimits()
+    const run = runArg || createRunContext(limits)
     try {
-      const jobs = await adapter.fetchJobs({
+      const days = windowDays()
+      const nowMs = Date.parse(now)
+      const col = await jobsCol()
+      // Release 17: the adapters that page the whole in-window list (Workday, SmartRecruiters) are told which roles
+      // of this company we already store, so a role we know and that has not changed costs no detail call (see
+      // listing-window.js). Only a few fields of each stored role are read (KNOWN_PROJECTION).
+      const sourceKey = listAwareSourceOf(company)
+      let known = null
+      let knownLookupFailed = false
+      if (sourceKey) {
+        known = run.knownBySource?.get(sourceKey) ?? null
+        run.knownBySource?.delete(sourceKey) // this company holds its roles from here on; the rest of the run need not
+        if (!known) {
+          try { known = (await loadKnownBySource(col, [sourceKey])).get(sourceKey) } catch { known = new Map(); knownLookupFailed = true }
+        }
+        await ensureStoreCount(run, col)
+      }
+      const out = await adapter.fetchJobs({
         sourceIdentifier: company.source_identifier,
         companyName: company.company,
         careersUrl: company.careers_url,
@@ -404,10 +546,21 @@ export function createCompanySourceService({
         // fields a single sourceIdentifier string can't carry (Directive
         // #2 Step 3).
         company,
-        ctx: { http },
+        // Release 17: http = what the polite fetch layer counts for this company; deadlineAt = the earlier of the run's
+        // deadline and this company's own time budget; knownJobs / budget / canAddNew are for the paging adapters (the
+        // others ignore them): the roles we store, the detail calls left for the whole run, the storage guard.
+        ctx: {
+          http, nowMs, windowDays: days, limits, knownJobs: known, budget: run.budget, canAddNew: run.canAddNew,
+          deadlineAt: Math.min(run.deadlineAt, limits.companyBudgetMs > 0 ? startedAt + limits.companyBudgetMs : Infinity),
+        },
       })
       const responseTimeMs = Date.now() - startedAt
-      const col = await jobsCol()
+      const { jobs, meta, listed } = normalizeAdapterResult(out)
+      const seenIds = listed && Array.isArray(meta.seen_ids) ? meta.seen_ids : []
+      const detailFailed = new Set(listed && Array.isArray(meta.detail_failed_ids) ? meta.detail_failed_ids : [])
+      // Only a pull that saw the company's WHOLE in-window list may close anything (the closure block below). An
+      // adapter that returns a plain array has always answered with the whole list it was asked for.
+      const complete = !listed || meta.complete === true
       // Sept 2026 fix: bulkWrite instead of a sequential per-job findOne +
       // updateOne loop. Root cause of a real production 502 at ~183s (after
       // the earlier cross-company concurrency fix removed the sum-of-13-
@@ -459,8 +612,6 @@ export function createCompanySourceService({
       // stamped "posted now" on EVERY run, so it looked posted today for ever; it is now stored with
       // date_unknown: true, its posted_at only a placeholder (the moment we first listed it, written once
       // and never moved) and the window judged by first_seen_at.
-      const days = windowDays()
-      const nowMs = Date.parse(now)
       // The previous successful pull's bookkeeping, read BEFORE this pull overwrites it: the closure rule
       // below compares this board with that one. If it cannot be read the pull is unaffected; it just
       // closes nothing this time.
@@ -495,12 +646,16 @@ export function createCompanySourceService({
           $set.posted_at = verdict.postedIso // canonical UTC, so every stored date compares correctly as text
           $set.date_unknown = false
         }
+        // Release 17: outside the content hash. false = stored from the list alone because the detail call failed, so the
+        // next pull reads the detail again instead of treating this copy as known.
+        if (listed) $set.detail_ok = !detailFailed.has(job.source_job_id)
         return { updateOne: { filter: { dedup_key: key }, update: { $set, $setOnInsert }, upsert: true } }
       }
       const toTouchOp = (job, key, verdict, was) => {
         const $set = { last_seen_at: job.last_verified_at, last_verified_at: job.last_verified_at, status: 'active' }
         if (verdict.undated) Object.assign($set, undatedFix(was)) // repair a row from before this release, once
         else if (was && was.posted_at !== verdict.postedIso) $set.posted_at = verdict.postedIso // same instant, canonical text, once
+        if (listed && was?.detail_ok === false && !detailFailed.has(job.source_job_id)) $set.detail_ok = true // the detail was read this time and nothing in it differs
         return { updateOne: { filter: { dedup_key: key }, update: { $set } } } // no upsert: the stored hash proved it exists
       }
       // Chunked defensively -- realistic board sizes are in the hundreds
@@ -521,7 +676,7 @@ export function createCompanySourceService({
         const stored = new Map()
         if (changeOnlyWrites) {
           try {
-            const existing = await col.find({ dedup_key: { $in: keys } }, { projection: { _id: 0, dedup_key: 1, content_hash: 1, date_unknown: 1, first_seen_at: 1, posted_at: 1 } }).toArray()
+            const existing = await col.find({ dedup_key: { $in: keys } }, { projection: { _id: 0, dedup_key: 1, content_hash: 1, date_unknown: 1, first_seen_at: 1, posted_at: 1, detail_ok: 1 } }).toArray()
             for (const d of existing) stored.set(d.dedup_key, d)
           } catch { hashLookupFailed = true }
         }
@@ -535,49 +690,92 @@ export function createCompanySourceService({
         })
         await col.bulkWrite(ops, { ordered: false })
       }
+      // ---- Release 17: roles the adapter saw on the list and did not re-fetch (known, unchanged): only touched ----
+      // The stored row already holds everything; what this pull adds is "seen now". Same fields as the touch above.
+      const seenSource = sourceKey || jobs[0]?.source || null
+      let jobsTouchedSeen = 0
+      if (seenIds.length && seenSource) {
+        const stamp = new Date().toISOString()
+        for (let i = 0; i < seenIds.length; i += CHUNK_SIZE) {
+          const ops = seenIds.slice(i, i + CHUNK_SIZE).map(id => ({
+            updateOne: { filter: { dedup_key: canonicalDedupKey({ source: seenSource, source_job_id: id }) }, update: { $set: { last_seen_at: stamp, last_verified_at: stamp, status: 'active' } } },
+          }))
+          await col.bulkWrite(ops, { ordered: false })
+          jobsTouchedSeen += ops.length
+        }
+        jobsUnchanged += jobsTouchedSeen
+      }
       // ---- Release 16: close the roles that have left this company's board (see closure-rule.js) ----
       // Only after a successful pull, only this company's own roles, and never able to fail the pull: a
       // closure problem leaves roles shown a little longer (the 48 h backstop is the net), nothing worse.
+      // Release 17: and only after a pull that saw the company's WHOLE in-window list (`complete`). A pull that stopped
+      // early (detail budget, deadline, 429 give-up, listing ceiling) stored and refreshed what it reached; roles it did
+      // not reach are not "absent". It is not counted as "a pull that did not contain the role" either: the clock the
+      // closure compares with is the start of the last COMPLETE pull (last_complete_sync); sync state from before
+      // Release 17 has only last_successful_sync, and every pull then was complete by definition.
       let jobsClosed = 0
       let closureSkipped = null
       let closureError = null
+      const completeClock = prior && 'last_complete_sync' in prior ? prior.last_complete_sync : (prior?.last_successful_sync ?? null)
+      const onBoard = listed ? jobs.length + seenIds.length : jobs.length // roles the pull saw on the list (a paging pull: fetched + known)
+      const previousOnBoard = prior?.complete_jobs_on_board ?? prior?.jobs_on_board ?? prior?.job_count // job_count: sync state from before Release 16
       try {
-        const decision = shouldCloseForCompany({
-          hasPriorSuccess: !!prior?.last_successful_sync,
-          fetchedCount: jobs.length,
-          previousOnBoard: prior?.jobs_on_board ?? prior?.job_count, // job_count: sync state from before this release
-        })
-        if (!decision.close) closureSkipped = decision.reason
+        if (!complete) closureSkipped = 'incomplete_pull'
         else {
-          const sources = [...new Set(jobs.map(j => j.source))]
-          const r = await col.updateMany(closureFilter({ sources, before: prior.last_successful_sync }), { $set: { status: 'stale' } })
-          jobsClosed = r?.modifiedCount || 0
+          const decision = shouldCloseForCompany({ hasPriorSuccess: !!completeClock, fetchedCount: onBoard, previousOnBoard })
+          if (!decision.close) closureSkipped = decision.reason
+          else {
+            const sources = [...new Set([...(sourceKey ? [sourceKey] : []), ...jobs.map(j => j.source)])]
+            const r = await col.updateMany(closureFilter({ sources, before: completeClock }), { $set: { status: 'stale' } })
+            jobsClosed = r?.modifiedCount || 0
+          }
         }
       } catch (e) { closureError = e?.message || 'closure failed' }
-      const health = computeSourceHealth({ enabled: company.enabled, hasAttempted: true, hasError: false, hasEverSucceeded: true, lastJobCount: jobs.length })
+      const health = computeSourceHealth({ enabled: company.enabled, hasAttempted: true, hasError: false, hasEverSucceeded: true, lastJobCount: onBoard })
+      // Release 17 sync state of a paging company: when the last COMPLETE pull started and how big the board was then,
+      // carried over unchanged by a partial pull (null = none yet), so that it can never be mistaken for a complete one.
+      const completeFields = !listed ? {}
+        : complete ? { last_complete_sync: now, complete_jobs_on_board: onBoard, last_partial_reason: null }
+        : { last_complete_sync: completeClock, ...(previousOnBoard !== undefined ? { complete_jobs_on_board: previousOnBoard } : {}), last_partial_reason: meta.truncated_reason || 'incomplete' }
       await sync.updateOne(
         syncKey,
         {
           $set: {
             company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null,
-            job_count: kept.length, jobs_on_board: jobs.length, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated,
+            job_count: kept.length + jobsTouchedSeen, jobs_on_board: onBoard, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated,
             response_time_ms: responseTimeMs, health, updated_at: now,
+            ...completeFields,
           },
           $setOnInsert: { created_at: now },
         },
         { upsert: true }
       )
       return {
-        company: company.company, ok: true, job_count: kept.length, response_time_ms: responseTimeMs,
-        jobs_on_board: jobs.length, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated, jobs_closed: jobsClosed,
+        company: company.company, ok: true, job_count: kept.length + jobsTouchedSeen, response_time_ms: responseTimeMs,
+        jobs_on_board: onBoard, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated, jobs_closed: jobsClosed,
         jobs_rewritten: jobsRewritten, jobs_unchanged: jobsUnchanged,
         approx_upload_kb: Math.round(approxUploadBytes / 1024),
         ...(closureSkipped ? { closure_skipped: closureSkipped } : {}),
         ...(closureError ? { closure_error: closureError } : {}),
         ...(hashLookupFailed ? { hash_lookup_failed: true } : {}),
+        ...(knownLookupFailed ? { known_lookup_failed: true } : {}),
+        ...(listed ? {
+          listings: meta.listings_seen ?? 0,
+          details_fetched: meta.details_fetched ?? 0,
+          details_skipped: meta.details_skipped ?? 0,
+          ...(meta.details_deferred ? { details_deferred: meta.details_deferred } : {}),
+          list_pages: meta.list_pages ?? 0,
+          ...(meta.stopped_early ? { stopped_early: true } : {}),
+          ...(!complete ? { partial: meta.truncated_reason || 'incomplete' } : {}),
+          ...(meta.refused_storage_cap ? { refused_storage_cap: meta.refused_storage_cap } : {}),
+        } : {}),
         ...httpFields(),
       }
     } catch (e) {
+      // Release 17: the RUN's time ran out before this company got a single answer: that is not evidence about the company.
+      if (e instanceof DeadlineExceededError && Date.now() >= run.deadlineAt) {
+        return { company: company.company, ok: false, skipped: true, error: 'skipped_run_deadline', reason: 'run_deadline', ...httpFields() }
+      }
       const responseTimeMs = Date.now() - startedAt
       // One extra read, ONLY on the failure path of ONE company (never
       // per-job, never on the success path) -- needed to tell "this source
