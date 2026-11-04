@@ -1761,6 +1761,12 @@ async function handler(request, { params }) {
         return cors(NextResponse.json({ error: 'Only a super admin can change who has admin access.' }, { status: 403 }))
       }
       if (route === '/admin/access-report' && method === 'GET') return cors(NextResponse.json(await describeAdminAccess({ userId, user })))
+      // ---- Admin: Applications (how much Apply is used; read-only, people shown masked; see services/admin/apply-activity.js) ----
+      if (route === '/admin/applications/activity' && method === 'GET') {
+        const { applyActivityReport } = await import('@/services/admin/apply-activity')
+        const tz = Number(new URL(request.url).searchParams.get('tz'))
+        return cors(NextResponse.json(await applyActivityReport({ tzOffsetMinutes: tz })))
+      }
       if (route === '/admin/users/list' && method === 'GET') return cors(NextResponse.json({ items: await adminUsersService.list() }))
       if (route === '/admin/users/add' && method === 'POST') { const denied = await rosterGate(); if (denied) return denied; const b = await request.json(); await auditLog({ userId, action: 'admin.add', resource: b.userId, details: b, ip: clientIp(request), userAgent: request.headers.get('user-agent') }); return cors(NextResponse.json(await adminUsersService.add({ ...b, addedBy: userId }))) }
       const admatch = route.match(/^\/admin\/users\/([^/]+)$/)

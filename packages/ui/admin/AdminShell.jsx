@@ -2,14 +2,16 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { LayoutDashboard, Bug, Brain, ThumbsUp, Gauge, Users, CreditCard, Plug, HeartPulse, ScrollText, Settings, Shield, ShieldCheck, Command, BarChart3, Rocket, Search, TrendingUp, Briefcase, DollarSign, Video } from 'lucide-react'
+import { LayoutDashboard, Bug, Brain, ThumbsUp, Gauge, Users, CreditCard, Plug, HeartPulse, ScrollText, Settings, Shield, ShieldCheck, Command, BarChart3, Rocket, Search, TrendingUp, Briefcase, DollarSign, Video, Send } from 'lucide-react'
 import { cn } from '@/packages/utils/cn'
+import { isAdminNavActive } from './nav-active'
 
 export const ADMIN_NAV = [
   { key: 'overview',    label: 'Overview',        icon: LayoutDashboard, href: '/admin' },
   { key: 'analytics',   label: 'Visitor Analytics', icon: BarChart3,      href: '/admin/analytics' },
   { key: 'ai-feedback', label: 'AI Feedback',     icon: ThumbsUp,        href: '/admin/ai-feedback' },
   { key: 'business',    label: 'Business Intel',  icon: TrendingUp,      href: '/admin/business' },
+  { key: 'applications', label: 'Applications',   icon: Send,            href: '/admin/applications' },
   { key: 'launch-audit',label: 'Launch Audit',    icon: Command,         href: '/admin/launch-audit' },
   { key: 'beta-readiness', label: 'Beta Readiness', icon: Gauge,        href: '/admin/beta-readiness' },
   { key: 'waitlist',    label: 'Beta Waitlist',   icon: Users,           href: '/admin/waitlist' },
@@ -55,7 +57,7 @@ export function AdminShell({ children, userEmail }) {
           <nav className="flex flex-col gap-0.5">
             {ADMIN_NAV.map(item => {
               const Icon = item.icon
-              const active = pathname === item.href || (item.href !== '/admin' && pathname.startsWith(item.href))
+              const active = isAdminNavActive(pathname, item.href)
               return (
                 <Link key={item.key} href={item.href}>
                   <div className={cn('relative flex items-center gap-2 px-3 py-2 rounded-2xl text-sm transition-colors',

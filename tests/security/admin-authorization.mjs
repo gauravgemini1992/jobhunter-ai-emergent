@@ -473,6 +473,13 @@ async function run() {
     assert(/rosterGate\(\)/.test(line) && line.indexOf('rosterGate()') < line.indexOf('adminUsersService'), `P3b: ${needle} asks rosterGate() before it touches the list`)
   }
   assert(lines.some(l => l.includes("route === '/admin/access-report'") && l.includes('describeAdminAccess')), 'P3c: the owner-only access report route exists inside the guard')
+  // Release 17: the owner's Applications view (apply activity). Read-only, inside the one guard, and it takes nothing from the caller.
+  const applyAt = lines.findIndex(l => l.includes("route === '/admin/applications/activity'"))
+  assert(applyAt > guardAt && applyAt < guardEnd && /method === 'GET'/.test(lines[applyAt]) && lines.filter(l => l.includes("'/admin/applications")).length === 1, 'P3d: the Applications activity route is inside the guard block, answers GET only, and is the only admin applications route')
+  let applyEnd = applyAt + 1
+  while (applyEnd < lines.length && lines[applyEnd] !== '      }') applyEnd++
+  const applyBlock = lines.slice(applyAt, applyEnd + 1).join('\n')
+  assert(/applyActivityReport/.test(applyBlock) && !/request\.json\(\)|userId|rosterGate|auditLog/.test(applyBlock), 'P3e: it only reads (no request body, no write, no audit entry) and never passes the caller\'s id to the report')
   const meBlock = routeSrc.slice(routeSrc.indexOf("route === '/me/is-admin'"), routeSrc.indexOf("route === '/me/is-admin'") + 400)
   assert(/canOpenAdmin\(\{ userId, user \}\)/.test(meBlock), 'P4: /me/is-admin (what shows the Admin link) uses the same canOpenAdmin check')
   assert(!/emailAddresses\??\.\[0\]/.test(routeSrc), 'P5a: route.js no longer reads emailAddresses[0] anywhere')
@@ -495,6 +502,7 @@ async function run() {
   assert([...adminDirs].every(d => d === 'app/(dashboard)/admin'), `P6a: every page folder named admin lives under app/(dashboard)/admin, behind its layout (found: ${[...adminDirs].join(', ')})`)
   assert(!appFiles.some(f => /^app\/\(dashboard\)\/admin\/.*\/?route\.(js|ts|mjs)$/.test(f)), 'P6b: no route handler lives inside the admin pages folder (it would skip the layout gate)')
   assert(appFiles.includes('app/(dashboard)/admin/layout.jsx') && /canOpenAdmin/.test(layoutSrc), 'P6c: the admin layout exists and uses canOpenAdmin')
+  assert(appFiles.includes('app/(dashboard)/admin/applications/page.jsx'), 'P6c2: the Applications page lives under the admin pages folder, so the admin layout gate covers it')
   assert(appFiles.filter(f => /^app\/api\//.test(f) && /\/admin\//.test(f)).length === 0, 'P6d: there is no second API folder for admin; every admin API goes through the guarded catch-all')
   const mwSrc = readFileSync(new URL('../../middleware.js', import.meta.url), 'utf8')
   assert(mwSrc.includes("'/admin',") && mwSrc.includes("'/admin/:path*'"), 'P7: the sign-in middleware protects /admin and everything under it')
