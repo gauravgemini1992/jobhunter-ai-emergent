@@ -411,7 +411,17 @@ export function unslugify(slug = '') {
 // Enumerate every SEO page URL — used by sitemap.xml.
 export function enumerateSeoUrls(baseUrl = '') {
   const urls = []
-  const push = (loc, priority = 0.7, changefreq = 'weekly') => urls.push({ loc: `${baseUrl}${loc}`, priority, changefreq })
+  // Each address appears once. A page listed twice (the live sitemap had /company in the static list and again as a category landing
+  // page) is kept at its first position with the higher of its two priorities, so a future repeat cannot reach the sitemap.
+  const byLoc = new Map()
+  const push = (loc, priority = 0.7, changefreq = 'weekly') => {
+    const full = `${baseUrl}${loc}`
+    const seen = byLoc.get(full)
+    if (seen) { if (priority > seen.priority) seen.priority = priority; return }
+    const entry = { loc: full, priority, changefreq }
+    byLoc.set(full, entry)
+    urls.push(entry)
+  }
 
   // Static public pages
   for (const p of ['/', '/pricing', '/beta', '/product-roadmap', '/changelog', '/contact', '/help', '/privacy', '/terms', '/refund', '/shipping',
