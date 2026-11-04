@@ -242,4 +242,17 @@ await t.test('a soft check that throws (the database cannot be read) is treated 
   })
 })
 
+// ============================================================================================ the doors' source
+await t.test('SOURCE: route.js calls planGuard in one place only (planGate, the hard doors); the three soft doors call softGuard -- quiet, and a blip in the guard cannot become a 500', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  const src = readFileSync(join(process.cwd(), 'app/api/[[...path]]/route.js'), 'utf8')
+  const code = src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')
+  t.eq((code.match(/\bplanGuard\(/g) || []).length, 1, 'planGuard( is called once in route.js')
+  t.ok(/async function planGate\(userId, feature, opts\) \{\s*const g = await planGuard\(/.test(code), 'and that one call is inside planGate')
+  t.eq((code.match(/\bsoftGuard\(/g) || []).length, 3, 'softGuard( is called by Nova\'s coach, the daily briefing and its refresh')
+  // Job search is a hard door: its guard must not use the soft one.
+  t.ok(!/softGuard/.test(readFileSync(join(process.cwd(), 'services/gating/job-search-guard.js'), 'utf8').replace(/\/\/.*$/gm, '')), 'job search is a hard door')
+})
+
 await t.done()
