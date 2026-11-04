@@ -37,6 +37,7 @@ import { resolveRankingMode } from '../search-helpers.js'
 import { classifyIngestedJob, insideWindowFilter, resolveMaxAgeDays, windowCutoffIso, withHonestPostedDate } from './job-age-policy.js'
 import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
 import { createDetailBudget, resolveRunLimits } from './listing-window.js'
+import { overdueFirstOrder, resolveOverdueAfterMs, loadLastAttempts, syncKeyOfCompany } from './run-order.js'
 
 // Release 16 (Nov 2026): two rules decide that a role is no longer shown, and both live in their own
 // small files so they can be tested without a database --
@@ -284,6 +285,10 @@ function loadRegistry() {
 // the setting takes effect without a restart of anything but the env var. `windowNow` is the clock the
 // READ side (getActiveJobs, the search index) judges that window against (tests pin it; ingestion always
 // uses the real clock, because the adapters stamp the real time into every role).
+//
+// Release 17: `overdueAfterMs` pins how long after its last attempt a company counts as overdue and starts
+// first in the next run (run-order.js; 0 = off). Production passes nothing: the default is one and a half
+// pull intervals, COMPANY_SOURCE_OVERDUE_FIRST=off switches the rule off.
 export function createCompanySourceService({
   getDb = realGetDb,
   createGuard = createMemoryGuard,
@@ -292,6 +297,7 @@ export function createCompanySourceService({
   searchIndexOptions = {},
   maxAgeDays = undefined,
   windowNow = Date.now,
+  overdueAfterMs = undefined,
 } = {}) {
   async function jobsCol() { return (await getDb()).collection(COLLECTIONS.INGESTED_COMPANY_JOBS) }
   async function syncCol() { return (await getDb()).collection(COLLECTIONS.COMPANY_SOURCE_SYNC_STATE) }
@@ -376,7 +382,30 @@ export function createCompanySourceService({
     // is stopped by the detail budget or the deadline does not always leave the same companies for the next one.
     const spread = interleavedOrder(companies, hostGroupOfCompany)
     const shift = spread.length ? (Math.floor(windowNow() / ROTATE_SLOT_MS) * ROTATE_STRIDE) % spread.length : 0
-    const order = shift ? [...spread.slice(shift), ...spread.slice(0, shift)] : spread
+    const rotated = shift ? [...spread.slice(shift), ...spread.slice(0, shift)] : spread
+    // ...and the rotation alone cannot know who a stopped run left out. On an instance that is busy enough for the
+    // memory guard or the deadline to stop every run partway, the same companies could go without again and again.
+    // So the companies whose last attempt is older than one and a half pull intervals (never attempted counts as
+    // oldest) go FIRST, the longest-waiting first; everyone else keeps the rotated order (run-order.js). Needs only the
+    // sync state; with none, or if it cannot be read, the order is exactly the rotated one.
+    let order = rotated
+    const afterMs = overdueAfterMs ?? resolveOverdueAfterMs()
+    const queue = { overdue: 0, never_attempted: 0, overdue_after_h: afterMs > 0 ? Math.round(afterMs / 360_000) / 10 : null }
+    if (afterMs > 0) {
+      try {
+        const attempts = await loadLastAttempts(await syncCol())
+        if (attempts.size) {
+          const picked = overdueFirstOrder({
+            companies, baseOrder: rotated, nowMs: Date.now(), overdueAfterMs: afterMs, groupOf: hostGroupOfCompany,
+            avoidLast: Math.max(0, COMPANY_SOURCE_INGEST_CONCURRENCY - 1), // the others in flight while one starts
+            attemptedAtMs: i => attempts.get(syncKeyOfCompany(companies[i])) ?? null,
+          })
+          order = picked.order
+          queue.overdue = picked.overdue
+          queue.never_attempted = picked.never_attempted
+        }
+      } catch { order = rotated } // never a reason not to ingest
+    }
     // A company needs a few seconds to get a first answer: past this point none is started (run_deadline).
     const startMarginMs = Math.min(5_000, Math.floor(limits.runDeadlineMs / 10))
     const pastDeadline = () => Date.now() >= run.deadlineAt - startMarginMs
@@ -479,6 +508,9 @@ export function createCompanySourceService({
       log(`[company-source] ingestion writes ${JSON.stringify(writes)}`)
       log(`[company-source] ingestion roles ${JSON.stringify(roles)}${roles.closure_errors ? ` -- ${roles.closure_errors} CLOSURE ERRORS (roles kept; see companies[].closure_error)` : ''}`)
       log(`[company-source] ingestion http ${JSON.stringify(http)}${http.rate_limited ? ` -- ${http.rate_limited} HTTP 429 from ${http.companies_rate_limited} companies` : ''}`)
+      if (queue.overdue > 0) {
+        log(`[company-source] ingestion queue ${JSON.stringify(queue)} -- ${queue.overdue} companies had waited longer than ${queue.overdue_after_h} h since their last attempt (${queue.never_attempted} never) and started first`)
+      }
       if (paging.companies > 0 || paging.run_deadline.skipped_companies > 0) {
         const pnote = paging.run_deadline.skipped_companies ? ` -- RUN DEADLINE: ${paging.run_deadline.skipped_companies} COMPANIES NOT STARTED`
           : paging.partial ? ` -- ${paging.partial} of ${paging.companies} companies partial (they carry on next run)` : ''
@@ -488,7 +520,7 @@ export function createCompanySourceService({
         log(`[company-source] STORAGE CAP REACHED: ${paging.store.rows} stored roles, cap ${paging.store.cap} (JOB_STORE_MAX_ROWS) -- ${paging.store.new_roles_refused} new roles were NOT added this run; roles already stored are still refreshed`)
       }
     } catch { /* logging must never fail a run */ }
-    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles, http, paging }
+    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles, http, paging, queue }
   },
 
   async ingestOne(company, runArg = null) {

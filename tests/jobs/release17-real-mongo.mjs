@@ -175,6 +175,45 @@ try {
   assert(known.get(wdSource).size === 455 && known.get(srSource).size === 300 && known.get('direct:workday:nobody/Careers').size === 0, 'E1: one query returns every stored role of every asked source (stale ones too: a returning role is revived by the touch)')
   const one = known.get(wdSource).get('W7')
   assert(Object.keys(one).sort().join() === 'date_unknown,detail_ok,location,posted_at,source,source_job_id,title' && one.title === 'Role W7', 'E1: only the projected fields come back from the real server (no _id, no description, no metadata)')
+
+  // ================================================================ F. who starts first (run-order.js), whole registry, real server
+  // Every board is empty and the guard stops each run after 60% of the companies: the companies a stopped run left out must go
+  // first in the next one. The sync state is read with a projection on the real server, and it is the real documents' timestamps
+  // that decide.
+  {
+    global.fetch = async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ jobs: [], content: [], jobPostings: [], total: 0 }), text: async () => '' })
+    const { loadLastAttempts, syncKeyOfCompany } = await import('../../services/jobs/sources/run-order.js')
+    const registry = createCompanySourceService({ getDb: async () => db, log: () => {} }).listRegistry().filter(c => c.enabled)
+    const N = registry.length
+    const K = Math.ceil(N * 0.6)
+    const stopAfter = k => {
+      let n = 0
+      return { limitMb: 512, softCeilingMb: 358.4, hardCeilingMb: 450.6, throttled: 0, get skipped() { return Math.max(0, n - k) }, async admit() { n++; return n <= k ? { ok: true, release() {} } : { ok: false, reason: 'wait_budget_exhausted', rss_mb: 400, ceiling_mb: 358.4 } } }
+    }
+    const PINNED = 1_800_000_000_000
+    const sync = db.collection(SYNC)
+    const campaign = async (overdueAfterMs, runs) => {
+      await sync.deleteMany({})
+      const seen = []
+      for (let r = 1; r <= runs; r++) {
+        const s = createCompanySourceService({ getDb: async () => db, createGuard: () => stopAfter(K), log: () => {}, windowNow: () => PINNED, overdueAfterMs })
+        const res = await s.ingestAll()
+        seen.push({ queue: res.queue, ran: res.companies.filter(c => c.ok).length, skipped: res.companies.filter(c => c.skipped).length })
+        await new Promise(resolve => setTimeout(resolve, 8)) // every attempt of this run is older than the 1 ms threshold when the next run starts
+      }
+      return seen
+    }
+    const off = await campaign(0, 2)
+    const attemptsOff = await loadLastAttempts(sync)
+    assert(off[0].ran === K && off[1].ran === K && attemptsOff.size === K && off.every(o => o.queue.overdue === 0), `F1: WITHOUT the rule two runs that each stop after ${K} of ${N} companies reach the same ${attemptsOff.size} companies (${N - attemptsOff.size} never pulled)`)
+    const on = await campaign(1, 2)
+    const attemptsOn = await loadLastAttempts(sync)
+    assert(on[0].ran === K && on[1].ran === K && on[0].queue.overdue === 0 && on[1].queue.overdue === N && on[1].queue.never_attempted === N - K,
+      `F2: WITH the rule the second run finds all ${N} companies overdue (${K} last attempted before it started, ${N - K} never attempted, which are the ones the first run left out) and starts the never-attempted ones first`)
+    assert(attemptsOn.size === N, `F2: ...so after two runs that each stop after ${K}, every one of the ${N} companies has been pulled (${attemptsOn.size})`)
+    const stamps = registry.map(c => attemptsOn.get(syncKeyOfCompany(c)))
+    assert(stamps.every(Number.isFinite), 'F3: the timestamps that decided are the real documents\' last_attempted_sync values, read back through the projection')
+  }
 } finally {
   global.fetch = originalFetch
   for (const k of ['JOB_STORE_MAX_ROWS', 'WORKDAY_DETAIL_BUDGET_PER_RUN', 'SMARTRECRUITERS_DETAIL_BUDGET_PER_RUN']) delete process.env[k]
