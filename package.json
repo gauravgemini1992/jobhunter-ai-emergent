@@ -160,6 +160,7 @@
         "test:e2e:admin-users": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/admin-users-page.spec.js",
         "test:e2e:admin-access": "MONGO_URL=mongodb://127.0.0.1:27018 DB_NAME=ncj_access_e2e_$RANDOM ADMIN_USER_IDS=user_test bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/admin-access-page.spec.js",
         "test:e2e:admin-applications": "MONGO_URL=mongodb://127.0.0.1:27018 DB_NAME=ncj_applies_e2e_$RANDOM ADMIN_USER_IDS=user_test bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/admin-applications-page.spec.js",
+        "test:e2e:plan-gates-api": "MONGO_URL=mongodb://127.0.0.1:27018 DB_NAME=ncj_gating_e2e_$RANDOM ADMIN_USER_IDS=user_test bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/plan-gates-api.spec.js",
         "test:e2e:billing-api": "MONGO_URL=mongodb://127.0.0.1:27018 DB_NAME=ncj_billing_e2e_$RANDOM RAZORPAY_WEBHOOK_SECRET=whsec_e2e_api NCJ_INTERVIEW_LIMITS=on bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/billing-api.spec.js",
         "test:e2e:interview-limit-notice": "bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/interview-limit-notice.spec.js",
         "test:e2e:pricing-checkout": "NEXT_PUBLIC_RAZORPAY_KEY_ID=rzp_test_e2e bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/pricing-checkout.spec.js",
