@@ -26,10 +26,10 @@ const ICONS = {
 
 const EARLY = ['support-hours', 'before-you-write']
 
-// "Monday to Friday, 09:00 to 19:00 IST" -> [9, 19], so the "inside our desk hours" light follows business.js.
+// "Monday to Friday, 09:00 to 21:00 IST" -> [9, 21], so the "inside our desk hours" light follows business.js.
 function deskHours() {
   const found = /(\d{2}):\d{2}\s+to\s+(\d{2}):\d{2}/.exec(BUSINESS.policy.supportHours || '')
-  return found ? [Number(found[1]), Number(found[2])] : [9, 19]
+  return found ? [Number(found[1]), Number(found[2])] : [9, 21]
 }
 
 export default function Page() {

@@ -297,13 +297,17 @@ admin's signed-in session.
 Opening the Razorpay account without a registered company (checked 2 Nov 2026; Razorpay's screens change, so read each one):
 
 * Business type: **Individual** (the screen may also call it an unregistered business): someone selling in their own name. Do not
-  pick a company type; those ask for company papers that do not exist yet.
+  pick a company type; those ask for company papers that do not exist yet. On 4 Nov 2026 the sign-up first asked for a PAN ("If you
+  are not registered, enter your personal PAN"), then offered "Individual" (freelancer or home-based service without registration)
+  or "Sole Proprietorship" (a small business that already holds GST or Udyam); Individual is the one that fits while there is no
+  registration.
 * Use your own PAN and your own legal name as the seller, and a savings account in your own name for the settlements.
 * Test mode needs no documents and no website, so the whole test run below can happen first.
 * For live keys Razorpay checks a website that shows what is sold and at what price, and the Terms, Privacy, Cancellation and
   Refund, Shipping and Delivery and Contact pages (all on notcookedjobs.com), and it asks for the seller's details. The operator
-  details in `packages/seo/business.js` that are still empty (legal name, address, phone, the Grievance Officer's name) should be
-  filled in before applying for live keys, because the pages then show them.
+  details in `packages/seo/business.js` (legal name, address, phone, the Grievance Officer's name) were filled in on 4 Nov 2026
+  with the owner's own details, so the pages show them; change them there if anything changes (for example when a company is
+  registered).
 * Do NOT ask for the Subscriptions product. Passes need only normal checkout.
 * If Razorpay declines the account, the fallback is another Indian gateway that accepts individuals (Cashfree or PayU). The
   checkout code reaches Razorpay through `provider.factory.js`, so another gateway is a new provider behind it plus its own

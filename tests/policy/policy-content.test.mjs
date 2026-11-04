@@ -241,7 +241,7 @@ if (ready) {
   for (const gone of ['refundWindowDays', 'renewalRefundHours', 'supportReplyBusinessDays', 'refundProcessBusinessDays', 'bankShowBusinessDays']) check(!(gone in P), `the old key ${gone} is gone from business.js (it was replaced by a working-day key)`)
   check(P.governingLaw === 'India' && /Bengaluru, Karnataka/.test(P.courts || ''), 'governing law India, courts at Bengaluru, Karnataka')
   check(Number.isInteger(P.privacyRequestReplyDays) && Number.isInteger(P.activationCheckMinutes) && Number.isInteger(P.liabilityCapMonths), 'privacy-reply days, activation minutes and liability months are numbers')
-  check(typeof P.supportHours === 'string' && /09:00/.test(P.supportHours) && /19:00/.test(P.supportHours) && /IST/.test(P.supportHours), 'support hours are 09:00 to 19:00 IST')
+  check(typeof P.supportHours === 'string' && /^Monday to Friday, 09:00 to 21:00 IST$/.test(P.supportHours), 'support hours are Monday to Friday, 09:00 to 21:00 IST')
   check(typeof bizMod.missingOperatorDetails === 'function', 'missingOperatorDetails() is exported')
   const missing = typeof bizMod.missingOperatorDetails === 'function' ? bizMod.missingOperatorDetails() : []
   check(Array.isArray(missing), 'missingOperatorDetails() returns a list')
@@ -841,6 +841,33 @@ if (ready) {
     }
   } else {
     check(true, 'all operator details are filled in')
+  }
+
+  // The details the owner supplied really reach the public pages: who runs the service, where, and how to call.
+  if (BUSINESS.operator.legalName && Array.isArray(BUSINESS.operator.addressLines) && BUSINESS.operator.addressLines.length) {
+    const op = BUSINESS.operator
+    const escRe = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const address = op.addressLines.join(', ')
+    const sentence = typeof shared?.operatorSentence === 'function' ? shared.operatorSentence() : ''
+    check(sentence.includes(op.legalName) && sentence.includes(address) && sentence.includes(op.tradingName), 'the operator sentence names the legal name, the trading name and the address', sentence)
+    if (op.legalForm) check(new RegExp(`${escRe(op.legalName)}, an? ${escRe(op.legalForm)}, trading as`).test(sentence), 'the operator sentence reads "<name>, a <legal form>, trading as <brand>"', sentence)
+    else check(new RegExp(`${escRe(op.legalName)}, trading as`).test(sentence), 'the operator sentence reads "<name>, trading as <brand>" when no legal form is set', sentence)
+    for (const slug of ['terms', 'privacy']) {
+      if (MODS[slug]) check(plainOf(MODS[slug]).includes(sentence), `${slug}: the operator sentence is on the page`)
+    }
+    for (const slug of ['terms', 'contact']) {
+      const doc = MODS[slug]
+      if (!doc) continue
+      const plain = plainOf(doc)
+      check(plain.includes(`Legal name: ${op.legalName}`), `${slug}: the operator list shows the legal name`)
+      check(plain.includes(`Address: ${address}`), `${slug}: the operator list shows the address`)
+      if (op.phone) check(plain.includes(`Phone: ${op.phone}`), `${slug}: the operator list shows the phone number`)
+      if (op.legalForm) check(plain.includes(`Business form: ${op.legalForm.charAt(0).toUpperCase()}${op.legalForm.slice(1)}`), `${slug}: the operator list shows the business form`)
+    }
+    if (MODS.contact && op.phone) check(/call \+?[\d ]+ during the same hours/.test(plainOf(MODS.contact)), 'contact: says people can call the number during the support hours')
+    if (BUSINESS.grievanceOfficer.name) for (const slug of ['terms', 'privacy', 'contact']) {
+      if (MODS[slug]) check(sectionText(MODS[slug], 'grievance-officer').includes(`Name: ${BUSINESS.grievanceOfficer.name}`), `${slug}: the Grievance Officer section lists the name`)
+    }
   }
 
   // -------------------------------------------------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd, FAQJsonLd } from '@/packages/seo/JsonLd'
+import { BUSINESS } from '@/packages/seo/business'
 import Link from 'next/link'
 import { Clock, ShieldCheck, MessageSquare, Bug, LifeBuoy } from 'lucide-react'
 
@@ -76,7 +77,7 @@ export default function Page() {
         </ol>
 
         <h2>Support hours</h2>
-        <p>Monday to Friday, 09:00–19:00 IST during Beta. Security incidents are 24/7.</p>
+        <p>{BUSINESS.policy.supportHours} during Beta. Security incidents are 24/7.</p>
 
         <h2>Support status</h2>
         <p>Live system status: <Link href="/status">/status</Link>. Recent releases: <Link href="/changelog">/changelog</Link>. Incident disclosures during Beta: <Link href="/updates">/updates</Link>.</p>

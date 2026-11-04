@@ -22,18 +22,23 @@ export const BUSINESS = {
     + 'applications and offers, and runs practice interviews with an AI interviewer, live on video, by voice or by typing. '
     + 'There is a free plan to try the tools, and paid plans give you more time and higher monthly limits.',
 
-  // The person or company behind the service. Fill these in as soon as they are known; until then the pages say nothing
-  // about them. addressLines is a list of lines, for example ['12 Example Road', 'Bengaluru, Karnataka 560001'].
+  // The person or company behind the service. Supplied by the owner on 4 November 2026 (there is no registered company yet, so
+  // the owner runs the service in his own name). A detail that is null is simply left off the pages. addressLines is a list of
+  // lines, for example ['12 Example Road', 'Bengaluru, Karnataka 560001']. legalForm is optional ("sole proprietor", "private
+  // limited company"); the Terms read it as "a sole proprietor". When a company is registered, change legalName, legalForm and
+  // the address here, and the Grievance Officer below if that is someone else.
   operator: {
-    legalName: null,
+    legalName: 'Gaurav Gangadhar Hegde', // as on the owner's PAN
+    legalForm: 'sole proprietor',
     tradingName: 'Not Cooked Jobs',
-    addressLines: null,
-    phone: null,
+    addressLines: ['Door No 26, Maha Building', 'Mahalaxmi Layout', 'Bengaluru, Karnataka 560010'],
+    phone: '+91 83696 69969',
   },
 
-  // Required by the IT Rules, 2021 (Rule 3(2)) for the Terms and the Contact page. The name is still to be supplied.
+  // Required by the IT Rules, 2021 (Rule 3(2)) for the Terms and the Contact page. The owner chose, on 4 November 2026, to be
+  // named as the Grievance Officer himself.
   grievanceOfficer: {
-    name: null,
+    name: 'Gaurav Gangadhar Hegde',
     designation: 'Grievance Officer',
     email: 'grievance@notcookedjobs.com',
   },
@@ -67,7 +72,7 @@ export const BUSINESS = {
     activationCheckMinutes: 30, // a plan or credit that is still not active this long after payment is a problem to report
     privacyRequestReplyDays: 30, // access, correction and deletion requests
     liabilityCapMonths: 3,
-    supportHours: 'Monday to Friday, 09:00 to 19:00 IST',
+    supportHours: 'Monday to Friday, 09:00 to 21:00 IST', // the owner asked for 9am to 9pm on 4 November 2026; the days stay Monday to Friday like a working day
     workingDays: 'Monday to Friday, excluding public holidays in India',
     governingLaw: 'India',
     courts: 'Bengaluru, Karnataka',

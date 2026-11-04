@@ -132,7 +132,9 @@ export function operatorSentence() {
   const op = BUSINESS.operator
   if (op.legalName) {
     const where = operatorAddress()
-    return `The Service is operated by ${op.legalName}, trading as ${op.tradingName}${where ? `, ${where}` : ''}.`
+    // "Gaurav Gangadhar Hegde, a sole proprietor" when the form is known (business.js operator.legalForm), the bare name otherwise.
+    const who = op.legalForm ? `${op.legalName}, ${/^[aeiou]/i.test(op.legalForm) ? 'an' : 'a'} ${op.legalForm}` : op.legalName
+    return `The Service is operated by ${who}, trading as ${op.tradingName}${where ? `, ${where}` : ''}.`
   }
   return `The Service is operated under the name ${op.tradingName}.`
 }
@@ -142,6 +144,7 @@ export function operatorFacts() {
   const op = BUSINESS.operator
   const items = []
   if (op.legalName) items.push(`**Legal name:** ${op.legalName}`)
+  if (op.legalName && op.legalForm) items.push(`**Business form:** ${op.legalForm.charAt(0).toUpperCase()}${op.legalForm.slice(1)}`)
   items.push(`**Trading name:** ${op.tradingName}`)
   const where = operatorAddress()
   if (where) items.push(`**Address:** ${where}`)
