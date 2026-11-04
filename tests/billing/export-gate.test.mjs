@@ -35,7 +35,8 @@ for (const [name, re] of ROUTES) {
     const count = body.search(/consume\(userId, 'pdf_export'/)
     const work = body.search(/render[A-Za-z]*(Pdf|Docx)\(/)
     t.ok(gate >= 0, 'no featureGate(userId, "pdf_export") in this route')
-    t.ok(/if \(!gate\.ok\) return cors\(NextResponse\.json\(gate, \{ status: gate\.status \|\| 402 \}\)\)/.test(body), 'the refusal is not returned as the gate decision (with its message)')
+    // The decision itself, with its message, and (since Release 18) the same sentence under `error`, which is what every page reads: denialBody(gate).
+    t.ok(/if \(!gate\.ok\) return cors\(NextResponse\.json\((?:gate|denialBody\(gate\)), \{ status: gate\.status \|\| 402 \}\)\)/.test(body), 'the refusal is not returned as the gate decision (with its message)')
     t.ok(count >= 0, 'a download is not counted (no consume(userId, "pdf_export"))')
     t.ok(work >= 0 && gate < work, 'the gate must run before the document is made')
     t.ok(count > work, 'the count must come after the document was made, so a failed render costs nothing')
