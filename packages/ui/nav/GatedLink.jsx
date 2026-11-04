@@ -5,11 +5,19 @@
 //
 // Usage:
 //   <GatedLink href="/resume" className="...">Upload resume</GatedLink>
+//
+// A search-engine crawler reads public pages without Clerk's middleware (middleware.js), and then Clerk's auth() has nothing to read and
+// throws. A crawler is not signed in, so that case gets the sign-up link, the same as any anonymous visitor.
 import Link from 'next/link'
 import { auth } from '@clerk/nextjs/server'
 
 export async function GatedLink({ href, children, ...rest }) {
-  const { userId } = await auth()
+  let userId = null
+  try {
+    ({ userId } = await auth())
+  } catch (_) {
+    userId = null
+  }
   const target = userId ? href : `/sign-up?redirect_url=${encodeURIComponent(href)}`
   return <Link href={target} {...rest}>{children}</Link>
 }
