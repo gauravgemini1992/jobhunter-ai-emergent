@@ -44,9 +44,22 @@
 //   * A record whose source is "env" only mirrors the settings list so the roster view can show it. It never grants access.
 //   * The e-mail match uses only the VERIFIED PRIMARY address (see admin-access.js).
 //   * Only the owner (settings list) or, with the saved list in use, a super admin may add people or change roles.
+//
+// SECURITY (Nov 2026, "the Admin option is shown only when I sign in as gaurav.gemini1992@gmail.com"): the owner's own address is now
+// BUILT IN (BUILT_IN_OWNER_EMAILS below). Whatever the Render settings say, or do not say, that address (as the person's verified
+// primary address, like any other e-mail match) can always open Admin, and because it is always present the "no settings list at all"
+// state can no longer occur: the saved list in `admin_users` grants nothing unless ADMIN_ALLOW_DB_ROSTER=true, and the bootstrap
+// switch can never make a stranger an admin. A site whose Render settings were never filled in, or were filled in wrongly, is
+// therefore closed to everybody except the owner instead of being open to whatever old records the database holds.
+// ADMIN_BUILT_IN_OWNER=off (the exact word) switches only this built-in address off, as a break-glass for the day the owner's address
+// changes; it is reported loudly by the access report.
 import { getDb } from '@/repositories/mongo/mongo.client'
 
 const ROLES = ['super_admin', 'admin']
+
+/** The owner's address, always allowed to open Admin (see the note at the top). Lower case; the match is exact, so look-alikes such
+ *  as a different domain, a suffix or a dotted variant never match. It is not a secret: it is the public sign-in address of the owner. */
+export const BUILT_IN_OWNER_EMAILS = Object.freeze(['gaurav.gemini1992@gmail.com'])
 
 async function col() { const db = await getDb(); return db.collection('admin_users') }
 
@@ -58,17 +71,35 @@ async function col() { const db = await getDb(); return db.collection('admin_use
 function normalizeEmail(e) { return typeof e === 'string' ? e.trim().toLowerCase() : '' }
 function splitList(v) { return String(v || '').split(',').map(s => s.trim()).filter(Boolean) }
 
-/** The admin settings exactly as the site reads them from its environment (the Render settings). Read fresh on every call. */
+/** The admin settings exactly as the site reads them from its environment (the Render settings), plus the built-in owner address.
+ *  Read fresh on every call.
+ *    emails        every address that can match: the built-in owner (unless switched off) and the Render list
+ *    listedEmails  only what the Render list (ADMIN_EMAILS) names
+ *    builtInEmails the built-in owner address(es) in force, or [] when ADMIN_BUILT_IN_OWNER=off
+ *    ownerPinned   whether the built-in owner address is in force (anything but the exact word "off" keeps it on)
+ *    configured    true whenever anybody can match, which with the built-in owner in force is always */
 export function readAdminEnv(env = process.env) {
   const userIds = splitList(env.ADMIN_USER_IDS)
-  const emails = splitList(env.ADMIN_EMAILS).map(normalizeEmail).filter(Boolean)
+  const listedEmails = splitList(env.ADMIN_EMAILS).map(normalizeEmail).filter(Boolean)
+  const ownerPinned = String(env.ADMIN_BUILT_IN_OWNER ?? '').trim().toLowerCase() !== 'off'
+  const builtInEmails = ownerPinned ? BUILT_IN_OWNER_EMAILS.map(normalizeEmail).filter(Boolean) : []
+  const emails = [...new Set([...builtInEmails, ...listedEmails])]
   return {
     userIds,
     emails,
+    listedEmails,
+    builtInEmails,
+    ownerPinned,
     configured: userIds.length + emails.length > 0,
     allowSavedList: env.ADMIN_ALLOW_DB_ROSTER === 'true', // only the exact word
     bootstrap: env.ADMIN_BOOTSTRAP_ENABLED === 'true',
   }
+}
+
+/** True when this (already verified) address is the built-in owner address and the built-in owner is in force. Exact match only. */
+export function isBuiltInOwnerEmail(email, settings = readAdminEnv()) {
+  const e = normalizeEmail(email)
+  return !!e && settings.builtInEmails.includes(e)
 }
 
 /** True when this id, or this (already verified) address, is on the settings list. Exact match, no partial matching. */

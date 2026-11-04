@@ -21,10 +21,10 @@ const HAS_DB = !!process.env.MONGO_URL && /^ncj_[a-z]+_e2e_/.test(process.env.DB
 const SHOT_DIR = process.env.E2E_SCREENSHOT_DIR || ''
 
 const STRAY = { userId: 'user_stray_1234567890', email: 'stray.person@example.com', role: 'super_admin', active: true, source: 'manual', createdAt: '2026-09-01T00:00:00.000Z' }
-// Nothing below may appear in the report. (The owner's own address is shown in the side menu, outside this page's content, so the
-// page check leaves it out; the report check does not.)
-const RAW_IN_REPORT = ['user_test', 'test@example.com', STRAY.userId, STRAY.email, 'stray.person']
-const RAW_ON_PAGE = ['user_test', STRAY.userId, STRAY.email, 'stray.person']
+// Nothing below may appear in the report. (The signed-in person's own address is shown in the side menu, outside this page's content,
+// so the page check leaves it out; the report check does not.) The built-in owner address must only ever appear masked.
+const RAW_IN_REPORT = ['user_test', 'test@example.com', STRAY.userId, STRAY.email, 'stray.person', 'gaurav.gemini1992']
+const RAW_ON_PAGE = ['user_test', STRAY.userId, STRAY.email, 'stray.person', 'gaurav.gemini1992']
 
 let client
 let db
@@ -77,8 +77,12 @@ test.describe('Admin → Admin Access', () => {
     await expect(page.getByTestId('access-you')).toContainText('You can open Admin')
     await expect(page.getByTestId('access-via')).toContainText('sign-in id is on the Render list')
     await expect(page.getByTestId('access-verified')).toHaveText('Yes')
-    await expect(page.getByTestId('access-mode-title')).toHaveText('Only the Render list can open Admin')
+    // The stub user is on the Render list by id and is not the owner address, so the page says "the owner and the Render list".
+    await expect(page.getByTestId('access-mode-title')).toHaveText('Only the owner and the Render list can open Admin')
     await expect(page.getByTestId('access-render-list')).toContainText('use…')
+    // The owner's own address is built in: shown masked, switched on, and part of the answer even though the Render list is separate.
+    await expect(page.getByTestId('access-built-in')).toContainText('ga***92@gmail.com')
+    await expect(page.getByTestId('access-built-in-badge')).toHaveText('In force')
     // The old saved record is the one thing worth the owner's attention; it is explained, not hidden.
     const findings = page.getByTestId('access-finding')
     await expect(findings.first()).toBeVisible()
@@ -92,7 +96,7 @@ test.describe('Admin → Admin Access', () => {
     await open(page)
     const records = page.getByTestId('access-record')
     await expect(records.first()).toBeVisible()
-    const stray = records.filter({ hasText: 'Ignored: the Render settings name who can open Admin' })
+    const stray = records.filter({ hasText: 'Ignored: the owner address and the Render settings decide who can open Admin' })
     await expect(stray).toHaveCount(1)
     await expect(stray.getByTestId('access-record-grants')).toHaveText('Grants nothing')
     // None of the saved records can open Admin while the Render list rules.
@@ -107,6 +111,7 @@ test.describe('Admin → Admin Access', () => {
     expect(res.status).toBe(200)
     expect(res.body.mode).toBe('settings_only')
     expect(res.body.you.via).toBe('settings_user_id')
+    expect(res.body.settings).toMatchObject({ built_in_owner_on: true, built_in_owner_masked: ['ga***92@gmail.com'], others_on_render_list: 0 })
     const json = JSON.stringify(res.body)
     for (const raw of RAW_IN_REPORT) expect(json, `the report must not contain ${raw}`).not.toContain(raw)
   })

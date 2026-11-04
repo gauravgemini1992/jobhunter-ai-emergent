@@ -68,6 +68,16 @@
 // Sections:  M) verified primary address only   N) the settings list rules and saved records   O) who may change the list
 //            P) static: no admin route outside the guard, no bypass flags, no other admin page/route   Q) the access report
 //
+// Nov 2026 "the Admin option is shown only when I sign in as the owner's own address" (S-U below):
+//   W5) with no Render list (or a wrongly filled one) the site fell back to "saved records decide", so old records from earlier test
+//       accounts could open Admin, and the first stranger could be made an admin by a bootstrap switch left on. The owner's address is
+//       now BUILT IN (BUILT_IN_OWNER_EMAILS in services/admin/admin-users.service.js): signed in with that address (verified primary
+//       address, exact match) the owner always opens Admin; because it is always present the "no list" state no longer exists, so
+//       saved records grant nothing unless ADMIN_ALLOW_DB_ROSTER=true and the bootstrap switch can never make a stranger an admin.
+//       Sections A-R switch the built-in address off (ADMIN_BUILT_IN_OWNER=off, see setEnv) so that they keep testing the Render-list
+//       rules on their own; S-U run the site as it ships.
+// Sections:  S) the built-in owner gate   T) the access report with the built-in owner   U) the audit reports and static checks
+//
 // Run with: node tests/security/admin-authorization.mjs
 
 import { readFileSync } from 'node:fs'
@@ -137,10 +147,18 @@ function reseed(docs) {
 // Save/restore the real env — these vars are read fresh on every call (not
 // cached at import time), so toggling them per-test is safe and each test
 // starts from a clean slate.
-const ENV_KEYS = ['ADMIN_USER_IDS', 'ADMIN_EMAILS', 'ADMIN_BOOTSTRAP_ENABLED', 'ADMIN_ALLOW_DB_ROSTER']
+const ENV_KEYS = ['ADMIN_USER_IDS', 'ADMIN_EMAILS', 'ADMIN_BOOTSTRAP_ENABLED', 'ADMIN_ALLOW_DB_ROSTER', 'ADMIN_BUILT_IN_OWNER']
 const savedEnv = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]))
 function setEnv(vals) {
   for (const k of ENV_KEYS) {
+    if (k === 'ADMIN_BUILT_IN_OWNER') {
+      // Sections A-R test the Render-list rules on their own, so the built-in owner address is switched OFF for them unless a scenario
+      // says otherwise. Pass 'default' to leave the setting unset, i.e. the site exactly as it ships (the built-in owner in force).
+      if (vals[k] === undefined) process.env[k] = 'off'
+      else if (vals[k] === 'default') delete process.env[k]
+      else process.env[k] = vals[k]
+      continue
+    }
     if (vals[k] === undefined) delete process.env[k]
     else process.env[k] = vals[k]
   }
@@ -587,6 +605,7 @@ async function run() {
   const withAuditDb = (docs) => { global[GLOBAL_KEY].db = new FakeAuditDb(docs) }
   const checkNamed = (report, name) => report.checks.find((c) => c.name === name)
   const REACH = 'At least one admin can reach /admin/*'
+  const POSTURE = 'Admin access is limited to the owner and the Render list (default-deny posture)'
 
   setEnv({ ADMIN_EMAILS: 'boss@ncj.example' })
   withAuditDb([{ userId: 'user_old', role: 'super_admin', active: true }])
@@ -602,7 +621,7 @@ async function run() {
   assert(auditCompat.admin_env_allowlist_configured === false && auditCompat.admin_saved_list_honored === true && auditCompat.admin_roster_granting_count === 1, 'R4: with no Render list the audit counts only the saved records that can really open Admin (the switched-off one is not counted)')
   assert(auditCompat.findings.some((f) => f.severity === 'critical' && /ADMIN_EMAILS|ADMIN_USER_IDS/.test(f.message)), 'R5: ... and says loudly, as critical, that the Render list is missing')
   const readyCompat = await betaReadiness()
-  assert(checkNamed(readyCompat, REACH).status === 'PASS' && /1 saved admin record/.test(checkNamed(readyCompat, REACH).detail) && checkNamed(readyCompat, 'Admin access is limited to the Render list (default-deny posture)').status === 'WARNING', 'R6: beta readiness passes only because of the one working saved record, and warns that the Render list is not set')
+  assert(checkNamed(readyCompat, REACH).status === 'PASS' && /1 saved admin record/.test(checkNamed(readyCompat, REACH).detail) && checkNamed(readyCompat, POSTURE).status === 'WARNING', 'R6: beta readiness passes only because of the one working saved record, and warns that no admin list is in force')
 
   withAuditDb([{ userId: 'user_off', role: 'admin', active: false }, { userId: 'user_mirror', role: 'super_admin', active: true, source: 'env' }])
   const readyNone = await betaReadiness()
@@ -613,6 +632,189 @@ async function run() {
   const auditBoot = await securityAudit()
   assert(auditBoot.admin_bootstrap_enabled === true && auditBoot.findings.some((f) => f.severity === 'high' && /ADMIN_BOOTSTRAP_ENABLED/.test(f.message)), 'R8: a bootstrap flag left on is reported as a high finding')
   global[GLOBAL_KEY].db = keepDb
+
+  // ============================================================================================================
+  // S: the owner's address is built in (W5). From here on the site runs as it ships: ADMIN_BUILT_IN_OWNER is NOT set ('default').
+  // ============================================================================================================
+  const OWNER = 'gaurav.gemini1992@gmail.com'
+  const SHIPPED = { ADMIN_BUILT_IN_OWNER: 'default' }
+  const ownerClerk = (id = 'user_owner_any') => clerkUser({ id, emails: [em('idn_1', OWNER, 'verified')] })
+  const menuFor = async (userId, user) => getVisibleNavGroups({ isAdmin: await canOpenAdmin({ userId, user }) }).find((g) => g.label === 'Account').items.map((i) => i.key)
+
+  // S1: nothing at all in the Render settings, and a database holding old records of every kind
+  setEnv({ ...SHIPPED })
+  reseed([
+    { userId: 'user_old_super', email: 'old@ncj.example', role: 'super_admin', active: true },                // an old record: no source
+    { userId: 'user_hand', role: 'admin', active: true, source: 'manual', addedBy: 'user_somebody' },         // hand-added
+    { userId: 'user_boot', role: 'super_admin', active: true, source: 'auto-bootstrap' },                      // from the old first-run switch
+  ])
+  assert(await canOpenAdmin({ userId: 'user_owner_any', user: ownerClerk() }) === true, 'S1a: signed in with the built-in owner address (verified primary), the owner opens Admin with NOTHING set in the Render settings')
+  assert(await canOpenAdmin({ userId: 'user_owner_other_id', user: clerkUser({ id: 'user_owner_other_id', emails: [em('idn_1', '  Gaurav.Gemini1992@GMAIL.com ', 'verified')] }) }) === true, 'S1b: ... whatever the Clerk user id of the account is, and however the address is cased')
+  for (const id of ['user_old_super', 'user_hand', 'user_boot']) {
+    assert(await canOpenAdmin({ userId: id, user: asUser(id) }) === false, `S1c: the saved record ${id} grants nothing: with nothing in the Render settings the site is no longer in the old "saved records decide" mode`)
+  }
+  assert(await canOpenAdmin({ userId: 'user_normal', user: asUser('user_normal') }) === false, 'S1d: an ordinary signed-in user is denied')
+  assert(await allowed({ userId: 'user_old_super', email: 'old@ncj.example' }) === false, 'S1e: the older two-argument check (isAdminUser) agrees: the old super-admin record does not get in')
+
+  // S2: the bootstrap switch left on cannot make a stranger an admin any more
+  setEnv({ ...SHIPPED, ADMIN_BOOTSTRAP_ENABLED: 'true' })
+  reseed([])
+  assert(await canOpenAdmin({ userId: 'user_first_stranger', user: asUser('user_first_stranger') }) === false && fakeCol.docs.length === 0, 'S2a: with the bootstrap switch left on and an empty database, the first stranger is NOT made an admin and nothing is written')
+  assert(await canOpenAdmin({ userId: 'user_owner_any', user: ownerClerk() }) === true, 'S2b: ... while the owner still gets in')
+
+  // S3-S4: look-alikes and addresses that are not confirmed primary addresses never match
+  setEnv({ ...SHIPPED })
+  reseed([])
+  const variants = {
+    'a longer domain': 'gaurav.gemini1992@gmail.com.evil.example',
+    'the same name on another domain': 'gaurav.gemini1992@evil.example',
+    'the googlemail twin': 'gaurav.gemini1992@googlemail.com',
+    'the dot-less twin': 'gauravgemini1992@gmail.com',
+    'a plus tag': 'gaurav.gemini1992+admin@gmail.com',
+    'a longer name': 'xgaurav.gemini1992@gmail.com',
+    'a suffix on the name': 'gaurav.gemini1992x@gmail.com',
+    'a sub-domain': 'gaurav.gemini1992@mail.gmail.com',
+  }
+  for (const [what, address] of Object.entries(variants)) {
+    const u = clerkUser({ id: 'user_variant', emails: [em('idn_1', address, 'verified')] })
+    assert(await canOpenAdmin({ userId: 'user_variant', user: u }) === false, `S3: a verified address that is only ${what} (${address}) is denied: the match is exact`)
+  }
+  for (const status of ['unverified', 'transferable', 'failed', 'expired']) {
+    const u = clerkUser({ id: 'user_imp', emails: [em('idn_1', OWNER, status)] })
+    assert(await canOpenAdmin({ userId: 'user_imp', user: u }) === false, `S4a: the owner address in state "${status}" is never used`)
+  }
+  assert(await canOpenAdmin({ userId: 'user_imp2', user: clerkUser({ id: 'user_imp2', emails: [em('idn_1', OWNER, null)] }) }) === false, 'S4b: ... nor an owner address with no verification record at all')
+  const ownerSecondary = clerkUser({ id: 'user_imp3', primary: 'idn_2', emails: [em('idn_1', OWNER, 'verified'), em('idn_2', 'someone.else@ncj.example', 'verified')] })
+  assert(await canOpenAdmin({ userId: 'user_imp3', user: ownerSecondary }) === false, 'S4c: ... nor a verified owner address that is only a SECONDARY address (the primary one is somebody else\'s)')
+  assert(await canOpenAdmin({ userId: 'user_attacker', user: ownerClerk('user_owner_any') }) === false, 'S4d: a Clerk user object that belongs to a different id than the signed-in one is not used')
+  assert(await canOpenAdmin({ userId: 'user_whoever', user: null }) === false && await canOpenAdmin({ userId: 'user_whoever' }) === false, 'S4e: when the Clerk lookup fails (no user object) the address cannot be matched, and nobody is let in by an error')
+  assert(await canOpenAdmin({ userId: '', user: ownerClerk('') }) === false && await canOpenAdmin({ user: ownerClerk() }) === false, 'S4f: no signed-in id, no Admin, even with the owner address in hand')
+  assert(await allowed({ userId: 'user_attacker3', email: 'attacker@evil.example', spoofed_email: OWNER, adminEmail: OWNER, email2: OWNER }) === false, 'S4g: extra fields carrying the owner address have no effect: only the verified {userId, email} pair is read')
+
+  // S5: the Render list ADDS to the built-in owner; it never replaces it
+  setEnv({ ...SHIPPED, ADMIN_USER_IDS: 'user_partner', ADMIN_EMAILS: 'partner@ncj.example' })
+  reseed([])
+  assert(await canOpenAdmin({ userId: 'user_owner_any', user: ownerClerk() }) === true, 'S5a: with a Render list that names somebody else, the built-in owner still opens Admin')
+  assert(await canOpenAdmin({ userId: 'user_partner', user: null }) === true, 'S5b: ... and a person on the Render list by id opens it too (even when the Clerk lookup fails)')
+  assert(await canOpenAdmin({ userId: 'user_p2', user: asUser('user_p2', 'partner@ncj.example') }) === true, 'S5c: ... and by verified primary address')
+  assert(await canOpenAdmin({ userId: 'user_nobody', user: asUser('user_nobody') }) === false, 'S5d: anybody else is still denied')
+
+  // S6: who may change the admin list: only the owner, and nothing can be added from the browser while the saved list is off
+  setEnv({ ...SHIPPED })
+  reseed([{ userId: 'user_strayAdmin', role: 'super_admin', active: true, source: 'manual' }, { userId: 'user_plain', role: 'admin', active: true, source: 'manual' }])
+  assert(await canManageAdmins({ userId: 'user_owner_any', user: ownerClerk() }) === true, 'S6a: the owner may manage the admin list')
+  assert(await canManageAdmins({ userId: 'user_strayAdmin', user: asUser('user_strayAdmin') }) === false && await canManageAdmins({ userId: 'user_plain', user: asUser('user_plain') }) === false, 'S6b: no saved record, super admin or plain admin, may')
+  const addShipped = await adminUsersService.add({ userId: 'user_new', email: 'new@ncj.example', role: 'super_admin', addedBy: 'user_owner_any' })
+  const roleShipped = await adminUsersService.setRole('user_plain', 'super_admin', 'user_owner_any')
+  assert(addShipped.reason === 'roster_locked' && roleShipped.reason === 'roster_locked' && !fakeCol.docs.some((d) => d.userId === 'user_new') && fakeCol.docs.find((d) => d.userId === 'user_plain').role === 'admin', 'S6c: with nothing set in the Render settings, adding or promoting anyone is refused (roster_locked): the browser can never create a second admin')
+  assert((await adminUsersService.remove('user_strayAdmin', 'user_owner_any')).ok === true && !fakeCol.docs.some((d) => d.userId === 'user_strayAdmin'), 'S6d: ... while clearing out an old record is still allowed')
+  setEnv({ ...SHIPPED, ADMIN_ALLOW_DB_ROSTER: 'true' })
+  reseed([{ userId: 'user_hand', role: 'admin', active: true, source: 'manual' }])
+  assert(await canOpenAdmin({ userId: 'user_hand', user: asUser('user_hand') }) === true && await canOpenAdmin({ userId: 'user_owner_any', user: ownerClerk() }) === true, 'S6e: only with ADMIN_ALLOW_DB_ROSTER=true do saved records open Admin (and the owner still does)')
+
+  // S7: the break-glass switch and what does NOT trigger it
+  for (const off of ['off', 'OFF', ' off ']) {
+    setEnv({ ADMIN_BUILT_IN_OWNER: off, ADMIN_USER_IDS: 'user_boss' })
+    reseed([])
+    assert(await canOpenAdmin({ userId: 'user_owner_any', user: ownerClerk() }) === false, `S7a: ADMIN_BUILT_IN_OWNER="${off}" switches the built-in address off: the owner address alone no longer opens Admin`)
+  }
+  assert(await canOpenAdmin({ userId: 'user_boss', user: null }) === true, 'S7b: ... and the Render list still works')
+  for (const keep of ['', 'false', '0', 'no', 'disabled', 'of', 'true', 'on']) {
+    setEnv({ ADMIN_BUILT_IN_OWNER: keep })
+    reseed([])
+    assert(await canOpenAdmin({ userId: 'user_owner_any', user: ownerClerk() }) === true, `S7c: ADMIN_BUILT_IN_OWNER="${keep}" is not the word "off", so the built-in owner stays in force`)
+  }
+
+  // S8: the Account menu, for two different sign-ins and for the look-alike: Settings for everybody, Admin only for the owner address
+  setEnv({ ...SHIPPED })
+  reseed([{ userId: 'user_old_super', role: 'super_admin', active: true }])
+  const ownerMenu = await menuFor('user_owner_any', ownerClerk())
+  const userMenu = await menuFor('user_normal', asUser('user_normal'))
+  const staleAdminMenu = await menuFor('user_old_super', asUser('user_old_super'))
+  const lookalikeMenu = await menuFor('user_variant', clerkUser({ id: 'user_variant', emails: [em('idn_1', 'gaurav.gemini1992@googlemail.com', 'verified')] }))
+  assert(ownerMenu.join(',') === 'settings,admin', `S8a: signed in as the owner address, the Account menu shows Settings and Admin (${ownerMenu.join(', ')})`)
+  assert(userMenu.join(',') === 'settings', `S8b: an ordinary user sees only Settings (${userMenu.join(', ')})`)
+  assert(staleAdminMenu.join(',') === 'settings' && lookalikeMenu.join(',') === 'settings', 'S8c: neither an old saved admin record nor a look-alike address shows Admin')
+
+  // ============================================================================================================
+  // T: the access report with the built-in owner
+  // ============================================================================================================
+  setEnv({ ...SHIPPED })
+  reseed([{ userId: 'user_stray_1234567890', email: 'stray.person@example.com', role: 'super_admin', active: true, createdAt: '2026-09-01T00:00:00.000Z' }])
+  const repOwner = await describeAdminAccess({ userId: 'user_owner_any', user: ownerClerk() })
+  const repOwnerJson = JSON.stringify(repOwner)
+  assert(repOwner.mode === 'owner_only' && repOwner.you.can_open_admin === true && repOwner.you.via === 'built_in_owner' && repOwner.you.email_verified === true, 'T1: with nothing in the Render settings the report says "owner only" and that the reader got in through the built-in owner address')
+  assert(repOwner.settings.built_in_owner_on === true && repOwner.settings.built_in_owner_masked.length === 1 && /^ga\*+92@gmail\.com$/.test(repOwner.settings.built_in_owner_masked[0]) && repOwner.settings.user_id_count === 0 && repOwner.settings.email_count === 0 && repOwner.settings.masked.length === 0 && repOwner.settings.others_on_render_list === 0, 'T2: it shows the built-in address masked (ga***92@gmail.com), and that the Render list itself is empty')
+  assert(!repOwnerJson.includes('gaurav.gemini1992') && !repOwnerJson.includes('stray.person') && !repOwnerJson.includes('user_owner_any') && !repOwnerJson.includes('user_stray_1234567890'), 'T3: the report still masks every address and id')
+  assert(!repOwner.findings.some((f) => f.severity === 'critical' || f.severity === 'high') && repOwner.findings.some((f) => /ignored/i.test(f.message)), 'T4: nothing critical or high is raised; the old stray record is reported as an ignored leftover')
+  assert(repOwner.list.entries.length === 1 && repOwner.list.entries[0].grants_access === false && /Ignored/.test(repOwner.list.entries[0].note), 'T5: the stray record is listed and marked as granting nothing')
+
+  setEnv({ ...SHIPPED, ADMIN_USER_IDS: 'user_owner_any', ADMIN_EMAILS: OWNER })
+  reseed([])
+  const repOwn = await describeAdminAccess({ userId: 'user_owner_any', user: ownerClerk() })
+  assert(repOwn.mode === 'owner_only' && repOwn.settings.others_on_render_list === 0 && !repOwn.findings.some((f) => f.severity !== 'medium' && f.severity !== undefined && f.severity !== 'info'), 'T6: when the Render list names only the owner (own id and own address) it is still "owner only", and nobody else is counted')
+
+  setEnv({ ...SHIPPED, ADMIN_USER_IDS: 'user_owner_any,user_friend_1234567', ADMIN_EMAILS: `${OWNER},friend@ncj.example` })
+  reseed([])
+  const repOthers = await describeAdminAccess({ userId: 'user_owner_any', user: ownerClerk() })
+  assert(repOthers.mode === 'settings_only' && repOthers.settings.others_on_render_list === 2 && repOthers.findings.some((f) => f.severity === 'high' && /2 other entries/.test(f.message)), 'T7: another id and another address on the Render list are counted and raised as a high finding ("Admin should be only yours")')
+  assert(!JSON.stringify(repOthers).includes('friend@ncj.example') && !JSON.stringify(repOthers).includes('user_friend_1234567'), 'T7b: ... without ever showing them in full')
+
+  setEnv({ ...SHIPPED, ADMIN_USER_IDS: 'user_test' })
+  reseed([])
+  const repStub = await describeAdminAccess({ userId: 'user_test', user: clerkUser({ id: 'user_test', emails: [em('idn_1', 'test@example.com', 'verified')] }) })
+  assert(repStub.mode === 'settings_only' && repStub.you.via === 'settings_user_id' && repStub.settings.others_on_render_list === 0 && repStub.settings.built_in_owner_on === true, 'T8: a reader who is on the Render list by id but is not the owner address sees "settings_only", via the id, with no "others" finding')
+
+  setEnv({ ...SHIPPED, ADMIN_ALLOW_DB_ROSTER: 'true' })
+  reseed([])
+  const repList = await describeAdminAccess({ userId: 'user_owner_any', user: ownerClerk() })
+  assert(repList.mode === 'settings_and_list' && repList.findings.some((f) => f.severity === 'medium' && /ADMIN_ALLOW_DB_ROSTER/.test(f.message)), 'T9: the saved list switched on is reported as "settings_and_list" with a medium finding')
+
+  setEnv({ ADMIN_BUILT_IN_OWNER: 'off', ADMIN_USER_IDS: 'user_boss' })
+  reseed([])
+  const repOff = await describeAdminAccess({ userId: 'user_boss', user: clerkUser({ id: 'user_boss' }) })
+  assert(repOff.mode === 'settings_only' && repOff.settings.built_in_owner_on === false && repOff.settings.built_in_owner_masked.length === 0 && repOff.findings.some((f) => f.severity === 'medium' && /ADMIN_BUILT_IN_OWNER=off/.test(f.message)), 'T10: with the built-in address switched off the report says so (medium finding) and lists no built-in address')
+  setEnv({ ADMIN_BUILT_IN_OWNER: 'off' })
+  reseed([{ userId: 'user_legacy', role: 'admin', active: true }])
+  const repOffNone = await describeAdminAccess({ userId: 'user_legacy', user: clerkUser({ id: 'user_legacy' }) })
+  assert(repOffNone.mode === 'list_only_no_settings' && repOffNone.findings.some((f) => f.severity === 'critical' && /ADMIN_BUILT_IN_OWNER/.test(f.message) && /ADMIN_EMAILS/.test(f.message)), 'T11: switched off AND no Render list is the one critical case, and the message says how to fix it')
+
+  // ============================================================================================================
+  // U: the audit reports and static checks for the built-in owner
+  // ============================================================================================================
+  setEnv({ ...SHIPPED })
+  withAuditDb([{ userId: 'user_old', role: 'super_admin', active: true }])
+  const auditShipped = await securityAudit()
+  assert(auditShipped.admin_built_in_owner_on === true && auditShipped.admin_env_allowlist_configured === true && auditShipped.admin_saved_list_honored === false && auditShipped.admin_roster_granting_count === 0 && !auditShipped.findings.some((f) => f.severity === 'critical'), 'U1: the older audit report, with nothing in the Render settings: built-in owner on, saved list not in use, no saved record grants anything, nothing critical')
+  assert(auditShipped.findings.some((f) => /ignored/.test(f.message) && /owner address/.test(f.message)), 'U2: ... and the old record is reported as an ignored leftover in the new wording')
+  const readyShipped = await betaReadiness()
+  assert(checkNamed(readyShipped, REACH).status === 'PASS' && /built-in owner address/.test(checkNamed(readyShipped, REACH).detail) && checkNamed(readyShipped, POSTURE).status === 'PASS', 'U3: beta readiness passes the admin checks because of the built-in owner address')
+  setEnv({ ADMIN_BUILT_IN_OWNER: 'off' })
+  withAuditDb([])
+  const auditOff = await securityAudit()
+  assert(auditOff.admin_built_in_owner_on === false && auditOff.findings.some((f) => f.severity === 'critical' && /ADMIN_BUILT_IN_OWNER/.test(f.message)), 'U4: switched off with no Render list, the older audit raises the critical finding and names ADMIN_BUILT_IN_OWNER')
+  global[GLOBAL_KEY].db = keepDb
+
+  // Static: the built-in address lives in exactly one place, is frozen, and its setting is read in exactly one place
+  const ownerDefs = []
+  const ownerSettingReaders = []
+  const ownerSettingMentions = []
+  for (const f of scanned) {
+    const text = readFileSync(f, 'utf8')
+    if (/BUILT_IN_OWNER_EMAILS\s*=/.test(text)) ownerDefs.push(f.slice(root.length + 1))
+    if (/\benv\.ADMIN_BUILT_IN_OWNER\b|\benv\[\s*['"]ADMIN_BUILT_IN_OWNER['"]\s*\]/.test(text)) ownerSettingReaders.push(f.slice(root.length + 1))
+    if (/ADMIN_BUILT_IN_OWNER/.test(text)) ownerSettingMentions.push(f.slice(root.length + 1))
+  }
+  assert(ownerDefs.join(',') === 'services/admin/admin-users.service.js', `U5: the built-in owner list is defined in exactly one file: ${ownerDefs.join(', ')}`)
+  const { BUILT_IN_OWNER_EMAILS } = await import('../../services/admin/admin-users.service.js')
+  assert(Object.isFrozen(BUILT_IN_OWNER_EMAILS) && BUILT_IN_OWNER_EMAILS.length === 1 && BUILT_IN_OWNER_EMAILS[0] === OWNER, 'U6: it is frozen and holds exactly one address, the owner\'s')
+  assert(ownerSettingReaders.join(',') === 'services/admin/admin-users.service.js', `U7: ADMIN_BUILT_IN_OWNER is read from the environment only by the one settings reader (${ownerSettingReaders.join(', ')}); other files only mention it in wording (${ownerSettingMentions.filter((f) => !ownerSettingReaders.includes(f)).join(', ')})`)
+  assert(!/process\.env\.ADMIN_BUILT_IN_OWNER|env\.ADMIN_BUILT_IN_OWNER/.test(readFileSync(new URL('../../services/admin/admin-access.js', import.meta.url), 'utf8')) && !/process\.env\.ADMIN_BUILT_IN_OWNER|env\.ADMIN_BUILT_IN_OWNER/.test(readFileSync(new URL('../../services/security/audit.js', import.meta.url), 'utf8')), 'U8: the report and the audit take the built-in setting from readAdminEnv(), never from the environment themselves')
+
+  // Static: nothing keeps the answer to "may this person see Admin" around for the next person
+  const shellSrc = readFileSync(new URL('../../packages/ui/layout/Shell.jsx', import.meta.url), 'utf8')
+  assert(/fetch\('\/api\/me\/is-admin',\s*\{\s*cache:\s*'no-store'\s*\}\)/.test(shellSrc) && /useUser\(\)/.test(shellSrc) && /\[signedInId\]/.test(shellSrc) && /setIsAdmin\(false\)\s*\n\s*if \(!signedInId\)/.test(shellSrc), 'U9: the menu asks again whenever the signed-in person changes, resets to "no" first, and never uses a cached answer')
+  assert(/route === '\/me\/is-admin'[\s\S]{0,500}Cache-Control': 'no-store'/.test(routeSrc) && /route === '\/admin\/access-report'[^\n]*Cache-Control': 'no-store'/.test(routeSrc), 'U10: /me/is-admin and /admin/access-report are answered with Cache-Control: no-store')
 
   restoreEnv()
   if (failures > 0) {

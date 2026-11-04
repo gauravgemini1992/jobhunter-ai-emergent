@@ -1,6 +1,7 @@
 'use client'
 // v3.9.2 — Cinematic Career OS Shell. Feedback moved to right-side Messenger (in dashboard layout).
 import { useEffect, useState } from 'react'
+import { useUser } from '@clerk/nextjs'
 import { Sidebar } from './Sidebar'
 import { Topbar } from './Topbar'
 import { CareerHealthProvider } from '@/packages/ui/os/CareerHealth'
@@ -23,15 +24,25 @@ export function Shell({ children }) {
   // real admin briefly not seeing "Admin" for the ~1 request this takes is
   // the safe direction of that gap; a non-admin ever seeing it, even for a
   // moment, is not.
+  //
+  // Nov 2026: the answer is asked again whenever the signed-in person changes
+  // (signing out and in as somebody else, or switching account, in the same
+  // browser tab), and is reset to false the moment it changes, so one person's
+  // "yes" can never stay on screen for the next person. The request is never
+  // cached (cache: 'no-store' here, Cache-Control: no-store on the route).
+  const { user } = useUser()
+  const signedInId = user?.id || ''
   const [isAdmin, setIsAdmin] = useState(false)
   useEffect(() => {
+    setIsAdmin(false)
+    if (!signedInId) return undefined
     let cancelled = false
-    fetch('/api/me/is-admin')
+    fetch('/api/me/is-admin', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { is_admin: false }))
       .then((d) => { if (!cancelled) setIsAdmin(d?.is_admin === true) })
       .catch(() => { if (!cancelled) setIsAdmin(false) })
     return () => { cancelled = true }
-  }, [])
+  }, [signedInId])
 
   return (
     <CareerHealthProvider>

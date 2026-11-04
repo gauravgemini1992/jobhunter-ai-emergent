@@ -6,10 +6,11 @@ import { AdminSectionHeader } from '@/packages/ui/admin/primitives'
 import { Badge } from '@/components/ui/badge'
 
 const SETTINGS = [
-  { key: 'ADMIN_USER_IDS', purpose: 'Clerk user IDs allowed into /admin (comma-separated). While this or ADMIN_EMAILS is set, it is the only way in.' },
-  { key: 'ADMIN_EMAILS', purpose: 'Addresses allowed into /admin (comma-separated). Counts only if it is the primary address on the account and the sign-in provider has verified it.' },
+  { key: 'ADMIN_USER_IDS', purpose: 'Only to let someone besides the owner into /admin: their Clerk user IDs (comma-separated). The owner address is built in and always allowed. See Admin Access.' },
+  { key: 'ADMIN_EMAILS', purpose: 'Only to let someone besides the owner into /admin: their addresses (comma-separated). Counts only if it is the primary address on the account and the sign-in provider has verified it.' },
   { key: 'ADMIN_ALLOW_DB_ROSTER', purpose: 'Leave unset. Only the exact value true lets saved admin records open /admin as well. See Admin Access.' },
-  { key: 'ADMIN_BOOTSTRAP_ENABLED', purpose: 'Leave unset. First-set-up switch; only works while no admin list exists. See Admin Access.' },
+  { key: 'ADMIN_BOOTSTRAP_ENABLED', purpose: 'Leave unset. Old first-set-up switch; it can no longer make anyone an admin. See Admin Access.' },
+  { key: 'ADMIN_BUILT_IN_OWNER', purpose: 'Leave unset. Only the word off switches the built-in owner address off (break-glass). See Admin Access.' },
   { key: 'OPENAI_API_KEY', purpose: 'OpenAI direct key.' },
   { key: 'GEMINI_API_KEY', purpose: 'Gemini direct key.' },
   { key: 'EMBEDDING_MODEL', purpose: 'Embedding model used by Semantic ATS (default text-embedding-3-small).' },

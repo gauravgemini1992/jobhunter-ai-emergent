@@ -3,8 +3,8 @@
 //
 // It shows the answer the app itself gives (GET /api/admin/access-report, built by services/admin/admin-access.js from the same
 // settings reader the gate uses), so what you read here can never disagree with who is really let in. Every address and id is
-// partly hidden. Nobody can be added or removed from this page: the list lives in the Render settings, and the rules are written
-// down in docs/admin-access.md.
+// partly hidden. Nobody can be added or removed from this page: the owner's own address is built into the code, any further names
+// live in the Render settings, and the rules are written down in docs/admin-access.md.
 import { useCallback, useEffect, useState } from 'react'
 import { ShieldCheck, RefreshCw, Loader2, CheckCircle2, AlertTriangle, KeyRound, Database } from 'lucide-react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
@@ -14,24 +14,30 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/packages/utils/cn'
 
 const MODES = {
+  owner_only: {
+    title: 'Only you, the owner, can open Admin',
+    text: 'Your own address is built in and nobody else is let in. Saved records are ignored, and nobody can be added from the browser. This is the safest setup.',
+    tone: 'good',
+  },
   settings_only: {
-    title: 'Only the Render list can open Admin',
-    text: 'Saved records are ignored, and nobody can be added from the browser. This is the safest setup.',
+    title: 'Only the owner and the Render list can open Admin',
+    text: 'Saved records are ignored, and nobody can be added from the browser. Everybody named on the Render list below can open Admin, so check that each one is meant to.',
     tone: 'good',
   },
   settings_and_list: {
-    title: 'The Render list and the saved list can both open Admin',
-    text: 'ADMIN_ALLOW_DB_ROSTER=true is set in the Render settings. Remove that setting to make the Render list the only way in.',
+    title: 'The owner, the Render list and the saved list can all open Admin',
+    text: 'ADMIN_ALLOW_DB_ROSTER=true is set in the Render settings. Remove that setting to make the owner address and the Render list the only ways in.',
     tone: 'warn',
   },
   list_only_no_settings: {
-    title: 'No Render list is set',
-    text: 'Right now saved records decide who gets in, and old ones may still work. Set ADMIN_EMAILS to your own address in the Render settings.',
+    title: 'No owner address and no Render list are in force',
+    text: 'The built-in owner address is switched off and no Render list is set, so saved records decide who gets in, and old ones may still work. Remove ADMIN_BUILT_IN_OWNER, or set ADMIN_EMAILS to your own address in the Render settings.',
     tone: 'bad',
   },
 }
 
 const VIA = {
+  built_in_owner: 'Your verified primary e-mail address is the built-in owner address, so you are let in whatever the Render settings say.',
   settings_user_id: 'Your sign-in id is on the Render list (ADMIN_USER_IDS).',
   settings_email: 'Your verified primary e-mail address is on the Render list (ADMIN_EMAILS).',
   saved_record: 'A saved admin record names you, and the saved list is switched on.',
@@ -150,6 +156,20 @@ export default function AdminAccessPage() {
               </div>
             </div>
 
+            <div className="mt-4 text-xs uppercase tracking-wider text-muted-foreground">Always allowed, built in</div>
+            {report.settings.built_in_owner_on ? (
+              <div className="mt-2" data-testid="access-built-in">
+                <div className="flex flex-wrap gap-2">
+                  {(report.settings.built_in_owner_masked || []).map((m, i) => <Chip key={`${m}-${i}`}>{m}</Chip>)}
+                </div>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Only this exact address, as the confirmed primary address on a sign-in, is let in whatever the Render settings say. Nobody else is.
+                </p>
+              </div>
+            ) : (
+              <p className="mt-2 text-sm text-amber-200" data-testid="access-built-in">Switched off (ADMIN_BUILT_IN_OWNER=off). Only the Render list can open Admin.</p>
+            )}
+
             <div className="mt-4 text-xs uppercase tracking-wider text-muted-foreground">On the Render list ({listed})</div>
             {report.settings.masked.length > 0 ? (
               <div className="mt-2 flex flex-wrap gap-2" data-testid="access-render-list">
@@ -167,6 +187,10 @@ export default function AdminAccessPage() {
                 <span className="text-muted-foreground">Saved list switched on (ADMIN_ALLOW_DB_ROSTER)</span>
                 <Badge className={report.settings.saved_list_switched_on ? SEVERITY.medium : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25'}>{report.settings.saved_list_switched_on ? 'On' : 'Off'}</Badge>
               </div>
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-border/30 bg-background/40 p-3">
+                <span className="text-muted-foreground">Built-in owner address (ADMIN_BUILT_IN_OWNER)</span>
+                <Badge className={report.settings.built_in_owner_on ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25' : SEVERITY.medium} data-testid="access-built-in-badge">{report.settings.built_in_owner_on ? 'In force' : 'Switched off'}</Badge>
+              </div>
             </div>
           </GlassCard>
 
@@ -174,7 +198,7 @@ export default function AdminAccessPage() {
             <div className="text-sm font-semibold">Things to check</div>
             {findings.length === 0 ? (
               <p className="mt-2 flex items-center gap-2 text-sm text-emerald-300" data-testid="access-no-findings">
-                <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> Nothing to fix. Only the people on the Render list can open Admin.
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> Nothing to fix. Only the owner address and the people on the Render list can open Admin.
               </p>
             ) : (
               <ul className="mt-3 space-y-2">
@@ -221,7 +245,7 @@ export default function AdminAccessPage() {
           </GlassCard>
 
           <p className="text-xs leading-relaxed text-muted-foreground" data-testid="access-footnote">
-            To change who can open Admin, edit ADMIN_EMAILS or ADMIN_USER_IDS in the Render settings and redeploy (about six minutes). This page cannot add or remove anyone, on purpose.
+            To let someone besides you open Admin, edit ADMIN_EMAILS or ADMIN_USER_IDS in the Render settings and redeploy (about six minutes); your own address is built into the code. This page cannot add or remove anyone, on purpose.
             {report.generated_at ? ` Checked ${when(report.generated_at)}.` : ''}
           </p>
         </>

@@ -2,12 +2,15 @@
 // drift apart. The rules (and why) are in docs/admin-access.md and tests/security/admin-authorization.mjs:
 //   * The identity comes only from Clerk (the signed-in id, and the Clerk user object for that same id). Nothing from a visitor's
 //     request ever reaches this module.
-//   * An e-mail address can match the settings list only if it is the person's PRIMARY address and Clerk has VERIFIED it.
-//     An address that was never confirmed, or is not the primary one, is never used. The id list does not depend on e-mail at all.
+//   * The owner's own address is built in (BUILT_IN_OWNER_EMAILS in admin-users.service.js): signed in with that address, as the
+//     verified primary address, the owner can always open Admin, and with nothing else set nobody else can.
+//   * An e-mail address can match the built-in owner or the settings list only if it is the person's PRIMARY address and Clerk has
+//     VERIFIED it. An address that was never confirmed, or is not the primary one, is never used. The id list does not depend on
+//     e-mail at all.
 //   * Only the owner (named in the Render settings), or, when the saved list is in use, a saved super admin, can change who is on
 //     the saved list.
 import {
-  readAdminEnv, matchesEnvAllowlist, savedListIsHonored, isGrant,
+  readAdminEnv, matchesEnvAllowlist, savedListIsHonored, isGrant, isBuiltInOwnerEmail,
   isAdminUser, isSuperAdminUser, adminUsersService,
 } from './admin-users.service.js'
 
@@ -65,7 +68,7 @@ export function maskId(value) {
 function noteFor(doc, honored) {
   if (honored && isGrant(doc)) return 'Lets this person open Admin (the saved list is in use).'
   if (doc.source === 'env') return 'Only a mirror of the Render settings list. It grants nothing by itself.'
-  if (!honored) return 'Ignored: the Render settings name who can open Admin, so saved records grant nothing.'
+  if (!honored) return 'Ignored: the owner address and the Render settings decide who can open Admin, so saved records grant nothing.'
   if (doc.active === false) return 'Switched off.'
   if (doc.role !== 'admin' && doc.role !== 'super_admin') return 'Ignored: not an admin role.'
   return 'Not granting access.'
@@ -93,14 +96,35 @@ export async function describeAdminAccess({ userId, user } = {}) {
   const byRecord = honored && roster.some((doc) => doc.userId === userId && isGrant(doc))
   let via = 'none'
   if (userId && settings.userIds.includes(userId)) via = 'settings_user_id'
+  else if (isBuiltInOwnerEmail(verified, settings)) via = 'built_in_owner'
   else if (matchesEnvAllowlist({ userId, email: verified }, settings)) via = 'settings_email'
   else if (byRecord) via = 'saved_record'
 
-  const mode = settings.configured ? (settings.allowSavedList ? 'settings_and_list' : 'settings_only') : 'list_only_no_settings'
+  // Who else the Render list lets in besides the person reading this (and the built-in owner address): the owner wants Admin to be
+  // theirs alone, so every other entry is worth a look. Only counts are reported; the entries themselves are in settings.masked.
+  const mine = new Set([verified, rawPrimary].map((v) => String(v || '').trim().toLowerCase()).filter(Boolean))
+  const othersOnList = settings.userIds.filter((id) => id !== userId).length
+    + settings.listedEmails.filter((e) => !settings.builtInEmails.includes(e) && !mine.has(e)).length
+  const viewerIsOwner = isBuiltInOwnerEmail(verified, settings)
+
+  // owner_only: the reader is signed in as the built-in owner, the Render list names nobody else, and the saved list is off, so
+  // the owner is the only person who can open Admin. settings_only: anything else with the saved list off (the Render list also
+  // names somebody else, or the reader is not the built-in owner). settings_and_list as before. list_only_no_settings is now
+  // reachable only with ADMIN_BUILT_IN_OWNER=off, because the built-in owner address always counts otherwise.
+  let mode
+  if (!settings.configured) mode = 'list_only_no_settings'
+  else if (settings.allowSavedList) mode = 'settings_and_list'
+  else if (viewerIsOwner && othersOnList === 0) mode = 'owner_only'
+  else mode = 'settings_only'
 
   const findings = []
   if (!settings.configured) {
-    findings.push({ severity: 'critical', message: 'No admin list is set in the Render settings. Add ADMIN_EMAILS (your own address) or ADMIN_USER_IDS (your Clerk user id). Until then, admin access depends on saved records, which may include old ones.' })
+    findings.push({ severity: 'critical', message: 'No admin list is set in the Render settings and the built-in owner address is switched off (ADMIN_BUILT_IN_OWNER=off). Add ADMIN_EMAILS (your own address) or ADMIN_USER_IDS (your Clerk user id), or remove ADMIN_BUILT_IN_OWNER. Until then, admin access depends on saved records, which may include old ones.' })
+  } else if (!settings.ownerPinned) {
+    findings.push({ severity: 'medium', message: 'The built-in owner address is switched off (ADMIN_BUILT_IN_OWNER=off), so only the Render list can open Admin. Remove that setting to make the owner address count again.' })
+  }
+  if (othersOnList > 0) {
+    findings.push({ severity: 'high', message: `${othersOnList} other ${othersOnList === 1 ? 'entry' : 'entries'} on the Render admin list can open Admin as well as you. If Admin should be only yours, remove ${othersOnList === 1 ? 'it' : 'them'} from ADMIN_USER_IDS / ADMIN_EMAILS in the Render settings.` })
   }
   if (settings.bootstrap) {
     findings.push({ severity: 'high', message: 'ADMIN_BOOTSTRAP_ENABLED=true is switched on in the Render settings. Remove it: it is only meant for the very first set-up.' })
@@ -114,14 +138,10 @@ export async function describeAdminAccess({ userId, user } = {}) {
   }
   const ignored = entries.filter((e) => !e.grants_access && e.source !== 'env' && !honored).length
   if (ignored > 0) {
-    findings.push({ severity: 'medium', message: `${ignored} older saved admin record(s) are ignored because the Render settings name who can open Admin. They grant nothing; the owner can remove them.` })
-  }
-  const listed = settings.userIds.length + settings.emails.length
-  if (listed > 3) {
-    findings.push({ severity: 'medium', message: `${listed} entries are on the Render admin list. Check that they are all yours.` })
+    findings.push({ severity: 'medium', message: `${ignored} older saved admin record(s) are ignored because the owner address and the Render settings decide who can open Admin. They grant nothing; the owner can remove them.` })
   }
   if (!verified && rawPrimary && settings.emails.includes(String(rawPrimary).trim().toLowerCase())) {
-    findings.push({ severity: 'high', message: 'Your primary e-mail address is on the Render admin list but Clerk has not verified it, so it is not accepted. Verify it in your account, or add your Clerk user id to ADMIN_USER_IDS.' })
+    findings.push({ severity: 'high', message: 'Your primary e-mail address is on the admin list but Clerk has not verified it, so it is not accepted. Verify it in your account, or add your Clerk user id to ADMIN_USER_IDS.' })
   }
 
   return {
@@ -129,9 +149,13 @@ export async function describeAdminAccess({ userId, user } = {}) {
     mode,
     settings: {
       configured: settings.configured,
+      // What the Render list itself names (the built-in owner address is reported separately, below).
       user_id_count: settings.userIds.length,
-      email_count: settings.emails.length,
-      masked: [...settings.emails.map(maskEmail), ...settings.userIds.map(maskId)],
+      email_count: settings.listedEmails.length,
+      masked: [...settings.listedEmails.map(maskEmail), ...settings.userIds.map(maskId)],
+      others_on_render_list: othersOnList,
+      built_in_owner_on: settings.ownerPinned,
+      built_in_owner_masked: settings.builtInEmails.map(maskEmail),
       bootstrap_flag_on: settings.bootstrap,
       saved_list_switched_on: settings.allowSavedList,
     },

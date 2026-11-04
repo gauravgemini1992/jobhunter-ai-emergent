@@ -1760,7 +1760,7 @@ async function handler(request, { params }) {
         await auditLog({ userId, action: 'admin.roster_denied', resource: route, ip: clientIp(request), userAgent: request.headers.get('user-agent') })
         return cors(NextResponse.json({ error: 'Only a super admin can change who has admin access.' }, { status: 403 }))
       }
-      if (route === '/admin/access-report' && method === 'GET') return cors(NextResponse.json(await describeAdminAccess({ userId, user })))
+      if (route === '/admin/access-report' && method === 'GET') return cors(NextResponse.json(await describeAdminAccess({ userId, user }), { headers: { 'Cache-Control': 'no-store' } }))
       // ---- Admin: Applications (how much Apply is used; read-only, people shown masked; see services/admin/apply-activity.js) ----
       if (route === '/admin/applications/activity' && method === 'GET') {
         const { applyActivityReport } = await import('@/services/admin/apply-activity')
@@ -2104,7 +2104,8 @@ async function handler(request, { params }) {
     if (route === '/me/is-admin' && method === 'GET') {
       let user = null
       try { user = await currentUser() } catch { user = null }
-      return cors(NextResponse.json({ is_admin: await canOpenAdmin({ userId, user }) }))
+      // The answer belongs to this one signed-in person, right now: no browser, proxy or CDN may keep it for somebody else.
+      return cors(NextResponse.json({ is_admin: await canOpenAdmin({ userId, user }) }, { headers: { 'Cache-Control': 'no-store' } }))
     }
     // The person's own details: the welcome step, the Settings card and the offers switch (see services/users/me-profile-route.js).
     // The id is always the verified session's; nothing in the body is read as an id, an e-mail address, a plan or an admin flag.

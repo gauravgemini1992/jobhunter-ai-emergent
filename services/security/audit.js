@@ -88,17 +88,19 @@ export async function securityAudit() {
     findings.push({ severity: 'high', message: 'ADMIN_BOOTSTRAP_ENABLED=true is currently set. Turn this off: it is only meant for the very first set-up, and it only ever works while no admin list is set in the Render settings.' })
   }
   if (!envAllowlistConfigured) {
-    findings.push({ severity: 'critical', message: 'No admin list (ADMIN_EMAILS or ADMIN_USER_IDS) is set in the Render settings, so admin access depends on saved records, which may include old ones. Set it to your own address.' })
+    findings.push({ severity: 'critical', message: 'No admin list (ADMIN_EMAILS or ADMIN_USER_IDS) is set in the Render settings and the built-in owner address is switched off (ADMIN_BUILT_IN_OWNER=off), so admin access depends on saved records, which may include old ones. Set ADMIN_EMAILS to your own address, or remove ADMIN_BUILT_IN_OWNER.' })
   }
   if (savedListHonored && grantingRecords > 5) {
     findings.push({ severity: 'medium', message: `${grantingRecords} saved admin records can open Admin — confirm all are still intended.` })
   }
   if (!savedListHonored && adminRoster.length > 0) {
-    findings.push({ severity: 'medium', message: `${adminRoster.length} saved admin record(s) exist but are ignored, because the Render settings name who can open Admin. They grant nothing.` })
+    findings.push({ severity: 'medium', message: `${adminRoster.length} saved admin record(s) exist but are ignored, because the owner address and the Render settings decide who can open Admin. They grant nothing.` })
   }
 
   return {
     admin_bootstrap_enabled: bootstrapEnabled,
+    admin_built_in_owner_on: adminSettings.ownerPinned,
+    // "In force" rather than "set in Render": with the built-in owner address on this is always true.
     admin_env_allowlist_configured: envAllowlistConfigured,
     admin_saved_list_honored: savedListHonored,
     admin_roster: adminRoster,
@@ -148,10 +150,11 @@ export async function betaReadiness() {
     ? await db.collection('admin_users').find({}).project({ _id: 0, role: 1, active: 1, source: 1 }).toArray().catch(() => [])
     : []
   const adminCount = savedRecords.filter(isGrant).length
+  const renderListed = adminSettings.userIds.length + adminSettings.listedEmails.length > 0
   push('At least one admin can reach /admin/*', (envAllowlistConfigured || adminCount > 0) ? 'PASS' : 'FAIL',
-    envAllowlistConfigured ? 'Render admin list configured' : (adminCount > 0 ? `${adminCount} saved admin record(s) can open Admin` : 'no admin list in the Render settings and no saved admin records — admin routes are unreachable without bootstrap'))
-  push('Admin access is limited to the Render list (default-deny posture)', envAllowlistConfigured ? 'PASS' : 'WARNING',
-    envAllowlistConfigured ? '' : 'ADMIN_EMAILS / ADMIN_USER_IDS is not set — admin access depends on saved records. Set it to your own address.')
+    envAllowlistConfigured ? (renderListed ? 'Render admin list configured' : 'the built-in owner address can open Admin') : (adminCount > 0 ? `${adminCount} saved admin record(s) can open Admin` : 'no admin list in the Render settings, the built-in owner address is switched off and there are no saved admin records — admin routes are unreachable without bootstrap'))
+  push('Admin access is limited to the owner and the Render list (default-deny posture)', envAllowlistConfigured ? 'PASS' : 'WARNING',
+    envAllowlistConfigured ? '' : 'The built-in owner address is switched off (ADMIN_BUILT_IN_OWNER=off) and ADMIN_EMAILS / ADMIN_USER_IDS is not set — admin access depends on saved records. Set ADMIN_EMAILS to your own address, or remove ADMIN_BUILT_IN_OWNER.')
 
   const bootstrapEnabled = adminSettings.bootstrap
   push('Admin bootstrap is off (default-deny posture)', bootstrapEnabled ? 'WARNING' : 'PASS',

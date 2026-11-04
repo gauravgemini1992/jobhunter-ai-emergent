@@ -111,9 +111,12 @@ class FakeDb {
   collection(name) { if (name !== 'admin_users') throw new Error(`unexpected collection "${name}"`); return this.col }
 }
 process.env.MONGO_URL = 'mongodb://fake-for-admin-config-ownership-test/'
-global.__jobhunter_mongo__ = { client: null, db: new FakeDb(new FakeAdminUsersCollection([{ userId: 'user_real_admin', role: 'admin', active: true }])), indexed: true }
-delete process.env.ADMIN_USER_IDS
+global.__jobhunter_mongo__ = { client: null, db: new FakeDb(new FakeAdminUsersCollection([{ userId: 'user_real_admin', role: 'admin', active: true }, { userId: 'user_old_record', role: 'super_admin', active: true }])), indexed: true }
+// Nov 2026: the owner's address is built in, so there is no longer a "no Render list, saved records work" mode to test here. The genuine
+// admin of this test is on the Render list (ADMIN_USER_IDS); the saved records are only records and grant nothing.
+process.env.ADMIN_USER_IDS = 'user_real_admin'
 delete process.env.ADMIN_EMAILS
+delete process.env.ADMIN_BUILT_IN_OWNER
 
 const { canOpenAdmin } = await import('../../services/admin/admin-access.js')
 // The gate takes the signed-in id and the Clerk user object for that same id; a verified primary address is built the way Clerk reports one.
@@ -123,7 +126,9 @@ function clerkUser(userId, email) {
 }
 async function canReachAdminConfig({ userId, email }) { return !!(await canOpenAdmin({ userId, user: clerkUser(userId, email) })) }
 
-assert(await canReachAdminConfig({ userId: 'user_real_admin', email: 'admin@ncj.example' }) === true, 'F1: a genuine admin_users record (role=admin, active=true) is granted access by the exact canOpenAdmin gate the /admin/config route uses (no Render list is set in this test, so saved records work)')
+assert(await canReachAdminConfig({ userId: 'user_real_admin', email: 'admin@ncj.example' }) === true, 'F1: the genuine admin named on the Render list (ADMIN_USER_IDS) is granted access by the exact canOpenAdmin gate the /admin/config route uses')
+assert(await canReachAdminConfig({ userId: 'user_owner_signed_in', email: 'gaurav.gemini1992@gmail.com' }) === true, 'F1b: the owner, signed in with the built-in owner address (verified primary), is granted access by the same gate whatever the Render settings say')
+assert(await canReachAdminConfig({ userId: 'user_old_record', email: 'old.record@ncj.example' }) === false, 'F1c: an old saved super-admin record grants nothing: only the owner address and the Render list open /admin/config')
 assert(await canReachAdminConfig({ userId: 'user_random_normal', email: 'normal@ncj.example' }) === false, 'F2: a normal, unlisted user is denied access to the same check — cannot reach POST /admin/config to rewrite interview/applications/offers config')
 assert(await canReachAdminConfig({ userId: 'user_random_normal', email: 'normal@ncj.example', role: 'admin', active: true, isAdmin: true }) === false, 'F3: a non-admin cannot self-grant access by attaching forged admin-shaped fields to the identity object passed in — canOpenAdmin() only ever reads {userId, user} and takes the address only from a verified primary email (see admin-authorization.mjs sections M and P for the structural proof)')
 

@@ -97,6 +97,28 @@ test.describe('admin nav visibility', () => {
     await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0)
   })
 
+  test('the Admin check is asked fresh and is never answered from a cache', async ({ page }) => {
+    // Nov 2026: one person's "yes" must never be served to the next person. The page asks with cache: 'no-store', and asks once per
+    // signed-in person, not once per component. (A request answered by page.route never reaches the browser's HTTP cache, so the
+    // fetch options themselves are what is recorded here.)
+    await page.addInitScript(() => {
+      window.__isAdminAsks = []
+      const original = window.fetch
+      window.fetch = function (input, init) {
+        const url = typeof input === 'string' ? input : (input && input.url) || ''
+        if (url.includes('/api/me/is-admin')) window.__isAdminAsks.push({ cache: (init && init.cache) || (input && input.cache) || 'default' })
+        return original.apply(this, arguments)
+      }
+    })
+    await mockIsAdmin(page, false)
+    await page.goto('/dashboard')
+    await expect(page.getByRole('link', { name: 'Settings', exact: true })).toBeVisible({ timeout: 10000 })
+    await expect.poll(() => page.evaluate(() => window.__isAdminAsks.length), { timeout: 10000 }).toBeGreaterThan(0)
+    const asks = await page.evaluate(() => window.__isAdminAsks)
+    expect(asks.length, 'asked once for the one signed-in person').toBe(1)
+    expect(asks[0].cache, 'never answered from a cache').toBe('no-store')
+  })
+
   test('the mobile navigation drawer applies the same admin gating as the desktop sidebar', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 }) // below the lg breakpoint — MobileNav's drawer, not Sidebar
     await mockIsAdmin(page, false)

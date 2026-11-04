@@ -86,7 +86,7 @@ Stored in the production secret manager (Vercel/Cloud env, never in git).
 - [ ] Domain registrar 2FA on both founders
 - [ ] Domain DNS backup export saved off-cloud (Google Drive + local)
 - [ ] Clerk backup admin owner is not the primary founder account
-- [ ] Render `ADMIN_EMAILS` (owner's verified primary address) and/or `ADMIN_USER_IDS` name only the owner; `ADMIN_BOOTSTRAP_ENABLED` and `ADMIN_ALLOW_DB_ROSTER` are not set; Admin → Admin Access shows nothing to fix (see `docs/admin-access.md`)
+- [ ] The owner's address is built into the code (`BUILT_IN_OWNER_EMAILS`); Render `ADMIN_EMAILS` / `ADMIN_USER_IDS` are empty or name only people the owner wants in Admin; `ADMIN_BOOTSTRAP_ENABLED`, `ADMIN_ALLOW_DB_ROSTER` and `ADMIN_BUILT_IN_OWNER` are not set; Admin → Admin Access says "Only you, the owner, can open Admin" and shows nothing to fix (see `docs/admin-access.md`)
 - [ ] Vercel/host account 2FA on both founders
 - [ ] Zoho mailbox reviewed monthly: the aliases, the folders and the incoming filters (send one test mail to an address per folder and check it lands there)
 
