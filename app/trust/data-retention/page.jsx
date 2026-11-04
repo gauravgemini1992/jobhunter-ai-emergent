@@ -1,7 +1,7 @@
 import { TrustPageShell } from '../TrustShell'
 import { BUSINESS } from '@/packages/seo/business'
 
-export const metadata = { title: 'Data Retention · Not Cooked Jobs' }
+export const metadata = { title: 'Data Retention' }
 
 // Keep this page in step with the "How long we keep data" section of the Privacy Policy (packages/seo/policies/privacy.js), which reads the
 // automatic deletion times from services/maintenance/retention.policy.js. Say nothing here that the app does not do: there is no

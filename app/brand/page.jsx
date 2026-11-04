@@ -4,11 +4,11 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Brand Guidelines · Voice, Logo, Colour, Type · Not Cooked Jobs',
+  title: 'Brand Guidelines',
   description: 'The public brand guidelines for Not Cooked Jobs — logo usage, colour tokens, typography, voice, and downloadable brand assets.',
   alternates: { canonical: '/brand' },
-  openGraph: { title: 'Brand Guidelines · Not Cooked Jobs', description: 'Public brand guidelines and downloadable assets.', url: `${BASE}/brand`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og/brand.png`, width: 1200, height: 630, alt: 'Brand Guidelines' }] },
-  twitter: { card: 'summary_large_image', title: 'Brand Guidelines · Not Cooked Jobs' },
+  openGraph: { title: 'Brand Guidelines · Not Cooked Jobs', description: 'Public brand guidelines and downloadable assets.', url: `${BASE}/brand`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Brand Guidelines' }] },
+  twitter: { card: 'summary_large_image', title: 'Brand Guidelines · Not Cooked Jobs', images: ['/og-default.png'] },
   keywords: ['brand guidelines', 'brand assets', 'logo', 'colours', 'typography', 'notcookedjobs brand'],
 }
 

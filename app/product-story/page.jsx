@@ -4,11 +4,11 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'The Product Story · From resume tool to Career OS — Not Cooked Jobs',
+  title: 'The Product Story',
   description: 'How Not Cooked Jobs went from a small resume-parsing tool to a full AI Career Operating System. The design principles, engineering choices, and the moment we knew.',
   alternates: { canonical: '/product-story' },
-  openGraph: { title: 'The Product Story · Not Cooked Jobs', description: 'The design principles behind the AI Career OS.', url: `${BASE}/product-story`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og/product-story.png`, width: 1200, height: 630, alt: 'Product story — Not Cooked Jobs' }] },
-  twitter: { card: 'summary_large_image', title: 'The Product Story · Not Cooked Jobs', description: 'From resume tool to Career Operating System.' },
+  openGraph: { title: 'The Product Story · Not Cooked Jobs', description: 'The design principles behind the AI Career OS.', url: `${BASE}/product-story`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Product story — Not Cooked Jobs' }] },
+  twitter: { card: 'summary_large_image', title: 'The Product Story · Not Cooked Jobs', description: 'From resume tool to Career Operating System.', images: ['/og-default.png'] },
   keywords: ['product story', 'notcookedjobs journey', 'career os origin', 'design principles'],
 }
 

@@ -11,10 +11,10 @@ import { COURSES } from '@/content/courses'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Search everything · Not Cooked Jobs',
+  title: 'Search everything',
   description: 'Search across every essay, tool, use case, blueprint, comparison, and Academy program on Not Cooked Jobs.',
   alternates: { canonical: '/search' },
-  openGraph: { title: 'Search · Not Cooked Jobs', description: 'One search, every marketing surface.', url: `${BASE}/search`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Search · Not Cooked Jobs', description: 'One search, every marketing surface.', url: `${BASE}/search`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   robots: { index: false, follow: true },
 }
 

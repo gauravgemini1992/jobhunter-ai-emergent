@@ -7,11 +7,11 @@ import { Calculator, ArrowRight } from 'lucide-react'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Career Tools Hub · Free calculators for resume, ATS, salary, interviews',
+  title: 'Career Tools Hub · Free calculators',
   description: 'Free calculators and career tools by Not Cooked Jobs — ATS score, resume ROI, career health, salary growth, interview readiness, promotion readiness, skill gap, LinkedIn profile score.',
   alternates: { canonical: '/tools' },
-  openGraph: { title: 'Career Tools Hub · Not Cooked Jobs', description: 'Eight free, deterministic calculators for your career.', url: `${BASE}/tools`, siteName: 'Not Cooked Jobs', type: 'website' },
-  twitter: { card: 'summary_large_image', title: 'Career Tools Hub · Not Cooked Jobs' },
+  openGraph: { title: 'Career Tools Hub · Not Cooked Jobs', description: 'Eight free, deterministic calculators for your career.', url: `${BASE}/tools`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Career Tools Hub · Not Cooked Jobs', images: ['/og-default.png'] },
   keywords: ['career tools', 'ats score', 'resume calculator', 'salary calculator', 'interview readiness', 'promotion readiness', 'linkedin score'],
 }
 

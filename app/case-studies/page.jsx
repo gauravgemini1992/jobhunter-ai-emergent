@@ -4,11 +4,11 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Case Studies · Real outcomes from the AI Career OS · Not Cooked Jobs',
+  title: 'Case Studies',
   description: 'How Founding Members used the AI Career Operating System to land offers, negotiate salaries, and land interviews at top companies.',
   alternates: { canonical: '/case-studies' },
-  openGraph: { title: 'Case Studies · Not Cooked Jobs', description: 'Real outcomes from Founding Members.', url: `${BASE}/case-studies`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og/case-studies.png`, width: 1200, height: 630, alt: 'Case Studies · Not Cooked Jobs' }] },
-  twitter: { card: 'summary_large_image', title: 'Case Studies · Not Cooked Jobs' },
+  openGraph: { title: 'Case Studies · Not Cooked Jobs', description: 'Real outcomes from Founding Members.', url: `${BASE}/case-studies`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Case Studies · Not Cooked Jobs' }] },
+  twitter: { card: 'summary_large_image', title: 'Case Studies · Not Cooked Jobs', images: ['/og-default.png'] },
   keywords: ['case studies', 'career success stories', 'career os outcomes', 'ai resume results'],
 }
 

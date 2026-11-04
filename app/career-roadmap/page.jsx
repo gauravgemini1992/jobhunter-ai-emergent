@@ -4,8 +4,14 @@ import { ROLES, slugify } from '@/services/seo/taxonomy'
 import { Breadcrumbs } from '@/packages/seo/Breadcrumbs'
 import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
+import { robotsForGroupIndex } from '@/lib/seo-policy'
 
-export const metadata = { title: 'Career Roadmaps for 100+ Roles — 2026', description: 'Step-by-step progression paths, skills, certifications and salary bands for every major role.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/career-roadmap` } }
+// Drawn on every request: whether search engines may list this group is a setting on the web service (lib/seo-policy.js), not a build-time choice.
+export const dynamic = 'force-dynamic'
+
+export function generateMetadata() {
+  return { title: 'Career Roadmaps for 100+ Roles — 2026', description: 'Step-by-step progression paths, skills, certifications and salary bands for every major role.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/career-roadmap` }, robots: robotsForGroupIndex('career-roadmap') }
+}
 
 export default function Index() {
   return (

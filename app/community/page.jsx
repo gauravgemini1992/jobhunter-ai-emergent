@@ -4,11 +4,11 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Community · Early Members, Ambassadors, Roadmap Votes · Not Cooked Jobs',
+  title: 'Community',
   description: 'Join the Not Cooked Jobs community — Early Members, Ambassadors, career challenges, and roadmap voting. Discord and Slack support at launch.',
   alternates: { canonical: '/community' },
-  openGraph: { title: 'Community · Not Cooked Jobs', description: 'Early Members shape the Career OS.', url: `${BASE}/community`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og/community.png`, width: 1200, height: 630, alt: 'Community · Not Cooked Jobs' }] },
-  twitter: { card: 'summary_large_image', title: 'Community · Not Cooked Jobs' },
+  openGraph: { title: 'Community · Not Cooked Jobs', description: 'Early Members shape the Career OS.', url: `${BASE}/community`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Community · Not Cooked Jobs' }] },
+  twitter: { card: 'summary_large_image', title: 'Community · Not Cooked Jobs', images: ['/og-default.png'] },
   keywords: ['community', 'early members', 'ambassadors', 'career community', 'roadmap voting'],
 }
 

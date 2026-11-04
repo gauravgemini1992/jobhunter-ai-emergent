@@ -6,10 +6,10 @@ import { BookOpen, Calculator, Compass, Sparkles, Users, Trophy, Scale, LineChar
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Career Knowledge Hub · Everything the OS knows, in one place · Not Cooked Jobs',
+  title: 'Career Knowledge Hub',
   description: 'The Career Knowledge Hub — blog, guides, tools, blueprints, comparisons, use cases, and AI resources. One place for every career decision.',
   alternates: { canonical: '/knowledge' },
-  openGraph: { title: 'Career Knowledge Hub · Not Cooked Jobs', description: 'One hub for every career decision.', url: `${BASE}/knowledge`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Career Knowledge Hub · Not Cooked Jobs', description: 'One hub for every career decision.', url: `${BASE}/knowledge`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['career knowledge', 'career learning hub', 'career resources', 'career guides', 'career tools'],
 }
 

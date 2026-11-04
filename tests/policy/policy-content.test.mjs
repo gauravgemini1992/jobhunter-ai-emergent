@@ -1396,7 +1396,7 @@ section('video interview: promoted where a visitor looks')
     const titleSuffix = (layoutSrc.match(/template: '%s([^']*)'/) || [])[1] || ''
     const tabTitle = `${pageMeta.title}${titleSuffix}`
     check(titleSuffix === ` · ${BUSINESS.brand}` && /video interviews?/i.test(pageMeta.title) && tabTitle.length <= 60, `the video interview page title says "video interview" and, with the site name the layout adds, is at most 60 characters (${tabTitle.length}: "${tabTitle}")`)
-    check(/twitter: \{ card: 'summary_large_image', title: `\$\{policy\.title\} · \$\{BUSINESS\.brand\}`, description: text \}/.test(code('packages/seo/PolicyPage.jsx') || ''), 'every page made with policyMetadata (the video interview page too) has its own card for X, not the home page\'s')
+    check(/twitter: \{ card: 'summary_large_image', title: `\$\{policy\.title\} · \$\{BUSINESS\.brand\}`, description: text(?:, images: \[[^\]]*\])? \}/.test(code('packages/seo/PolicyPage.jsx') || ''), 'every page made with policyMetadata (the video interview page too) has its own card for X, not the home page\'s')
     check(/video interviews?/i.test(pageMeta.description) && pageMeta.description.length >= 80 && pageMeta.description.length <= 160, `the video interview page description says "video interview" and is 80 to 160 characters (${pageMeta.description.length})`)
     const videoCta = code('app/video-interview/VideoCta.jsx') || ''
     check(/href="\/sign-up"/.test(videoCta) && /href="\/interview"/.test(videoCta) && /href="\/pricing#video-interview"/.test(videoCta), 'the video interview buttons lead to sign-up (signed out), the interview page (signed in) and the plans')

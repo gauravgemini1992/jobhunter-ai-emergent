@@ -6,10 +6,10 @@ import Link from 'next/link'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Guides · Long-form career playbooks · Not Cooked Jobs',
+  title: 'Guides · Long-form career playbooks',
   description: 'Long-form playbooks on resume craft, ATS mastery, interview rehearsal, offer negotiation, and career transitions — by the team building the Career OS.',
   alternates: { canonical: '/guides' },
-  openGraph: { title: 'Guides · Not Cooked Jobs', description: 'Long-form career playbooks.', url: `${BASE}/guides`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Guides · Not Cooked Jobs', description: 'Long-form career playbooks.', url: `${BASE}/guides`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['career guides', 'resume playbook', 'interview playbook', 'ats guide', 'career transition'],
 }
 

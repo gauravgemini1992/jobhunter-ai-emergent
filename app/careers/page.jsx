@@ -1,6 +1,6 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { Sparkles } from 'lucide-react'
-export const metadata = { title: 'Careers · Not Cooked Jobs' }
+export const metadata = { title: 'Careers' }
 export default function Page() {
   return (
     <MarketingPageShell eyebrow="Careers" title="Help build the" emphasis="Career OS." tone="purple"

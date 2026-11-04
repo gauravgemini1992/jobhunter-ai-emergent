@@ -7,10 +7,10 @@ import { Users, ArrowRight } from 'lucide-react'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'For Every Career Path · Use Cases · Not Cooked Jobs',
+  title: 'For Every Career Path',
   description: 'The AI Career OS, tuned for every path — students, engineers, PMs, sales, marketing, career switchers, remote professionals, returning professionals, and more.',
   alternates: { canonical: '/for' },
-  openGraph: { title: 'Use Cases · Not Cooked Jobs', description: 'The Career OS — tuned for your path.', url: `${BASE}/for`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Use Cases · Not Cooked Jobs', description: 'The Career OS — tuned for your path.', url: `${BASE}/for`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['career use cases', 'career os for students', 'career os for engineers', 'career os for pms'],
 }
 

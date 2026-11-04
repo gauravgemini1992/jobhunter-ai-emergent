@@ -17,7 +17,7 @@ export async function generateMetadata({ params }) {
   const url = `${BASE}/tools/${t.slug}`
   const og = `${BASE}/api/og?title=${encodeURIComponent(t.title)}&category=${encodeURIComponent(t.category)}&tone=${t.tone}`
   return {
-    title: `${t.title} · ${t.tagline} · Not Cooked Jobs`,
+    title: `${t.title} · ${t.tagline}`,
     description: t.metaDescription,
     alternates: { canonical: `/tools/${t.slug}` },
     openGraph: { title: t.title, description: t.metaDescription, url, siteName: 'Not Cooked Jobs', type: 'website',

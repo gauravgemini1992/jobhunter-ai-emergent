@@ -5,10 +5,10 @@ import { BetaWaitlistForm } from './BetaWaitlistForm'
 import { Sparkles, Rocket, Users, Shield } from 'lucide-react'
 
 export const metadata = {
-  title: 'Join the Public Beta — Not Cooked Jobs',
+  title: 'Join the Public Beta',
   description: 'Get invited to try the AI Career OS. Start free. No credit card required.',
   alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/beta` },
-  openGraph: { title: 'Join the Not Cooked Jobs Public Beta', description: 'Start free. No credit card.', type: 'website' },
+  openGraph: { title: 'Join the Not Cooked Jobs Public Beta', description: 'Start free. No credit card.', type: 'website', images: ['/og-default.png'] },
 }
 
 export default function BetaPage() {

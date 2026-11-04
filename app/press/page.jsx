@@ -5,11 +5,11 @@ import { BUSINESS } from '@/packages/seo/business'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Press · Not Cooked Jobs — The AI Career Operating System',
+  title: 'Press',
   description: 'Press releases, media assets, boilerplate, founder bios, and interview contact for Not Cooked Jobs.',
   alternates: { canonical: '/press' },
-  openGraph: { title: 'Press · Not Cooked Jobs', description: 'Press releases and media kit.', url: `${BASE}/press`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og/press.png`, width: 1200, height: 630, alt: 'Press · Not Cooked Jobs' }] },
-  twitter: { card: 'summary_large_image', title: 'Press · Not Cooked Jobs' },
+  openGraph: { title: 'Press · Not Cooked Jobs', description: 'Press releases and media kit.', url: `${BASE}/press`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Press · Not Cooked Jobs' }] },
+  twitter: { card: 'summary_large_image', title: 'Press · Not Cooked Jobs', images: ['/og-default.png'] },
   keywords: ['press', 'media', 'press kit', 'notcookedjobs press', 'ai career news'],
 }
 

@@ -1,6 +1,6 @@
 import { TrustPageShell } from '../TrustShell'
 
-export const metadata = { title: 'AI Transparency · Not Cooked Jobs' }
+export const metadata = { title: 'AI Transparency' }
 
 export default function Page() {
   return (

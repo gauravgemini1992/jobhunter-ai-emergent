@@ -5,7 +5,7 @@ import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout
 import { GatedLink } from '@/packages/ui/nav/GatedLink'
 import { LifeBuoy, FileText, Upload, Shield, CreditCard, MessageSquare, Compass } from 'lucide-react'
 
-export const metadata = { title: 'Help & Knowledge Base — Not Cooked Jobs', description: 'Guides for uploading resumes, understanding ATS scores, using the AI Career Coach, managing subscriptions and interview prep.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/help` } }
+export const metadata = { title: 'Help & Knowledge Base', description: 'Guides for uploading resumes, understanding ATS scores, using the AI Career Coach, managing subscriptions and interview prep.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/help` } }
 
 const TOPICS = [
   { icon: Upload,        title: 'Uploading your resume',    body: 'Support for PDF and DOCX. 5 MB max. Text-based (not scanned images).', href: '/resume' },

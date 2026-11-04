@@ -13,7 +13,7 @@ export async function generateMetadata({ params }) {
   const c = getCourse(slug); if (!c) return { title: 'Not found' }
   const og = `${BASE}/api/og?title=${encodeURIComponent(c.title)}&category=Academy&tone=${c.tone}`
   return {
-    title: `${c.title} · Academy · Not Cooked Jobs`,
+    title: `${c.title} · Academy`,
     description: c.promise,
     alternates: { canonical: `/academy/${c.slug}` },
     openGraph: { title: c.title, description: c.promise, url: `${BASE}/academy/${c.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: c.title }] },

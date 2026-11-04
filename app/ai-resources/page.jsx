@@ -5,10 +5,10 @@ import Link from 'next/link'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'AI Resource Center · How we use AI, responsibly · Not Cooked Jobs',
+  title: 'AI Resource Center',
   description: 'How Not Cooked Jobs uses AI — the models, the guardrails, the explainability commitments, and how you can influence the AI that shapes your career.',
   alternates: { canonical: '/ai-resources' },
-  openGraph: { title: 'AI Resource Center · Not Cooked Jobs', description: 'Responsible AI for careers.', url: `${BASE}/ai-resources`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'AI Resource Center · Not Cooked Jobs', description: 'Responsible AI for careers.', url: `${BASE}/ai-resources`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['responsible ai', 'ai transparency', 'ai in careers', 'explainable ai'],
 }
 

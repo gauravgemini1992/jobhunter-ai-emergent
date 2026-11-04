@@ -7,11 +7,11 @@ import { BlogSearch } from './BlogSearch'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Blog · Careers, AI & Craft — Not Cooked Jobs',
+  title: 'Blog · Careers, AI & Craft',
   description: 'Cinematic essays on careers, AI, resume craft, interview practice, and building the Career OS. Founder-written. No fluff.',
   alternates: { canonical: '/blog', types: { 'application/rss+xml': `${BASE}/feed.xml` } },
-  openGraph: { title: 'Not Cooked Jobs Blog', description: 'Careers, AI, and craft. Founder-written.', url: `${BASE}/blog`, siteName: 'Not Cooked Jobs', type: 'website' },
-  twitter: { card: 'summary_large_image', title: 'Not Cooked Jobs Blog', description: 'Careers, AI, and craft.' },
+  openGraph: { title: 'Not Cooked Jobs Blog', description: 'Careers, AI, and craft. Founder-written.', url: `${BASE}/blog`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Not Cooked Jobs Blog', description: 'Careers, AI, and craft.', images: ['/og-default.png'] },
   keywords: ['career blog', 'ai career blog', 'resume tips', 'interview blog', 'notcookedjobs blog'],
 }
 

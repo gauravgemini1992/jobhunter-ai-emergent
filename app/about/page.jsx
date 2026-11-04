@@ -1,6 +1,6 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { FROM_PRICE } from '@/packages/seo/pricing-copy'
-export const metadata = { title: 'About · Not Cooked Jobs' }
+export const metadata = { title: 'About' }
 export default function Page() {
   return (
     <MarketingPageShell eyebrow="About" title="Careers deserve" emphasis="an operating system." tone="gold"

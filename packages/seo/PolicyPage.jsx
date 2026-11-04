@@ -33,10 +33,11 @@ export function policyMetadata(policy, { description } = {}) {
     title: policy.title,
     description: text,
     alternates: { canonical: path },
-    openGraph: { title: `${policy.title} · ${BUSINESS.brand}`, description: text, url: `${base}${path}`, siteName: BUSINESS.brand, type: 'website' },
+    openGraph: { title: `${policy.title} · ${BUSINESS.brand}`, description: text, url: `${base}${path}`, siteName: BUSINESS.brand, type: 'website', images: ['/og-default.png'] },
     // A page's own object replaces the layout's for each key it sets, and a page that sets no `twitter` shows the home page's card when it is
-    // shared on X. This is the same card as the layout's (no image), with this page's title and description.
-    twitter: { card: 'summary_large_image', title: `${policy.title} · ${BUSINESS.brand}`, description: text },
+    // shared on X. This is the same card as the layout's, with this page's title and description. The picture is named again here because the
+    // layout's picture goes with the layout's object.
+    twitter: { card: 'summary_large_image', title: `${policy.title} · ${BUSINESS.brand}`, description: text, images: ['/og-default.png'] },
   }
 }
 

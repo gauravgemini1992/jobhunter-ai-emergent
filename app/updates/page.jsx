@@ -1,6 +1,6 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { Sparkles } from 'lucide-react'
-export const metadata = { title: 'Updates · Not Cooked Jobs' }
+export const metadata = { title: 'Updates' }
 
 const UPDATES = [
   { d: 'June 24, 2025', tag: 'Cinematic', title: 'Career Health System live', body: 'Unified 0–100 score now visible in Topbar and Sidebar. Consumes existing hero-brief.' },

@@ -13,7 +13,7 @@ export async function generateMetadata({ params }) {
   const c = getComparison(slug); if (!c) return { title: 'Not found' }
   const og = `${BASE}/api/og?title=${encodeURIComponent(`Not Cooked Jobs vs. ${c.them}`)}&category=Comparison`
   return {
-    title: `Not Cooked Jobs vs. ${c.them} · Honest side-by-side`,
+    title: { absolute: `Not Cooked Jobs vs. ${c.them} · Honest side-by-side` },
     description: c.summary,
     alternates: { canonical: `/vs/${c.slug}` },
     openGraph: { title: `Not Cooked Jobs vs. ${c.them}`, description: c.summary, url: `${BASE}/vs/${c.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: `Not Cooked Jobs vs. ${c.them}` }] },

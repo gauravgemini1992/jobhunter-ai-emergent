@@ -7,10 +7,10 @@ import { Scale, ArrowRight } from 'lucide-react'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Not Cooked Jobs vs. Everyone Else · Honest Comparisons',
+  title: { absolute: 'Not Cooked Jobs vs. Everyone Else · Honest Comparisons' },
   description: 'Honest, factual comparisons between Not Cooked Jobs and other career tools — LinkedIn, Indeed, Naukri, Resume.io, Kickresume. Complements, not enemies.',
   alternates: { canonical: '/vs' },
-  openGraph: { title: 'Comparisons · Not Cooked Jobs', description: 'Honest side-by-sides.', url: `${BASE}/vs`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Comparisons · Not Cooked Jobs', description: 'Honest side-by-sides.', url: `${BASE}/vs`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['notcookedjobs vs linkedin', 'notcookedjobs vs indeed', 'career os comparison', 'ai resume comparison'],
 }
 

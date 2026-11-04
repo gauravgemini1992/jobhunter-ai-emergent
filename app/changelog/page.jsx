@@ -6,10 +6,10 @@ import { Rocket, Wrench, Sparkles, ArrowRight } from 'lucide-react'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Changelog · Recent releases · Not Cooked Jobs',
+  title: 'Changelog · Recent releases',
   description: 'Recent releases, recently fixed bugs, and what\'s coming soon for the AI Career Operating System.',
   alternates: { canonical: '/changelog', types: { 'application/rss+xml': `${BASE}/feed.xml` } },
-  openGraph: { title: 'Changelog · Not Cooked Jobs', description: 'Recent releases and coming-soon features.', url: `${BASE}/changelog`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Changelog · Not Cooked Jobs', description: 'Recent releases and coming-soon features.', url: `${BASE}/changelog`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['changelog', 'release notes', 'recent bug fixes', 'coming soon', 'notcookedjobs updates'],
 }
 

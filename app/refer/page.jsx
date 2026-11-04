@@ -5,10 +5,10 @@ import { ReferralClient } from './ReferralClient'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Refer a friend · Skip the Founding Member queue · Not Cooked Jobs',
+  title: 'Refer a friend',
   description: 'Invite three friends and skip the Founding Member queue. Five friends unlocks the Founding+ badge. Ten unlocks Ambassador consideration.',
   alternates: { canonical: '/refer' },
-  openGraph: { title: 'Refer a friend · Not Cooked Jobs', description: 'Skip the queue with three invites.', url: `${BASE}/refer`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Refer a friend · Not Cooked Jobs', description: 'Skip the queue with three invites.', url: `${BASE}/refer`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['referral', 'refer a friend', 'founding member queue', 'ambassador nomination', 'career os referral'],
 }
 

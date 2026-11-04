@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { GoldMandalaLogo } from '@/components/ds'
 import { CheckCircle2 } from 'lucide-react'
 
-export const metadata = { title: 'Create your account · Not Cooked Jobs' }
+export const metadata = { title: 'Create your account' }
 
 const PROMISES = [
   'Deterministic ATS scoring — explainable, not guessed',

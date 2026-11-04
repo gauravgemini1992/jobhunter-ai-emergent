@@ -10,6 +10,10 @@ import { OrganizationJsonLd, WebsiteJsonLd } from '@/packages/seo/JsonLd'
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' })
 const instrument = Instrument_Serif({ subsets: ['latin'], weight: ['400'], style: ['normal', 'italic'], variable: '--font-instrument', display: 'swap' })
 
+// The picture shown when a page is shared (WhatsApp, LinkedIn, Facebook, X ...). A page that sets its own `openGraph` replaces this whole
+// object, so such a page has to name a picture itself.
+const SHARE_IMAGE = { url: '/og-default.png', width: 1200, height: 630, alt: 'Not Cooked Jobs: practise on video with an AI interviewer' }
+
 export const metadata = {
   title: {
     default: 'Not Cooked Jobs — AI video interviews and resume checks',
@@ -24,11 +28,14 @@ export const metadata = {
     description: 'Practise on camera with a live AI interviewer, check your resume with an ATS-style score, find jobs and track every application in one place.',
     siteName: 'Not Cooked Jobs',
     type: 'website',
+    locale: 'en_IN',
+    images: [SHARE_IMAGE],
   },
   twitter: {
     card: 'summary_large_image',
     title: 'Not Cooked Jobs — AI video interviews and resume checks',
     description: 'Practise on camera with a live AI interviewer, check your resume with an ATS-style score, find jobs and track every application.',
+    images: [SHARE_IMAGE.url],
   },
   // ROUND 6 SEO FIX: this `verification.google` field used to duplicate the
   // hardcoded <meta name="google-site-verification"> tag below in <head> —
@@ -43,7 +50,9 @@ export const metadata = {
   // did). This is the site-wide default — resolved against `metadataBase`
   // above — so every route gets a canonical tag even if it doesn't declare
   // one itself; a page-level `alternates.canonical` still overrides this.
-  alternates: { canonical: '/' },
+  // './' means "the address of the page being shown". The old '/' named the home page on every page that did not set its own
+  // canonical, which told Google that those pages were copies of the home page.
+  alternates: { canonical: './' },
 }
 
 export default function RootLayout({ children }) {

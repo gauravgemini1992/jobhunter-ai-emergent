@@ -5,10 +5,10 @@ import Link from 'next/link'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Accessibility Statement · Not Cooked Jobs',
+  title: 'Accessibility Statement',
   description: 'Our commitment to accessibility. WCAG 2.2 targets, reduced-motion support, keyboard navigation, screen reader compatibility, and how to report accessibility issues.',
   alternates: { canonical: '/accessibility' },
-  openGraph: { title: 'Accessibility Statement · Not Cooked Jobs', description: 'Accessibility is a feature, not an afterthought.', url: `${BASE}/accessibility`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Accessibility Statement · Not Cooked Jobs', description: 'Accessibility is a feature, not an afterthought.', url: `${BASE}/accessibility`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['accessibility statement', 'wcag', 'a11y', 'screen reader', 'keyboard navigation'],
 }
 

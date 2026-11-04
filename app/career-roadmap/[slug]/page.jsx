@@ -1,5 +1,7 @@
 import { notFound } from 'next/navigation'
+import { cache } from 'react'
 import { seoService } from '@/services/seo/seo.service'
+import { robotsForGeneratedPage } from '@/lib/seo-policy'
 import { unslugify } from '@/services/seo/taxonomy'
 import { Breadcrumbs, RelatedLinks, ReadingTime, LastUpdated, ShareButtons } from '@/packages/seo/Breadcrumbs'
 import { ArticleJsonLd, FAQJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
@@ -7,12 +9,13 @@ import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout
 
 export const revalidate = 3600
 
-async function fetchPage(slug) { return seoService.getOrGenerate('career-roadmap', slug) }
+// One lookup per request: generateMetadata and the page both ask, and a page that is still being written must not start two waits.
+const fetchPage = cache(async (slug) => seoService.getOrGenerate('career-roadmap', slug))
 
 export async function generateMetadata({ params }) {
   const { slug } = await params; const p = await fetchPage(slug); if (p?.error) return { title: 'Not Found' }
   const role = unslugify(slug); const base = process.env.NEXT_PUBLIC_BASE_URL || ''; const url = `${base}/career-roadmap/${slug}`
-  return { title: p.title || `${role} Career Roadmap`, description: p.meta_description, alternates: { canonical: url }, openGraph: { title: p.title, description: p.meta_description, url, type: 'article', siteName: 'Not Cooked Jobs' }, twitter: { card: 'summary_large_image', title: p.title, description: p.meta_description } }
+  return { title: p.title || `${role} Career Roadmap`, description: p.meta_description, alternates: { canonical: url }, robots: robotsForGeneratedPage('career-roadmap', p), openGraph: { title: p.title, description: p.meta_description, url, type: 'article', siteName: 'Not Cooked Jobs', images: ['/og-default.png'] }, twitter: { card: 'summary_large_image', title: p.title, description: p.meta_description, images: ['/og-default.png'] } }
 }
 
 export default async function Page({ params }) {

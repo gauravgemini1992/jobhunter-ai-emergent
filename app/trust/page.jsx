@@ -4,7 +4,7 @@ import { GoldMandalaLogo } from '@/components/ds'
 import { Shield, Sparkles, Lock, Eye, BookOpen, HelpCircle, ChevronRight, ArrowLeft } from 'lucide-react'
 
 export const metadata = {
-  title: 'Trust Center · Not Cooked Jobs',
+  title: 'Trust Center',
   description: 'How the AI Career Operating System handles your data, how the AI works, and our security posture.',
   alternates: { canonical: '/trust' },
 }

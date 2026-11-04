@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+// Nov 2026 — what the live-site audit found in the page metadata, pinned so it cannot creep back:
+//   - the layout adds " · Not Cooked Jobs" to every title, and about 50 pages added it again themselves ("About · Not Cooked Jobs · Not Cooked Jobs");
+//   - titles were too long to show in full in a Google result (over about 60 characters);
+//   - the layout's default canonical address was "/", so every page without its own named the HOME PAGE as its original;
+//   - a page that sets its own `openGraph` replaces the layout's whole object, so most pages shared with no picture, and eleven pages named
+//     pictures under /og/ that were never made.
+//
+// Zero network calls. Run with: node tests/seo/page-metadata.mjs
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
+const APP = path.join(ROOT, 'app')
+let failures = 0
+function assert(cond, label) {
+  if (!cond) { failures++; console.error(`FAIL: ${label}`) } else console.log(`ok — ${label}`)
+}
+
+function walk(dir, out = []) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name)
+    if (e.isDirectory()) { if (e.name !== 'api' && e.name !== 'node_modules') walk(p, out) } else if (/^page\.jsx?$/.test(e.name)) out.push(p)
+  }
+  return out
+}
+// The signed-in and admin pages are not listed by search engines, so only the public pages are checked.
+const pages = walk(APP).filter((f) => !/\(dashboard\)/.test(f))
+const rel = (p) => path.relative(APP, p)
+
+// --- The layout ---
+const layout = fs.readFileSync(path.join(APP, 'layout.js'), 'utf8')
+const BRAND = 'Not Cooked Jobs'
+assert(/template:\s*'%s · Not Cooked Jobs'/.test(layout), 'the layout adds the brand name once, to every page title')
+assert(/alternates:\s*\{\s*canonical:\s*'\.\/'\s*\}/.test(layout), 'the default canonical is "./" (the page itself), not "/" (the home page)')
+assert(!/canonical:\s*'\/'/.test(layout), 'no default canonical points every page at the home page')
+assert(/openGraph:\s*\{[^}]*images:\s*\[SHARE_IMAGE\]/s.test(layout) && /twitter:\s*\{[^}]*images:\s*\[SHARE_IMAGE\.url\]/s.test(layout), 'the layout names a share picture for Open Graph and for the X/Twitter card')
+
+// --- The share picture itself ---
+const picPath = path.join(ROOT, 'public/og-default.png')
+assert(fs.existsSync(picPath), 'public/og-default.png exists')
+if (fs.existsSync(picPath)) {
+  const buf = fs.readFileSync(picPath)
+  const isPng = buf.slice(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  assert(isPng, 'the share picture is a real PNG file')
+  assert(isPng && buf.readUInt32BE(16) === 1200 && buf.readUInt32BE(20) === 630, 'the share picture is 1200 x 630 pixels')
+  assert(buf.length < 300 * 1024, `the share picture is under 300 KB (${Math.round(buf.length / 1024)} KB): WhatsApp drops larger ones`)
+}
+
+// --- Each page's own title ---
+// The page's own title is the first `title:` after its metadata export that is not inside an openGraph / twitter object.
+function pageTitle(src) {
+  const start = src.search(/export\s+(const\s+metadata|async\s+function\s+generateMetadata|function\s+generateMetadata)/)
+  if (start < 0) return null
+  const chunk = src.slice(start, start + 2500)
+  const re = /(?:^|[\s{,])title:\s*(\{\s*absolute:\s*)?(['"`])((?:\\.|(?!\2)[^\\])*)\2/g
+  for (let m; (m = re.exec(chunk));) {
+    const lineStart = chunk.lastIndexOf('\n', m.index) + 1
+    const before = chunk.slice(lineStart, m.index + 1)
+    if (/openGraph|twitter/.test(before)) continue
+    if (/^not found$/i.test(m[3])) continue // the title of the 404 answer, not of the page
+    return { text: m[3], absolute: !!m[1], dynamic: m[3].includes('${') }
+  }
+  return null
+}
+const titles = []
+for (const f of pages) {
+  const src = fs.readFileSync(f, 'utf8')
+  const t = pageTitle(src)
+  if (!t) continue
+  titles.push({ file: rel(f), ...t })
+}
+assert(titles.length > 40, `found the own title of ${titles.length} pages`)
+const withBrand = titles.filter((t) => !t.absolute && t.text.includes(BRAND))
+assert(withBrand.length === 0, `no page title adds the brand name itself, because the layout does (${withBrand.map((t) => t.file).join(', ') || 'none'})`)
+const absBrandTwice = titles.filter((t) => t.absolute && t.text.split(BRAND).length > 2)
+assert(absBrandTwice.length === 0, 'a title that leads with the brand (absolute) names it only once')
+const tooLong = titles.filter((t) => !t.dynamic && (t.absolute ? t.text.length > 60 : t.text.length + (' · ' + BRAND).length > 60))
+assert(tooLong.length === 0, `no fixed title is longer than 60 characters once the brand is added (${tooLong.map((t) => `${t.file} ${t.text.length}`).join(', ') || 'none'})`)
+const seen = new Map()
+for (const t of titles.filter((x) => !x.dynamic)) seen.set(t.text, [...(seen.get(t.text) || []), t.file])
+const repeated = [...seen].filter(([, v]) => v.length > 1)
+assert(repeated.length === 0, `no two pages share a fixed title (${repeated.map(([k, v]) => `"${k}": ${v.join(' + ')}`).join('; ') || 'none'})`)
+
+// --- Share pictures ---
+let ogReferences = 0
+for (const f of pages) {
+  const src = fs.readFileSync(f, 'utf8')
+  for (const m of src.matchAll(/\/og\/([\w-]+\.png)/g)) {
+    ogReferences++
+    assert(fs.existsSync(path.join(ROOT, 'public/og', m[1])), `${rel(f)} names /og/${m[1]} and that file exists`)
+  }
+}
+assert(ogReferences === 0, 'no page names a picture under /og/ (none was ever made)')
+// A page that sets its own openGraph or twitter object must name a picture in it (the layout's object is replaced, not merged).
+const withoutPicture = []
+for (const f of pages) {
+  if (/\(dashboard\)/.test(f)) continue
+  const src = fs.readFileSync(f, 'utf8')
+  if (!/export\s+(const\s+metadata|async\s+function\s+generateMetadata|function\s+generateMetadata)/.test(src)) continue
+  for (const key of ['openGraph', 'twitter']) {
+    const i = src.search(new RegExp(`\\b${key}:\\s*\\{`))
+    if (i < 0) continue
+    // the object ends at the matching closing brace
+    let depth = 0, j = src.indexOf('{', i)
+    for (; j < src.length; j++) { if (src[j] === '{') depth++; else if (src[j] === '}' && --depth === 0) break }
+    if (!/\bimages\s*:/.test(src.slice(i, j + 1))) withoutPicture.push(`${rel(f)} ${key}`)
+  }
+}
+assert(withoutPicture.length === 0, `every page that sets its own openGraph / twitter names a share picture (${withoutPicture.join(', ') || 'none'})`)
+
+if (failures) { console.error(`\n${failures} check(s) failed`); process.exit(1) }
+console.log('\nall page-metadata checks passed')

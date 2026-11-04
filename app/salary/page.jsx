@@ -4,8 +4,14 @@ import { ROLES, COUNTRIES, slugify } from '@/services/seo/taxonomy'
 import { Breadcrumbs } from '@/packages/seo/Breadcrumbs'
 import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
+import { robotsForGroupIndex } from '@/lib/seo-policy'
 
-export const metadata = { title: 'Salary Guides — India, UAE, US, UK, Canada, AU, Germany', description: 'Detailed salary ranges by role and country for 2026 with company tier breakdown and negotiation tips.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/salary` } }
+// Drawn on every request: whether search engines may list this group is a setting on the web service (lib/seo-policy.js), not a build-time choice.
+export const dynamic = 'force-dynamic'
+
+export function generateMetadata() {
+  return { title: 'Salary Guides by Role and Country (2026)', description: 'Detailed salary ranges by role and country for 2026 with company tier breakdown and negotiation tips.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/salary` }, robots: robotsForGroupIndex('salary') }
+}
 
 export default function Index() {
   const popular = ROLES.slice(0, 24)

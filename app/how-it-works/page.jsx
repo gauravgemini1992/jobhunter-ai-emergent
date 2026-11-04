@@ -12,11 +12,11 @@ const FAQ = [
 ]
 
 export const metadata = {
-  title: 'How the AI Career OS Works · Not Cooked Jobs',
+  title: 'How the AI Career OS Works',
   description: 'A step-by-step walkthrough of the AI Career Operating System — resume intelligence, ATS scoring, jobs, interviews, applications, and offers, all in one unified memory.',
   alternates: { canonical: '/how-it-works' },
-  openGraph: { title: 'How It Works · Not Cooked Jobs', description: 'Six intelligence engines. One shared memory. Explainable AI end-to-end.', url: `${BASE}/how-it-works`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og/how-it-works.png`, width: 1200, height: 630, alt: 'How the AI Career OS works' }] },
-  twitter: { card: 'summary_large_image', title: 'How It Works · Not Cooked Jobs', description: 'The 6-engine Career OS, explained end-to-end.' },
+  openGraph: { title: 'How It Works · Not Cooked Jobs', description: 'Six intelligence engines. One shared memory. Explainable AI end-to-end.', url: `${BASE}/how-it-works`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'How the AI Career OS works' }] },
+  twitter: { card: 'summary_large_image', title: 'How It Works · Not Cooked Jobs', description: 'The 6-engine Career OS, explained end-to-end.', images: ['/og-default.png'] },
   keywords: ['how it works', 'career os walkthrough', 'ai resume', 'ats scoring', 'interview coach', 'career intelligence'],
 }
 

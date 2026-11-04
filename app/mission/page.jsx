@@ -5,16 +5,16 @@ import { FROM_PRICE } from '@/packages/seo/pricing-copy'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Our Mission · Every career deserves an OS — Not Cooked Jobs',
+  title: 'Our Mission',
   description: 'Our mission is to give every ambitious professional an AI Career Operating System that thinks about their entire career — not just one slice of it.',
   alternates: { canonical: '/mission' },
   openGraph: {
     title: 'Our Mission · Not Cooked Jobs',
     description: 'An AI Career Operating System for every ambitious professional. Start free.',
     url: `${BASE}/mission`, siteName: 'Not Cooked Jobs', type: 'website',
-    images: [{ url: `${BASE}/og/mission.png`, width: 1200, height: 630, alt: 'Not Cooked Jobs — Our Mission' }],
+    images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Not Cooked Jobs — Our Mission' }],
   },
-  twitter: { card: 'summary_large_image', title: 'Our Mission · Not Cooked Jobs', description: 'One OS. Every career decision. Explainable AI. Start free.' },
+  twitter: { card: 'summary_large_image', title: 'Our Mission · Not Cooked Jobs', description: 'One OS. Every career decision. Explainable AI. Start free.', images: ['/og-default.png'] },
   keywords: ['ai career', 'career os', 'mission', 'notcookedjobs mission', 'career operating system'],
 }
 

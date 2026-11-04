@@ -13,7 +13,7 @@ export async function generateMetadata({ params }) {
   const a = getAudience(slug); if (!a) return { title: 'Not found' }
   const og = `${BASE}/api/og?title=${encodeURIComponent(a.title)}&category=${encodeURIComponent('Use Case')}&tone=${a.tone}`
   return {
-    title: `${a.title} · The AI Career OS · Not Cooked Jobs`,
+    title: `${a.title} · The AI Career OS`,
     description: a.lead,
     alternates: { canonical: `/for/${a.slug}` },
     openGraph: { title: a.title, description: a.lead, url: `${BASE}/for/${a.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: a.title }] },

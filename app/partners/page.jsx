@@ -4,11 +4,11 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Partners · Distribution, Integration, and Co-marketing · Not Cooked Jobs',
+  title: 'Partners',
   description: 'Partner with Not Cooked Jobs — bootcamps, coaches, career services, universities, and content platforms. Distribution, integrations, and co-marketing.',
   alternates: { canonical: '/partners' },
-  openGraph: { title: 'Partners · Not Cooked Jobs', description: 'Bring the AI Career OS to your community.', url: `${BASE}/partners`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og/partners.png`, width: 1200, height: 630, alt: 'Partners · Not Cooked Jobs' }] },
-  twitter: { card: 'summary_large_image', title: 'Partners · Not Cooked Jobs' },
+  openGraph: { title: 'Partners · Not Cooked Jobs', description: 'Bring the AI Career OS to your community.', url: `${BASE}/partners`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Partners · Not Cooked Jobs' }] },
+  twitter: { card: 'summary_large_image', title: 'Partners · Not Cooked Jobs', images: ['/og-default.png'] },
   keywords: ['partners', 'partnerships', 'career bootcamp', 'coaching', 'career services', 'university partners'],
 }
 

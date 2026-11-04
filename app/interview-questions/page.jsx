@@ -4,11 +4,18 @@ import { ROLES, slugify } from '@/services/seo/taxonomy'
 import { Breadcrumbs } from '@/packages/seo/Breadcrumbs'
 import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
+import { robotsForGroupIndex } from '@/lib/seo-policy'
 
-export const metadata = {
-  title: 'Interview Questions Library — 100+ Roles, Real Answers',
-  description: 'Behavioral, technical and case interview questions with sample STAR answers. Curated for Product, Engineering, Data, Sales, Design and more.',
-  alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/interview-questions` },
+// Drawn on every request: whether search engines may list this group is a setting on the web service (lib/seo-policy.js), not a build-time choice.
+export const dynamic = 'force-dynamic'
+
+export function generateMetadata() {
+  return {
+    title: 'Interview Questions for 100+ Roles',
+    description: 'Behavioral, technical and case interview questions with sample STAR answers. Curated for Product, Engineering, Data, Sales, Design and more.',
+    alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/interview-questions` },
+    robots: robotsForGroupIndex('interview-questions'),
+  }
 }
 
 export default function Index() {

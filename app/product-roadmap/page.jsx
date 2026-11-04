@@ -6,7 +6,7 @@ import { GatedLink } from '@/packages/ui/nav/GatedLink'
 import { Rocket, CircleDashed, CircleDot, CheckCircle2, Flag, Archive } from 'lucide-react'
 import { repos } from '@/repositories'
 
-export const metadata = { title: 'Product Roadmap — Not Cooked Jobs', description: 'What we\u2019re building, in progress, in beta, and recently shipped. Direct from the team.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/product-roadmap` } }
+export const metadata = { title: 'Product Roadmap', description: 'What we\u2019re building, in progress, in beta, and recently shipped. Direct from the team.', alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/product-roadmap` } }
 export const revalidate = 60
 
 const STATUS_ORDER = ['in_progress', 'beta', 'planned', 'released', 'deprecated']

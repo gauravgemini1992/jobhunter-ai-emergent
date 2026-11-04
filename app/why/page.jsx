@@ -1,10 +1,10 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { FROM_PRICE } from '@/packages/seo/pricing-copy'
 export const metadata = {
-  title: 'Why Not Cooked Jobs · The Career OS',
+  title: { absolute: 'Why Not Cooked Jobs · The Career OS' },
   description: 'Six intelligence engines, one narrative. Explainable, deterministic where it matters, and cinematic on purpose.',
   alternates: { canonical: '/why' },
-  openGraph: { title: 'Why Not Cooked Jobs', description: 'One AI Career Operating System that sees the whole career.', url: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/why`, type: 'website' },
+  openGraph: { title: 'Why Not Cooked Jobs', description: 'One AI Career Operating System that sees the whole career.', url: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/why`, type: 'website', images: ['/og-default.png'] },
 }
 export default function Page() {
   return (

@@ -3,7 +3,7 @@ import { BUSINESS } from '@/packages/seo/business'
 import { FREE_DAYS_TEXT, FROM_PRICE, TRIAL_DAYS, TRIAL_PRICE } from '@/packages/seo/pricing-copy'
 import { videoOfferAnswer } from '@/packages/seo/video-interview'
 import { QA } from './QA'
-export const metadata = { title: 'FAQ · Not Cooked Jobs' }
+export const metadata = { title: 'FAQ' }
 
 // Prices come from the plan catalog (pricing-copy.js) and the email address and reply times from business.js, so this page cannot
 // drift away from the Pricing page and the policies. Say nothing here that the app does not do: there is no delete or export button yet.

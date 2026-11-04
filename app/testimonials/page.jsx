@@ -1,5 +1,5 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
-export const metadata = { title: 'Testimonials · Not Cooked Jobs', description: 'What Founding Members say about the AI Career Operating System.' }
+export const metadata = { title: 'Testimonials', description: 'What Founding Members say about the AI Career Operating System.' }
 
 const QUOTES = [
   { q: 'The ATS explanations alone paid for a career coach. I actually understand why my resume was failing.', a: 'Maya R.', role: 'Senior PM · SF' },

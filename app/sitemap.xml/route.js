@@ -18,13 +18,19 @@
 import { NextResponse } from 'next/server'
 import { seoService } from '@/services/seo/seo.service'
 import { categoryAndSlugForUrl } from '@/services/seo/taxonomy'
+import { listedInSitemap } from '@/lib/seo-policy'
 
 export const runtime = 'nodejs'
-export const revalidate = 3600 // regenerate hourly
+// Built on every request (the service keeps the dates for ten minutes). It used to be built once while the site was being built, when the
+// database cannot be reached, so no page ever had a real <lastmod>; and which groups are listed is a setting that can change without a rebuild.
+// <changefreq> and <priority> are left out: Google ignores both.
+export const dynamic = 'force-dynamic'
 
 export async function GET() {
   const base = (process.env.NEXT_PUBLIC_BASE_URL || '').replace(/\/$/, '')
-  const urls = seoService.urls(base)
+  // Only addresses that may be listed: not the search form, the sign-in pages or the design page, and not a group of AI-written guides
+  // that is still closed to search (lib/seo-policy.js).
+  const urls = seoService.urls(base).filter((u) => listedInSitemap(u.loc, base))
   const lastmods = await seoService.lastmodMap()
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -34,8 +40,6 @@ ${urls.map(u => {
     const lastmod = found ? lastmods.get(`${found.category}::${found.slug}`) : null
     return `  <url>
     <loc>${u.loc}</loc>${lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ''}
-    <changefreq>${u.changefreq || 'weekly'}</changefreq>
-    <priority>${(u.priority ?? 0.7).toFixed(1)}</priority>
   </url>`
   }).join('\n')}
 </urlset>`

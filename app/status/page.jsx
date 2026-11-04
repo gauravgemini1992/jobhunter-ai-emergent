@@ -6,10 +6,10 @@ import { CheckCircle2, Clock, Calendar, AlertTriangle } from 'lucide-react'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'System Status · Not Cooked Jobs',
+  title: 'System Status',
   description: 'Live status for every service that powers the AI Career OS — web, auth, six intelligence engines, AI providers. Scheduled maintenance and incident history included.',
   alternates: { canonical: '/status' },
-  openGraph: { title: 'System Status · Not Cooked Jobs', description: 'All systems operational.', url: `${BASE}/status`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'System Status · Not Cooked Jobs', description: 'All systems operational.', url: `${BASE}/status`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['system status', 'uptime', 'incidents', 'notcookedjobs status', 'ai provider status'],
 }
 

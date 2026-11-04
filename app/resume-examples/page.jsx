@@ -4,13 +4,18 @@ import { ROLES, slugify } from '@/services/seo/taxonomy'
 import { Breadcrumbs } from '@/packages/seo/Breadcrumbs'
 import { OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout'
+import { robotsForGroupIndex } from '@/lib/seo-policy'
 
-export const revalidate = 86400
+// Drawn on every request: whether search engines may list this group is a setting on the web service (lib/seo-policy.js), not a build-time choice.
+export const dynamic = 'force-dynamic'
 
-export const metadata = {
-  title: 'Resume Examples for 100+ Roles — ATS-Optimized (2026)',
-  description: 'Free ATS-friendly resume examples with bullet ideas, keywords and templates for Product Managers, Engineers, Designers, Analysts, Sales, HR and more.',
-  alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/resume-examples` },
+export function generateMetadata() {
+  return {
+    title: 'Resume Examples for 100+ Roles (2026)',
+    description: 'Free ATS-friendly resume examples with bullet ideas, keywords and templates for Product Managers, Engineers, Designers, Analysts, Sales, HR and more.',
+    alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/resume-examples` },
+    robots: robotsForGroupIndex('resume-examples'),
+  }
 }
 
 export default function ResumeExamplesIndex() {

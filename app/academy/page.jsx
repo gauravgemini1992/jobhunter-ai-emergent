@@ -7,10 +7,10 @@ import { GraduationCap, ArrowRight } from 'lucide-react'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Not Cooked Jobs Academy · Master the Career OS · Coming Soon',
+  title: { absolute: 'Not Cooked Jobs Academy · Coming Soon' },
   description: 'The Not Cooked Jobs Academy — ten focused programs on resume craft, ATS mastery, interviews, LinkedIn, negotiation, and career transitions. Cohorts open post-Beta.',
   alternates: { canonical: '/academy' },
-  openGraph: { title: 'Not Cooked Jobs Academy', description: 'Ten focused programs on the Career OS.', url: `${BASE}/academy`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Not Cooked Jobs Academy', description: 'Ten focused programs on the Career OS.', url: `${BASE}/academy`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['career academy', 'career courses', 'career bootcamp', 'ai career academy', 'career transition course'],
 }
 

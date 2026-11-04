@@ -7,10 +7,10 @@ import { Trophy, ArrowRight } from 'lucide-react'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Success Blueprints · Transform, not just apply · Not Cooked Jobs',
+  title: 'Success Blueprints',
   description: 'Aspirational, step-by-step blueprints for career transformations — land your first job, earn your first promotion, become an AI engineer, move into leadership.',
   alternates: { canonical: '/blueprints' },
-  openGraph: { title: 'Success Blueprints · Not Cooked Jobs', description: 'Transformation, not job hunting.', url: `${BASE}/blueprints`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Success Blueprints · Not Cooked Jobs', description: 'Transformation, not job hunting.', url: `${BASE}/blueprints`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['career blueprint', 'success blueprint', 'career transformation', 'promotion playbook'],
 }
 

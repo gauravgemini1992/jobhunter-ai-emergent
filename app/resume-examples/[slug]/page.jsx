@@ -1,5 +1,7 @@
 import { notFound } from 'next/navigation'
+import { cache } from 'react'
 import { seoService } from '@/services/seo/seo.service'
+import { robotsForGeneratedPage } from '@/lib/seo-policy'
 import { CATEGORY_META, ROLES, slugify, unslugify } from '@/services/seo/taxonomy'
 import { Breadcrumbs, RelatedLinks, ReadingTime, LastUpdated, ShareButtons } from '@/packages/seo/Breadcrumbs'
 import { ArticleJsonLd, FAQJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
@@ -7,7 +9,8 @@ import { MarketingHeader, MarketingFooter } from '@/packages/seo/MarketingLayout
 
 export const revalidate = 3600
 
-async function fetchPage(slug) { return seoService.getOrGenerate('resume-examples', slug) }
+// One lookup per request: generateMetadata and the page both ask, and a page that is still being written must not start two waits.
+const fetchPage = cache(async (slug) => seoService.getOrGenerate('resume-examples', slug))
 
 export async function generateMetadata({ params }) {
   const { slug } = await params
@@ -19,9 +22,9 @@ export async function generateMetadata({ params }) {
   return {
     title: p.title || `${role} Resume Example`,
     description: p.meta_description || `ATS-friendly ${role} resume example with keywords, bullet ideas and template structure.`,
-    alternates: { canonical: url },
-    openGraph: { title: p.title, description: p.meta_description, url, type: 'article', siteName: 'Not Cooked Jobs' },
-    twitter: { card: 'summary_large_image', title: p.title, description: p.meta_description },
+    alternates: { canonical: url }, robots: robotsForGeneratedPage('resume-examples', p),
+    openGraph: { title: p.title, description: p.meta_description, url, type: 'article', siteName: 'Not Cooked Jobs', images: ['/og-default.png'] },
+    twitter: { card: 'summary_large_image', title: p.title, description: p.meta_description, images: ['/og-default.png'] },
   }
 }
 

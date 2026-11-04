@@ -3,7 +3,7 @@ import { SignIn } from '@clerk/nextjs'
 import Link from 'next/link'
 import { GoldMandalaLogo } from '@/components/ds'
 
-export const metadata = { title: 'Enter the OS · Not Cooked Jobs' }
+export const metadata = { title: 'Enter the OS' }
 
 export default function Page() {
   return (

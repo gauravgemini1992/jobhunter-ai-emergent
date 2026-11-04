@@ -7,10 +7,10 @@ import { Clock, ShieldCheck, MessageSquare, Bug, LifeBuoy } from 'lucide-react'
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
-  title: 'Support Center · Not Cooked Jobs',
+  title: 'Support Center',
   description: 'How to get help with the AI Career Operating System — response times, categories, workflow, and where to reach the team.',
   alternates: { canonical: '/support' },
-  openGraph: { title: 'Support · Not Cooked Jobs', description: 'Every ticket gets a reply. Here\'s our SLA.', url: `${BASE}/support`, siteName: 'Not Cooked Jobs', type: 'website' },
+  openGraph: { title: 'Support · Not Cooked Jobs', description: 'Every ticket gets a reply. Here\'s our SLA.', url: `${BASE}/support`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   keywords: ['support', 'sla', 'response time', 'help', 'notcookedjobs support'],
 }
 

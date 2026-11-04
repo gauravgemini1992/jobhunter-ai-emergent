@@ -3,7 +3,7 @@ import { DemoClient } from './DemoClient'
 import { BreadcrumbJsonLd } from '@/packages/seo/JsonLd'
 
 export const metadata = {
-  title: 'Try the AI Career OS — Live Demo · Not Cooked Jobs',
+  title: 'Try the AI Career OS — Live Demo',
   description: 'Experience the world’s first AI Career Operating System in under a minute. See resume intelligence, ATS scoring, career roadmap, interview studio, applications, and offers — no signup required.',
   alternates: { canonical: '/demo' },
   openGraph: {
@@ -12,6 +12,7 @@ export const metadata = {
     url: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/demo`,
     siteName: 'Not Cooked Jobs',
     type: 'website',
+    images: ['/og-default.png'],
   },
 }
 
