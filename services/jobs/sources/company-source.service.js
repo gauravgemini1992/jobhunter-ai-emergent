@@ -33,6 +33,7 @@ import { createHttpStats, interleavedOrder, hostGroupOfCompany, DeadlineExceeded
 import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } from './memory-guard.js'
 import { jobContentHash, approxJobBytes } from './job-fingerprint.js'
 import { createJobSearchIndex, resolveSearchIndexConfig } from './job-search-index.js'
+import { resolveRankingMode } from '../search-helpers.js'
 import { classifyIngestedJob, insideWindowFilter, resolveMaxAgeDays, windowCutoffIso, withHonestPostedDate } from './job-age-policy.js'
 import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
 import { createDetailBudget, resolveRunLimits } from './listing-window.js'
@@ -919,4 +920,6 @@ export function createCompanySourceService({
   }
 }
 
-export const companySourceService = createCompanySourceService()
+// Release 17: the app's own instance ranks searches with the refined ranking (search-helpers.js); JOB_SEARCH_RANKING=legacy switches that off
+// (the old substring ranking, exactly). createCompanySourceService() itself still defaults to the old ranking, which the tests pin.
+export const companySourceService = createCompanySourceService({ searchIndexOptions: { ranking: resolveRankingMode() } })

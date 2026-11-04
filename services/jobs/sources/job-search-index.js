@@ -57,7 +57,7 @@
 // What this module never does: write to Mongo, create an index, or cache full documents.
 // It has no dependency on the database driver -- the collection is injected -- so
 // tests/jobs/job-search-coverage.mjs drives it with in-memory fakes.
-import { queryTokens, scoreAgainstTokens, jobSearchHaystack } from '../search-helpers.js'
+import { queryTokens, scoreAgainstTokens, jobSearchHaystack, planQuery, scoreWithPlan, normalizeSearchText, makeLocationMatcher } from '../search-helpers.js'
 import { insideWindowFilter, resolveMaxAgeDays, windowCutoffIso } from './job-age-policy.js'
 
 // The ONLY fields the scan reads back. _id is named so hydration can fetch by it.
@@ -157,18 +157,24 @@ function clampLimit(limit, fallback) {
 }
 
 // One index row per live job: just enough to rank, narrow by location and order a browse.
-function toRow(doc, locations) {
+function toRow(doc, locations, refined = false) {
   const location = String(doc.location || '').toLowerCase()
   let loc = locations.get(location)
   if (loc === undefined) { locations.set(location, location); loc = location } // thousands of jobs share a few hundred places
   const ts = doc.posted_at instanceof Date ? doc.posted_at.getTime() : Date.parse(doc.posted_at)
-  return {
+  const row = {
     id: doc._id, // opaque: handed back to Mongo as-is for hydration
     hay: jobSearchHaystack(doc), // exactly the text queryRelevance() matches against
     loc, // lower-cased location, same test getActiveJobs() applies
     remote: doc.workplace_type === 'remote',
     ts: Number.isNaN(ts) ? -Infinity : ts, // undated jobs sort last when browsing
   }
+  if (refined) { // Release 17: the same text with its punctuation removed ("Front-End" = "frontend"), and where the title ends in it
+    const title = normalizeSearchText(doc.title)
+    row.hay = `${title} ${normalizeSearchText(doc.company)}`
+    row.tl = title.length
+  }
+  return row
 }
 
 function estimateBytes(rows, locations) {
@@ -211,12 +217,34 @@ function rankByQuery(rows, tokens, loc, n) {
   return picked
 }
 
-function browse(idx, loc, n) {
+// Release 17 ("refined" ranking). Same shape as rankByQuery(): the top `n` rows, best first, natural (scan) order within equal scores -- but
+// the score is scoreWithPlan() (0..1000: coverage of the query's groups, then how exactly the title is that role), and a place is asked of
+// the row's own location text with the other names of the place and what lies inside it. A REMOTE job no longer passes every place on
+// its own: the next step of a search (applyFilters on the same text) throws out a remote job whose text does not name the place, so
+// admitting it only used up the slots an India (or Bengaluru) job needed.
+function rankRefined(rows, plan, placeMatcher, n) {
+  const buckets = []
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    if (placeMatcher && !placeMatcher(row.loc)) continue
+    const score = scoreWithPlan(row.hay, row.tl, plan)
+    if (score > 0) (buckets[score] ||= []).push(i)
+  }
+  const picked = []
+  for (let score = buckets.length - 1; score > 0 && picked.length < n; score--) {
+    const bucket = buckets[score]
+    if (!bucket) continue
+    for (let k = 0; k < bucket.length && picked.length < n; k++) picked.push(rows[bucket[k]])
+  }
+  return picked
+}
+
+function browse(idx, loc, n, placeMatcher = null) {
   if (!idx.browse) idx.browse = buildBrowseOrder(idx.rows)
   const picked = []
   for (let k = 0; k < idx.browse.length && picked.length < n; k++) {
     const row = idx.rows[idx.browse[k]]
-    if (!loc || inLocation(row, loc)) picked.push(row)
+    if (placeMatcher ? placeMatcher(row.loc) : (!loc || inLocation(row, loc))) picked.push(row)
   }
   return picked
 }
@@ -236,6 +264,9 @@ function browse(idx, loc, n) {
  * @param {number}   [opts.loadTimeoutMs]     give up on a load after this long
  * @param {number}   [opts.hydrateTimeoutMs]  give up on a hydration after this long
  * @param {number}   [opts.hydrateConcurrency] max simultaneous hydrations
+ * @param {string}   [opts.ranking]      'legacy' (default: the old substring ranking, exactly) or 'refined' (Release 17: query synonyms,
+ *                                       whole-word short terms, title-precision tie-breaks, place aliases; see search-helpers.js).
+ *                                       Production turns it on through company-source.service.js (JOB_SEARCH_RANKING=legacy switches it off).
  */
 export function createJobSearchIndex({
   getCollection,
@@ -250,8 +281,10 @@ export function createJobSearchIndex({
   loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS,
   hydrateTimeoutMs = DEFAULT_HYDRATE_TIMEOUT_MS,
   hydrateConcurrency = HYDRATE_CONCURRENCY,
+  ranking = 'legacy',
 } = {}) {
   if (typeof getCollection !== 'function') throw new TypeError('createJobSearchIndex: getCollection is required')
+  const refined = ranking === 'refined'
   const say = line => { try { log(line) } catch { /* logging must never break a search */ } }
   // The age window, re-read on every use so it follows the setting and the (injectable) clock.
   const days = () => (typeof windowDays === 'function' ? windowDays() : (windowDays ?? resolveMaxAgeDays()))
@@ -281,7 +314,7 @@ export function createJobSearchIndex({
     for await (const doc of cursor) { // leaving the loop closes the cursor
       if (ticket.cancelled) return null // timed out meanwhile: stop reading, keep nothing
       if (rows.length >= maxRows) { truncated = true; break }
-      rows.push(toRow(doc, locations))
+      rows.push(toRow(doc, locations, refined))
       if (rows.length % YIELD_EVERY_ROWS === 0) await yieldToEventLoop()
     }
     if (ticket.cancelled) return null
@@ -370,16 +403,22 @@ export function createJobSearchIndex({
     return out
   }
 
-  async function run(tokens, loc, n) {
+  async function run(tokens, loc, n, plan) {
     const idx = await ensureIndex()
     if (!idx) return null
-    const picked = tokens.length ? rankByQuery(idx.rows, tokens, loc, n) : browse(idx, loc, n)
+    let picked
+    if (refined) {
+      const placeMatcher = loc ? makeLocationMatcher(loc) : null
+      picked = tokens.length ? rankRefined(idx.rows, plan, placeMatcher, n) : browse(idx, loc, n, placeMatcher)
+    } else {
+      picked = tokens.length ? rankByQuery(idx.rows, tokens, loc, n) : browse(idx, loc, n)
+    }
     return picked.length ? hydrate(picked) : []
   }
 
   // Never rejects: anything that goes wrong is logged once and reported as "cannot serve".
-  async function runSafely(tokens, loc, n) {
-    try { return await run(tokens, loc, n) }
+  async function runSafely(tokens, loc, n, plan) {
+    try { return await run(tokens, loc, n, plan) }
     catch (e) {
       say(`[job-search-index] search failed (${safeMessage(e)}); falling back to the bounded read`)
       return null
@@ -400,10 +439,11 @@ export function createJobSearchIndex({
       const tokens = queryTokens(query)
       const loc = String(location || '').toLowerCase()
       const n = clampLimit(limit, defaultLimit)
-      const key = `${tokens.join(' ')}\u0000${loc}\u0000${n}`
+      const plan = refined && tokens.length ? planQuery(query) : null
+      const key = `${plan ? plan.key : tokens.join(' ')}\u0000${loc}\u0000${n}`
       let shared = searches.get(key)
       if (!shared) { // identical in-flight searches share one ranking pass and one hydration
-        shared = runSafely(tokens, loc, n).finally(() => { if (searches.get(key) === shared) searches.delete(key) })
+        shared = runSafely(tokens, loc, n, plan).finally(() => { if (searches.get(key) === shared) searches.delete(key) })
         searches.set(key, shared)
       }
       const docs = await shared

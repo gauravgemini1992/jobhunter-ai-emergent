@@ -7,7 +7,7 @@ import { diag } from '@/services/observability/rc22-log'
 // exercised directly under plain `node` (tests/jobs/search-quality.mjs)
 // without pulling in the "@/"-aliased repository layer above, which only
 // resolves under the Next.js/webpack build (see jsconfig.json).
-import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo, isHiringFast, queryRelevance } from './search-helpers.js'
+import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo, isHiringFast, queryRelevance, planQuery, searchRankForJob, resolveRankingMode } from './search-helpers.js'
 import { legacyJobKey } from './sources/canonical-job.js'
 // Release 16: aggregator results follow the same 60-day window as the stored roles (pure; see the policy file).
 import { keepAggregatorJobsInWindow, withProviderPostedDate } from './sources/job-age-policy.js'
@@ -211,6 +211,11 @@ export class JobsService {
         .map(a => [a.job_key, a])
     )
 
+    // Release 17: the same query plan that ranked the direct-source jobs (job-search-index.js) ranks everything that is shown, aggregator jobs
+    // included, so what the query asked for comes before the personal fit (applySort). JOB_SEARCH_RANKING=legacy restores the old behaviour.
+    const refined = resolveRankingMode() === 'refined'
+    const plan = refined && query ? planQuery(query) : null
+    const ranked = plan && plan.groups.length > 0 ? plan : null
     let enriched = allJobs.map(j => {
       const jobKey = legacyJobKey(j)
       const existingApp = jobKey ? applicationsByJobKey.get(jobKey) : null
@@ -218,6 +223,7 @@ export class JobsService {
         ...j,
         match: matchScore(j, latest?.analysis, cp),
         query_relevance: queryRelevance(j, query),
+        ...(ranked ? { search_rank: searchRankForJob(j, ranked) } : {}),
         badges: badgesFor(j),
         is_favorite: savedExternalIds.has(String(j.external_id)),
         posted_age_days: daysAgo(j.posted_date || j.created),
@@ -237,7 +243,7 @@ export class JobsService {
       : filters
 
     // Filter, then sort, then paginate
-    const filtered = applyFilters(enriched, effectiveFilters)
+    const filtered = applyFilters(enriched, effectiveFilters, { locationAliases: refined })
     const sorted = applySort(filtered, sort)
 
     const totalFound = sorted.length
