@@ -3,6 +3,14 @@
 // (every request here is either refused at the door, or fails the route's own plain validation / does its small database write before any
 // outside service would be asked).
 //
+// NOTHING LEAVES THE MACHINE. The AI client of the app falls back to a placeholder key and the real OpenAI address when no key is set, so a door that
+// reaches the model would send a real request. This file therefore refuses to run (it reports every test as skipped) unless OPENAI_BASE_URL and
+// GEMINI_BASE_URL point at this machine (the npm scripts below point them at a closed local port, so a request that slipped through would fail at once,
+// locally). The doors called here are refused, fail their own plain validation, or do a small database write: none asks a model, a job board or a
+// payment service. (A first version of the unset-switch run called the daily briefing, which asks the model for its polish when the plan allows it,
+// and one placeholder-key request reached api.openai.com and was answered 401. The briefing is no longer called in that run, and the guard is what
+// keeps it from happening again.)
+//
 // THE MASTER SWITCH: the gates are off unless the server starts with NCJ_PLAN_GATES=on (services/gating/feature-gate.js). The server reads it once,
 // so the story is told in TWO runs of this one file, and each run does only its own part (the other part is reported as skipped):
 //
@@ -22,18 +30,22 @@
 //   npm run test:e2e:plan-gates-api         switch ON   (needs the throwaway MongoDB on 127.0.0.1:27018; E2E_PORT=<port> picks another port)
 //   npm run test:e2e:plan-gates-api-off     switch UNSET (the variable is removed from the environment of the run)
 // which are
-//   NCJ_PLAN_GATES=on MONGO_URL=mongodb://127.0.0.1:27018 DB_NAME=ncj_gating_e2e_$RANDOM ADMIN_USER_IDS=user_test \
+//   NCJ_PLAN_GATES=on OPENAI_BASE_URL=http://127.0.0.1:9/v1 GEMINI_BASE_URL=http://127.0.0.1:9/v1 MONGO_URL=mongodb://127.0.0.1:27018 \
+//   DB_NAME=ncj_gating_e2e_$RANDOM ADMIN_USER_IDS=user_test bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/plan-gates-api.spec.js
+//   env -u NCJ_PLAN_GATES OPENAI_BASE_URL=... GEMINI_BASE_URL=... MONGO_URL=... DB_NAME=ncj_gating_e2e_$RANDOM ADMIN_USER_IDS=user_test \
 //   bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/plan-gates-api.spec.js
-//   env -u NCJ_PLAN_GATES MONGO_URL=... DB_NAME=ncj_gating_e2e_$RANDOM ADMIN_USER_IDS=user_test bash scripts/e2e/stubbed-auth-harness.sh tests/e2e/plan-gates-api.spec.js
 // The database is dropped at the end, and only when its name starts with ncj_gating_e2e_.
 //
-// Job search is not called over HTTP in the unset-switch run: with nothing in front of it a search asks the real job boards, which no test here may do.
+// Job search and the daily briefing are not called over HTTP in the unset-switch run: with nothing in front of them they ask the real job boards and
+// the model, which no test here may do.
 // (Its behaviour with the switch off, with the boards stubbed, is covered by tests/billing/gating-master-switch.test.mjs and gating-route-work.test.mjs.)
 import { MongoClient } from 'mongodb'
 import { test, expect } from '@playwright/test'
 
-const CAN_RUN = (!!process.env.CLERK_TESTING_TOKEN || process.env.E2E_AUTH_BYPASS === '1') && /^ncj_gating_e2e_/.test(process.env.DB_NAME || '') && !!process.env.MONGO_URL && process.env.ADMIN_USER_IDS === 'user_test'
-const SKIP_WHY = 'Needs the stubbed-auth harness and MONGO_URL, DB_NAME=ncj_gating_e2e_<anything> and ADMIN_USER_IDS=user_test in the environment (see the header of this file).'
+const LOCAL_ONLY = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/
+const AI_STAYS_HOME = ['OPENAI_BASE_URL', 'GEMINI_BASE_URL'].every((k) => LOCAL_ONLY.test(process.env[k] || ''))
+const CAN_RUN = (!!process.env.CLERK_TESTING_TOKEN || process.env.E2E_AUTH_BYPASS === '1') && /^ncj_gating_e2e_/.test(process.env.DB_NAME || '') && !!process.env.MONGO_URL && process.env.ADMIN_USER_IDS === 'user_test' && AI_STAYS_HOME
+const SKIP_WHY = 'Needs the stubbed-auth harness and MONGO_URL, DB_NAME=ncj_gating_e2e_<anything>, ADMIN_USER_IDS=user_test and OPENAI_BASE_URL / GEMINI_BASE_URL pointing at this machine in the environment (see the header of this file).'
 // The run's own copy of the switch: the server was started from the same environment, so both read the same value.
 const SWITCH_ON = String(process.env.NCJ_PLAN_GATES ?? '').trim().toLowerCase() === 'on'
 const USER = 'user_test'
@@ -202,7 +214,8 @@ test.describe('Plan gates (Release 18), NCJ_PLAN_GATES unset', () => {
   test.describe.configure({ mode: 'serial' })
 
   // The same doors as the ON run, each with a request that fails its own plain validation or does its small database write, so no outside service is
-  // asked when nothing stands in front of it. Job search is left out on purpose (see the header of this file).
+  // asked when nothing stands in front of it. Job search and the daily briefing are left out on purpose (with nothing in front of them they ask the real
+  // job boards and the model; see the header of this file).
   const OPEN = [
     ['POST', '/api/applications', { company: 'Acme', role: 'Engineer' }, 'the job tracker (add)'],
     ['POST', '/api/applications/apply', { job: { external_id: 'x', title: 'Engineer', company: 'Acme' } }, 'the job tracker (apply)'],
@@ -213,7 +226,6 @@ test.describe('Plan gates (Release 18), NCJ_PLAN_GATES unset', () => {
     ['POST', '/api/intelligence/cover-letter', {}, 'an AI cover letter'],
     ['POST', '/api/intelligence/career-score', {}, 'the career score'],
     ['POST', '/api/opportunity/analyze', {}, 'the opportunity analysis'],
-    ['GET', '/api/nova/briefing', null, 'the daily briefing'],
   ]
   const call = (request, method, path, data) => (method === 'GET' ? request.get(path) : data === 'multipart' ? request.post(path, { multipart: {} }) : json(request, path, data))
 
