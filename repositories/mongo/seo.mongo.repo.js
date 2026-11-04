@@ -43,8 +43,12 @@ export class SeoPageMongoRepository extends BaseMongoRepository {
   // so this only actually runs once per hour at most.
   async listLastmods() {
     const col = await this.col()
-    const docs = await col.find({}, { projection: { _id: 0, category: 1, slug: 1, updatedAt: 1, createdAt: 1 } }).toArray()
-    return docs.map(d => ({ category: d.category, slug: d.slug, lastmod: d.updatedAt || d.createdAt || null }))
+    const docs = await col.find({}, { projection: { _id: 0, category: 1, slug: 1, updatedAt: 1, createdAt: 1, fallback: 1, 'content.stub': 1 } }).toArray()
+    // A placeholder row (saved by an older release when the AI ran out of time) dates a failed attempt, not a page, so it carries no lastmod.
+    return docs.map(d => ({
+      category: d.category, slug: d.slug, lastmod: d.updatedAt || d.createdAt || null,
+      placeholder: d.fallback === true || !!(d.content && d.content.stub === true),
+    }))
   }
 
   async removeByKey(category, slug) {
