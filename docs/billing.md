@@ -91,7 +91,7 @@ independent review of the first version and are the parts that matter most when 
   and a test that fails when a door has none). Gap (3) is NOT changed: it stays the owner's switch in step 5.
   **Release 18 is inert until it is switched on, and it is switched on only after the plan update.** Every new check goes through
   `planGuard()` in `services/gating/feature-gate.js`, which refuses nothing, counts nothing, audits nothing, writes nothing and adds no
-  rate limit unless BOTH are true: the master switch `NCJ_PLAN_GATES` is exactly `on` (unset means off; section 8), AND the person's
+  rate limit unless BOTH are true: the master switch `NCJ_PLAN_GATES` is `on` (any capitals, spaces ignored; unset or any other word means off; section 8), AND the person's
   stored plan row has been through the explicit catalog upgrade (`catalog_version` at `PLAN_CATALOG_VERSION`). So deploying Release 18
   changes nothing for any existing account, and neither does the plan update on its own. The switch is there because "the plan is on
   the current catalog" is not safe by itself: a plan row that is missing, or first inserted by a server that already knows catalog
@@ -648,7 +648,7 @@ At hand-over the 254 doors are: 12 public, 4 secret, 103 signed in, 61 admin, 21
 ### Inert until it is switched on, and until the plan update
 
 Two things must both be true before a new check does anything. First, the master switch: `planGatesEnabled()` in `feature-gate.js` is true
-only when `NCJ_PLAN_GATES` is exactly `on`. With it unset, empty or any other word, `planGuard` and `softGuard` answer `ok`, `enforced: false`,
+only when `NCJ_PLAN_GATES` is `on` (any capitals, spaces ignored). With it unset, empty or any other word, `planGuard` and `softGuard` answer `ok`, `enforced: false`,
 code `NOT_ENFORCED` without reading the database, `planSettle` takes nothing, the job-search guard and the Studio's step policy let everything
 through, and the per-minute caps that came with the checks (below) do not apply. Second, the plan: a new check enforces only a plan whose stored
 row carries the current catalog stamp (`catalog_version` 5), which only the explicit catalog upgrade writes. For any other plan the answer is the

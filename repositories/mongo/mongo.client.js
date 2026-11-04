@@ -208,7 +208,15 @@ async function ensureIndexes(db) {
         } catch {}
       }
     }),
-    ensureApplicationsJobKeyIndex(db), // never throws; see applications-indexes.js
+    // Never throws; see applications-indexes.js. Its result used to be swallowed, so nothing in the log said whether the duplicate-guard repair
+    // worked on the live database. It is now written once per start: `already_in_place` (or `created`, `created_then_dropped_legacy`,
+    // `dropped_legacy`, `replaced_legacy_first`) means the partial unique index is there; `create_failed`, `replace_failed` or `failed` is a warning.
+    ensureApplicationsJobKeyIndex(db).then((r) => {
+      const action = String(r?.action || 'unknown')
+      const line = `[applications-index] ${action}${r?.error ? ` -- ${String(r.error).slice(0, 160)}` : ''}`
+      if (/failed/.test(action)) console.warn(line)
+      else console.info(line)
+    }).catch(() => {}),
   ])
 }
 
