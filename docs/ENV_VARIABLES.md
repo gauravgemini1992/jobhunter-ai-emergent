@@ -76,6 +76,7 @@ On Emergent deployment, `.env` is injected automatically.
 | `JOB_SEARCH_INDEX` | `off` / `0` / `false` / `no` = job search goes back to the old bounded read, no deploy needed. |
 | `CRON_ALSO_PROCESS_REMINDERS` | `off`, set on the cron job = the hourly job runs ingestion only and skips the reminders call. See `docs/cron-jobs.md`. |
 | `NCJ_INTERVIEW_LIMITS` | `on` / `1` / `true` / `yes` / `enabled` = starting an interview is checked and charged against the plan allowance (`/interview/start` and `/voice/interview/start` only). Unset or anything else = off, nothing is checked or charged for interviews (the default). A deploy still does the small things listed in `docs/billing.md`, section 11, step 1. |
+| `NCJ_PLAN_GATES` | Exactly `on` (any capitals, spaces ignored) turns on the Release 18 plan checks: the two-day lock and the allowances of the resume check, job search, resume builder, job tracker and the other tools that had no plan check. Unset, empty or ANY other word (`1`, `true`, `yes`, `enabled` included) = off, nothing is refused, counted, audited or rate-limited by them, whatever the plan table holds (the default). Turn it on only after the plan update, together with `NCJ_INTERVIEW_LIMITS`; unset it to stop the checks. See `docs/billing.md`, sections 11 (step 5) and 14. |
 
 ## Deployment / CORS
 | Var | Purpose |
