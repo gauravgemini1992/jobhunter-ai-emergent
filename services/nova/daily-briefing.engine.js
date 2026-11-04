@@ -106,8 +106,12 @@ async function polishWithLLM(ctx, base) {
 }
 
 export const dailyBriefingEngine = {
-  /** Compose (or return cached) briefing for a user. */
-  async forUser(userId, ctx) {
+  /**
+   * Compose (or return cached) briefing for a user.
+   * `polish: false` skips the one short language-model call that rewrites the "today's focus" sentence; the briefing is then the plain,
+   * rule-built one. The API passes false for a person whose plan does not include the Career Coach (services/gating/feature-gate.js).
+   */
+  async forUser(userId, ctx, { polish = true } = {}) {
     if (!userId) throw new Error('userId required')
     const dayKey = todayKey()
     const sig = ctxSignature(ctx)
@@ -117,15 +121,15 @@ export const dailyBriefingEngine = {
     const dismissed = await recStateRepo.listDismissed(userId).catch(() => [])
     const recs = recommendationEngine.rank(ctx, { dismissed, limit: 6 })
     const base = templateBriefing(ctx, recs)
-    const polished = await polishWithLLM(ctx, base)
+    const polished = polish ? await polishWithLLM(ctx, base) : { ...base, polished: false }
 
     await briefingRepo.upsert(userId, dayKey, sig, polished).catch(() => null)
     return { ...polished, cached: false }
   },
 
   /** Force refresh — bypasses cache. Used after user completes a milestone. */
-  async refreshForUser(userId, ctx) {
+  async refreshForUser(userId, ctx, opts = {}) {
     await briefingRepo.invalidate(userId).catch(() => null)
-    return this.forUser(userId, ctx)
+    return this.forUser(userId, ctx, opts)
   },
 }

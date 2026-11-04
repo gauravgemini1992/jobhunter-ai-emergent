@@ -13,7 +13,10 @@ function arrOfStr(v, n = 12) { if (!Array.isArray(v)) return []; return v.slice(
 class CompanyMatchService {
   repo = new CompanyMatchMongoRepository()
 
-  async getOrCompute({ userId, companySlug, force = false }) {
+  // `computeAllowed: false` is the "show me what is already stored" question: a match worked out before for the same resume and profile is
+  // returned, and otherwise `{ needs_compute: true }` comes back WITHOUT any AI call (the caller decides whether a new match may be made,
+  // see the plan check on GET /company/:slug/match).
+  async getOrCompute({ userId, companySlug, force = false, computeAllowed = true }) {
     if (!userId || !companySlug) return null
     const company = findCompany(companySlug); if (!company) return null
     const [latestResume, careerProfile] = await Promise.all([
@@ -31,6 +34,7 @@ class CompanyMatchService {
         return { ...cached.match, company, cache: 'hit', calculatedAt: cached.calculatedAt }
       }
     }
+    if (!computeAllowed) return { needs_compute: true, company }
 
     const match = await this._compute({ company, resume, careerProfile })
     await this.repo.saveMatch({ userId, companySlug, resumeVersion, profileVersion, match })

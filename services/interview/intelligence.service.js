@@ -66,7 +66,8 @@ async function _llmJSON(system, user, { timeoutMs = 30000, temperature = 0.35, o
 async function _buildContext({ userId, resumeId, atsReportId, targetRole, targetJd }) {
   const resume = await _loadResume(userId, resumeId)
   const ats = await _optionalAts(userId, atsReportId)
-  const gap = await careerGapService.analyze({ userId, resumeId, targetRole, targetJd, atsReportId }).catch(() => null)
+  // No AI enrichment: the interview tools read only the matched / missing / critical skills and the readiness percentage (all deterministic).
+  const gap = await careerGapService.analyze({ userId, resumeId, targetRole, targetJd, atsReportId, enrich: false }).catch(() => null)
   return {
     resume, ats, gap,
     resume_text: (resume.resume_text || '').slice(0, 4500),

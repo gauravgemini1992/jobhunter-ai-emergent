@@ -87,8 +87,15 @@ export class StudioService {
 
   async patch(userId, sessionId, patch) { return studioRepo.update(sessionId, userId, patch) }
 
-  /** Advance a step. Delegates to `runStep`, then persists. */
-  async runStep(userId, sessionId, stepKey, payload = {}) {
+  /**
+   * Advance a step. Delegates to the step's runner, then persists.
+   *
+   * `policy(session)` (optional, services/gating/studio-policy.js: studioStepPlan) is asked once the session is loaded and the earlier steps
+   * are known to be complete. It answers { skip } (every tool the step is made of is out of reach: store that locked marker instead of running
+   * the step), or { allow, settle } (run the step leaving out the tools `allow` marks false, then call settle(result) once the result is saved so
+   * the uses are taken only for work that happened). Without a policy the step runs exactly as before.
+   */
+  async runStep(userId, sessionId, stepKey, payload = {}, { policy = null } = {}) {
     const session = await this.get(userId, sessionId)
     if (!session) { const e = new Error('Session not found'); e.code = 'NOT_FOUND'; throw e }
     const step = STUDIO_STEPS.find(s => s.key === stepKey)
@@ -111,7 +118,9 @@ export class StudioService {
       }
     }
 
-    const result = await runner({ userId, session, payload })
+    const decided = policy ? await policy(session) : null
+    if (decided && decided.ok === false) { const e = new Error(decided.decision?.message || 'This is not part of your plan.'); e.code = 'PLAN_BLOCKED'; e.decision = decided.decision; throw e }
+    const result = decided?.skip ? { data: decided.skip } : await runner({ userId, session, payload, allow: decided?.allow })
 
     const patch = {
       steps: {
@@ -122,6 +131,8 @@ export class StudioService {
     }
     if (result?.sessionPatch) Object.assign(patch, result.sessionPatch)
     const updated = await studioRepo.update(sessionId, userId, patch)
+    // The result is saved: now take the uses (never for a locked step, and only for what the runner says it really did).
+    if (decided?.settle && !decided.skip) { try { await decided.settle(result) } catch (e) { console.warn('[studio/settle]', stepKey, e?.message || e) } }
     return updated
   }
 
@@ -195,14 +206,20 @@ export class StudioService {
       { key: 'cover',    title: 'Cover Letter PDF',            format: 'pdf',  href: `/api/studio/session/${sessionId}/export/cover.pdf` },
       { key: 'resume',   title: 'Resume PDF',                  format: 'pdf',  href: `/api/studio/session/${sessionId}/export/resume.pdf` },
       { key: 'docx',     title: 'Resume DOCX',                 format: 'docx', href: '/api/resume/export/docx', method: 'POST', body: { resume_text: resume?.resume_text || '' } },
-      { key: 'linkedin', title: 'LinkedIn Snippets',           format: 'text', data: session.steps?.linkedin?.data || null },
-      { key: 'learning', title: 'Learning Plan',               format: 'text', data: session.steps?.learning?.data || null },
+      // A scene the plan does not include stores a locked marker instead of a result: it is not something to download.
+      { key: 'linkedin', title: 'LinkedIn Snippets',           format: 'text', data: realResult(session.steps?.linkedin?.data) },
+      { key: 'learning', title: 'Learning Plan',               format: 'text', data: realResult(session.steps?.learning?.data) },
       { key: 'roadmap',  title: 'Career Roadmap',              format: 'text', data: session.steps?.recruiter?.data?.roadmap || null },
     ].filter(x => x.href || x.data)
     const patch = { exports: { items, generatedAt: new Date().toISOString() } }
     await studioRepo.update(sessionId, userId, patch)
     return { items, session_id: sessionId }
   }
+}
+
+// The stored result of a scene, or null when the plan locked the scene (services/gating/studio-policy.js: lockedMarker).
+export function realResult(data) {
+  return data && typeof data === 'object' && data.locked !== true ? data : null
 }
 
 function nextStepKey(current) {
@@ -220,7 +237,9 @@ async function runScan({ userId, session, payload }) {
   // Ensure we have (or create) an ATS report; then compute Career Intelligence.
   let atsReportId = session.atsReportId
   let atsReport = atsReportId ? await repos.ats.findById(atsReportId, userId) : null
+  let createdReport = false
   if (!atsReport) {
+    createdReport = true
     const resume = await repos.resume.findById(session.resumeId, userId)
     atsReport = await atsService.analyze({ userId, resumeId: session.resumeId, jobDescription: payload?.jobDescription || resume?.job_title || '' })
     atsReportId = atsReport.id
@@ -237,7 +256,9 @@ async function runScan({ userId, session, payload }) {
     },
     career_intelligence: ci,
   }
-  return { data: scan, sessionPatch: { atsReportId } }
+  // Each scan run makes AI calls (the ATS report when there is none yet, and always the career-intelligence score): one ATS-type use, unless the
+  // run produced nothing (a score that failed on a report that already existed).
+  return { data: scan, sessionPatch: { atsReportId }, used: (createdReport || !ci?.error) ? ['ats_analysis'] : [] }
 }
 
 async function runInterview({ userId, session, payload }) {
@@ -344,6 +365,7 @@ async function runInterview({ userId, session, payload }) {
       targetRole: role,
     },
     nextStep: done ? 'skills' : 'interview',
+    used: llmOut ? ['interview_preparation'] : [],
   }
 }
 
@@ -361,7 +383,7 @@ async function runAchievements({ userId, session, payload }) {
   const system = `You are a resume writer who transforms plain answers into RECRUITER-QUALITY bullets. Never fabricate numbers. If a metric is not in the answer, keep it qualitative. STRICT JSON.`
   const user = `RESUME_CONTEXT:\n${(resume?.resume_text || '').slice(0, 2500)}\nANSWERS:\n${JSON.stringify(payload?.answers || {}).slice(0, 4000)}\n\nReturn JSON: {\n  "bullets": [{"category": "revenue|cost|quality|leadership|delivery|innovation|scale|customer", "before": string|null, "after": string, "confidence": "verified|derived|suggested"}]\n}`
   const out = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.35, userId, operation: 'studio_achievements' })
-  return { data: out }
+  return { data: out, used: ['resume_rewrite'] }
 }
 
 async function runExperience({ userId, session, payload }) {
@@ -391,31 +413,43 @@ async function runTimeline({ userId, session, payload }) {
   return { data: { roles, corrections: payload?.corrections || null } }
 }
 
-async function runJd({ userId, session, payload }) {
+async function runJd({ userId, session, payload, allow }) {
   if (!payload?.jobDescription) return { data: { skipped: true } }
-  // Reuse existing ATS engine against the JD for a JD-specific report.
-  const jdReport = await atsService.analyze({ userId, resumeId: session.resumeId, jobDescription: payload.jobDescription })
+  const used = []
+  const canAts = allow?.ats_analysis !== false
+  const canGap = allow?.skill_gap_analysis !== false
+  // Reuse existing ATS engine against the JD for a JD-specific report (when the plan includes ATS Analysis).
+  const jdReport = canAts ? await atsService.analyze({ userId, resumeId: session.resumeId, jobDescription: payload.jobDescription }) : null
+  if (jdReport) used.push('ats_analysis')
   // Phase 11 — the other half of "Job Intelligence": the same 6-tier evidence
   // classification wired into /ats's Gap Intelligence tab, reused here rather
   // than re-implemented, so this scene and /ats never compute gaps two
   // different ways for the same resume+JD pair.
   let gaps = null
-  try {
-    const { gapIntelligenceService } = await import('@/services/resume/gap-intelligence.service')
-    gaps = await gapIntelligenceService.analyze({ userId, resumeId: session.resumeId, jobDescription: payload.jobDescription })
-  } catch (e) {
-    gaps = { error: e.message } // never block the scene on the gap step failing
+  if (canGap) {
+    try {
+      const { gapIntelligenceService } = await import('@/services/resume/gap-intelligence.service')
+      gaps = await gapIntelligenceService.analyze({ userId, resumeId: session.resumeId, jobDescription: payload.jobDescription })
+      used.push('skill_gap_analysis')
+    } catch (e) {
+      gaps = { error: e.message } // never block the scene on the gap step failing
+    }
   }
+  // A part the plan does not include is named, not silently empty, so the page can say what is locked.
+  const locked_parts = [!canAts && 'ats_analysis', !canGap && 'skill_gap_analysis'].filter(Boolean)
   return {
-    data: { jd_report_id: jdReport.id, score: jdReport.overall_ats_score, kw_match: jdReport.keyword_intelligence, gaps },
+    data: { jd_report_id: jdReport?.id || null, score: jdReport?.overall_ats_score ?? null, kw_match: jdReport?.keyword_intelligence || null, gaps, ...(locked_parts.length ? { locked_parts } : {}) },
     sessionPatch: { jobDescription: payload.jobDescription, targetRole: session.targetRole || null },
+    used,
   }
 }
 
-async function runRecruiter({ userId, session, payload }) {
+async function runRecruiter({ userId, session, payload, allow }) {
   const atsReport = session.atsReportId ? await repos.ats.findById(session.atsReportId, userId) : null
+  // The recruiter's reading of the report is free; the roadmap is a Career Coach tool and is left out when the plan does not include it.
+  const canRoadmap = allow?.career_coach !== false
   let roadmap = null
-  try { roadmap = await careerRoadmapService.build({ userId }) } catch {}
+  if (canRoadmap) { try { roadmap = await careerRoadmapService.build({ userId }) } catch {} }
   const out = {
     summary: atsReport?.recruiter_insights?.recruiter_summary || atsReport?.recruiter_perspective,
     strengths: atsReport?.recruiter_insights?.top_strengths || atsReport?.strengths || [],
@@ -423,8 +457,9 @@ async function runRecruiter({ userId, session, payload }) {
     hiring_confidence: atsReport?.recruiter_insights?.hiring_confidence,
     score: atsReport?.detailed_scores?.recruiter_readiness || 0,
     roadmap,
+    ...(canRoadmap ? {} : { roadmap_locked: true }),
   }
-  return { data: out }
+  return { data: out, used: roadmap ? ['career_coach'] : [] }
 }
 
 async function runHealth({ userId, session, payload }) {
@@ -439,19 +474,21 @@ async function runHealth({ userId, session, payload }) {
 async function runLinkedin({ userId, session, payload }) {
   const resume = await repos.resume.findById(session.resumeId, userId)
   const analysis = await linkedinService.analyze({ userId, profileText: resume?.resume_text || '', targetTitle: resume?.job_title || null }).catch(() => null)
-  return { data: analysis || { headline: '', about: '', skills: [] } }
+  return { data: analysis || { headline: '', about: '', skills: [] }, used: analysis ? ['linkedin_analysis'] : [] }
 }
 
 async function runCover({ userId, session, payload }) {
   const tones = payload?.tones || ['professional', 'executive']
   const results = []
+  const used = []
   for (const tone of tones) {
     try {
       const r = await coverLetterService.generate({ userId, resumeId: session.resumeId, jobDescription: payload?.jobDescription || '', company: payload?.company || '', tone })
       results.push({ tone, ...r })
+      used.push('cover_letter_generation')
     } catch (e) { results.push({ tone, error: e.message }) }
   }
-  return { data: { letters: results } }
+  return { data: { letters: results }, used }
 }
 
 async function runLearning({ userId, session, payload }) {
@@ -460,7 +497,7 @@ async function runLearning({ userId, session, payload }) {
   const system = `You build a concise, actionable Learning Plan for real skill gaps. Suggest a mix of courses, certifications, projects and interview drills. STRICT JSON.`
   const user = `MISSING_SKILLS: ${JSON.stringify(skills).slice(0, 1500)}\nReturn JSON: {\n  "items": [{"skill": string, "title": string, "kind": "course|cert|project|drill|book", "rationale": string, "time_estimate": string}]\n}`
   const out = await p.generateJSON({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.4, userId, operation: 'studio_learning' })
-  return { data: out }
+  return { data: out, used: ['career_coach'] }
 }
 
 async function runConfidence({ userId, session, payload }) {

@@ -29,7 +29,10 @@ async function llmJSON(system, user, { timeoutMs = 25000, temperature = 0.3 } = 
 
 // -------- Career Gap (deterministic; LLM only classifies transferable) --------
 export const careerGapService = {
-  async analyze({ userId, resumeId, targetRole = null, targetJd = null, atsReportId = null }) {
+  // `enrich: false` skips the language-model call that only adds reasons to the learning priorities. Everything else here (matched, missing,
+  // critical, transferable, readiness) is worked out from the resume and the job description without an AI call. The interview tools build
+  // their context this way, so the pages that show them on every visit never cost an AI request.
+  async analyze({ userId, resumeId, targetRole = null, targetJd = null, atsReportId = null, enrich: wantEnrich = true }) {
     const resume = await loadResume(userId, resumeId)
     const resumeSkills = extractSkills(resume.resume_text)
     const jd = targetJd ? parseJobDescription(targetJd) : null
@@ -47,7 +50,7 @@ export const careerGapService = {
     const emerging   = resumeSkills.filter(s => ['ml', 'cloud'].includes(s.cat)).map(s => s.canon)
     const readiness = jdSkills.length ? Math.round((matched.length / jdSkills.length) * 100) : Math.min(80, resumeSkills.length * 4)
     // LLM enriches the learning priority with reasoning (never invents skill names).
-    const enrich = await llmJSON(
+    const enrich = !wantEnrich ? { _error: 'enrichment_skipped' } : await llmJSON(
       'You classify learning priority for the given missing skills. Ground every priority in the provided context. Never invent skills. Return STRICT JSON.',
       `TARGET ROLE: ${targetRole || 'target role'}\nMISSING SKILLS: ${JSON.stringify(missing.slice(0, 20))}\nMATCHED SKILLS: ${JSON.stringify(matched.slice(0, 20))}\nRESUME SUMMARY (first 800): ${resume.resume_text.slice(0, 800)}\n\nReturn JSON: { "priorities": [{ "skill": string (must appear in MISSING SKILLS), "priority": "critical|high|medium|low", "reason": string, "estimated_hours": number, "why_matters_for_role": string }] }`,
       { timeoutMs: 20000, temperature: 0.2 }

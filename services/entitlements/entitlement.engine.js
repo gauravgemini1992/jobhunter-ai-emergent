@@ -4,7 +4,7 @@
 // Interviews are special: they cost real money per use, so they have their own monthly allowances (text_interviews,
 // voice_interviews) that never draw from the shared AI pool, they are taken atomically (reserveUsage), and a voice or video
 // interview can also be paid for with an extra-voice-interview credit: the plan's allowance goes first, then a credit.
-import { getPlanByCode, planFeatureLimit, planIsPremium, UNLIMITED } from './plan.registry.js'
+import { getPlanByCode, planFeatureLimit, planIsPremium, planOnCurrentCatalog, UNLIMITED } from './plan.registry.js'
 import { isKnownFeature, AI_FAIR_USAGE_CODE, featureResetPeriod, featureCategory, FEATURE_BY_CODE } from './feature.registry.js'
 import { usageService } from '@/services/usage/usage.service'
 import { repos } from '@/repositories'
@@ -144,13 +144,24 @@ export const entitlementEngine = {
   },
 
   // Guard used by feature-gate middleware BEFORE the work runs.
-  async canUseFeature(userId, featureCode) {
+  //
+  // Two options, both used only by the plan guards of services/gating/feature-gate.js (planGuard):
+  //   onlyCurrentCatalog  decide only for a plan that carries the numbers of the current catalog; for any other plan the answer is
+  //                       an inert "ok" (code NOT_ENFORCED, enforced:false). The tools that had no plan check before catalog version 4
+  //                       use it, so shipping their checks changes nothing for anybody until the plan update is applied.
+  //   access              "is this tool part of the plan, and are the free days still open?", NOT "is there allowance left?". A person
+  //                       who has just used the last allowance of something may still finish and read what they started (scroll the
+  //                       jobs they searched for, save a version), so a used-up quota or pool does not refuse an access check.
+  async canUseFeature(userId, featureCode, { onlyCurrentCatalog = false, access = false } = {}) {
     const correlation_id = newCorrelationId()
     if (!userId) return buildDecision({ ok: false, ...ERR.UNAUTHORIZED, correlationId: correlation_id })
     if (!isKnownFeature(featureCode)) return buildDecision({ ok: false, ...ERR.UNKNOWN_FEATURE, correlationId: correlation_id })
 
     const { plan, subscription } = await _getEffectivePlan(userId)
     if (!plan) return buildDecision({ ok: false, ...ERR.PLAN_REQUIRED, correlationId: correlation_id })
+    if (onlyCurrentCatalog && !planOnCurrentCatalog(plan)) {
+      return buildDecision({ ok: true, code: 'NOT_ENFORCED', status: 200, message: 'ok', plan, correlationId: correlation_id, extra: { enforced: false } })
+    }
 
     if (subscription && subscriptionEndMs(subscription) < Date.now()) {
       return buildDecision({ ok: false, ...ERR.SUBSCRIPTION_EXPIRED, plan, correlationId: correlation_id })
@@ -184,7 +195,7 @@ export const entitlementEngine = {
 
     // Fair-usage for AI-category features (both unlimited and quota'd). Interviews are not AI actions and never touch the pool.
     const isAi = featureCategory(featureCode) === 'ai'
-    if (isAi && plan.fair_usage_monthly) {
+    if (isAi && plan.fair_usage_monthly && !access) {
       const used = await usageService.getCount(userId, AI_FAIR_USAGE_CODE, poolReset(plan))
       if (used >= plan.fair_usage_monthly) return buildDecision({ ok: false, ...ERR.FAIR_USAGE_EXCEEDED, message: windowQuotaMessage(plan, 'AI actions') || ERR.FAIR_USAGE_EXCEEDED.message, plan, correlationId: correlation_id, extra: { fair_usage: { used, limit: plan.fair_usage_monthly }, resets_at: nextResetIso(poolReset(plan)) } })
     }
@@ -198,6 +209,8 @@ export const entitlementEngine = {
       if (isVoice && credits > 0) {
         return buildDecision({ ok: true, code: 'ALLOWED', status: 200, message: 'ok', plan, correlationId: correlation_id, extra: { source: 'credit', credits, remaining: 0, limit, used, resets_at } })
       }
+      // An access check: the tool is in the plan and its days are open; having used the allowance up is not a reason to refuse it.
+      if (access) return buildDecision({ ok: true, code: 'ALLOWED', status: 200, message: 'ok', plan, correlationId: correlation_id, extra: { access_only: true, remaining: 0, limit, used, resets_at } })
       const extra = { feature: featureCode, remaining: 0, limit, used, resets_at }
       if (isVoice) Object.assign(extra, { credits: 0, can_buy_voice_pack: true, voice_pack: voicePackInfo() })
       const message = windowQuotaMessage(plan, FEATURE_BY_CODE[featureCode]?.label) || INTERVIEW_QUOTA_MESSAGES[featureCode] || ERR.QUOTA_EXCEEDED.message

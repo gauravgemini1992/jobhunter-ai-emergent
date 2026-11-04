@@ -73,3 +73,39 @@ export async function withFeatureGate({ userId, feature, meta }, fn) {
   await consume(userId, feature, meta || {})
   return { gated: false, decision, result }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// Plan guards for the tools that had no plan check before catalog version 4 (the table of every door is route-policy.js).
+//
+//   const g = await planGuard(userId, 'resume_rewrite')                    // 'use': in the plan, free days open, allowance left
+//   if (!g.ok) return denied(g)                                            // 402 with a plain sentence (and `error`, for every page)
+//   const out = await doTheWork()
+//   await planSettle(g, userId, 'resume_rewrite', { kind: 'bullet' })      // takes ONE use, only now that the work succeeded
+//
+//   const g = await planGuard(userId, 'resume_builder', { mode: 'access' })  // 'access': in the plan and open; allowance not looked at
+//
+// Both are INERT (ok:true, enforced:false, nothing counted, nothing audited) for a plan that has not been through the catalog
+// upgrade: the upgrade is the single switch (see canUseFeature's onlyCurrentCatalog). A use that was never enforced is never counted
+// either, so nobody starts the new plans with allowance already spent.
+// ---------------------------------------------------------------------------------------------------------------------------
+export async function planGuard(userId, featureCode, { mode = 'use' } = {}) {
+  const access = mode === 'access'
+  const decision = await entitlementEngine.canUseFeature(userId, featureCode, { onlyCurrentCatalog: true, access })
+  const enforced = decision.enforced !== false
+  // Audit what matters: every real use, and every refusal. A plain access check that passes (a note saved, a version accepted) is not worth a row.
+  if (enforced && (!access || !decision.ok)) await recordDecision(userId, featureCode, decision)
+  return { ...decision, enforced, mode }
+}
+
+// Takes one use of the feature after the work succeeded. Does nothing for an access check, a refusal or a guard that was inert.
+export async function planSettle(guard, userId, featureCode, meta = {}) {
+  if (!guard?.ok || !guard.enforced || guard.mode === 'access') return { ok: true, counted: false }
+  const r = await consume(userId, featureCode, meta)
+  return { ...r, counted: !!r?.ok }
+}
+
+// The body of a 402 for every page: the decision, plus the sentence under `error` too (pages read either `error` or `message`).
+export function denialBody(decision) {
+  const { enforced, mode, ...rest } = decision || {}
+  return { ...rest, error: decision?.message || 'This feature is not available on your plan.' }
+}

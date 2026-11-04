@@ -137,7 +137,17 @@ export async function getActivePlans() {
 export async function getPlanByCode(code) {
   const fromDb = await repos.pricing.findByCode(code)
   if (fromDb) return withCatalogDefaults(fromDb)
-  return catalogPlan(code)
+  // No stored copy at all: the catalog IS the plan, so it is current by definition (see planOnCurrentCatalog).
+  const fromCatalog = catalogPlan(code)
+  return fromCatalog ? { ...fromCatalog, catalog_version: PLAN_CATALOG_VERSION, from_catalog: true } : null
+}
+
+// True when the plan a person is on carries the numbers of the CURRENT catalog (PLAN_CATALOG_VERSION). A stored plan that has not been
+// through the explicit catalog upgrade reports an older number (or none). The tools that had no plan check before catalog version 4
+// (see services/gating/route-policy.js) only enforce a plan that is current: the upgrade is the single switch, so putting that code
+// on the server changes nothing for anybody until the plans themselves change.
+export function planOnCurrentCatalog(plan) {
+  return Number(plan?.catalog_version) >= PLAN_CATALOG_VERSION
 }
 
 // Helper: numeric limit for a feature on a plan (-1 unlimited, 0 disabled).
