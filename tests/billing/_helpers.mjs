@@ -26,6 +26,9 @@ process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID = 'rzp_test_unitTestKey0001'
 process.env.PAYMENT_PROVIDER = 'razorpay'
 // The interview gate is opt-in in production (NCJ_INTERVIEW_LIMITS=on); the tests exercise it, so they switch it on.
 process.env.NCJ_INTERVIEW_LIMITS = 'on'
+// The Release 18 plan gates are opt-in in production (NCJ_PLAN_GATES=on, services/gating/feature-gate.js); the suites exercise them, so they switch it on.
+// tests/billing/gating-master-switch.test.mjs flips it to prove that, unset or off, every gate is inert.
+process.env.NCJ_PLAN_GATES = 'on'
 // Production sells paid plans as passes (one payment, a fixed period, no renewal). Most suites here exercise the renewing path
 // (Razorpay Subscriptions), which stays supported behind this variable, so they run in that mode; passes.test.mjs deletes it to
 // run what production runs.

@@ -4,6 +4,7 @@
 import { aiService, AIService } from '@/services/ai/ai.service'
 import { repos } from '@/repositories'
 import { coerce, SHAPE_DAILY_BRIEF, SHAPE_COPILOT, SHAPE_CAREER_SCORE } from '@/services/ai/coerce'
+import { workDone } from '@/services/gating/work-flag.js'
 // Step 7 (Application Tracking) — deterministic application-tracking
 // signals for the daily brief (see dailyBrief() below). Both services are
 // leaf-level (no dependency back on this file), so this stays a one-way
@@ -62,7 +63,8 @@ export class CareerIntelligenceService {
   /** Proactive Copilot recommendations — what to do NEXT based on the graph. */
   async copilotRecommendations(userId) {
     const g = await this.getCareerGraph(userId)
-    if (!g.latest_resume) return { recommendations: [{ title: 'Upload your resume to unlock everything', action: 'upload_resume', priority: 'high' }] }
+    // No resume: a fixed card, no model call (work_done false: the route takes no Career Coach use for it, see services/gating/work-flag.js)
+    if (!g.latest_resume) return workDone({ recommendations: [{ title: 'Upload your resume to unlock everything', action: 'upload_resume', priority: 'high' }] }, false)
     const p = this.ai.provider()
     const a = g.latest_resume.analysis || {}
     const system = `You are Nova, NotCookedJobs' proactive AI career OS. You already know the user—don't ask questions. Produce actionable, personalized next-actions. Output STRICT JSON.`

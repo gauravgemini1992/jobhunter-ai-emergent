@@ -31,7 +31,8 @@ import { companyMatchService } from '@/services/company/company-match.service'
 import { rateLimit as securityRateLimit, clientIp, rateLimitHeaders, auditLog } from '@/services/security/rate-limit'
 import { adminService } from '@/services/admin/admin.service'
 import { entitlementEngine } from '@/services/entitlements/entitlement.engine'
-import { featureGate, consume, planGuard, planSettle, denialBody } from '@/services/gating/feature-gate'
+import { featureGate, consume, planGuard, planSettle, softGuard, denialBody } from '@/services/gating/feature-gate'
+import { didWork, skippedWork } from '@/services/gating/work-flag'
 import { jobSearchGuard } from '@/services/gating/job-search-guard'
 import { studioStepPlan } from '@/services/gating/studio-policy'
 import { listFeatures } from '@/services/entitlements/feature.registry'
@@ -63,7 +64,8 @@ function checkLimit(userId, bucket) {
 //   ...the work...
 //   await planSettle(pg.g, userId, 'resume_rewrite', { kind: 'bullet' })                      // takes ONE use, only now that the work succeeded
 //   const pg = await planGate(userId, 'resume_builder', { mode: 'access' })                   // 'access': in the plan and open; allowance not looked at
-// Every one of them is inert (nothing refused, nothing counted) until the plan update has been applied, so shipping them changes nothing.
+// Every one of them is inert (nothing refused, nothing counted, nothing audited, no extra rate limit) unless NCJ_PLAN_GATES=on AND the plan update
+// has been applied, so shipping them changes nothing (services/gating/feature-gate.js, "the master switch").
 async function planGate(userId, feature, opts) {
   const g = await planGuard(userId, feature, opts)
   if (!g.ok) return { denied: cors(NextResponse.json(denialBody(g), { status: g.status || 402 })) }
@@ -277,7 +279,8 @@ async function handler(request, { params }) {
         // The PERSONAL coach (it reads the person's resume, ATS score and past conversations) is the Career Coach on the plan: one use per
         // message, taken once the answer was written. A person whose plan does not include it still gets Nova as the public product guide
         // (no personal data), held to the same limits as a visitor, so the assistant never disappears and never hands out the coach for free.
-        coachGuard = await planGuard(uid, 'career_coach')
+        // A soft door: quiet (no audit rows for an answer that merely switches to the guide), and a guard that cannot answer is treated as inert.
+        coachGuard = await softGuard(uid, 'career_coach')
         if (!coachGuard.ok) {
           const lim = securityRateLimit(`nova-guide:${uid}`, { limit: 12, windowMs: 60_000 })
           if (!lim.ok) return cors(NextResponse.json({ error: 'Too many requests. Please slow down.', code: 'RATE_LIMITED', retry_after: lim.retryAfter }, { status: 429, headers: rateLimitHeaders(lim) }))
@@ -293,7 +296,8 @@ async function handler(request, { params }) {
         const body = raw ? JSON.parse(raw) : {}
         const personal = !!uid && (!coachGuard || coachGuard.ok)
         const out = await novaCoach.chat({ userId: personal ? uid : null, message: String(body?.message || '').slice(0, 4000), page: body?.page || null, history: Array.isArray(body?.history) ? body.history.slice(-8) : [] })
-        if (personal && coachGuard) await planSettle(coachGuard, uid, 'career_coach', { kind: 'nova_chat' })
+        // The use is taken only when the model really wrote the answer (the canned "temporary snag" reply after an AI failure costs nothing).
+        if (personal && coachGuard && didWork(out)) await planSettle(coachGuard, uid, 'career_coach', { kind: 'nova_chat' })
         return cors(NextResponse.json({ ...out, authed: personal, ...(uid && !personal ? { plan_limited: true, plan_note: coachGuard?.message || 'Personal coaching is not part of your plan.' } : {}) }))
       } catch (e) {
         console.error('[nova/coach]', e?.stack || e)
@@ -541,7 +545,8 @@ async function handler(request, { params }) {
       const b = await request.json()
       try {
         const out = await atsService.semanticSkillDiff({ userId, resumeId: b.resumeId, jobDescription: b.jobDescription })
-        await planSettle(pg.g, userId, 'ats_analysis', { kind: 'skill_diff', resumeId: b.resumeId })
+        // The use is for the semantic comparison: with the embeddings down the answer is lexical only and costs nothing.
+        if (didWork(out)) await planSettle(pg.g, userId, 'ats_analysis', { kind: 'skill_diff', resumeId: b.resumeId })
         return cors(NextResponse.json(out))
       } catch (e) { return cors(NextResponse.json({ error: e.message }, { status: 400 })) }
     }
@@ -740,10 +745,12 @@ async function handler(request, { params }) {
       catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'ROADMAP_FAILED' }, { status: e.code ? 400 : 500 })) }
     }
     if (route === '/career/salary' && method === 'POST') {
-      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
-      const pg = await planGate(userId, 'career_coach'); if (pg.denied) return pg.denied
+      // A look-up in the salary dataset: no model is called, so it is an ACCESS door (the Career Coach must be in the plan; nothing is counted).
+      const pg = await planGate(userId, 'career_coach', { mode: 'access' }); if (pg.denied) return pg.denied
+      // The per-minute cap came with the plan gates, so it applies only while they are enforced (before that nothing about rate limiting changes).
+      if (pg.g.enforced) { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl) }
       const b = await request.json().catch(() => ({}))
-      try { const { salaryService } = await import('@/services/career/career.service'); const out = await salaryService.estimate({ ...b, userId }); await planSettle(pg.g, userId, 'career_coach', { kind: 'salary' }); return cors(NextResponse.json(out)) }
+      try { const { salaryService } = await import('@/services/career/career.service'); return cors(NextResponse.json(await salaryService.estimate({ ...b, userId }))) }
       catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code || 'SALARY_FAILED' }, { status: e.code ? 400 : 500 })) }
     }
     if (route === '/career/certifications' && method === 'POST') {
@@ -957,7 +964,7 @@ async function handler(request, { params }) {
       try {
         const body = await request.json().catch(() => ({}))
         // The plan decides per step (services/gating/studio-policy.js): a step whose tool is not in the plan is stored as a locked card, the
-        // steps that are free run as always, and a use is taken only for work that really happened. Inert until the plan update.
+        // steps that are free run as always, and a use is taken only for work that really happened. Inert unless NCJ_PLAN_GATES=on and the plan is updated.
         const out = await studioService.runStep(userId, sid, stepKey, body || {}, { policy: (session) => studioStepPlan(userId, session, stepKey, body || {}) })
         return cors(NextResponse.json(out))
       } catch (e) {
@@ -1083,7 +1090,7 @@ async function handler(request, { params }) {
         const ctx = await contextEngine.gather(userId, { page: 'dashboard' })
         // The briefing itself is rule-built and free. Only its one AI-polished sentence is a Career Coach feature, taken from no allowance
         // (it is made once a day and kept), so a plan without the coach simply gets the plain sentence.
-        const polishGuard = await planGuard(userId, 'career_coach', { mode: 'access' })
+        const polishGuard = await softGuard(userId, 'career_coach', { mode: 'access' })
         const briefing = await dailyBriefingEngine.forUser(userId, ctx, { polish: polishGuard.ok })
         return cors(NextResponse.json({ briefing, context_summary: contextEngine.summarize(ctx) }))
       } catch (e) {
@@ -1092,12 +1099,14 @@ async function handler(request, { params }) {
       }
     }
     if (route === '/nova/briefing/refresh' && method === 'POST') {
-      const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl)
       try {
         const { contextEngine } = await import('@/services/nova/context.engine.js')
         const { dailyBriefingEngine } = await import('@/services/nova/daily-briefing.engine.js')
+        // Every press re-composes the briefing (one short polish call when the plan has the Career Coach), so it has a per-minute cap -- which came
+        // with the plan gates, so it applies only while they are enforced (before that nothing about rate limiting changes).
+        const polishGuard = await softGuard(userId, 'career_coach', { mode: 'access' })
+        if (polishGuard.enforced) { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl) }
         const ctx = await contextEngine.gather(userId, { page: 'dashboard' })
-        const polishGuard = await planGuard(userId, 'career_coach', { mode: 'access' })
         const briefing = await dailyBriefingEngine.refreshForUser(userId, ctx, { polish: polishGuard.ok })
         return cors(NextResponse.json({ briefing }))
       } catch (e) {
@@ -1291,14 +1300,16 @@ async function handler(request, { params }) {
         const v = u.searchParams.get(k); if (v) filters[k] = v
       }
       // A NEW search (a new title, place or scope, or the refresh button) takes one search from the plan before any provider is asked; paging,
-      // sorting, filters and the same query again do not (services/gating/job-search-guard.js). Inert until the plan update.
+      // sorting, filters and the same query again do not (services/gating/job-search-guard.js). Inert unless NCJ_PLAN_GATES=on and the plan is updated.
       const searchGuard = await jobSearchGuard(userId, { q, location, country, scope, page, refresh: forceRefresh })
       if (!searchGuard.ok) return cors(NextResponse.json(denialBody(searchGuard.decision), { status: searchGuard.decision?.status || 402 }))
       if (searchGuard.counted) { const rlJobs = checkLimit(userId, 'job_search'); if (rlJobs) { await searchGuard.settle(false); return cors(rlJobs) } }
       const t = diag.start('jobs.search', { userId, q, location, country, scope, page, pageSize, sort, filters, forceRefresh })
       try {
         const result = await jobsService.search({ userId, query: q, location, country, scope, page, pageSize, sort, filters, forceRefresh })
-        await searchGuard.settle(true)
+        // Every job board failed (they answer ok:false instead of throwing) and nothing else answered: nothing worked, so the search is handed back.
+        // A search that healthy boards answered with no results is still a search.
+        await searchGuard.settle(!skippedWork(result))
         t.ok({ items: result.items?.length || 0, pagination: result.pagination, providers: (result.providers || []).map(p => `${p.name}:${p.status || p.count}`), meta: result._meta })
         return cors(NextResponse.json(result))
       } catch (e) {
@@ -1402,8 +1413,8 @@ async function handler(request, { params }) {
         const [, id, sub, subId] = m
         const bodyOrEmpty = async () => { try { return await request.json() } catch { return {} } }
         // Anything below that WRITES to an application (a stage move, a note, a link, a reminder, a document, an event, a snapshot) is the Job
-        // Tracker on the plan. Reading, the employer's link (launch) and removing your own reminders and documents stay open. Inert until the
-        // plan update.
+        // Tracker on the plan. Reading, the employer's link (launch) and removing your own reminders and documents stay open. Inert unless NCJ_PLAN_GATES=on
+        // and the plan is updated.
         if (method !== 'GET' && method !== 'DELETE' && sub !== 'launch') { const pg = await planGate(userId, 'job_tracker', { mode: 'access' }); if (pg.denied) return pg.denied }
         if (sub === 'stage' && (method === 'PATCH' || method === 'POST')) {
           const b = await bodyOrEmpty()
@@ -1552,7 +1563,7 @@ async function handler(request, { params }) {
         const { offersService } = await import('@/services/offers/offers.service')
         // Keeping an offer and the numbers-only analyses (compensation, readiness, notes, links) are the Job Tracker on the plan. The written
         // negotiation guidance and the decision summary are AI work, so they are the Career Coach: one use each, taken only when the AI
-        // really wrote it (a plain numbers-only answer, when the AI could not be reached, costs nothing). Inert until the plan update.
+        // really wrote it (a plain numbers-only answer, when the AI could not be reached, costs nothing). Inert unless NCJ_PLAN_GATES=on and the plan is updated.
         const aiOffer = method === 'POST' && (sub === 'negotiation' || sub === 'decision')
         const pgOffer = method !== 'POST' ? null : aiOffer ? await planGate(userId, 'career_coach') : await planGate(userId, 'job_tracker', { mode: 'access' })
         if (pgOffer?.denied) return pgOffer.denied
@@ -1582,7 +1593,7 @@ async function handler(request, { params }) {
 
     // ---- Intelligence: Career Intelligence Layer (unified) ----
     if (route === '/intelligence/career-score' && method === 'POST') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const pg = await planGate(userId, 'ats_analysis'); if (pg.denied) return pg.denied; const b = await request.json(); try { const out = await careerIntelligenceService.computeScore({ userId, targetRole: b.targetRole, jobDescription: b.jobDescription }); await planSettle(pg.g, userId, 'ats_analysis', { kind: 'career_score' }); return cors(NextResponse.json(out)) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
-    if (route === '/intelligence/copilot' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const pg = await planGate(userId, 'career_coach'); if (pg.denied) return pg.denied; const out = await careerIntelligenceService.copilotRecommendations(userId); await planSettle(pg.g, userId, 'career_coach', { kind: 'copilot' }); return cors(NextResponse.json(out)) }
+    if (route === '/intelligence/copilot' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const pg = await planGate(userId, 'career_coach'); if (pg.denied) return pg.denied; const out = await careerIntelligenceService.copilotRecommendations(userId); if (!skippedWork(out)) await planSettle(pg.g, userId, 'career_coach', { kind: 'copilot' }); return cors(NextResponse.json(out)) }
     if (route === '/intelligence/job-strategy' && method === 'GET') { const rl = checkLimit(userId, 'ai_expensive'); if (rl) return cors(rl); const pg = await planGate(userId, 'career_coach'); if (pg.denied) return pg.denied; try { const out = await careerIntelligenceService.jobStrategy(userId); await planSettle(pg.g, userId, 'career_coach', { kind: 'job_strategy' }); return cors(NextResponse.json(out)) } catch (e) { return cors(NextResponse.json({ error: e.message, code: e.code }, { status: e.code === 'NO_RESUME' ? 400 : 500 })) } }
     if (route === '/intelligence/weekly-report' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const pg = await planGate(userId, 'career_coach'); if (pg.denied) return pg.denied; const out = await careerIntelligenceService.weeklyReport(userId); await planSettle(pg.g, userId, 'career_coach', { kind: 'weekly_report' }); return cors(NextResponse.json(out)) }
     if (route === '/intelligence/daily-brief' && method === 'GET') { const rl = checkLimit(userId, 'ai_light'); if (rl) return cors(rl); const u = new URL(request.url); const pg = await planGate(userId, 'career_coach'); if (pg.denied) return pg.denied; try { const out = await careerIntelligenceService.dailyBrief(userId, { firstName: u.searchParams.get('firstName') || undefined }); await planSettle(pg.g, userId, 'career_coach', { kind: 'daily_brief' }); return cors(NextResponse.json(out)) } catch (e) { if (e.code === 'NO_RESUME') return cors(NextResponse.json({ error: e.message, code: e.code }, { status: 400 })); /* ZAP scan: never hand a provider's error text to the browser; it goes to our log instead */ console.error('[intelligence/daily-brief]', e?.stack || e); return cors(NextResponse.json({ error: 'The daily brief could not be prepared right now. Please try again in a moment.', code: 'DAILY_BRIEF_FAILED' }, { status: 500 })) } }
@@ -2259,8 +2270,8 @@ async function handler(request, { params }) {
       const force = u.searchParams.get('force') === '1'
       // A match already worked out for the same resume and profile is always served (it costs nothing). `?cached=1` is what the company page asks
       // for when it opens: on a plan that counts a match it never starts a new one by itself (the person asks for it with a click). A NEW match
-      // (or Recalculate) is an ATS Analysis on the plan, taken once the AI has written it. Before the plan update nothing is counted, so the page
-      // open still works one out exactly as it always did: shipping this changes nothing until then.
+      // (or Recalculate) is an ATS Analysis on the plan, taken once the AI has written it. While the plan gates are off or the plan is not updated nothing is
+      // counted, so the page open still works one out exactly as it always did: shipping this changes nothing until then.
       if (!force) {
         const stored = await companyMatchService.getOrCompute({ userId, companySlug: cmm[1], force: false, computeAllowed: false })
         if (!stored) return cors(NextResponse.json({ error: 'Company not found' }, { status: 404 }))

@@ -25,10 +25,11 @@
 //
 // ADDING A ROUTE: add its `if (route === ...)` to route.js, then ONE line here. Pick the kind that is true, not the one that is easy.
 //
-// INERT BEFORE THE PLAN UPDATE: every R18 gate (plan_use, plan_access, plan_soft, own_guard for job search and the Studio) goes through
-// planGuard() (services/gating/feature-gate.js), which refuses nothing, counts nothing and audits nothing for a plan that has not been through the
-// explicit catalog upgrade (services/entitlements/catalog-upgrade.js). Shipping this code therefore changes nothing for anybody until the plan
-// update (docs/billing.md, section 11) is applied. tests/billing/gating-plans.test.mjs proves that, plan by plan.
+// INERT UNLESS SWITCHED ON: every R18 gate (plan_use, plan_access, plan_soft, own_guard for job search and the Studio) goes through planGuard()
+// (services/gating/feature-gate.js), which refuses nothing, counts nothing, audits nothing and rate-limits nothing unless NCJ_PLAN_GATES=on AND the
+// person's plan has been through the explicit catalog upgrade (services/entitlements/catalog-upgrade.js). Shipping this code therefore changes
+// nothing for anybody until both steps of docs/billing.md, section 11, are taken. tests/billing/gating-plans.test.mjs proves the upgrade half,
+// plan by plan; tests/billing/gating-master-switch.test.mjs proves the switch half, door by door.
 
 const rank = { own_guard: 4, plan_use: 3, plan_before: 2, plan_soft: 1, plan_access: 0 }
 const strongest = (parts) => parts.map((p) => p.kind).sort((a, b) => (rank[b] ?? -1) - (rank[a] ?? -1))[0]
@@ -69,7 +70,7 @@ export const ROUTE_POLICY = [
   ["GET /public/roadmap", open()],
   ["POST /beta/waitlist", open()],
   ["POST /webhooks/razorpay", secret('Razorpay signature, checked in the payment service')],
-  ["POST /nova/coach", soft('use', 'career_coach', 'Nova answers a visitor as the public product guide; a signed-in person without the Career Coach gets the same guide (no personal data) and is told so, one use is taken per personal answer')],
+  ["POST /nova/coach", soft('use', 'career_coach', 'Nova answers a visitor as the public product guide; a signed-in person without the Career Coach gets the same guide (no personal data) and is told so; one use is taken per personal answer the model really wrote (never for the canned reply after an AI failure); quiet: the switch to the guide writes no audit row')],
   ["GET /nova/quick-actions", open()],
   ["POST /nova/events", open()],
   ["GET /health/db", signed()],
@@ -92,7 +93,7 @@ export const ROUTE_POLICY = [
   })],
   ["POST /ats/analyze", before('ats_analysis')],
   ["POST /ats/semantic/role-match", spend('ats_analysis', 'embedding and AI work on a resume')],
-  ["POST /ats/semantic/skill-diff", spend('ats_analysis', 'embedding and AI work on a resume')],
+  ["POST /ats/semantic/skill-diff", spend('ats_analysis', 'embedding work on a resume; the use is taken only when the embeddings really answered (lexical-only costs nothing)')],
   ["GET /ats/list", signed()],
   ["GET /ats/engine/info", signed()],
   ["POST /resume/rewrite/bullet", before('resume_rewrite')],
@@ -113,7 +114,7 @@ export const ROUTE_POLICY = [
   ["POST /career/linkedin/analyze", before('linkedin_analysis')],
   ["POST /career/gap", before('skill_gap_analysis')],
   ["POST /career/roadmap", before('career_coach')],
-  ["POST /career/salary", spend('career_coach', 'the salary estimate is AI work')],
+  ["POST /career/salary", access('career_coach', 'a look-up in the salary dataset (no model is called): the Career Coach must be in the plan, no use is taken')],
   ["POST /career/certifications", before('career_coach')],
   ["POST /career/learning", before('career_coach')],
   ["GET /career/dashboard", signed()],

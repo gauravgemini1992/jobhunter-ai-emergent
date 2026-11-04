@@ -20,7 +20,7 @@ export const offerReadinessService = {
 
     const [comp, gap, readiness, roadmap] = await Promise.all([
       compensationService.analyze({ userId, offer }),
-      _optional(offer.links?.resumeId && offer.role ? careerGapService.analyze({ userId, resumeId: offer.links.resumeId, targetRole: offer.role, atsReportId: offer.links?.atsReportId || null }) : null),
+      _optional(offer.links?.resumeId && offer.role ? careerGapService.analyze({ userId, resumeId: offer.links.resumeId, targetRole: offer.role, atsReportId: offer.links?.atsReportId || null, enrich: false }) : null),
       _optional(offer.links?.resumeId ? interviewIntelService.readinessScore({ userId, resumeId: offer.links.resumeId, targetRole: offer.role, atsReportId: offer.links?.atsReportId || null }) : null),
       _optional(repos.roadmap?.findLatestByUser ? repos.roadmap.findLatestByUser(userId) : null),
     ])

@@ -5,9 +5,9 @@
 //   // -> [{ check: 'gate-lost', door: 'POST /resume/upload', message: '...' }, ...]   (empty when everything is as the policy says)
 import { findDoors } from './_route-doors.mjs'
 
-// Every call that checks a plan, with the feature it names: planGate(userId, 'x'), planGate(userId, 'x', { mode: 'access' }), planGuard(...),
+// Every call that checks a plan, with the feature it names: planGate(userId, 'x'), planGate(userId, 'x', { mode: 'access' }), planGuard(...), softGuard(...),
 // featureGate(userId, 'x'). `mode` is what the call asks for: 'use', 'access', or 'before' (the pre-R18 featureGate).
-const GATE_CALL = /\b(planGate|planGuard|featureGate)\(\s*(\w+),\s*'([a-z_]+)'\s*(?:,\s*\{\s*mode:\s*'(access)'\s*\})?\s*\)/g
+const GATE_CALL = /\b(planGate|planGuard|softGuard|featureGate)\(\s*(\w+),\s*'([a-z_]+)'\s*(?:,\s*\{\s*mode:\s*'(access)'\s*\})?\s*\)/g
 export function gateCalls(code) {
   return [...code.matchAll(GATE_CALL)].map((m) => ({ fn: m[1], feature: m[3], mode: m[4] ? 'access' : m[1] === 'featureGate' ? 'before' : 'use', at: m.index, end: m.index + m[0].length }))
 }

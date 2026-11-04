@@ -84,22 +84,58 @@ export async function withFeatureGate({ userId, feature, meta }, fn) {
 //
 //   const g = await planGuard(userId, 'resume_builder', { mode: 'access' })  // 'access': in the plan and open; allowance not looked at
 //
-// Both are INERT (ok:true, enforced:false, nothing counted, nothing audited) for a plan that has not been through the catalog
-// upgrade: the upgrade is the single switch (see canUseFeature's onlyCurrentCatalog). A use that was never enforced is never counted
-// either, so nobody starts the new plans with allowance already spent.
+// THE MASTER SWITCH. Every guard of this kind (this file, the job-search guard, the Studio's step policy, the company-match probe, and the rate
+// limits that only exist because of them) is INERT -- ok:true, enforced:false, nothing refused, nothing counted, nothing audited, nothing
+// rate-limited, not even a database read -- unless BOTH are true:
+//   1. NCJ_PLAN_GATES is `on`            (planGatesEnabled(); unset, empty or anything else is OFF, which is what a deploy gets), and
+//   2. the person's plan is on the current catalog (applied by the explicit catalog upgrade, see canUseFeature's onlyCurrentCatalog).
+// Condition 1 matters because condition 2 alone is not a safe default: a plan row first inserted by a server that already knew catalog version 5,
+// or no stored row at all, is "current by definition", so it would have been enforced the moment this code was deployed. Putting the code on a
+// server therefore changes nothing for anybody; the switch is turned on (together with the plan update) only on a clear yes. Rollback = unset it.
+// A use that was never enforced is never counted either, so nobody starts the new plans with allowance already spent.
+//
+// Options of planGuard:  mode 'use' | 'access'   (see above)
+//                        audit false             QUIET: no audit row and no bus event for this check, allowed or refused. For the soft doors, whose
+//                                                refusal is not a refusal (Nova answers as the public guide, the briefing skips its polish): they
+//                                                would otherwise write two rows per call for every Free, Trial Pass and Basic person.
 // ---------------------------------------------------------------------------------------------------------------------------
-export async function planGuard(userId, featureCode, { mode = 'use' } = {}) {
+export const PLAN_GATES_ENV = 'NCJ_PLAN_GATES'
+export function planGatesEnabled(env = process.env) {
+  return String(env?.[PLAN_GATES_ENV] ?? '').trim().toLowerCase() === 'on'
+}
+
+const INERT = (extra = {}) => ({ ok: true, code: 'NOT_ENFORCED', status: 200, message: 'ok', enforced: false, ...extra })
+
+export async function planGuard(userId, featureCode, { mode = 'use', audit = true } = {}) {
   const access = mode === 'access'
+  if (!planGatesEnabled()) return INERT({ mode, switch: 'off' })
   const decision = await entitlementEngine.canUseFeature(userId, featureCode, { onlyCurrentCatalog: true, access })
   const enforced = decision.enforced !== false
   // Audit what matters: every real use, and every refusal. A plain access check that passes (a note saved, a version accepted) is not worth a row.
-  if (enforced && (!access || !decision.ok)) await recordDecision(userId, featureCode, decision)
+  if (audit && enforced && (!access || !decision.ok)) await recordDecision(userId, featureCode, decision)
   return { ...decision, enforced, mode }
+}
+
+// planGuard for a door that must keep working when the guard itself cannot answer (a database error while reading the plan): it is treated as
+// inert -- the door behaves as it did before the gates existed -- instead of turning into a generic 500. One warning per minute is logged. Always
+// quiet (see audit above). The doors that use it are the soft ones: Nova's coach and the daily briefing.
+let lastGuardWarnAt = 0
+export async function softGuard(userId, featureCode, opts = {}) {
+  try {
+    return await planGuard(userId, featureCode, { ...opts, audit: false })
+  } catch (e) {
+    const now = Date.now()
+    if (now - lastGuardWarnAt > 60_000) {
+      lastGuardWarnAt = now
+      console.warn(`[plan-gates] the ${featureCode} check failed; treating it as not enforced: ${e?.message || e}`)
+    }
+    return INERT({ mode: opts.mode || 'use', switch: 'error' })
+  }
 }
 
 // Takes one use of the feature after the work succeeded. Does nothing for an access check, a refusal or a guard that was inert.
 export async function planSettle(guard, userId, featureCode, meta = {}) {
-  if (!guard?.ok || !guard.enforced || guard.mode === 'access') return { ok: true, counted: false }
+  if (!planGatesEnabled() || !guard?.ok || !guard.enforced || guard.mode === 'access') return { ok: true, counted: false }
   const r = await consume(userId, featureCode, meta)
   return { ...r, counted: !!r?.ok }
 }

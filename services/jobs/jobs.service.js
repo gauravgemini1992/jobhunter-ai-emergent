@@ -11,6 +11,7 @@ import { normalizeTitleForDedup, dedupeJobs, applyFilters, applySort, daysAgo, i
 import { legacyJobKey } from './sources/canonical-job.js'
 // Release 16: aggregator results follow the same 60-day window as the stored roles (pure; see the policy file).
 import { keepAggregatorJobsInWindow, withProviderPostedDate } from './sources/job-age-policy.js'
+import { workDone } from '@/services/gating/work-flag.js'
 
 // v3.1.0 — Enterprise search engine.
 // Server-side pagination, sort, filter, relevance, badges, dedup, LRU+TTL cache,
@@ -152,7 +153,12 @@ async function fetchProviders({ query, location, country }) {
     // source AND an aggregator is kept in its direct-source (canonical)
     // form (Part 7: "prefer the direct/official source as canonical where
     // the same job can be confidently matched").
-    return { jobs: [...directJobs, ...aggregatorJobs], skipped: res.skipped_country_locked || [], directSourceCount: directJobs.length }
+    // Every board that was asked failed (a timeout, a 5xx, a refused connection: the registry reports these as ok:false and never throws) and nothing
+    // else answered either: that is an outage, not "no jobs". search() passes it on (work_done false) so the route hands the search back to the person.
+    // Boards that answered with nothing (ok:true, no jobs) are healthy: a search with no results is still a search.
+    const asked = Array.isArray(res.results) ? res.results : []
+    const providersFailed = asked.length > 0 && asked.every((r) => r && r.ok === false) && directJobs.length === 0
+    return { jobs: [...directJobs, ...aggregatorJobs], skipped: res.skipped_country_locked || [], directSourceCount: directJobs.length, providersFailed }
   } catch (e) { t.fail(e); throw e }
 }
 
@@ -176,13 +182,16 @@ export class JobsService {
     let allJobs
     let skippedProviders = []
     let directSourceCount = 0
+    let providersFailed = false
 
     if (!forceRefresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
       allJobs = cached.jobs; cached.hits = (cached.hits || 0) + 1; _cacheHits++; cacheState = 'hit'
       skippedProviders = cached.skipped || []
       directSourceCount = cached.directSourceCount || 0
+      providersFailed = !!cached.providersFailed // an outage answer stays an outage answer for as long as the cache keeps it (an hour; unchanged)
     } else {
-      const { jobs: raw, skipped, directSourceCount: dsc } = await fetchProviders({ query, location, country })
+      const { jobs: raw, skipped, directSourceCount: dsc, providersFailed: failed } = await fetchProviders({ query, location, country })
+      providersFailed = !!failed
       allJobs = dedupeJobs(raw)
       skippedProviders = skipped
       // Recount after dedup — some direct-source jobs may have been
@@ -190,7 +199,7 @@ export class JobsService {
       // but an aggregator duplicate of a direct job is dropped either way,
       // so this stays an honest count of what's actually still in allJobs.
       directSourceCount = allJobs.filter(j => typeof j.source === 'string' && j.source.startsWith('direct:')).length
-      _jobsCache.set(key, { at: Date.now(), jobs: allJobs, hits: 0, skipped, directSourceCount })
+      _jobsCache.set(key, { at: Date.now(), jobs: allJobs, hits: 0, skipped, directSourceCount, providersFailed })
       pruneCache(); _cacheMiss++
     }
 
@@ -252,7 +261,7 @@ export class JobsService {
     const startIdx = (currentPage - 1) * pageSize
     const items = sorted.slice(startIdx, startIdx + pageSize)
 
-    return {
+    return workDone({
       items,
       // Deep-links to external portals (LinkedIn, Naukri, Indeed, ...) still
       // need SOME country to pick the right Indeed subdomain etc. — that's
@@ -283,7 +292,7 @@ export class JobsService {
         // (services/jobs/sources/), never a documentation-only claim.
         direct_source_jobs_count: directSourceCount,
       },
-    }
+    }, !providersFailed) // work_done false = every job board failed (see services/gating/work-flag.js); not part of the JSON
   }
 
   // ---- Similar Jobs ----

@@ -5,6 +5,7 @@
 //   - Related experience (e.g., "Led team of 8" ≈ "Managed 10-person org")
 // Uses OpenAI text-embedding-3-small + cosine similarity.
 import { embeddingsService, cosine } from '@/services/ai/embeddings.service'
+import { workDone } from '@/services/gating/work-flag.js'
 
 const SIMILARITY_THRESHOLDS = {
   equivalent:      0.82, // very likely same concept
@@ -109,10 +110,12 @@ export class SemanticAtsService {
     // Embedding-based match for remaining JD skills
     const semanticMatches = []
     const trulyMissing = []
+    let semanticRan = false // the embeddings really came back (work_done, see services/gating/work-flag.js); down = a lexical-only answer
     if (remainingJd.length && remainingRs.size) {
       const jdVecs = await embeddingsService.embedMany(remainingJd)
       const rsArr = Array.from(remainingRs)
       const rsVecs = await embeddingsService.embedMany(rsArr)
+      semanticRan = jdVecs.some(Boolean) && rsVecs.some(Boolean)
       remainingJd.forEach((jSkill, i) => {
         const qv = jdVecs[i]; if (!qv) { trulyMissing.push(jSkill); return }
         let best = { sim: 0, r: null }
@@ -133,7 +136,7 @@ export class SemanticAtsService {
 
     const totalJd = jd.length || 1
     const coverage = ((lexicalMatches.length + semanticMatches.length) / totalJd) * 100
-    return {
+    return workDone({
       lexical_matches: lexicalMatches,
       semantic_matches: semanticMatches,
       true_missing: trulyMissing,
@@ -144,7 +147,7 @@ export class SemanticAtsService {
         missing: trulyMissing.length,
         jd_total: jd.length,
       },
-    }
+    }, semanticRan)
   }
 
   /**

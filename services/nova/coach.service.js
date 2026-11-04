@@ -7,6 +7,7 @@ import { nova } from '@/packages/config/nova.js'
 import { contextEngine } from './context.engine.js'
 import { coachingEngine } from './coaching.engine.js'
 import { sanitizeUserInput } from './sanitize.js'
+import { workDone } from '@/services/gating/work-flag.js'
 import { NovaConversationMongoRepository } from '@/repositories/mongo/nova.mongo.repo.js'
 
 const memoryRepo = new NovaConversationMongoRepository()
@@ -51,7 +52,8 @@ export const novaCoach = {
     const authed = !!userId
     // v4.1 Phase 7 — sanitise BEFORE we do anything else. LLM never sees raw input.
     const { safeText, flags } = sanitizeUserInput(message)
-    if (!safeText) return { reply: `Ask me anything about your resume, ATS score, interviews or your next move.`, tone: 'neutral', actions: [], quick_actions: QUICK_ACTIONS, context_summary: '', sanitized: flags }
+    // (work_done, see services/gating/work-flag.js: true only when the model really wrote the reply; the route takes a Career Coach use only then)
+    if (!safeText) return workDone({ reply: `Ask me anything about your resume, ATS score, interviews or your next move.`, tone: 'neutral', actions: [], quick_actions: QUICK_ACTIONS, context_summary: '', sanitized: flags }, false)
 
     const ctx = authed ? await contextEngine.gather(userId, { page }) : { page, anonymous: true }
     const coaching = coachingEngine.pick(ctx, { atsGain: ctx?.atsGain })
@@ -91,6 +93,7 @@ export const novaCoach = {
     ]
 
     let reply = ''
+    let aiUsed = false
     try {
       const p = aiService.provider()
       const out = await p.generate({ messages, temperature: coaching.temperature ?? 0.55, userId: userId || 'anonymous', operation: 'nova_coach_chat' })
@@ -104,6 +107,7 @@ export const novaCoach = {
         .replace(/AKIA[0-9A-Z]{16}/g, '[REDACTED]')
         .replace(/ghp_[A-Za-z0-9]{20,}/g, '[REDACTED]')
         .replace(/MONGO_URL[^\s]*/gi, '[REDACTED]')
+      aiUsed = reply.length > 0
     } catch (e) {
       reply = `I hit a temporary snag reaching my brain. Please try again in a moment.`
     }
@@ -118,7 +122,7 @@ export const novaCoach = {
       } catch (e) { /* memory is best-effort */ }
     }
 
-    return { reply, tone, coaching_signals: coaching.signals, actions, quick_actions: QUICK_ACTIONS, context_summary: contextEngine.summarize(ctx), sanitized: flags }
+    return workDone({ reply, tone, coaching_signals: coaching.signals, actions, quick_actions: QUICK_ACTIONS, context_summary: contextEngine.summarize(ctx), sanitized: flags }, aiUsed)
   },
 
   async recentMemory(userId) {
