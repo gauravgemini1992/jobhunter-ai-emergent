@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/badge'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Plus, Trash2, Building2, ArrowUpDown, LayoutGrid, List, ExternalLink, Bell, AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
+import { planRefusalMessage } from '@/lib/billing/limit-error'
 import { APPLICATION_STATUS } from '@/packages/config/constants'
 import { motion } from 'framer-motion'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
@@ -77,9 +78,17 @@ export default function ApplicationsPage() {
   const add = async () => {
     if (!company || !role) { toast.error('Company and role required'); return }
     const r = await fetch('/api/applications', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company, role, status: 'wishlist' }) })
-    if (r.ok) { toast.success('Added'); setCompany(''); setRole(''); load() }
+    if (r.ok) { toast.success('Added'); setCompany(''); setRole(''); load(); return }
+    // The tracker is a tool on the plan: when it is refused, say why in the plan's own words instead of doing nothing.
+    const d = await r.json().catch(() => null)
+    toast.error(planRefusalMessage(d, r.status) || 'Could not add this application')
   }
-  const del = async (id) => { if (!confirm('Delete?')) return; await fetch(`/api/applications/${id}`, { method: 'DELETE' }); load() }
+  const del = async (id) => {
+    if (!confirm('Delete?')) return
+    const r = await fetch(`/api/applications/${id}`, { method: 'DELETE' })
+    if (!r.ok) { const d = await r.json().catch(() => null); toast.error(planRefusalMessage(d, r.status) || 'Could not delete this application'); return }
+    load()
+  }
   const open = (id) => router.push(`/applications/${id}`)
 
   const stageLabels = cfg?.stage_labels || {}

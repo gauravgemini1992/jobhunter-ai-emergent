@@ -23,6 +23,8 @@ import {
 } from 'lucide-react'
 import { TransformationSummary, AnimatedNumber } from '@/packages/ui/studio/TransformationSummary'
 import { GlobalRefreshBanner, ConfidenceLedgerPanel, CompletionFeedback } from '@/packages/ui/studio/StudioPolish'
+import { SceneLocked, exportFailureMessage } from '@/packages/ui/studio/SceneLocked'
+import { planRefusalMessage } from '@/lib/billing/limit-error'
 
 // Scenes whose data becomes stale when an improvement is accepted upstream.
 // Accepting a bullet (achievement) or a learning item should refresh health,
@@ -415,11 +417,11 @@ function SceneDeliverables({ data }) {
           if (!it.href) return toast.message(`${it.title} is available inline (no download).`)
           if (it.method === 'POST') {
             const r = await fetch(it.href, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it.body || {}) })
-            if (!r.ok) return toast.error(`${it.title} failed`)
+            if (!r.ok) return toast.error(await exportFailureMessage(r, it.title))
             const blob = await r.blob(); const url = URL.createObjectURL(blob)
             const a = document.createElement('a'); a.href = url; a.download = it.title.replace(/[^a-z0-9]+/gi, '_') + '.' + (it.format || 'bin'); a.click(); URL.revokeObjectURL(url)
           } else {
-            const r = await fetch(it.href); if (!r.ok) return toast.error(`${it.title} failed`)
+            const r = await fetch(it.href); if (!r.ok) return toast.error(await exportFailureMessage(r, it.title))
             const blob = await r.blob(); const url = URL.createObjectURL(blob)
             const a = document.createElement('a'); a.href = url; a.download = it.title.replace(/[^a-z0-9]+/gi, '_') + '.' + (it.format || 'bin'); a.click(); URL.revokeObjectURL(url)
           }
@@ -619,7 +621,10 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
       setSession(d)
       if (!key) setCurrent(d.currentStep || current)
       const label = STEP_META.find(s => s.key === runKey)?.title || 'Scene'
-      toast.success(`${label} · ready`)
+      // A scene whose tool is not part of the plan is stored as a locked card (so the walk goes on); say so instead of "ready".
+      const stored = d?.steps?.[runKey]?.data
+      if (stored?.locked) toast.message(stored.message || `${label} is not part of your plan.`)
+      else toast.success(`${label} · ready`)
     } catch (e) { toast.error(e.message) } finally { setRunning(false) }
   }
 
@@ -642,13 +647,16 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
     setRunning(true)
     try {
       let latest = session
+      let refreshed = 0
+      let refusal = null
       for (const k of staleKeys) {
         const r = await fetch(`/api/studio/session/${session.id}/step/${k}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-        const d = await r.json()
-        if (r.ok) latest = d
+        const d = await r.json().catch(() => null)
+        if (r.ok && d) { latest = d; refreshed += 1 } else { refusal = planRefusalMessage(d, r.status) || refusal; if (refusal) break }
       }
       setSession(latest)
-      toast.success(`Refreshed ${staleKeys.length} module${staleKeys.length === 1 ? '' : 's'} · scores updated`)
+      if (refusal) toast.error(refusal)
+      else toast.success(`Refreshed ${refreshed} module${refreshed === 1 ? '' : 's'} · scores updated`)
     } catch (e) { toast.error(e.message) } finally { setRunning(false) }
   }
 
@@ -679,7 +687,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
     try {
       const opts = it.method === 'POST' ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it.body || {}) } : {}
       const r = await fetch(it.href, opts)
-      if (!r.ok) throw new Error('failed')
+      if (!r.ok) { toast.error(await exportFailureMessage(r, it.title)); return }
       const blob = await r.blob()
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -829,6 +837,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
               </GlassCard>
 
               {/* Scene content */}
+              {stepState?.data?.locked ? <SceneLocked data={stepState.data} /> : (<>
               {current === 'scan' && (stepState?.data
                 ? <SceneScan data={stepState.data} />
                 : <ScenePlaceholder title="Tap Run scene to reveal your Career Intelligence." description="I’ll read your resume, ATS report, applications, saved jobs and coach history in one pass." />)}
@@ -898,6 +907,7 @@ export function CareerIntelligenceStudio({ resume, atsReport, onGain }) {
                   ) : null}
                 </>
               )}
+              </>)}
             </motion.div>
           </AnimatePresence>
         </div>

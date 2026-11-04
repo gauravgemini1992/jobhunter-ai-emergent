@@ -18,6 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Target, AlertTriangle, CheckCircle2, Download, Sparkles, Loader2, Lightbulb, FileText, TrendingUp, Eye, Zap, Flame, ChevronRight, Wand2, RotateCcw, XCircle, Info, ArrowUpRight, HelpCircle, Pencil, Layers, ShieldAlert, ShieldCheck } from 'lucide-react'
 import Link from 'next/link'
 import { toast } from 'sonner'
+import { planRefusalMessage } from '@/lib/billing/limit-error'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { CareerIntelligenceStudio } from '@/packages/ui/studio/CareerIntelligenceStudio'
 // ---------------- helpers ----------------
@@ -319,7 +320,7 @@ export default function AtsWorkspacePage() {
     if (!previewData?.response?.version_id) return
     const versionId = previewData.response.version_id
     const r = await fetch(`/api/resume/versions/${versionId}/accept`, { method: 'POST' })
-    if (!r.ok) return toast.error('Accept failed')
+    if (!r.ok) { const d = await r.json().catch(() => null); return toast.error(planRefusalMessage(d, r.status) || 'Accept failed') }
     // STEP D: this fix's text becomes the new working draft, so the NEXT
     // accepted fix builds on top of it instead of the untouched master.
     const newDraft = previewData.projected?.scored_resume_text || null

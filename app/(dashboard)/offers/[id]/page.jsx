@@ -28,6 +28,7 @@ import {
   XCircle, Info, Sparkles, MessageSquareText,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { planRefusalMessage } from '@/lib/billing/limit-error'
 import { Room, RoomHeader, Panel, ScoreRing } from '@/packages/ui/os/Room'
 import { formatMoney, timeAgo } from '@/packages/utils/format'
 
@@ -150,12 +151,13 @@ export default function OfferDetailPage() {
 
   const changeStatus = async (status) => {
     const r = await fetch(`/api/offers/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) })
-    if (r.ok) { toast.success(`Status → ${statusLabels[status] || status}`); load() } else toast.error('Could not update status')
+    if (r.ok) { toast.success(`Status → ${statusLabels[status] || status}`); load() } else { const d = await r.json().catch(() => null); toast.error(planRefusalMessage(d, r.status) || 'Could not update status') }
   }
 
   const del = async () => {
     if (!confirm('Delete this offer? This cannot be undone.')) return
-    await fetch(`/api/offers/${id}`, { method: 'DELETE' })
+    const r = await fetch(`/api/offers/${id}`, { method: 'DELETE' })
+    if (!r.ok) { const d = await r.json().catch(() => null); toast.error(planRefusalMessage(d, r.status) || 'Could not delete this offer'); return }
     toast.success('Offer deleted')
     router.push('/offers')
   }

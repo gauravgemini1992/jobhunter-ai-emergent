@@ -20,6 +20,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { toast } from 'sonner'
+import { planRefusalMessage } from '@/lib/billing/limit-error'
 import { ArrowLeft, ExternalLink, CheckCircle2, Clock, Building2, Link2, AlertTriangle, FileEdit, Target, Sparkles, Briefcase, X, Plus } from 'lucide-react'
 import { timeAgo, formatMoney } from '@/packages/utils/format'
 import { isAppliedOrLater, nextActionForStage, reminderUrgency, REMINDER_URGENCY_STYLES } from '@/packages/utils/application-status'
@@ -158,7 +159,7 @@ export default function ApplicationWorkspacePage() {
     setSavingNote(true)
     try {
       const r = await fetch(`/api/applications/${id}/notes`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }) })
-      if (!r.ok) throw new Error('Could not save note')
+      if (!r.ok) { const d = await r.json().catch(() => null); throw new Error(planRefusalMessage(d, r.status) || 'Could not save note') }
       setNote('')
       load()
     } catch (e) { toast.error(e.message) } finally { setSavingNote(false) }
@@ -181,7 +182,7 @@ export default function ApplicationWorkspacePage() {
     setAddingReminder(true)
     try {
       const r = await fetch(`/api/applications/${id}/reminders`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'personal_reminder', due_at: new Date(reminderDate).toISOString(), message: reminderMsg || 'Follow up on this application.' }) })
-      if (!r.ok) throw new Error('Could not save reminder')
+      if (!r.ok) { const d = await r.json().catch(() => null); throw new Error(planRefusalMessage(d, r.status) || 'Could not save reminder') }
       setReminderDate(''); setReminderMsg('')
       toast.success('Follow-up reminder set')
       load()
@@ -197,7 +198,7 @@ export default function ApplicationWorkspacePage() {
     setDismissingReminder(reminderId)
     try {
       const r = await fetch(`/api/applications/${id}/reminders/${reminderId}`, { method: 'DELETE' })
-      if (!r.ok) throw new Error('Could not dismiss reminder')
+      if (!r.ok) { const d = await r.json().catch(() => null); throw new Error(planRefusalMessage(d, r.status) || 'Could not dismiss reminder') }
       load()
     } catch (e) { toast.error(e.message) } finally { setDismissingReminder(null) }
   }
@@ -229,7 +230,13 @@ export default function ApplicationWorkspacePage() {
     const next = checklist.map(c => c.id === itemId ? { ...c, done: !c.done } : c)
     setApp(a => ({ ...a, checklist: next })) // optimistic — this field has no dedicated route, just the generic PATCH
     try {
-      await fetch(`/api/applications/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checklist: next }) })
+      const r = await fetch(`/api/applications/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checklist: next }) })
+      if (!r.ok) {
+        // The tracker is a tool on the plan: if it refused, say why in the plan's own words and show what is really saved.
+        const d = await r.json().catch(() => null)
+        const why = planRefusalMessage(d, r.status)
+        if (why) { toast.error(why); load() }
+      }
     } catch { /* best-effort; next load() reconciles from the server */ }
   }
 

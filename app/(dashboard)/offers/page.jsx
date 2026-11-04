@@ -20,6 +20,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table'
 import { Plus, Trash2, ArrowUpDown, ExternalLink, Scale, Building2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { planRefusalMessage } from '@/lib/billing/limit-error'
 import { Room, RoomHeader } from '@/packages/ui/os/Room'
 import { NovaEmptyState, NOVA_EMPTY_PRESETS } from '@/packages/ui/nova/NovaEmptyState'
 import { timeAgo, formatMoney } from '@/packages/utils/format'
@@ -96,7 +97,8 @@ export default function OffersPage() {
   const del = async (id, e) => {
     e?.stopPropagation()
     if (!confirm('Delete this offer? This cannot be undone.')) return
-    await fetch(`/api/offers/${id}`, { method: 'DELETE' })
+    const r = await fetch(`/api/offers/${id}`, { method: 'DELETE' })
+    if (!r.ok) { const d = await r.json().catch(() => null); toast.error(planRefusalMessage(d, r.status) || 'Could not delete this offer'); return }
     setSelected(prev => { const n = new Set(prev); n.delete(id); return n })
     load()
   }

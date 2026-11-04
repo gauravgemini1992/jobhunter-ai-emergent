@@ -39,6 +39,7 @@ export function NovaAssistant({ variant = 'auto' }) {
   const scrollRef = useRef(null)
   const voice = useNovaVoice()
   const lastSpokenRef = useRef(0)
+  const planNoteShown = useRef(false)
 
   useEffect(() => {
     fetch('/api/voice/interview/status').then(r => r.json()).then(setFlag).catch(() => setFlag({ enabled: false }))
@@ -80,6 +81,8 @@ export function NovaAssistant({ variant = 'auto' }) {
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || 'Nova failed')
       setHistory((h) => [...h, { role: 'assistant', content: d.reply, tone: d.tone || 'neutral', actions: d.actions || [] }])
+      // A plan without the Career Coach still gets Nova as the product guide; say so once, in the plan's own words, so the answer is not mistaken for coaching on their resume.
+      if (d.plan_limited && d.plan_note && !planNoteShown.current) { planNoteShown.current = true; toast.message(d.plan_note) }
       // v4.1 Phase 6 — auto-speak Nova's reply if voice is available and not muted.
       // Debounce so rapid-fire replies don't overlap.
       if (voice.canSpeak && !voice.isMuted && d.reply) {
