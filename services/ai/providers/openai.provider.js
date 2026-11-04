@@ -57,7 +57,7 @@ export class OpenAIProvider extends BaseAIProvider {
     // exponential backoff) rather than hand-rolled here.
     this.client = new OpenAI({ apiKey, baseURL, timeout, maxRetries })
     this._defaultModel = defaultModel
-    this._apiKeyConfigured = apiKey && apiKey !== '__missing__'
+    this._apiKeyConfigured = Boolean(apiKey && apiKey !== '__missing__')
   }
   get name() { return 'openai' }
   get defaultModel() { return this._defaultModel }

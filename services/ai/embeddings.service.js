@@ -16,6 +16,10 @@ function getClient() {
   return new OpenAI({ apiKey: '__missing__' })
 }
 
+// No key means no request (the placeholder above used to be sent to the vendor anyway, answered 401; in tests that was a real outbound call).
+// embed()/embedMany() answer from the cache when they can and otherwise degrade exactly as they already do when the vendor call fails.
+const hasKey = () => Boolean(process.env.OPENAI_API_KEY)
+
 function hashText(text) {
   return crypto.createHash('sha256').update(`${MODEL}::${text}`).digest('hex')
 }
@@ -55,6 +59,7 @@ export class EmbeddingsService {
     const h = hashText(t)
     const cached = await this._cacheGet(h)
     if (cached) return cached
+    if (!hasKey()) { log.error('embeddings.unavailable', { error: 'no OPENAI_API_KEY; no request was sent', text: t.slice(0, 60) }); return null }
     try {
       const res = await this.client().embeddings.create({ model: MODEL, input: t })
       const vec = res.data[0].embedding
@@ -84,6 +89,7 @@ export class EmbeddingsService {
     } catch { /* fall through - fetch all */ }
 
     if (toFetch.length === 0) return out
+    if (!hasKey()) { log.error('embeddings.bulk.unavailable', { error: 'no OPENAI_API_KEY; no request was sent', count: toFetch.length }); return out }
     try {
       const res = await this.client().embeddings.create({ model: MODEL, input: toFetch.map(x => x.text) })
       res.data.forEach((d, i) => {

@@ -28,6 +28,9 @@ export class BaseAIProvider {
   // can synthesize speech.
   supportsTTS() { return false }
   async synthesizeSpeech() { throw Object.assign(new Error(`${this.name} does not support speech synthesis.`), { code: 'unsupported' }) }
+  // False only for the placeholder the registry builds when no API key is set (apiKey '__missing__', so the pages can still render). A provider
+  // that does not track its key (a test double that fills in `client` itself) counts as configured, so nothing that worked before changes.
+  isConfigured() { return this._apiKeyConfigured !== false }
 
   /**
    * Generate a chat completion.
@@ -36,6 +39,12 @@ export class BaseAIProvider {
    */
   async generate({ messages, model, temperature = 0.3, responseFormat = 'text', userId, operation = 'chat' }) {
     if (!this.client) throw new Error(`${this.name}.generate: provider has no client configured`)
+    // No key means no request: the placeholder key used to be sent to the vendor anyway (a pointless call answered 401, and in tests a real
+    // outbound request). Fail here, at once, with a coded error; callers already treat any thrown error as "AI unavailable" and degrade.
+    if (!this.isConfigured()) {
+      log.error(`${this.name}.generate.unavailable`, { userId, operation, error: 'no API key configured; no request was sent' })
+      throw Object.assign(new Error(`${this.name} is not configured (no API key); no request was sent.`), { code: 'provider-unavailable' })
+    }
     const started = Date.now()
     const useModel = model || this.defaultModel
     const prompt_chars = messages.reduce((s, m) => s + (m.content?.length || 0), 0)

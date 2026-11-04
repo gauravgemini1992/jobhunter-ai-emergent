@@ -28,6 +28,7 @@
         "test:gap-intelligence-ui-contract": "node scripts/verify-gap-intelligence-ui-contract.mjs",
         "test:job-specific-optimization": "node tests/resume/job-specific-optimization.mjs",
         "test:projected-score": "node --import ./scripts/lib/register-at-alias.mjs tests/resume/projected-score.mjs",
+        "test:ai-no-key": "node --import ./scripts/lib/register-at-alias.mjs tests/ai/no-key-no-request.mjs",
         "test:resume-versioning": "node --import ./scripts/lib/register-at-alias.mjs tests/resume/resume-versioning.mjs",
         "test:studio-variant-eligibility": "node scripts/smoke-test-studio-variant-eligibility.mjs",
         "test:sitemap-lastmod": "node scripts/smoke-test-sitemap-lastmod.mjs",

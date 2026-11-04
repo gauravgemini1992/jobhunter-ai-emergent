@@ -9,6 +9,7 @@ export class GeminiProvider extends BaseAIProvider {
     // here too.
     this.client = new OpenAI({ apiKey, baseURL, timeout, maxRetries })
     this._defaultModel = defaultModel
+    this._apiKeyConfigured = Boolean(apiKey && apiKey !== '__missing__') // same placeholder convention as the registry (providers/index.js)
   }
   get name() { return 'gemini' }
   get defaultModel() { return this._defaultModel }

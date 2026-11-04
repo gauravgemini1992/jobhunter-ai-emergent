@@ -22,7 +22,8 @@ function buildProvider(name, DirectClass, directEnv) {
       maxRetries: MAX_RETRIES,
     })
   }
-  // 2) No credentials -> lazy-fail at first call (allows UI to still render)
+  // 2) No credentials -> lazy-fail at first call (allows UI to still render). The placeholder provider reports isConfigured() === false and its
+  //    generate() throws { code: 'provider-unavailable' } locally; the placeholder key is never sent to the vendor (tests/ai/no-key-no-request.mjs).
   return new DirectClass({ apiKey: '__missing__', baseURL: undefined, defaultModel: directEnv.defaultModel })
 }
 
