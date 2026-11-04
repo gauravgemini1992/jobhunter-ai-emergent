@@ -92,6 +92,7 @@
         "test:company-source-health": "node tests/jobs/company-source-health.mjs",
         "test:company-source-registry": "node tests/jobs/company-source-registry.mjs",
         "test:company-source-memory-guard": "node tests/jobs/company-source-memory-guard.mjs",
+        "test:http-retry": "node tests/jobs/http-retry.mjs",
         "test:job-age-policy": "node tests/jobs/job-age-policy.mjs",
         "test:company-source-closure": "node tests/jobs/company-source-closure.mjs",
         "test:company-source-window": "node tests/jobs/company-source-window.mjs",

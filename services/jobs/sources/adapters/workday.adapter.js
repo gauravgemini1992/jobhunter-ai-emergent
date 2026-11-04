@@ -30,7 +30,7 @@
 //     is an honest, documented cap, not a silent truncation: a huge board
 //     is under-covered here, never mis-reported as fully covered.
 import { toCanonicalJob } from '../canonical-job.js'
-import { fetchWithTimeout } from '../fetch-with-timeout.js'
+import { politeFetch } from '../http-retry.js' // Release 17: shard limiter + 429/5xx retries (see http-retry.js)
 import { mapLimit, DETAIL_FETCH_CONCURRENCY } from '../concurrency.js'
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
@@ -41,7 +41,7 @@ const MAX_JOBS_PER_COMPANY = Number(process.env.WORKDAY_MAX_JOBS_PER_COMPANY) ||
 
 export const workdayAdapter = {
   platform: 'workday',
-  async fetchJobs({ companyName, careersUrl, company }) {
+  async fetchJobs({ companyName, careersUrl, company, ctx }) {
     const tenant = company?.tenant
     const wdShard = company?.wd_shard
     const siteName = company?.site_name
@@ -51,11 +51,11 @@ export const workdayAdapter = {
     const base = `https://${tenant}.${wdShard}.myworkdayjobs.com/wday/cxs/${tenant}/${siteName}`
 
     async function fetchListPage(offset) {
-      const res = await fetchWithTimeout(`${base}/jobs`, {
+      const res = await politeFetch(`${base}/jobs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ appliedFacets: {}, limit: LIST_PAGE_SIZE, offset, searchText: '' }),
-      }, FETCH_TIMEOUT_MS)
+      }, FETCH_TIMEOUT_MS, ctx)
       if (!res.ok) throw new Error(`workday:${tenant}/${siteName} returned HTTP ${res.status}`)
       return res.json()
     }
@@ -98,7 +98,7 @@ export const workdayAdapter = {
     // and the callback below still never throws.
     const detailed = await mapLimit(capped, DETAIL_FETCH_CONCURRENCY, async (p) => {
       try {
-        const dRes = await fetchWithTimeout(`${base}${p.externalPath}`, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS)
+        const dRes = await politeFetch(`${base}${p.externalPath}`, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS, ctx)
         if (!dRes.ok) return { posting: p, detail: null }
         const dJson = await dRes.json()
         return { posting: p, detail: dJson?.jobPostingInfo || null }

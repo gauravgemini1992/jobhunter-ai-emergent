@@ -126,6 +126,11 @@ async function section2() {
 
   const TEST_TIMEOUT_MS = 100
   process.env.COMPANY_SOURCE_FETCH_TIMEOUT_MS = String(TEST_TIMEOUT_MS)
+  // Release 17: the polite HTTP layer (services/jobs/sources/http-retry.js) retries a timed-out call once and spaces
+  // requests to Workday / SmartRecruiters. Both are switched off HERE because this section counts calls ("exactly one
+  // per company") and checks that dispatch is concurrent; retries and spacing are tested in tests/jobs/http-retry.mjs.
+  process.env.COMPANY_SOURCE_HTTP_RETRIES = '0'
+  process.env.COMPANY_SOURCE_HOST_SPACING_MS = '0'
   // Dynamic import, AFTER setting the env var above -- see file header for
   // why a static import here would be too late (hoisted ahead of this line).
   const { createCompanySourceService } = await import('../../services/jobs/sources/company-source.service.js')
@@ -209,6 +214,8 @@ async function section2() {
 
   global.fetch = originalFetch
   delete process.env.COMPANY_SOURCE_FETCH_TIMEOUT_MS
+  delete process.env.COMPANY_SOURCE_HTTP_RETRIES
+  delete process.env.COMPANY_SOURCE_HOST_SPACING_MS
 }
 
 await section1()

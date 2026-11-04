@@ -26,7 +26,7 @@
 //     plenty for an hourly sync, and no different in kind from a browser
 //     paginating the same public board).
 import { toCanonicalJob } from '../canonical-job.js'
-import { fetchWithTimeout } from '../fetch-with-timeout.js'
+import { politeFetch } from '../http-retry.js' // Release 17: host limiter + 429/5xx retries (see http-retry.js)
 import { mapLimit, DETAIL_FETCH_CONCURRENCY } from '../concurrency.js'
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
@@ -37,9 +37,9 @@ const MAX_JOBS_PER_COMPANY = Number(process.env.SMARTRECRUITERS_MAX_JOBS_PER_COM
 
 export const smartrecruitersAdapter = {
   platform: 'smartrecruiters',
-  async fetchJobs({ sourceIdentifier, companyName, careersUrl }) {
+  async fetchJobs({ sourceIdentifier, companyName, careersUrl, ctx }) {
     const base = `https://api.smartrecruiters.com/v1/companies/${encodeURIComponent(sourceIdentifier)}`
-    const listRes = await fetchWithTimeout(`${base}/postings?limit=${LIST_PAGE_SIZE}`, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS)
+    const listRes = await politeFetch(`${base}/postings?limit=${LIST_PAGE_SIZE}`, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS, ctx)
     if (!listRes.ok) throw new Error(`smartrecruiters:${sourceIdentifier} returned HTTP ${listRes.status}`)
     const listJson = await listRes.json()
     const content = (Array.isArray(listJson.content) ? listJson.content : []).slice(0, MAX_JOBS_PER_COMPANY)
@@ -56,7 +56,7 @@ export const smartrecruitersAdapter = {
     // explanation. Order and per-job fault-tolerance are unchanged.
     const detailed = await mapLimit(content, DETAIL_FETCH_CONCURRENCY, async (item) => {
       try {
-        const dRes = await fetchWithTimeout(`${base}/postings/${encodeURIComponent(item.id)}`, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS)
+        const dRes = await politeFetch(`${base}/postings/${encodeURIComponent(item.id)}`, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS, ctx)
         if (!dRes.ok) return { item, detail: null }
         return { item, detail: await dRes.json() }
       } catch {

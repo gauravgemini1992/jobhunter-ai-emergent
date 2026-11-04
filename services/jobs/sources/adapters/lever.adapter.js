@@ -11,7 +11,7 @@
 // the ingestion pipeline records as a sync error rather than silently
 // fabricating jobs.
 import { toCanonicalJob } from '../canonical-job.js'
-import { fetchWithTimeout } from '../fetch-with-timeout.js'
+import { politeFetch } from '../http-retry.js' // Release 17: limiter + 429/5xx retries (see http-retry.js)
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
 // greenhouse.adapter.js's identical constant for the full explanation.
@@ -19,9 +19,9 @@ const FETCH_TIMEOUT_MS = Number(process.env.COMPANY_SOURCE_FETCH_TIMEOUT_MS) || 
 
 export const leverAdapter = {
   platform: 'lever',
-  async fetchJobs({ sourceIdentifier, companyName, careersUrl, domain }) {
+  async fetchJobs({ sourceIdentifier, companyName, careersUrl, domain, ctx }) {
     const url = `https://api.lever.co/v0/postings/${encodeURIComponent(sourceIdentifier)}?mode=json`
-    const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS)
+    const res = await politeFetch(url, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS, ctx)
     if (!res.ok) throw new Error(`lever:${sourceIdentifier} returned HTTP ${res.status}`)
     const json = await res.json()
     const jobs = Array.isArray(json) ? json : []

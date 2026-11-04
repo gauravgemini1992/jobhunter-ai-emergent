@@ -9,7 +9,7 @@
 // exact purpose (job-board aggregation). No scraping, no ToS violation, no
 // rate-limit evasion: a single GET per company per ingestion run.
 import { toCanonicalJob } from '../canonical-job.js'
-import { fetchWithTimeout } from '../fetch-with-timeout.js'
+import { politeFetch } from '../http-retry.js' // Release 17: limiter + 429/5xx retries (see http-retry.js)
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix, see
 // fetch-with-timeout.js's header for the full root-cause story). Overridable
@@ -20,9 +20,9 @@ const FETCH_TIMEOUT_MS = Number(process.env.COMPANY_SOURCE_FETCH_TIMEOUT_MS) || 
 
 export const greenhouseAdapter = {
   platform: 'greenhouse',
-  async fetchJobs({ sourceIdentifier, companyName, careersUrl, domain }) {
+  async fetchJobs({ sourceIdentifier, companyName, careersUrl, domain, ctx }) {
     const url = `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(sourceIdentifier)}/jobs?content=true`
-    const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS)
+    const res = await politeFetch(url, { headers: { Accept: 'application/json' } }, FETCH_TIMEOUT_MS, ctx)
     if (!res.ok) throw new Error(`greenhouse:${sourceIdentifier} returned HTTP ${res.status}`)
     const json = await res.json()
     const jobs = Array.isArray(json.jobs) ? json.jobs : []

@@ -17,6 +17,11 @@
 
 import { FakeDb } from '../_support/fake-mongo.mjs'
 
+// Release 17: a 503 from the employer is now retried with a real (jittered) backoff. Several scenarios below use a
+// permanent 503 on purpose ("a failed pull closes nothing"), so retries are switched off here -- they would only make
+// the test wait. The retry behaviour itself is tested in tests/jobs/http-retry.mjs.
+process.env.COMPANY_SOURCE_HTTP_RETRIES = '0'
+
 let failures = 0
 let passed = 0
 function assert(cond, label) {

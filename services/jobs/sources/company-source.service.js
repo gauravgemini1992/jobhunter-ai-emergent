@@ -29,6 +29,7 @@ import { workdayAdapter } from './adapters/workday.adapter.js'
 import { smartrecruitersAdapter } from './adapters/smartrecruiters.adapter.js'
 import { canonicalDedupKey } from './canonical-job.js'
 import { mapWithConcurrencyLimit } from './concurrency.js'
+import { createHttpStats, interleavedOrder, hostGroupOfCompany } from './http-retry.js'
 import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } from './memory-guard.js'
 import { jobContentHash, approxJobBytes } from './job-fingerprint.js'
 import { createJobSearchIndex, resolveSearchIndexConfig } from './job-search-index.js'
@@ -283,7 +284,13 @@ export function createCompanySourceService({
     const guard = createGuard()
     const before = readMemoryMb()
     const sampler = startPeakSampler()
-    const settled = await mapWithConcurrencyLimit(companies, COMPANY_SOURCE_INGEST_CONCURRENCY, async (c) => {
+    // Release 17: the registry lists all 15 Workday tenants in a row, so four companies in flight meant four
+    // tenants of the same Workday shard hammering it together (the 429s, see http-retry.js). Companies now START
+    // in an order that spreads the hosts (round-robin over Workday shard / platform); the results below are still
+    // reported in registry order.
+    const order = interleavedOrder(companies, hostGroupOfCompany)
+    const ranInOrder = await mapWithConcurrencyLimit(order, COMPANY_SOURCE_INGEST_CONCURRENCY, async (idx) => {
+      const c = companies[idx]
       const slot = await guard.admit()
       if (!slot.ok) {
         // No sync-state write: a skipped company keeps its previous health/
@@ -292,6 +299,8 @@ export function createCompanySourceService({
       }
       try { return await this.ingestOne(c) } finally { slot.release() }
     })
+    const settled = new Array(companies.length)
+    ranInOrder.forEach((r, k) => { settled[order[k]] = r })
     const results = settled.map((r, i) =>
       r.status === 'fulfilled'
         ? r.value
@@ -335,6 +344,16 @@ export function createCompanySourceService({
       closure_errors: results.filter(r => r.closure_error).length,
       closure_skipped: closureSkipped,
     }
+    // Release 17: how gently and how reliably the employers' APIs were asked (http-retry.js). rate_limited counts
+    // every HTTP 429 seen; retries are the extra attempts made because of 429/5xx/timeouts.
+    const limited = results.filter(r => r.rate_limited).sort((a, b) => b.rate_limited - a.rate_limited)
+    const http = {
+      retries: sum('retries'),
+      rate_limited: sum('rate_limited'),
+      backoff_ms: sum('backoff_ms'),
+      companies_rate_limited: limited.length,
+      top_rate_limited: limited.slice(0, 5).map(r => ({ company: r.company, rate_limited: r.rate_limited })),
+    }
     // Greppable lines in the web service's own logs as well as in the response
     // body the cron job prints (the memory line says so if the guard had to act).
     try {
@@ -343,8 +362,9 @@ export function createCompanySourceService({
       log(`[company-source] ingestion memory ${JSON.stringify(memory)}${note}`)
       log(`[company-source] ingestion writes ${JSON.stringify(writes)}`)
       log(`[company-source] ingestion roles ${JSON.stringify(roles)}${roles.closure_errors ? ` -- ${roles.closure_errors} CLOSURE ERRORS (roles kept; see companies[].closure_error)` : ''}`)
+      log(`[company-source] ingestion http ${JSON.stringify(http)}${http.rate_limited ? ` -- ${http.rate_limited} HTTP 429 from ${http.companies_rate_limited} companies` : ''}`)
     } catch { /* logging must never fail a run */ }
-    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles }
+    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles, http }
   },
 
   async ingestOne(company) {
@@ -365,6 +385,14 @@ export function createCompanySourceService({
       return { company: company.company, ok: false, error: 'no_adapter' }
     }
     const startedAt = Date.now()
+    // Release 17: what the polite HTTP layer did for THIS company (retries, 429s seen, time spent backing off);
+    // reported in the result, success or failure, only when something happened (keeps the run log short).
+    const http = createHttpStats()
+    const httpFields = () => ({
+      ...(http.retries ? { retries: http.retries } : {}),
+      ...(http.rate_limited ? { rate_limited: http.rate_limited } : {}),
+      ...(http.backoff_ms ? { backoff_ms: http.backoff_ms } : {}),
+    })
     try {
       const jobs = await adapter.fetchJobs({
         sourceIdentifier: company.source_identifier,
@@ -376,6 +404,7 @@ export function createCompanySourceService({
         // fields a single sourceIdentifier string can't carry (Directive
         // #2 Step 3).
         company,
+        ctx: { http },
       })
       const responseTimeMs = Date.now() - startedAt
       const col = await jobsCol()
@@ -546,6 +575,7 @@ export function createCompanySourceService({
         ...(closureSkipped ? { closure_skipped: closureSkipped } : {}),
         ...(closureError ? { closure_error: closureError } : {}),
         ...(hashLookupFailed ? { hash_lookup_failed: true } : {}),
+        ...httpFields(),
       }
     } catch (e) {
       const responseTimeMs = Date.now() - startedAt
@@ -563,7 +593,7 @@ export function createCompanySourceService({
         },
         { upsert: true }
       )
-      return { company: company.company, ok: false, error: e?.message || 'unknown error', response_time_ms: responseTimeMs }
+      return { company: company.company, ok: false, error: e?.message || 'unknown error', response_time_ms: responseTimeMs, ...httpFields() }
     }
   },
 

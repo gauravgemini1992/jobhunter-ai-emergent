@@ -34,6 +34,10 @@
 // read once at module load. 3 (not the production default) keeps the test
 // cheap while still proving the cap is enforced and actually used.
 process.env.COMPANY_SOURCE_DETAIL_CONCURRENCY = '3'
+// Release 17: the per-host limiter (services/jobs/sources/http-retry.js) also spaces requests to one host (100 ms for a
+// Workday shard, 40 ms for SmartRecruiters). With the instant fakes below that spacing would keep the pool at one request
+// at a time and this section could no longer see its own cap, so it is off here (tests/jobs/http-retry.mjs tests it).
+process.env.COMPANY_SOURCE_HOST_SPACING_MS = '0'
 
 const { mapWithConcurrencyLimit, mapLimit, DETAIL_FETCH_CONCURRENCY } = await import('../../services/jobs/sources/concurrency.js')
 const { workdayAdapter } = await import('../../services/jobs/sources/adapters/workday.adapter.js')
@@ -268,8 +272,8 @@ const MiB = 1024 * 1024
   assert(['before', 'after'].every(k => result.memory[k]?.rss_mb > 0) && result.memory.peak_rss_mb > 0 && result.memory.peak_heap_used_mb > 0 && typeof result.memory.heap_size_limit_mb === 'number',
     'memory block includes before/after/peak readings and the effective V8 heap limit')
   assert(result.writes && result.writes.jobs_total === 0 && result.writes.jobs_rewritten === 0 && result.writes.jobs_unchanged === 0 && result.writes.approx_upload_mb === 0, 'response carries a writes block (all zero for empty boards)')
-  assert(logged.length === 3 && logged[0].includes('[company-source] ingestion memory') && logged[0].includes('MEMORY GUARD SKIPPED') && logged[1].includes('[company-source] ingestion writes') && logged[2].includes('[company-source] ingestion roles'),
-    'three greppable log lines are emitted (memory, writes, roles), and the memory line loudly flags that the guard skipped companies')
+  assert(logged.length === 4 && logged[0].includes('[company-source] ingestion memory') && logged[0].includes('MEMORY GUARD SKIPPED') && logged[1].includes('[company-source] ingestion writes') && logged[2].includes('[company-source] ingestion roles') && logged[3].includes('[company-source] ingestion http'),
+    'four greppable log lines are emitted (memory, writes, roles, http -- Release 17), and the memory line loudly flags that the guard skipped companies')
   assert(result.roles && result.roles.window_days === 60 && result.roles.jobs_on_board === 0 && result.roles.jobs_skipped_too_old === 0 && result.roles.jobs_closed === 0 && result.roles.backstop_closed === 0 && result.roles.closure_errors === 0
     && JSON.stringify(result.roles.closure_skipped) === '{}', 'response carries a roles block (60-day window, nothing on any board, nothing skipped or closed) -- Release 16')
 

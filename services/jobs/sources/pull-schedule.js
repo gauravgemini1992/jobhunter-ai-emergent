@@ -145,6 +145,8 @@ export function summarizeRun(result) {
     companies,
     writes: plainNumbers(result.writes, ['jobs_total', 'jobs_rewritten', 'jobs_unchanged', 'approx_upload_mb']),
     roles: plainNumbers(result.roles, ['window_days', 'jobs_on_board', 'jobs_skipped_too_old', 'jobs_undated', 'jobs_closed', 'backstop_closed', 'closure_errors']),
+    // Release 17: how many HTTP 429s / retries the employers' APIs cost this run (services/jobs/sources/http-retry.js)
+    http: plainNumbers(result.http, ['retries', 'rate_limited', 'backoff_ms', 'companies_rate_limited']),
   }
 }
 
