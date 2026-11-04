@@ -517,9 +517,13 @@ try {
     const res2 = await makeSvc(db2, l => logs2.push(l)).ingestAll()
     const jobsCol = db2.collection(JOBS)
     const prefetch = jobsCol.calls.filter(c => c.op === 'find' && c.filter?.source?.$in)
-    assert(prefetch.length === 1 && prefetch[0].filter.source.$in.length === 30, 'D2: the roles we already store are read with ONE query for the whole run (30 Workday + SmartRecruiters companies), not 30 collection scans')
+    // The number of paging companies is read from the registry, not written down: every board added to the registry that runs on
+    // Workday or SmartRecruiters is one more of them (30 when this test was written, 54 once the India-first boards were added).
+    const pagingCompanies = createCompanySourceService({ getDb: async () => new FakeDb() }).listRegistry().filter(c => c.enabled && (c.ingestion_adapter === 'workday' || c.ingestion_adapter === 'smartrecruiters')).length
+    assert(pagingCompanies >= 30, `D2: the registry still holds at least the 30 Workday + SmartRecruiters companies this test was written for (${pagingCompanies})`)
+    assert(prefetch.length === 1 && prefetch[0].filter.source.$in.length === pagingCompanies, `D2: the roles we already store are read with ONE query for the whole run (${pagingCompanies} Workday + SmartRecruiters companies), not ${pagingCompanies} collection scans`)
     assert(jobsCol.calls.filter(c => c.op === 'find' && typeof c.filter?.source === 'string').length === 0, 'D2: no company asked again for its own')
-    assert(res2.paging.companies === 30 && res2.paging.store.cap === 20 && res2.paging.store.rows === 0 && res2.paging.store.new_roles_refused > 0, 'D2: the paging block counts 30 paging companies and the roles refused at the storage cap')
+    assert(res2.paging.companies === pagingCompanies && res2.paging.store.cap === 20 && res2.paging.store.rows === 0 && res2.paging.store.new_roles_refused > 0, `D2: the paging block counts the ${pagingCompanies} paging companies and the roles refused at the storage cap`)
     assert(jobsCol.docs.length <= 20 && jobsCol.docs.length >= 15, `D2: the store stops growing at the cap (${jobsCol.docs.length} rows for a cap of 20; the cap is soft by the few roles already in flight)`)
     assert(logs2.some(l => l.includes('STORAGE CAP REACHED') && l.includes('JOB_STORE_MAX_ROWS')) && logs2.some(l => l.includes('ingestion paging')), 'D2: one loud log line says the storage cap was reached, next to the paging line')
     setEnv('JOB_STORE_MAX_ROWS', undefined)
