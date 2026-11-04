@@ -2,7 +2,8 @@ import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { FROM_PRICE } from '@/packages/seo/pricing-copy'
 import Link from 'next/link'
 import { Download, Palette, Image as ImageIcon, FileText } from 'lucide-react'
-export const metadata = { title: 'Media Kit' }
+import { withShareCards } from '@/packages/seo/share-cards'
+export const metadata = withShareCards({ title: 'Media Kit', description: 'Press kit for Not Cooked Jobs: boilerplate, brand assets and key facts for journalists, bloggers and Product Hunt curators.' })
 
 export default function Page() {
   return (

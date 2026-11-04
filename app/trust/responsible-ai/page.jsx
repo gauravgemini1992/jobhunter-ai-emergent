@@ -1,6 +1,7 @@
 import { TrustPageShell } from '../TrustShell'
 
-export const metadata = { title: 'Responsible AI' }
+import { withShareCards } from '@/packages/seo/share-cards'
+export const metadata = withShareCards({ title: 'Responsible AI', description: 'Our commitments for the AI in Not Cooked Jobs: fairness, transparency, human agency, safety, data minimalism and accountability.' })
 
 export default function Page() {
   return (

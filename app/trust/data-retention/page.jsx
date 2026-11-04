@@ -1,7 +1,8 @@
 import { TrustPageShell } from '../TrustShell'
 import { BUSINESS } from '@/packages/seo/business'
 
-export const metadata = { title: 'Data Retention' }
+import { withShareCards } from '@/packages/seo/share-cards'
+export const metadata = withShareCards({ title: 'Data Retention', description: 'How long Not Cooked Jobs keeps your data, what it stores, and how to ask us to delete it.' })
 
 // Keep this page in step with the "How long we keep data" section of the Privacy Policy (packages/seo/policies/privacy.js), which reads the
 // automatic deletion times from services/maintenance/retention.policy.js. Say nothing here that the app does not do: there is no

@@ -1,6 +1,7 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { Sparkles } from 'lucide-react'
-export const metadata = { title: 'Updates' }
+import { withShareCards } from '@/packages/seo/share-cards'
+export const metadata = withShareCards({ title: 'Updates', description: 'Product updates from Not Cooked Jobs: what has shipped in the AI career operating system, newest first.' })
 
 const UPDATES = [
   { d: 'June 24, 2025', tag: 'Cinematic', title: 'Career Health System live', body: 'Unified 0–100 score now visible in Topbar and Sidebar. Consumes existing hero-brief.' },

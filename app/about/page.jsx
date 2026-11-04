@@ -1,6 +1,7 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { FROM_PRICE } from '@/packages/seo/pricing-copy'
-export const metadata = { title: 'About' }
+import { withShareCards } from '@/packages/seo/share-cards'
+export const metadata = withShareCards({ title: 'About', description: 'Why Not Cooked Jobs exists: one AI career operating system that sees your resume, applications, interviews and offers, not a dozen separate tools.' })
 export default function Page() {
   return (
     <MarketingPageShell eyebrow="About" title="Careers deserve" emphasis="an operating system." tone="gold"

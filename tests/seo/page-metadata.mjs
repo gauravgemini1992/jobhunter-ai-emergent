@@ -84,6 +84,52 @@ for (const t of titles.filter((x) => !x.dynamic)) seen.set(t.text, [...(seen.get
 const repeated = [...seen].filter(([, v]) => v.length > 1)
 assert(repeated.length === 0, `no two pages share a fixed title (${repeated.map(([k, v]) => `"${k}": ${v.join(' + ')}`).join('; ') || 'none'})`)
 
+// --- Each page's own description ---
+// A page with a title and no description shows the HOME page's description in search results (ten pages did: /about, /faq, /careers, /media-kit,
+// /updates and the five /trust pages). Policy pages take theirs from policyMetadata; the sign-in pages and /releases (a redirect) need none.
+function pageDescription(src) {
+  const start = src.search(/export\s+(const\s+metadata|async\s+function\s+generateMetadata|function\s+generateMetadata)/)
+  if (start < 0) return null
+  const chunk = src.slice(start, start + 2500)
+  const re = /(?:^|[\s{,])description:\s*(['"`])((?:\\.|(?!\1)[^\\])*)\1/g
+  for (let m; (m = re.exec(chunk));) {
+    const lineStart = chunk.lastIndexOf('\n', m.index) + 1
+    if (/openGraph|twitter/.test(chunk.slice(lineStart, m.index + 1))) continue
+    return { text: m[2].replace(/\\'/g, "'"), dynamic: m[2].includes('${') }
+  }
+  return null
+}
+const layoutDescription = /description:\s*'([^']{40,})'/.exec(layout)?.[1]
+const describedPages = pages.filter((f) => !/\(auth\)/.test(f) && /export\s+(const\s+metadata|async\s+function\s+generateMetadata|function\s+generateMetadata)/.test(fs.readFileSync(f, 'utf8')) && !/redirect\(/.test(fs.readFileSync(f, 'utf8')))
+const withoutDescription = describedPages.filter((f) => {
+  const src = fs.readFileSync(f, 'utf8')
+  const i = src.search(/export\s+(const\s+metadata|async\s+function\s+generateMetadata|function\s+generateMetadata)/)
+  return !/\bdescription\s*:/.test(src.slice(i, i + 2500)) && !/policyMetadata\(/.test(src.slice(i, i + 2500))
+})
+assert(describedPages.length > 40, `checked the description of ${describedPages.length} pages`)
+assert(withoutDescription.length === 0, `every page with a metadata export has a description of its own (${withoutDescription.map(rel).join(', ') || 'none'})`)
+const descSeen = new Map(layoutDescription ? [[layoutDescription, ['app/layout.js (the home page)']]] : [])
+for (const f of describedPages) {
+  const d = pageDescription(fs.readFileSync(f, 'utf8'))
+  if (d && !d.dynamic) descSeen.set(d.text, [...(descSeen.get(d.text) || []), rel(f)])
+}
+const sameDescription = [...descSeen].filter(([, v]) => v.length > 1)
+assert(sameDescription.length === 0, `no two pages (and not the home page) share a fixed description (${sameDescription.map(([k, v]) => `"${k.slice(0, 40)}...": ${v.join(' + ')}`).join('; ') || 'none'})`)
+const tooLongDescription = describedPages.map((f) => [rel(f), pageDescription(fs.readFileSync(f, 'utf8'))]).filter(([, d]) => d && !d.dynamic && d.text.length > 200)
+assert(tooLongDescription.length === 0, `no fixed description is longer than 200 characters (${tooLongDescription.map(([f, d]) => `${f} ${d.text.length}`).join(', ') || 'none'})`)
+
+// --- The share-card helper ---
+const { withShareCards } = await import('../../packages/seo/share-cards.js')
+{
+  const m = withShareCards({ title: 'About', description: 'Why we exist.' })
+  assert(m.title === 'About' && m.description === 'Why we exist.', 'withShareCards keeps the page title and description')
+  assert(m.openGraph.title === 'About · Not Cooked Jobs' && m.openGraph.description === 'Why we exist.' && m.openGraph.images[0] === '/og-default.png', 'withShareCards: the Open Graph card has the page title with the brand, its description and the default picture')
+  assert(m.twitter.card === 'summary_large_image' && m.twitter.title === 'About · Not Cooked Jobs' && m.twitter.description === 'Why we exist.' && m.twitter.images[0] === '/og-default.png', 'withShareCards: the X card carries the same')
+  const own = withShareCards({ title: 'T', description: 'D', openGraph: { type: 'article' } })
+  assert(own.openGraph.type === 'article' && own.openGraph.title === 'T · Not Cooked Jobs', 'withShareCards: what a page sets itself wins, the rest is filled in')
+  assert(withShareCards({ title: { absolute: 'Not Cooked Jobs home' }, description: 'D' }).twitter.title === 'Not Cooked Jobs home', 'withShareCards: an absolute title is not given the brand twice')
+}
+
 // --- Share pictures ---
 let ogReferences = 0
 for (const f of pages) {

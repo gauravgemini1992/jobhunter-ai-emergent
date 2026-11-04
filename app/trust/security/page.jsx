@@ -1,6 +1,7 @@
 import { TrustPageShell } from '../TrustShell'
 
-export const metadata = { title: 'Security' }
+import { withShareCards } from '@/packages/seo/share-cards'
+export const metadata = withShareCards({ title: 'Security', description: 'How Not Cooked Jobs protects your career data: encryption, sign-in, access controls, storage, incident response and how to report a vulnerability.' })
 
 export default function Page() {
   return (

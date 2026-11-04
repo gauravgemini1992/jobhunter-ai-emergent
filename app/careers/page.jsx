@@ -1,6 +1,7 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { Sparkles } from 'lucide-react'
-export const metadata = { title: 'Careers' }
+import { withShareCards } from '@/packages/seo/share-cards'
+export const metadata = withShareCards({ title: 'Careers', description: 'Careers at Not Cooked Jobs: we are hiring quietly for a founding full-stack and AI engineer and a founding product designer.' })
 export default function Page() {
   return (
     <MarketingPageShell eyebrow="Careers" title="Help build the" emphasis="Career OS." tone="purple"

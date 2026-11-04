@@ -75,6 +75,11 @@ Tests: `tests/seo/seo-placeholder-pages.mjs`. The sitemap leaves out placeholder
   object, so each such page names the picture itself. Eleven pages named pictures under `/og/` that were never made; they now use the default one.
 - A page that sets its own `openGraph` also sets its own `twitter` card (same title and description): without it the page inherits the layout's
   `twitter` object and X shows the home page's title for it (18 pages did). The test fails if a page forgets.
+- Every public page with a metadata export has a description of its own. Ten pages had a title only (`/about`, `/faq`, `/careers`, `/media-kit`,
+  `/updates` and the five `/trust` pages), so search results and share cards showed the home page's text for them. They now use
+  `withShareCards({ title, description })` (`packages/seo/share-cards.js`), which also builds the matching Open Graph and X cards. The test fails for a
+  page with no description, or with one that repeats another page's or the home page's. Not changed: 13 blog and tool titles built from data are 70 to 96
+  characters long, which Google shortens in results (harmless), and `/pricing` has a long description (about 270 characters) that Google cuts.
 - `/og-default.png` keeps its address when it is replaced, so it is cached for one day (not "for ever" like the fingerprinted files); a replaced picture reaches
   browsers and Cloudflare within a day, and Facebook, LinkedIn and X after they fetch it again (their own debuggers can force that).
 - Tests: `tests/seo/page-metadata.mjs`.

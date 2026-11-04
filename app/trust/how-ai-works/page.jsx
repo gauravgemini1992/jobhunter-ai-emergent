@@ -1,6 +1,7 @@
 import { TrustPageShell } from '../TrustShell'
 
-export const metadata = { title: 'How the AI Works' }
+import { withShareCards } from '@/packages/seo/share-cards'
+export const metadata = withShareCards({ title: 'How the AI Works', description: 'How the AI engines in Not Cooked Jobs work: resume, ATS, career, interview, application and offer intelligence, and how each one is evaluated.' })
 
 export default function Page() {
   return (
