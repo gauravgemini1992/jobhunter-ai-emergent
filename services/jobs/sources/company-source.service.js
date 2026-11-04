@@ -354,12 +354,14 @@ export function createCompanySourceService({
    *      over the wire -- see job-fingerprint.js. */
   async ingestAll() {
     const companies = loadRegistry().companies.filter(c => c.enabled)
-    const guard = createGuard()
-    const before = readMemoryMb()
-    const sampler = startPeakSampler()
     // Release 17: what the whole run shares -- the limits (env, read again on every run), the clock it must finish by,
     // the detail-call budget, the storage guard and the roles we already store. See listing-window.js.
     const limits = resolveRunLimits()
+    // The memory guard waits for the run's companies that are already in flight at most this long (a paging company can
+    // be in flight for its whole budget, which is longer than the 60 s the guard was written for).
+    const guard = createGuard({ waitMs: limits.memoryWaitMs })
+    const before = readMemoryMb()
+    const sampler = startPeakSampler()
     const run = createRunContext(limits)
     try {
       const col = await jobsCol()

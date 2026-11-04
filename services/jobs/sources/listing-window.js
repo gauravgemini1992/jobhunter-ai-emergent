@@ -184,6 +184,7 @@ const intEnv = (env, name, { min = 0, max = 1_000_000_000 } = {}) => {
 
 /** Every Release 17 limit with its default, read from the environment (nothing is cached: a changed variable applies at once). */
 export function resolveRunLimits(env = process.env) {
+  const companyBudgetMs = intEnv(env, 'COMPANY_SOURCE_COMPANY_BUDGET_MS', { min: 1000 }) ?? 120_000
   return {
     workdayDetailBudget: intEnv(env, 'WORKDAY_DETAIL_BUDGET_PER_RUN') ?? 150,
     smartrecruitersDetailBudget: intEnv(env, 'SMARTRECRUITERS_DETAIL_BUDGET_PER_RUN') ?? 150,
@@ -194,7 +195,13 @@ export function resolveRunLimits(env = process.env) {
     workdayMaxJobs: intEnv(env, 'WORKDAY_MAX_JOBS_PER_COMPANY', { min: 1 }),
     smartrecruitersMaxJobs: intEnv(env, 'SMARTRECRUITERS_MAX_JOBS_PER_COMPANY', { min: 1 }),
     runDeadlineMs: intEnv(env, 'COMPANY_SOURCE_RUN_DEADLINE_MS', { min: 1000 }) ?? 180_000,
-    companyBudgetMs: intEnv(env, 'COMPANY_SOURCE_COMPANY_BUDGET_MS', { min: 1000 }) ?? 120_000,
+    companyBudgetMs,
+    // How long the memory guard (memory-guard.js) lets a company wait for the companies of the run that are already in flight,
+    // when the process is above its soft ceiling, before it gives up on the rest of the run. Release 16 used 60 s, when a company
+    // took seconds. A paging company may now legitimately run for its whole budget (120 s), so a wait that ends sooner opens the
+    // circuit for no reason: in the production-sized benchmark that was the reason of every pull that stopped at half of the
+    // companies. So: the company budget plus 15 s, never under 60 s. COMPANY_SOURCE_MEMORY_WAIT_MS overrides.
+    memoryWaitMs: intEnv(env, 'COMPANY_SOURCE_MEMORY_WAIT_MS', { min: 1000 }) ?? Math.max(60_000, companyBudgetMs + 15_000),
     storeMaxRows: intEnv(env, 'JOB_STORE_MAX_ROWS') ?? 30_000, // 0 turns the guard off
   }
 }

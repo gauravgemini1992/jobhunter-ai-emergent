@@ -141,9 +141,14 @@ export function startPeakSampler({ intervalMs = 250, proc = process } = {}) {
  * @param {number} [o.hardRatio=0.88]   fraction of the limit above which an
  *   otherwise idle run stops dispatching altogether.
  * @param {number} [o.waitMs=60000]     longest an admission waits for the
- *   run's in-flight companies to finish (per-fetch timeouts are 20s, so a
- *   healthy company is done well inside this); exhausting it opens the
- *   circuit for the rest of the run.
+ *   run's in-flight companies to finish; exhausting it opens the circuit for
+ *   the rest of the run. 60 s was right for Release 16, where per-fetch
+ *   timeouts are 20 s and a healthy company is done in seconds. Since Release
+ *   17 a paging company (Workday, SmartRecruiters) may be in flight for its
+ *   whole time budget (120 s), so ingestAll() passes the company budget plus
+ *   15 s (resolveRunLimits().memoryWaitMs); only an ingestion that overstays
+ *   its OWN deadline is "stuck". Waiting does not add memory: while an
+ *   admission waits, nothing new is started.
  * @param {number} [o.pollMs=250]
  * @param {() => number} [o.readRss]    injectable rss reader (bytes)
  * @param {(() => void)|undefined} [o.gc] called while waiting; defaults to

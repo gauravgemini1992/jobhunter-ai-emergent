@@ -221,6 +221,12 @@ const agoIso = days => new Date(NOW - days * DAY_MS).toISOString()
   assert(bad.runDeadlineMs === 180_000 && bad.companyBudgetMs === 120_000 && bad.storeMaxRows === 30_000, 'a deadline under one second, an empty or unreadable value fall back to the defaults')
   assert(resolveRunLimits({ JOB_STORE_MAX_ROWS: '0' }).storeMaxRows === 0, 'JOB_STORE_MAX_ROWS=0 turns the storage guard off')
   assert(resolveRunLimits({ WORKDAY_DETAIL_BUDGET_PER_RUN: '0' }).workdayDetailBudget === 0, 'a detail budget of 0 is allowed (details switched off for that platform)')
+  // the memory guard's wait for the companies already in flight (Release 17: longer than the company budget, so a slow healthy company does not end the run)
+  assert(d.memoryWaitMs === 135_000 && d.memoryWaitMs > d.companyBudgetMs, 'memory wait: by default the company budget (120 s) plus 15 s = 135 s, longer than any healthy company can run')
+  assert(o.memoryWaitMs === 60_000, 'memory wait: with a 30 s company budget it is still never under the 60 s Release 16 used')
+  assert(resolveRunLimits({ COMPANY_SOURCE_COMPANY_BUDGET_MS: '300000' }).memoryWaitMs === 315_000, 'memory wait: it follows a longer company budget (300 s -> 315 s)')
+  assert(resolveRunLimits({ COMPANY_SOURCE_MEMORY_WAIT_MS: '90000' }).memoryWaitMs === 90_000, 'memory wait: COMPANY_SOURCE_MEMORY_WAIT_MS overrides it')
+  assert(['', 'soon', '-1', '999', '1.5'].every(v => resolveRunLimits({ COMPANY_SOURCE_MEMORY_WAIT_MS: v }).memoryWaitMs === 135_000), 'memory wait: an empty, unreadable, negative or sub-second override is ignored')
   const prev = process.env.WORKDAY_DETAIL_BUDGET_PER_RUN
   process.env.WORKDAY_DETAIL_BUDGET_PER_RUN = '77'
   assert(resolveRunLimits().workdayDetailBudget === 77, 'with no argument the limits are read from process.env, every time (nothing is cached)')

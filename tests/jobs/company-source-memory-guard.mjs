@@ -326,6 +326,42 @@ const MiB = 1024 * 1024
   assert(resE.companies.every(c => c.ok && !c.skipped) && synced.length === total, 'with an inert guard every company is ingested exactly as before')
   assert(resE.memory.container_limit_mb === null && resE.memory.skipped_for_memory === 0 && resE.memory.throttled === 0 && !loggedE[0].includes('SKIPPED') && !loggedE[0].includes('serialized'),
     'an unknown container limit shows up as container_limit_mb: null in the response (visible, not silent)')
+
+  // 4f. Release 17: how long the guard may wait for the companies already in flight. A paging company can be in flight for its
+  // whole 120 s budget, so the wait is the company budget plus 15 s (it was a flat 60 s, which opened the circuit -- and skipped
+  // the rest of the run -- in the middle of a healthy slow company).
+  const seenOpts = []
+  const rec = o => { seenOpts.push(o); return grantAll }
+  await createCompanySourceService({ getDb, createGuard: rec, log: () => {} }).ingestAll()
+  assert(seenOpts.length === 1 && seenOpts[0].waitMs === 135_000, 'ingestAll() builds its guard with a wait of 135 s by default (company budget 120 s + 15 s)')
+  const saved = { b: process.env.COMPANY_SOURCE_COMPANY_BUDGET_MS, w: process.env.COMPANY_SOURCE_MEMORY_WAIT_MS }
+  try {
+    process.env.COMPANY_SOURCE_COMPANY_BUDGET_MS = '20000'
+    await createCompanySourceService({ getDb, createGuard: rec, log: () => {} }).ingestAll()
+    process.env.COMPANY_SOURCE_MEMORY_WAIT_MS = '90000'
+    await createCompanySourceService({ getDb, createGuard: rec, log: () => {} }).ingestAll()
+  } finally {
+    for (const [k, v] of [['COMPANY_SOURCE_COMPANY_BUDGET_MS', saved.b], ['COMPANY_SOURCE_MEMORY_WAIT_MS', saved.w]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  }
+  assert(seenOpts[1].waitMs === 60_000 && seenOpts[2].waitMs === 90_000, 'a shorter company budget never lowers it under 60 s, and COMPANY_SOURCE_MEMORY_WAIT_MS overrides it')
+
+  // The real guard on virtual time: the process is above the soft ceiling (400 of 512 MiB), so companies run one at a time; the first
+  // company stays in flight for 100 s (a healthy Workday tenant) while the next one asks to start.
+  const slowCompany = async waitMs => {
+    let sleeps = 0
+    let first
+    const g = createMemoryGuard({
+      limitBytes: 512 * MiB, readRss: () => 400 * MiB, pollMs: 250, waitMs,
+      sleep: async () => { sleeps++; if (sleeps === 400) first.release() }, // 400 polls x 250 ms = 100 s later the first company is done
+    })
+    first = await g.admit()
+    const second = await g.admit()
+    return { first, second, tripped: g.tripped, skipped: g.skipped }
+  }
+  const oldWait = await slowCompany(60_000)
+  assert(oldWait.second.ok === false && oldWait.second.reason === 'wait_budget_exhausted' && oldWait.tripped, 'with the old flat 60 s a company that needs 100 s ends the run for everybody who was waiting (wait_budget_exhausted)')
+  const newWait = await slowCompany(135_000)
+  assert(newWait.second.ok === true && !newWait.tripped && newWait.skipped === 0, 'with 135 s the same company finishes, the waiting company is admitted and the circuit stays closed')
 }
 
 // -------------------------------------------------- 5. job content fingerprint
