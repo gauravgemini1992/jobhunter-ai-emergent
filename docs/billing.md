@@ -89,12 +89,16 @@ independent review of the first version and are the parts that matter most when 
   `NCJ_INTERVIEW_LIMITS=on` (section 11, step 5). Release 18 closes (1) and (2) in the code, for those four tools and for the other
   AI and download doors that had no plan check either (every door of the API now has a decision in `services/gating/route-policy.js`
   and a test that fails when a door has none). Gap (3) is NOT changed: it stays the owner's switch in step 5.
-  **Release 18 is inert until the plan update.** Every new check goes through `planGuard()` in `services/gating/feature-gate.js`,
-  which refuses nothing, counts nothing, audits nothing and writes nothing for a plan whose stored row has not been through the
-  explicit catalog upgrade (`catalog_version` below `PLAN_CATALOG_VERSION`, or none). So deploying Release 18 changes nothing for
-  any existing account; the plan update (section 11, step 2) is the single switch, and it turns on the new Free allowances, the
-  two-day lock and all of these checks together. The order therefore matters: Release 18 must be live BEFORE the plan update, or
-  these tools would stay open after the two days.
+  **Release 18 is inert until it is switched on, and it is switched on only after the plan update.** Every new check goes through
+  `planGuard()` in `services/gating/feature-gate.js`, which refuses nothing, counts nothing, audits nothing, writes nothing and adds no
+  rate limit unless BOTH are true: the master switch `NCJ_PLAN_GATES` is exactly `on` (unset means off; section 8), AND the person's
+  stored plan row has been through the explicit catalog upgrade (`catalog_version` at `PLAN_CATALOG_VERSION`). So deploying Release 18
+  changes nothing for any existing account, and neither does the plan update on its own. The switch is there because "the plan is on
+  the current catalog" is not safe by itself: a plan row that is missing, or first inserted by a server that already knows catalog
+  version 5, is current by definition and would have been enforced the moment the code was deployed. The order is therefore: deploy with
+  the switch unset, read the plan-update preview, apply the plan update, and only then set `NCJ_PLAN_GATES=on` together with
+  `NCJ_INTERVIEW_LIMITS=on` (section 11, steps 1, 2 and 5), each on the owner's fresh yes. Rollback is to unset `NCJ_PLAN_GATES`; until
+  it is on, the resume check, job search, resume builder and job tracker stay open after the two days.
 * `POST /api/voice/interview/start` answers 503 `VOICE_DISABLED` before it reaches the allowance gate when the realtime voice
   service is not configured on the server. Nothing can start in that state, so there is nothing to charge.
 * A paid video-interview connection (the Simli avatar) can only be opened for a video interview that is running: not for a typed
@@ -128,9 +132,10 @@ independent review of the first version and are the parts that matter most when 
 | Free window | `services/entitlements/free-window.js` | Works out each person's two Free days: when they start (the later of the day the account was opened, looked up once from Clerk and kept in `account_opened`, and the day the plan update was applied), counts the Free allowances for those days, and says what stays open afterwards. |
 | Voice credits | `services/entitlements/voice-credits.service.js` | The balance of extra video interviews, with an append-only ledger. |
 | Interview gate | `services/entitlements/interview-limits.js` | One charge per interview start; gives it back on failure or technical fault; the kill switch. |
-| Plan guards | `services/gating/feature-gate.js` | `featureGate` / `consume` (the check that existed before Release 18) and, new in Release 18, `planGuard` / `planSettle` / `denialBody`: check a tool before the work, take ONE use only after the work succeeded, answer inert for a plan that has not had the plan update (section 14). |
+| Plan guards | `services/gating/feature-gate.js` | `featureGate` / `consume` (the check that existed before Release 18) and, new in Release 18, `planGuard` / `softGuard` / `planSettle` / `denialBody` and the master switch `planGatesEnabled()`: check a tool before the work, take ONE use only after the work succeeded, answer inert unless `NCJ_PLAN_GATES=on` and the plan has had the plan update (section 14). `softGuard` is for the doors that only shape an answer: it writes no audit row, and if the check itself cannot be made it answers inert and logs one warning a minute. |
 | Table of every door | `services/gating/route-policy.js` | One line for each of the 254 doors of the API, saying what stands in front of it (open, secret, signed in, admin, a plan tool, ...). `tests/billing/gating-coverage.test.mjs` fails when a door has no line or the code does not do what the line says. |
-| Job search rule | `services/gating/job-search-guard.js` | What counts as one search, taken before the job boards are asked and handed back when they fail. |
+| Job search rule | `services/gating/job-search-guard.js` | What counts as one search (a new query on whatever page it is first asked for, page 2 or page 9 included), taken before the claim is written and before the job boards are asked, and handed back when they fail or all of them are down. |
+| Work marker | `services/gating/work-flag.js` | `workDone(result, ran)` marks a result as "the paid work really ran" or "it did not"; the route takes a use only for the first (the canned Nova reply after an AI failure, a skill diff with the embeddings down, the copilot's no-resume card and a search every job board failed cost nothing). The mark is invisible in the JSON. |
 | Studio rule | `services/gating/studio-policy.js` | Which plan tool each Studio step uses, and the locked marker a step stores when its tool is not in the plan. |
 | Indexes | `services/entitlements/billing-indexes.js` | Unique keys that make every money operation safe to repeat. |
 | Checkout and verify | `services/payments/checkout.service.js` | Makes the Razorpay order or subscription from a plan code; checks the "payment done" proof. |
@@ -283,6 +288,7 @@ admin's signed-in session.
 | `PAYMENT_PROVIDER` | unset | Which provider checkout uses. Leave it unset: Razorpay is used as soon as its keys are present, and the do-nothing mock provider (payments off) otherwise. |
 | `NCJ_BILLING_MODE` | passes | How the four paid plans (Basic and Premium, monthly and yearly) are sold. Unset, empty or any other word: `passes`, one payment per period, nothing renews. Exactly `subscriptions` (any case): they renew through Razorpay Subscriptions, which needs that product switched on in the Razorpay account. The Trial Pass and the extra video interview are one payment in both modes. The Pricing page and Settings, then Billing follow it when the server restarts. The public policy pages are built when the app is built, so after changing it the app needs a full rebuild and deploy ("Save, rebuild, and deploy" on Render), not only a restart. |
 | `NCJ_INTERVIEW_LIMITS` | off | `on` (also `1`, `true`, `yes`, `enabled`) starts the interview limits at `/interview/start` and `/voice/interview/start`. Unset or anything else leaves them off: nothing is checked and nothing is charged for interviews. Putting this code on the server does still do the small things listed in section 11, step 1, so read that before deploying. Set it back to `off` to stop the limits in a hurry. |
+| `NCJ_PLAN_GATES` | off | The master switch of the Release 18 plan checks (section 14). Exactly `on` (any capitals, spaces around it ignored) turns them on; unset, empty or ANY other word, `1`, `true`, `yes` and `enabled` included, leaves them off: nothing is refused, counted, audited or rate-limited by them, for every plan, whatever the plan table holds. Turn it on only after the plan update, together with `NCJ_INTERVIEW_LIMITS` (section 11, step 5). Unset it to stop the checks in a hurry; allowances already counted stay counted. As with any environment variable, a change takes a restart. |
 | `ENTITLEMENTS_AUTO_SEED` | `1` | `0` stops the app from seeding at start at all. With `1` (the default) the app, on its first start, INSERTS plans and features that are missing, fills in fields a stored plan does not have yet, and switches the old plan codes off. It never rewrites the prices or allowances of a stored plan (section 11 has the exact list). |
 | `NCJ_APPLY_CATALOG_AT_BOOT` | off | `on` makes the app apply a new catalog version to stored plans at start (the old behaviour). Leave it off: use the script or the admin route, which preview first. |
 
@@ -370,14 +376,14 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
 
 | Command | What it covers | Result at hand-over |
 | --- | --- | --- |
-| `npm run test:billing` | the 26 files in `tests/billing/` (402 tests): catalog, engine, checkout, passes (stacking, refunds, re-chaining), webhook, refunds and disputes, voice credits, interview gate, export gate, limit notice, admin tools, plan sync, seed and upgrade, the two-day Free window, margin model, and the five plan-gate files below | all pass |
-| `npm run test:gating` | the five Release 18 files (99 tests): `gating-coverage` (every door of the API against its line in `route-policy.js`, then 22 deliberately broken copies of the handler or the table that must each be caught), `gating-plans` (inert for every plan before the plan update, with a whole-database before-and-after comparison; the right answer for each of the six plans after it; settle and audit rules), `gating-job-search`, `gating-studio`, `gating-ui` (the refusal readers and the locked-scene card). The same five files are part of `test:billing` (they are not copied): use `test:gating` while working on the gates, `test:billing` for a full run, and never both in one run (a runner that goes through every `test:*` script should skip `test:gating`) | all pass |
+| `npm run test:billing` | the 28 files in `tests/billing/` (442 tests): catalog, engine, checkout, passes (stacking, refunds, re-chaining), webhook, refunds and disputes, voice credits, interview gate, export gate, limit notice, admin tools, plan sync, seed and upgrade, the two-day Free window, margin model, and the seven plan-gate files below | all pass |
+| `npm run test:gating` | the seven Release 18 files (139 tests): `gating-coverage` (every door of the API against its line in `route-policy.js`, then 22 deliberately broken copies of the handler or the table that must each be caught), `gating-plans` (inert for every plan before the plan update, with a whole-database before-and-after comparison; the right answer for each of the six plans after it; settle and audit rules), `gating-job-search` (20: page 2 of a new query counts, the use is reserved before the claim, six identical requests at once at zero or one left, six different ones, a refused request leaves no claim, expiry after 30 minutes), `gating-master-switch` (21: unset or off is inert for every plan, tool and mode even with the plan update applied; on is enforced as before; soft checks are quiet and survive a database error), `gating-route-work` (13: the real route handler in process with every outside service stubbed: a use only for work that ran, the salary look-up, the job-board outage, the rate limits, every plan door with the switch off), `gating-studio`, `gating-ui` (the refusal readers and the locked-scene card). The same seven files are part of `test:billing` (they are not copied): use `test:gating` while working on the gates, `test:billing` for a full run, and never both in one run (a runner that goes through every `test:*` script should skip `test:gating`) | all pass |
 | `npm run test:policy-content` | the five policy pages, the pricing page, its plan cards with their quick-answer dropdowns, its plan finder and its FAQ against the catalog and `packages/seo/business.js`, run twice: passes mode, then `NCJ_BILLING_MODE=subscriptions` | 1,980 and 1,934 pass |
 | `npm run test:site-copy` | the public pages promise nothing the plans no longer give ("free during Beta", "unlimited", "Founding Access"), describe no page or button that does not exist, link only to mailboxes that are read, show no retired name, take every price from the catalog, and leave no visitor without JavaScript stuck on the loading screen | 89 pass |
 | `npm run test:e2e:billing` | Settings, then Billing in a browser, desktop and phone width: a renewing plan, a one-time pass, the Trial Pass, the Free plan during its two days and after them, adding time end to end, cancel flow, errors | 25 pass |
 | `npm run test:e2e:pricing-checkout` | `/pricing` to checkout to Billing, with a stand-in for Razorpay's window | 6 pass |
 | `npm run test:e2e:billing-api` (needs the throwaway MongoDB above) | the real API route on a real dev server and database: summary, 410, 503, 402s, signed webhook once, failed start gives the allowance back, admin routes refuse non-admins. Run in passes mode and with `NCJ_BILLING_MODE=subscriptions` | 7 pass, both modes |
-| `npm run test:e2e:plan-gates-api` (needs the throwaway MongoDB above) | the Release 18 gates over real HTTP: the real route handler on a real dev server and database, only sign-in stubbed. With every stored plan from before the plan update the job tracker, Studio, resume check and job search behave as they always did and nothing is counted or audited; the real admin route (`upgrade-plans`) previews, then applies the plan update and starts the Free person's two days; once they are over, ten gated doors answer the plain 402 (`FREE_WINDOW_ENDED`, `error`, `upgrade_url`) before any work and count nothing, while reading and removing what was saved stays open; a paid plan never meets the window | 6 pass |
+| `npm run test:e2e:plan-gates-api` and `npm run test:e2e:plan-gates-api-off` (need the throwaway MongoDB above; the first runs with `NCJ_PLAN_GATES=on`, the second with it removed; both point the AI endpoints at a closed local port and refuse to run otherwise) | the Release 18 gates over real HTTP: the real route handler on a real dev server and database, only sign-in stubbed, no model, job board or payment service called. Both runs: with every stored plan from before the plan update the job tracker, Studio, resume check and similar jobs behave as they always did and nothing is counted or audited; the real admin route (`upgrade-plans`) previews, then applies the plan update and starts the Free person's two days. Switch on: once the days are over, ten gated doors answer the plain 402 (`FREE_WINDOW_ENDED`, `error`, `upgrade_url`) before any work and count nothing, reading and removing what was saved stays open, the daily briefing writes no audit row, and a paid plan never meets the window. Switch unset: with the plan update applied and the days over, no door refuses, counts or audits anything | on: 7 pass (5 skip); unset: 5 pass (7 skip) |
 | `npm run test:e2e:policy-pages` | the five policy pages, the site footer and `/pricing` at desktop, tablet and phone width: the footer "Cookie settings" button, the small footer at the end of the home page, the plan cards with their quick-answer dropdowns (open, close, one at a time, keyboard, reduced motion, no JavaScript), the plan finder, the compare table, the section bar (one row that scrolls sideways on a phone) and what a paid plan's button asks the checkout API for. Run without the public key, with it, and with it in subscriptions mode | 61 pass and 1 skips without the key; all 62 pass with it, in both modes |
 | `npm run test:e2e:interview-limit-notice` | the "limit reached" notice on the interview page | 3 pass |
 | `node --import ./scripts/lib/register-at-alias.mjs tests/billing/margin-model.test.mjs` | the 40 percent margin rule on the real catalog, including the worst case of a pass bought mid-month (section 13) | 8 pass |
@@ -395,8 +401,13 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
      shared monthly AI pool starts applying to those two features immediately. If a stored plan has no pool figure, nothing
      changes for it.
    Release 18 (section 14) adds plan checks to the resume check, job search, resume builder, job tracker and the other AI and download
-   doors that had none. They are INERT at this step: for a stored plan that has not had step 2 they refuse nothing, count nothing,
-   audit nothing and write nothing (tests prove it for every plan and every tool), so this deploy changes nothing for any account.
+   doors that had none. They are INERT at this step because `NCJ_PLAN_GATES` is unset: they refuse nothing, count nothing, audit nothing,
+   write nothing and add no rate limit, for every plan and every tool, even for a plan row that is already on the current catalog (tests
+   prove it, with the plan update applied and the allowances used up). Leave `NCJ_PLAN_GATES` unset until step 5. The one thing a person
+   can see of Release 18 before then is small: the 402 answer of the 20 doors that already refused before Release 18 (ATS analysis, the
+   resume rewrites and cover letter, the Word and PDF downloads, LinkedIn, the career tools, the interview tools) carries one extra
+   field, `error`, with the same words as `message`; every other field is as it was (`gating-route-work`, "402 BODIES", checked on the
+   cover letter, LinkedIn and skill-gap doors).
    Everything else people see is unchanged until the next steps. One exception is the pages: the Pricing page, its FAQ and the
    policy pages are written from the catalog and the billing mode, so they change the moment the code is deployed. Until step 2
    they show the new prices and describe the two-day Free plan while the stored plans still hold the old prices and the old,
@@ -412,18 +423,24 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
    sets the new prices, the larger video interview allowances and the Trial Pass's included video interviews, and it is also what switches the Free window on (section
    4): it stamps `access_window_from` on the stored Free plan with the day it is applied. From that moment Free people lose the
    Word and PDF downloads, the resume rewrite and the other tools Free no longer includes, and everyone who already has an account
-   gets two days from that day (see "What could hurt existing users" below). Release 18 (section 14) must be live BEFORE this step:
-   it is what makes the resume check, job search, resume builder and job tracker lock after the two days and count their
-   allowances. Before applying, read the preview: every plan must show the action `upgrade` with a `stored_catalog_version` below 5.
-   A plan that shows `current` is already enforced by Release 18's checks, and a plan that shows `insert` is not stored at all, which the
-   engine treats as current (the catalog is the plan), so it is enforced too. In both cases say so before going on.
+   gets two days from that day (see "What could hurt existing users" below). Release 18 (section 14) must be live BEFORE this step, with
+   `NCJ_PLAN_GATES` still unset: it is what, once switched on in step 5, makes the resume check, job search, resume builder and job
+   tracker lock after the two days and count their allowances, and the plan update on its own switches none of that on. Before applying,
+   read the preview: every plan must show the action `upgrade` with a `stored_catalog_version` below 5. A plan that shows `current`
+   would be enforced by Release 18's checks as soon as step 5 is done, and a plan that shows `insert` is not stored at all, which the
+   engine treats as current (the catalog is the plan), so it would be enforced too. In both cases say so before going on.
 3. Put the Razorpay TEST keys and the webhook secret in the environment, add the webhook in Razorpay with the events in
    section 9 and payment capture on Automatic, redeploy (the public key id is built into the page). Try a Trial Pass, a Basic
    pass, adding time to it, buying the other paid plan (it must be refused), an extra video interview and a refund in test mode, and look at
    Settings, then Billing after each. (With renewing plans, try a renewing plan and "Cancel renewal" instead.)
 4. The "Founding Member · Beta" label is now "Early Member" (section 2). The interview pages already show the limit notice.
-5. Set `NCJ_INTERVIEW_LIMITS=on` to start the limits. Switching it back to `off` is the way to stop them in
-   a hurry; allowances already counted this month stay counted.
+5. Set `NCJ_INTERVIEW_LIMITS=on` and `NCJ_PLAN_GATES=on` together (one environment change, one restart), and only after step 2 has been
+   applied. The first starts the interview limits; the second turns on every Release 18 plan check (section 14): the two-day lock and the
+   allowances of the resume check, job search, resume builder, job tracker and the other tools that had no check. Switching either back
+   (unset `NCJ_PLAN_GATES`, set `NCJ_INTERVIEW_LIMITS` to `off`) is the way to stop it in a hurry; allowances already counted this month
+   stay counted, and a use is never taken for a check that was not enforced. Do not set `NCJ_PLAN_GATES=on` before step 2: for a plan that
+   has not been upgraded it would still do nothing, but a plan that is missing or was just inserted is current by definition and would be
+   enforced at once.
 6. Going live with real money is its own step, later: swap in the live keys and the live webhook secret and redeploy. Spend a
    small real payment on yourself, refund it from the Razorpay dashboard, and check that the credit or pass was taken back.
    Then keep an eye on `GET /api/admin/billing/attention` for the first weeks.
@@ -431,7 +448,9 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
 What could hurt existing users when this goes out. Once the catalog is applied (step 2), every Free person has 2 days from that
 day, with 4 AI actions (2 resume checks, 2 ATS matches) and 5 job searches, and no resume rewrite, cover letter, LinkedIn review,
 coach, interview preparation, skill-gap analysis, or Word or PDF download; after the 2 days every tool is locked (402
-`FREE_WINDOW_ENDED`). Anyone who has been using the site for nothing will meet that, so it is worth telling them before step 2.
+`FREE_WINDOW_ENDED`). Anyone who has been using the site for nothing will meet that, so it is worth telling them before step 2. (The
+Release 18 checks themselves, the allowances of the resume check and job search and the lock of the resume builder and job tracker after
+the two days, start only when `NCJ_PLAN_GATES` is switched on in step 5, so people meet them then and not at step 2.)
 From the moment the interview limits are on (step 5), a Free person has no typed interview and no video interview, where today
 every signed-in person can start typed interviews without a limit. People who were using more than that for nothing will see a
 402 whose way forward is the Rs 199 Trial Pass or a plan. That is why steps 1 to 4 come first and why the switches exist. Their
@@ -583,7 +602,7 @@ them only through a full rebuild and deploy; Pricing and Billing read it when th
 Until Release 18 only some tools checked the person's plan. This release gives every door of the API a decision and puts the missing
 plan checks in front of the tools that had none: the resume check, job search, the resume builder and the job tracker (the four the audit
 named), and the other AI and download doors that were found the same way. It is written so that **deploying it changes nothing for any
-existing account**; the plan update (section 11, step 2) is the one switch.
+existing account**: it stays off until the owner sets `NCJ_PLAN_GATES=on`, which comes after the plan update (section 11, steps 2 and 5).
 
 ### How a gate works
 
@@ -594,9 +613,18 @@ existing account**; the plan update (section 11, step 2) is the one switch.
   at and nothing is counted. It is used where the work is not the paid part (saving a note, accepting a version) and where a person who has
   just used their last allowance must still be able to finish and read what they started.
 * `planSettle(guard, userId, tool)` takes ONE use, and the route calls it only after the work succeeded and its result was saved. A failed
-  AI call costs nobody a use. It does nothing for an access check, a refusal or an inert guard.
+  AI call costs nobody a use. It does nothing for an access check, a refusal, an inert guard, or while the master switch is off.
+* A use is taken only when the paid work really ran. The service marks its result (`services/gating/work-flag.js`) and the route reads the
+  mark: Nova's personal coach takes a use only when the model wrote the answer (the canned "temporary snag" reply costs nothing); the
+  skill diff only when the embedding comparison ran (with the embeddings down the answer is lexical only and free); the copilot only when
+  it is not the fixed "upload a resume" card; a job search only when at least one job board answered (below). The salary look-up reads a
+  table and calls no model, so it is an access door: the Career Coach must be in the plan and nothing is counted. Offers' readiness makes
+  no model call at all.
 * A few doors shape their answer instead of refusing (`plan_soft`): Nova answers a person without the Career Coach as the public product
-  guide and says so, and the morning briefing leaves out its AI polish.
+  guide and says so, and the morning briefing and its refresh leave out their AI polish. They use `softGuard`: it writes no audit row (a
+  Free person chatting with Nova would otherwise fill the log with "refusals" that only switch the answer to the guide), and if the check
+  itself cannot be made (a database error) it answers inert and logs one warning a minute, so Nova and the briefing keep working. The hard
+  doors still fail closed on a guard database error, as they did before Release 18, and every real refusal is still audited.
 
 ### What is gated
 
@@ -608,35 +636,54 @@ existing account**; the plan update (section 11, step 2) is the one switch.
 | Job tracker (`job_tracker`) | adding, applying, and changing an application or an offer (stage, notes, reminders, documents, events, link) | access | nothing |
 | ATS match (`ats_analysis`) | resume project score, company match, career score, semantic role and skill matching, opportunity analysis, the re-score of a finalised version | use or access | one use per run that really scored |
 | Resume rewrite (`resume_rewrite`) | rewrite and optimise a resume | use | one use per run |
-| Career Coach (`career_coach`) | salary, offer negotiation and decision, copilot, job strategy, weekly report, daily brief | use | one use per answer the AI wrote |
+| Career Coach (`career_coach`) | offer negotiation and decision, copilot, job strategy, weekly report, daily brief, Nova's personal coach; salary is access only | use (salary: access) | one use per answer the AI wrote; none for the canned reply, the salary look-up or the copilot's no-resume card |
 | Cover letter, interview preparation, LinkedIn, skill gap, bullet and section rewrites, Word and PDF downloads | the doors that already had `featureGate` and `consume` are unchanged; Release 18 adds the same tool to the doors beside them that had none (the intelligence cover letter, the mock-interview steps, the company summary) | before, use, access | as before |
 | Studio PDFs and the voice report PDF (`pdf_export`) | the three Studio exports and the voice interview report | use | one download |
 | The Studio's own steps | `POST /api/studio/session/:id/step/:step/run` | own guard | below |
 
 Every other door is open on purpose, needs only sign-in, or is admin or secret; `services/gating/route-policy.js` says which, one line each.
-At hand-over the 254 doors are: 12 public, 4 secret, 103 signed in, 61 admin, 22 use, 19 access, 19 the pre-Release-18 check, 3 soft,
+At hand-over the 254 doors are: 12 public, 4 secret, 103 signed in, 61 admin, 21 use, 20 access, 19 the pre-Release-18 check, 3 soft,
 4 with a guard of their own (job search, the Studio steps, the two interview starts) and 7 that depend on the method or the sub-route.
 
-### Inert until the plan update
+### Inert until it is switched on, and until the plan update
 
-A new check enforces only a plan whose stored row carries the current catalog stamp (`catalog_version` 5), which only the explicit catalog
-upgrade writes. For any other plan `planGuard` answers `ok`, `enforced: false`, code `NOT_ENFORCED`, and nothing is refused, counted,
-audited or written. `tests/billing/gating-plans.test.mjs` proves it for each of the six plans, each of the twelve tools, both modes and each
-older stamp (none, 1, 2, 3, 4), with the allowances already used up, by comparing the whole database before and after. A use that was never
-enforced is never counted, so nobody starts the new plans with their allowance already spent. Starting the app does not switch anything on
-either: the start only inserts plans that are missing.
+Two things must both be true before a new check does anything. First, the master switch: `planGatesEnabled()` in `feature-gate.js` is true
+only when `NCJ_PLAN_GATES` is exactly `on`. With it unset, empty or any other word, `planGuard` and `softGuard` answer `ok`, `enforced: false`,
+code `NOT_ENFORCED` without reading the database, `planSettle` takes nothing, the job-search guard and the Studio's step policy let everything
+through, and the per-minute caps that came with the checks (below) do not apply. Second, the plan: a new check enforces only a plan whose stored
+row carries the current catalog stamp (`catalog_version` 5), which only the explicit catalog upgrade writes. For any other plan the answer is the
+same inert one. In both cases nothing is refused, counted, audited or written. `tests/billing/gating-master-switch.test.mjs` proves the first
+for each of the six plans, each tool and both modes, with the plan update applied and the allowances used up, for a plan table that was upgraded,
+one that is missing and one a current boot inserted; `tests/billing/gating-plans.test.mjs` proves the second (switch on) for each older stamp
+(none, 1, 2, 3, 4) by comparing the whole database before and after; `gating-route-work.test.mjs` goes through the real route handler door by
+door with the switch off, and `npm run test:e2e:plan-gates-api-off` does the same over real HTTP after the plan update has been applied. A use
+that was never enforced is never counted, so nobody starts the new plans with their allowance already spent. Starting the app does not switch
+anything on either: the start only inserts plans that are missing.
 
-One edge to know: a plan that is not stored at all, or one first inserted by this build, is current by definition (the catalog is the plan)
-and so is enforced. The app inserted the six plans at its first start, so they should all be stored with an older stamp and this should not
-apply; reading the preview in section 11, step 2 is what confirms it before anything is switched on.
+One edge to know, and the reason for the switch: a plan that is not stored at all, or one first inserted by this build, is current by
+definition (the catalog is the plan) and so would be enforced as soon as the switch is on; without the switch it would have been enforced at
+deploy. The app inserted the six plans at its first start, so they should all be stored with an older stamp and this should not apply; reading
+the preview in section 11, step 2 is what confirms it before the switch is turned on.
 
 ### Job search: what counts as ONE search
 
-A new job title, place, country or scope counts, and so does the Refresh button. Scrolling to page 2, 3, ..., narrowing or re-sorting, asking
-the very same thing again within 30 minutes, and the empty search the page makes when it first opens do not count. The use is taken before
-the job boards are asked (atomically, so two tabs cannot take the last one) and handed back if the boards fail, so a failed search costs
-nothing. Once the allowance is used up, what the person already searched stays readable (the same query, page 2); only a new query is
-refused. `tests/billing/gating-job-search.test.mjs` covers each rule.
+A new job title, place, country or scope counts, on whatever page it is first asked for (page 1, 2 or 9: starting at page 2 does not get a
+search for free), and so does the Refresh button, every press. Reading further (page 2, 3, ...) in a search already paid for in the last 30
+minutes, narrowing or re-sorting, asking the very same thing again within 30 minutes, and the empty search the page makes when it first opens do
+not count. The order matters, and each step is why a second tab, a bot or a parallel burst cannot get searches for free:
+
+1. Read only: has this person paid for this query (title, place, country, scope; never the page) in the last 30 minutes? Then it is free.
+2. Otherwise it is a new search: take the use FIRST (atomically, so two tabs cannot both take the last one). With none left, look once more,
+   read only, whether an identical request running at this very moment has just paid for it (then this one rides on it); if not, the person
+   is refused and nothing is left behind, no claim and no count.
+3. Only then write the claim "this person has paid for this query" (one atomic write). If an identical request wrote it first, this one gives
+   its own use back and rides on the other: six identical requests at once cost one use, and with none left all six are refused.
+4. If the job boards fail, the use is handed back and the claim deleted, so a failed search costs nobody a use. That includes an outage in
+   which every board answers "not ok" without throwing: the route detects it from the result (`workDone`), so a person who met the outage is
+   not charged. A search that healthy boards answered with no results is still a search and still counts.
+
+Once the allowance is used up, what the person already searched stays readable (the same query, any page); only a new query is refused.
+`tests/billing/gating-job-search.test.mjs` covers each rule and `gating-route-work.test.mjs` the outage.
 
 ### The Studio
 
@@ -651,25 +698,45 @@ request is refused with `FREE_WINDOW_ENDED`. Locked cards never appear in the ex
 
 * Deleting your own saved things (applications, offers, reminders, documents), reading them, and the employer link stay open on every plan and
   after the free days: the plan decides what a person can start, not what they can take away or read.
-* Offers' compensation and readiness cards run when the page opens. They are access checks, so opening a page never spends an allowance.
+* Offers' compensation and readiness cards run when the page opens. They are access checks, so opening a page never spends an allowance, and
+  the readiness score makes no model call at all.
+* `POST /api/nova/briefing/refresh` asks the model for its one polish sentence on every press when the plan has the Career Coach (the
+  morning briefing is kept for the day, the refresh button is not), and it takes no use. That is why it has a per-minute cap (next section).
 * On a plan that is enforced, opening a company page shows the saved match, or a "Calculate my match" button when there is none; nothing is
   spent by opening the page. On a plan that is not enforced yet it works as before (computed on open).
 * A cover-letter step in the Studio can write up to six letters after one check, so a person with only a little room left in the AI pool can end
   a single run up to five actions over it. The next check is refused.
 * The interview allowances (typed and video) are still enforced only while `NCJ_INTERVIEW_LIMITS=on` (section 11, step 5). Release 18 does not change that.
 
-### Two changes that are not plan checks (they apply to every plan)
+### One change that is not a plan check, and the limits that came with the checks
 
 * The 20 refusals of the doors that already used `featureGate` (ATS analysis, the resume rewrites and cover letter, the Word and PDF
-  downloads, LinkedIn, the career tools, the interview tools) now return the same body as before **plus** the sentence under `error`, the field the
-  pages read. Nothing else about them changes.
-* Two doors had no rate limit and now have one: `POST /api/career/salary` and `POST /api/nova/briefing/refresh` take the existing `ai_light`
-  limit (60 a minute). Job search has a new `job_search` limit (30 a minute) that applies only to a search that is counted against the plan,
-  so before the plan update it applies to nothing.
+  downloads, LinkedIn, the career tools, the interview tools) now return the same body as before **plus** the sentence under `error`, the field
+  the pages read. Nothing else about them changes. This applies to every plan and is the only change a person can see before the switch is on
+  (`gating-route-work`, "402 BODIES", checks the cover letter, LinkedIn and skill-gap doors field by field).
+* Three per-minute caps came with the checks and apply only while the checks are enforced (switch on and plan updated): `POST /api/career/salary`
+  and `POST /api/nova/briefing/refresh` take the existing `ai_light` limit (60 a minute), and job search has a new `job_search` limit (30 a
+  minute) that applies only to a search that is counted against the plan. Until then nothing about rate limiting changes.
+
+### Known, pre-existing, not changed in Release 18
+
+Found while checking the doors; none of them is a plan check, so Release 18 leaves them alone.
+
+* `GET /api/applications/:id/intelligence` makes a model call and has no plan check, so it neither refuses nor counts.
+* The Studio's recruiter step calls `careerRoadmapService.build`, which does not exist, so that step fails when it reaches the call.
+* `services/jobs/jobs.service.js` keeps the answer to a search for an hour even when every job board failed, so an outage's empty list can be
+  served for that hour. Release 18 does not charge for it (the cached answer keeps its "every board failed" mark), but the list stays empty
+  until it expires or the Refresh button is pressed.
+* A use handed back for a feature the plan has without a limit (Premium's job search) leaves the usage count kept for analytics one higher; no
+  allowance is involved.
+* The hard doors, and the Studio's step policy, fail closed when the guard cannot read the database (an error, not an open door), as every door
+  with a check did before Release 18; only the soft doors fail open.
 
 ### Adding a route later
 
 Add the `if (route === ...)` to `app/api/[[...path]]/route.js`, then ONE line to `services/gating/route-policy.js` choosing the kind that is true.
 `npm run test:gating` fails with the door named when a door has no line, when a gate the line promises is missing from the code, when
 the code has a gate the line does not declare, when a plan answer is computed and never looked at, when a use is taken before the work or never
-taken, or when a tool is not in the registry or on a plan. Each of those checks is proved by a deliberately broken copy of the handler in the same test file.
+taken, or when a tool is not in the registry or on a plan. Each of those checks is proved by a deliberately broken copy of the handler in the same test file. A door that only shapes its answer
+(kind `soft`) calls `softGuard`, not `planGuard`; a door whose paid work can fail to happen without throwing marks its result with
+`workDone(result, false)` and takes the use only for `didWork(result)`.

@@ -148,7 +148,8 @@ export const entitlementEngine = {
   // Two options, both used only by the plan guards of services/gating/feature-gate.js (planGuard):
   //   onlyCurrentCatalog  decide only for a plan that carries the numbers of the current catalog; for any other plan the answer is
   //                       an inert "ok" (code NOT_ENFORCED, enforced:false). The tools that had no plan check before catalog version 4
-  //                       use it, so shipping their checks changes nothing for anybody until the plan update is applied.
+  //                       use it, so shipping their checks changes nothing for anybody until the plan update is applied (and planGuard
+  //                       itself answers inert until the master switch NCJ_PLAN_GATES is on, so not even then until the owner says so).
   //   access              "is this tool part of the plan, and are the free days still open?", NOT "is there allowance left?". A person
   //                       who has just used the last allowance of something may still finish and read what they started (scroll the
   //                       jobs they searched for, save a version), so a used-up quota or pool does not refuse an access check.

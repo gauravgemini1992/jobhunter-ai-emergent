@@ -12,7 +12,7 @@
 // Running the step again after upgrading replaces the card with the real result.
 //
 // What is counted: a use is taken only for work that really happened (the step runners report it in `used`), and only after the step's result
-// has been saved. Nothing at all is counted, or refused, until the plan update has been applied (see planGuard).
+// has been saved. Nothing at all is counted, or refused, unless NCJ_PLAN_GATES=on and the plan update has been applied (see planGuard).
 //
 // The Free plan's two days apply on top: when they are over, `resume_builder` (the Studio's own door) is locked, so the Studio says so plainly
 // instead of opening.
