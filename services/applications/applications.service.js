@@ -100,8 +100,9 @@ export class ApplicationsService {
   // (route handler) then hands the id back so the frontend can navigate into
   // the Application Workspace. Duplicate protection is real, not
   // best-effort: `job_key` is checked here AND enforced again by a
-  // unique+sparse {userId,job_key} DB index (mongo.client.js /
-  // scripts/migration/lib/index-plan.mjs), so two near-simultaneous Apply
+  // unique {userId,job_key} DB index that is partial on job_key being a string
+  // (repositories/mongo/applications-indexes.js; so applications that have no
+  // job_key, such as manually added ones, are never limited), so two near-simultaneous Apply
   // clicks on the same job can race the pre-check but can never both insert
   // — the loser's insert throws E11000 and is caught below, and the
   // existing record is returned instead of a duplicate.

@@ -8,9 +8,13 @@
 // tests/security/admin-authorization.mjs already established for this
 // codebase. The fake DB simulates real MongoDB semantics for the one thing
 // that matters most here: a unique index throws E11000 on a colliding
-// insert, exactly like the real `uniq_userId_jobKey` index added alongside
-// this feature (repositories/mongo/mongo.client.js /
-// scripts/migration/lib/index-plan.mjs).
+// insert, like the real `uniq_userId_jobKey_str` index (unique on
+// {userId, job_key}, PARTIAL on job_key being a string; Release 17,
+// repositories/mongo/applications-indexes.js / scripts/migration/lib/index-plan.mjs).
+// The fake mirrors the INTENDED behaviour only. What a real server does with
+// this index (including how the original unique+sparse index wrongly rejected
+// a user's second application without a job_key) is proven against a real
+// MongoDB in tests/applications/applications-job-key-index.mjs.
 //
 // Properties proven:
 //   A) ownership scoping — a second user gets null/APP_NOT_FOUND for every
@@ -67,7 +71,7 @@ class FakeCollection {
   _assertUnique(doc) {
     for (const idx of this.uniqueIndexes) {
       const vals = idx.fields.map(f => doc[f])
-      if (idx.sparse && vals.some(v => v == null)) continue // sparse — a doc missing any indexed field is exempt
+      if (idx.sparse && vals.some(v => v == null)) continue // stands in for the partial filter: a doc without a job_key is not in the index
       const dup = this.docs.find(d => idx.fields.every((f, i) => d[f] === vals[i]))
       if (dup) { const e = new Error(`E11000 duplicate key error collection: test.${this.name} index: fake`); e.code = 11000; throw e }
     }
@@ -105,7 +109,7 @@ class FakeDb {
 process.env.MONGO_URL = 'mongodb://fake-for-application-ownership-test/'
 const GLOBAL_KEY = '__jobhunter_mongo__'
 const fakeDb = new FakeDb()
-// Mirrors the real uniq_userId_jobKey index (mongo.client.js /
+// Mirrors the real uniq_userId_jobKey_str index (applications-indexes.js /
 // scripts/migration/lib/index-plan.mjs) — set up by hand since `indexed:
 // true` below deliberately skips the real fire-and-forget ensureIndexes().
 fakeDb.collection('applications').uniqueIndexes.push({ fields: ['userId', 'job_key'], sparse: true })
@@ -187,7 +191,7 @@ async function run() {
   const noKeyJob = { title: 'No identity job' } // no source/external_id — manual/legacy shape
   const applyNoKey1 = await applicationsService.applyToJob({ userId: 'user_a', job: noKeyJob })
   const applyNoKey2 = await applicationsService.applyToJob({ userId: 'user_a', job: noKeyJob })
-  assert(applyNoKey1.created === true && applyNoKey2.created === true, 'D2: jobs with no resolvable job_key are never deduped against each other (sparse index, by design) — each Apply call creates its own record rather than incorrectly blocking on a shared null key')
+  assert(applyNoKey1.created === true && applyNoKey2.created === true, 'D2: jobs with no resolvable job_key are never deduped against each other (the partial index leaves them out, by design) — each Apply call creates its own record rather than incorrectly blocking on a shared null key')
 
   // ============== E: stage transitions + timestamp stamping ==============
   let badTransitionErr = null

@@ -25,7 +25,9 @@
 // time (payment_events.eventId, unique+sparse, "uniq_eventId"). Step 5
 // (Application Command Center, Sept 2026) added a second:
 // applications.{userId,job_key} ("uniq_userId_jobKey", unique+sparse) for
-// per-user Apply-button duplicate protection. Zero TTL indexes exist
+// per-user Apply-button duplicate protection; Release 17 replaced it with a
+// partial unique index ("uniq_userId_jobKey_str") because the sparse one let
+// a user keep only one application without a job_key. Zero TTL indexes exist
 // anywhere.
 
 import { readFileSync } from 'node:fs'
@@ -60,7 +62,9 @@ export const INDEX_PLAN = {
   activity: [{ key: { userId: 1, createdAt: -1 } }],
   applications: [
     { key: { userId: 1, createdAt: -1 } }, { key: { userId: 1, status: 1 } },
-    { key: { userId: 1, job_key: 1 }, options: { unique: true, sparse: true, name: 'uniq_userId_jobKey' } },
+    // Release 17: PARTIAL on job_key being a string (the old unique+sparse "uniq_userId_jobKey" allowed a user only ONE application
+    // without a job_key). repositories/mongo/applications-indexes.js creates this one and retires the old one at boot.
+    { key: { userId: 1, job_key: 1 }, options: { unique: true, partialFilterExpression: { job_key: { $type: 'string' } }, name: 'uniq_userId_jobKey_str' } },
   ],
   resumes: [{ key: { userId: 1, createdAt: -1 } }],
   ats_reports: [{ key: { userId: 1, createdAt: -1 } }],

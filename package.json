@@ -46,6 +46,7 @@
         "test:security-application-tracking-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/application-tracking-ownership.mjs",
         "test:external-portal-workspace": "node --import ./scripts/lib/register-at-alias.mjs tests/applications/external-portal-workspace.mjs",
         "test:application-tracking": "node --import ./scripts/lib/register-at-alias.mjs tests/applications/application-tracking.mjs",
+        "test:applications-job-key-index": "node --import ./scripts/lib/register-at-alias.mjs tests/applications/applications-job-key-index.mjs",
         "test:resume-version-linkage": "node --import ./scripts/lib/register-at-alias.mjs tests/applications/resume-version-linkage.mjs",
         "test:nova-context-engine": "node --import ./scripts/lib/register-at-alias.mjs tests/nova/context-engine.mjs",
         "test:resume-optimization-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/resume-optimization-ownership.mjs",

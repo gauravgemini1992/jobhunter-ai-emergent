@@ -1,4 +1,5 @@
 import { MongoClient } from 'mongodb'
+import { ensureApplicationsJobKeyIndex } from './applications-indexes.js'
 
 const globalKey = '__jobhunter_mongo__'
 if (!global[globalKey]) global[globalKey] = { client: null, db: null, indexed: false }
@@ -153,11 +154,14 @@ async function ensureIndexes(db) {
     ['client_errors',    [{ createdAt: -1 }, { userId: 1 }]],
     ['admin_audit_log',  [{ createdAt: -1 }, { userId: 1 }, { action: 1 }]],
     ['activity',         [{ userId: 1, createdAt: -1 }]],
-    // Step 5 (Application Command Center) — uniq_userId_jobKey enforces
-    // strict per-user duplicate protection: a user can only ever have ONE
-    // application per job_key (`${source}:${external_id}`, sparse so
-    // manually-added/legacy applications with no job_key are never affected).
-    ['applications',     [{ userId: 1, createdAt: -1 }, { userId: 1, status: 1 }, [{ userId: 1, job_key: 1 }, { unique: true, sparse: true, name: 'uniq_userId_jobKey' }]]],
+    // Step 5 (Application Command Center) — a user can only ever have ONE
+    // application per job_key (`${source}:${external_id}`). That unique guard is
+    // PARTIAL on job_key being a string (so applications without a job identity,
+    // such as manually added ones, are never limited) and is created, with the
+    // old sparse index retired, by ensureApplicationsJobKeyIndex() below: see
+    // repositories/mongo/applications-indexes.js for why. Only the two plain
+    // indexes are listed here.
+    ['applications',     [{ userId: 1, createdAt: -1 }, { userId: 1, status: 1 }]],
     ['resumes',          [{ userId: 1, createdAt: -1 }]],
     ['ats_reports',      [{ userId: 1, createdAt: -1 }]],
     // v3.1.1a \u2014 Commercial Architecture Foundation
@@ -195,14 +199,17 @@ async function ensureIndexes(db) {
       [{ expiry_date: 1 }, { sparse: true, name: 'expiry_date_sparse' }],
     ]],
   ]
-  await Promise.allSettled(plans.map(async ([col, idxs]) => {
-    for (const key of idxs) {
-      try {
-        if (Array.isArray(key)) await db.collection(col).createIndex(key[0], key[1] || {})
-        else await db.collection(col).createIndex(key)
-      } catch {}
-    }
-  }))
+  await Promise.allSettled([
+    ...plans.map(async ([col, idxs]) => {
+      for (const key of idxs) {
+        try {
+          if (Array.isArray(key)) await db.collection(col).createIndex(key[0], key[1] || {})
+          else await db.collection(col).createIndex(key)
+        } catch {}
+      }
+    }),
+    ensureApplicationsJobKeyIndex(db), // never throws; see applications-indexes.js
+  ])
 }
 
 export async function getDb() {
