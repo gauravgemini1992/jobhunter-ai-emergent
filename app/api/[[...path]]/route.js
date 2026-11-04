@@ -2030,7 +2030,11 @@ async function handler(request, { params }) {
       if (route === '/admin/seo/regenerate' && method === 'POST') {
         const { seoService } = await import('@/services/seo/seo.service')
         const b = await request.json()
-        return cors(NextResponse.json(await seoService.getOrGenerate(b.category, b.slug, { regenerate: true })))
+        const out = await seoService.getOrGenerate(b.category, b.slug, { regenerate: true })
+        // A placeholder (busy, timeout, a refused empty answer, an AI failure) is not a regenerated page: say so, so the screen does not toast "Regenerated".
+        if (out?.error === 'not_found') return cors(NextResponse.json({ ok: false, reason: 'not_found' }, { status: 404 }))
+        if (out?.fallback) return cors(NextResponse.json({ ok: false, reason: out.reason || 'not_written' }, { status: 409 }))
+        return cors(NextResponse.json(out))
       }
       if (route === '/admin/seo/publish' && method === 'POST') {
         const { seoService } = await import('@/services/seo/seo.service')

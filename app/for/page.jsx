@@ -11,6 +11,7 @@ export const metadata = {
   description: 'The AI Career OS, tuned for every path — students, engineers, PMs, sales, marketing, career switchers, remote professionals, returning professionals, and more.',
   alternates: { canonical: '/for' },
   openGraph: { title: 'Use Cases · Not Cooked Jobs', description: 'The Career OS — tuned for your path.', url: `${BASE}/for`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Use Cases · Not Cooked Jobs', description: 'The Career OS — tuned for your path.', images: ['/og-default.png'] },
   keywords: ['career use cases', 'career os for students', 'career os for engineers', 'career os for pms'],
 }
 

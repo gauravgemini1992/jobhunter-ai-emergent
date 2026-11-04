@@ -10,6 +10,7 @@ export const metadata = {
   description: 'The Career Knowledge Hub — blog, guides, tools, blueprints, comparisons, use cases, and AI resources. One place for every career decision.',
   alternates: { canonical: '/knowledge' },
   openGraph: { title: 'Career Knowledge Hub · Not Cooked Jobs', description: 'One hub for every career decision.', url: `${BASE}/knowledge`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Career Knowledge Hub · Not Cooked Jobs', description: 'One hub for every career decision.', images: ['/og-default.png'] },
   keywords: ['career knowledge', 'career learning hub', 'career resources', 'career guides', 'career tools'],
 }
 

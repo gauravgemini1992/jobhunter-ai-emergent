@@ -10,6 +10,7 @@ export const metadata = {
   description: 'Long-form playbooks on resume craft, ATS mastery, interview rehearsal, offer negotiation, and career transitions — by the team building the Career OS.',
   alternates: { canonical: '/guides' },
   openGraph: { title: 'Guides · Not Cooked Jobs', description: 'Long-form career playbooks.', url: `${BASE}/guides`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Guides · Not Cooked Jobs', description: 'Long-form career playbooks.', images: ['/og-default.png'] },
   keywords: ['career guides', 'resume playbook', 'interview playbook', 'ats guide', 'career transition'],
 }
 

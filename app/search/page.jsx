@@ -15,6 +15,7 @@ export const metadata = {
   description: 'Search across every essay, tool, use case, blueprint, comparison, and Academy program on Not Cooked Jobs.',
   alternates: { canonical: '/search' },
   openGraph: { title: 'Search · Not Cooked Jobs', description: 'One search, every marketing surface.', url: `${BASE}/search`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Search · Not Cooked Jobs', description: 'One search, every marketing surface.', images: ['/og-default.png'] },
   robots: { index: false, follow: true },
 }
 

@@ -4,6 +4,7 @@ export const metadata = {
   description: 'Why we built an AI Career Operating System instead of another resume tool.',
   alternates: { canonical: '/founder-story' },
   openGraph: { title: 'Founder Story · Not Cooked Jobs', description: 'Why an AI Career OS, not another resume tool.', url: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/founder-story`, type: 'article', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Founder Story · Not Cooked Jobs', description: 'Why an AI Career OS, not another resume tool.', images: ['/og-default.png'] },
 }
 export default function Page() {
   return (

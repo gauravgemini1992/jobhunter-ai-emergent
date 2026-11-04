@@ -7,7 +7,7 @@
 //
 // Run with: node --import ./scripts/lib/register-at-alias.mjs tests/seo/seo-placeholder-pages.mjs
 
-import { SeoService, MAX_PARALLEL_GENERATIONS, RETRY_AFTER_FAILURE_MS } from '../../services/seo/seo.service.js'
+import { SeoService, MAX_PARALLEL_GENERATIONS, RETRY_AFTER_FAILURE_MS, MIN_INTRO_CHARS, hasUsableContent } from '../../services/seo/seo.service.js'
 import { ROLES, slugify } from '../../services/seo/taxonomy.js'
 
 let failures = 0
@@ -16,12 +16,21 @@ function assert(cond, label) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-function fakeRepo(seed = []) {
+// `findDelays`: a delay (ms) for each findByKey call in turn. The row is read at the moment of the call and handed back after the delay, so a
+// slow read returns what the database held when it started (a "stale" read), which is how two visitors can race.
+function fakeRepo(seed = [], { findDelays = [] } = {}) {
   const rows = new Map(seed.map((r) => [`${r.category}::${r.slug}`, { ...r }]))
+  const delays = [...findDelays]
   return {
     rows,
     saves: [],
-    async findByKey(category, slug) { const r = rows.get(`${category}::${slug}`); return r ? { ...r } : null },
+    async findByKey(category, slug) {
+      const r = rows.get(`${category}::${slug}`)
+      const snapshot = r ? { ...r } : null
+      const d = delays.length ? delays.shift() : 0
+      if (d) await sleep(d)
+      return snapshot
+    },
     async upsertByKey(category, slug, data) {
       const now = new Date().toISOString()
       const prev = rows.get(`${category}::${slug}`) || { createdAt: now }
@@ -36,13 +45,17 @@ function fakeRepo(seed = []) {
   }
 }
 
-function fakeAi({ delayMs = 0, fail = false } = {}) {
+const REAL_INTRO = 'A real introduction: it is long enough to count as the opening of a finished page, the way the AI writes it. '.repeat(2)
+
+// `answer`: what the fake AI returns instead of a real page (for example `{}`), as an object or a function of the call.
+function fakeAi({ delayMs = 0, fail = false, answer = null } = {}) {
   const calls = []
   const fn = async ({ category, slug }) => {
     calls.push(`${category}::${slug}`)
     await sleep(delayMs)
     if (fail) throw new Error('provider error')
-    return { title: `Real page ${slug}`, meta_description: 'real', intro: 'real intro', faqs: [{ q: 'q', a: 'a' }] }
+    if (answer) return typeof answer === 'function' ? answer({ category, slug }) : answer
+    return { title: `Real page ${slug}`, meta_description: 'real', intro: REAL_INTRO, faqs: [{ q: 'q', a: 'a' }] }
   }
   fn.calls = calls
   return fn
@@ -175,6 +188,47 @@ const CAT = 'interview-questions'
   assert(!(await svc.lastmodMap()).has(`${CAT}::${C}`), 'the lastmod answer is kept for ten minutes')
   clock += 10 * 60 * 1000 + 1
   assert((await svc.lastmodMap()).has(`${CAT}::${C}`), 'and refreshed after ten minutes')
+}
+
+// 11. An empty or thin AI answer is refused, not saved as a finished page (before: `{}` was saved as a published, final page).
+{
+  assert(hasUsableContent({ intro: REAL_INTRO, faqs: [{ q: 'q', a: 'a' }] }), 'a page with an introduction and a question is usable')
+  assert(!hasUsableContent({}) && !hasUsableContent(null) && !hasUsableContent('text') && !hasUsableContent({ title: 'only a title' }), 'an empty answer, only a title, or a non-object is not usable')
+  assert(!hasUsableContent({ intro: 'short', faqs: [{ q: 'q', a: 'a' }] }) && !hasUsableContent({ intro: REAL_INTRO, faqs: [] }) && !hasUsableContent({ intro: REAL_INTRO, faqs: [{ q: '', a: '' }] }), 'a short introduction, or no question with an answer, is not usable')
+  assert(MIN_INTRO_CHARS <= REAL_INTRO.length, 'the test introduction passes the minimum')
+  for (const answer of [{}, { title: 'Only a title' }, { title: 't', intro: 'short', faqs: [{ q: 'q', a: 'a' }] }, { title: 't', intro: REAL_INTRO, faqs: [] }]) {
+    const repo = fakeRepo()
+    const ai = fakeAi({ answer })
+    const svc = new SeoService({ repo, generate: ai })
+    const r = await svc.getOrGenerate(CAT, A)
+    assert(r.cache === 'fallback' && r.reason === 'empty_content' && r.published === false, `an empty answer ${JSON.stringify(answer).slice(0, 40)} gives the visitor a placeholder`)
+    assert(repo.saves.length === 0 && !repo.rows.has(`${CAT}::${A}`), 'and nothing is saved')
+    const r2 = await svc.getOrGenerate(CAT, A)
+    assert(r2.cache === 'fallback' && ai.calls.length === 1, 'and it is not tried again straight away (ten-minute wait)')
+  }
+}
+
+// 12. A forced regenerate that comes back empty keeps the good page (before: it overwrote it).
+{
+  const good = { category: CAT, slug: A, content: { title: 'Good page', intro: REAL_INTRO, faqs: [{ q: 'q', a: 'a' }] }, title: 'Good page', published: true, fallback: false }
+  const repo = fakeRepo([good])
+  const svc = new SeoService({ repo, generate: fakeAi({ answer: {} }) })
+  const r = await svc.getOrGenerate(CAT, A, { regenerate: true })
+  assert(r.fallback === true && r.reason === 'empty_content', 'a forced regenerate that comes back empty reports a placeholder')
+  assert(repo.saves.length === 0 && repo.rows.get(`${CAT}::${A}`).content.title === 'Good page', 'and the good page stays as it was')
+}
+
+// 13. A visitor whose first read was stale (the page was saved while it was still reading) does not start a second AI call.
+{
+  const repo = fakeRepo([], { findDelays: [0, 0, 80, 0] }) // visitor A: read, read again; visitor B: a slow read, then read again
+  const ai = fakeAi({ delayMs: 40 })
+  const svc = new SeoService({ repo, generate: ai })
+  const a = svc.getOrGenerate(CAT, A)
+  await sleep(10)
+  const b = svc.getOrGenerate(CAT, A)
+  const [ra, rb] = await Promise.all([a, b])
+  assert(ra.cache === 'miss' && rb.cache === 'hit' && rb.content.title === `Real page ${A}`, 'the second visitor, whose first read was stale, gets the saved page')
+  assert(ai.calls.length === 1 && repo.saves.length === 1, 'one AI call and one save in total (before: a second call ran and saved again)')
 }
 
 if (failures > 0) {

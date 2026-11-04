@@ -21,6 +21,18 @@ export const MAX_PARALLEL_GENERATIONS = 3
 export const RETRY_AFTER_FAILURE_MS = 10 * 60 * 1000
 const LASTMOD_CACHE_MS = 10 * 60 * 1000
 
+// A real page has an introduction of some length and at least one question with its answer (all five writers ask the AI for both: an
+// introduction of 180 to 300 words and six questions). An answer that comes back as `{}`, or with only a title, is not a page: saved, it
+// would be served as a finished page for ever, and on a forced regenerate it would replace a good page. It is refused before it is saved,
+// so the visitor sees the usual placeholder and the page is tried again after RETRY_AFTER_FAILURE_MS.
+export const MIN_INTRO_CHARS = 100
+export function hasUsableContent(content) {
+  if (!content || typeof content !== 'object') return false
+  const intro = typeof content.intro === 'string' ? content.intro.trim() : ''
+  const faqs = Array.isArray(content.faqs) ? content.faqs.filter((f) => f && String(f.q || '').trim() && String(f.a || '').trim()) : []
+  return intro.length >= MIN_INTRO_CHARS && faqs.length >= 1
+}
+
 function isValidSlug(category, slug) {
   if (!CATEGORIES.includes(category)) return false
   if (!slug || !/^[a-z0-9-]+$/.test(slug)) return false
@@ -56,6 +68,13 @@ export class SeoService {
     }
 
     try {
+      // Another visitor's call may have saved the page after the read above (its in-flight entry is cleared a moment after the save).
+      // Look once more before paying for a second AI call. (Two visitors cannot both start a call: _write looks for a call in flight and
+      // starts one without awaiting in between, so the second visitor joins the first.)
+      if (!regenerate && !this.inflight.has(key)) {
+        const again = await this.repo.findByKey(category, slug)
+        if (again && again.content && !isPlaceholderPage(again)) return { ...again, cache: 'hit' }
+      }
       const saved = await this._write(category, slug, key, timeoutMs)
       return { ...saved, cache: 'miss' }
     } catch (e) {
@@ -79,6 +98,7 @@ export class SeoService {
       run = Promise.resolve()
         .then(() => this.generate({ category, slug }))
         .then(async (content) => {
+          if (!hasUsableContent(content)) throw new Error('empty_content')
           const saved = await this.repo.upsertByKey(category, slug, {
             content, title: content.title, meta_description: content.meta_description,
             published: true, fallback: false, generatedAt: new Date(this.now()).toISOString(),

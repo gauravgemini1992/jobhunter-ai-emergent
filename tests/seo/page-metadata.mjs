@@ -110,6 +110,19 @@ for (const f of pages) {
   }
 }
 assert(withoutPicture.length === 0, `every page that sets its own openGraph / twitter names a share picture (${withoutPicture.join(', ') || 'none'})`)
+// A page that sets its own `openGraph` must also set its own `twitter`: without it the page inherits the LAYOUT's twitter object, and X shows the
+// home page's title and description for it (18 pages did, until this release).
+const withoutTwitter = []
+for (const f of pages) {
+  const src = fs.readFileSync(f, 'utf8')
+  if (!/export\s+(const\s+metadata|async\s+function\s+generateMetadata|function\s+generateMetadata)/.test(src)) continue
+  if (/\bopenGraph:\s*\{/.test(src) && !/\btwitter:\s*\{/.test(src)) withoutTwitter.push(rel(f))
+}
+assert(withoutTwitter.length === 0, `every page that sets its own openGraph also sets its own twitter card (${withoutTwitter.join(', ') || 'none'})`)
+
+// The share picture keeps its address when it is replaced, so it is not cached "for ever" like the fingerprinted static files.
+const nextConfig = fs.readFileSync(path.join(ROOT, 'next.config.js'), 'utf8')
+assert(/source:\s*'\/og-default\.png'[\s\S]{0,300}max-age=86400/.test(nextConfig), 'the default share picture is cached for a day, not for a year (it keeps its address when replaced)')
 
 if (failures) { console.error(`\n${failures} check(s) failed`); process.exit(1) }
 console.log('\nall page-metadata checks passed')

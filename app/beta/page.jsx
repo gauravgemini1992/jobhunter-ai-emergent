@@ -9,6 +9,7 @@ export const metadata = {
   description: 'Get invited to try the AI Career OS. Start free. No credit card required.',
   alternates: { canonical: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/beta` },
   openGraph: { title: 'Join the Not Cooked Jobs Public Beta', description: 'Start free. No credit card.', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Join the Not Cooked Jobs Public Beta', description: 'Start free. No credit card.', images: ['/og-default.png'] },
 }
 
 export default function BetaPage() {

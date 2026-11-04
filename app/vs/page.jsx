@@ -11,6 +11,7 @@ export const metadata = {
   description: 'Honest, factual comparisons between Not Cooked Jobs and other career tools — LinkedIn, Indeed, Naukri, Resume.io, Kickresume. Complements, not enemies.',
   alternates: { canonical: '/vs' },
   openGraph: { title: 'Comparisons · Not Cooked Jobs', description: 'Honest side-by-sides.', url: `${BASE}/vs`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Comparisons · Not Cooked Jobs', description: 'Honest side-by-sides.', images: ['/og-default.png'] },
   keywords: ['notcookedjobs vs linkedin', 'notcookedjobs vs indeed', 'career os comparison', 'ai resume comparison'],
 }
 

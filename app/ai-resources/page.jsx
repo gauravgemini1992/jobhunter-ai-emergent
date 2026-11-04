@@ -9,6 +9,7 @@ export const metadata = {
   description: 'How Not Cooked Jobs uses AI — the models, the guardrails, the explainability commitments, and how you can influence the AI that shapes your career.',
   alternates: { canonical: '/ai-resources' },
   openGraph: { title: 'AI Resource Center · Not Cooked Jobs', description: 'Responsible AI for careers.', url: `${BASE}/ai-resources`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'AI Resource Center · Not Cooked Jobs', description: 'Responsible AI for careers.', images: ['/og-default.png'] },
   keywords: ['responsible ai', 'ai transparency', 'ai in careers', 'explainable ai'],
 }
 

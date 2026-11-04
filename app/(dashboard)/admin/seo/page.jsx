@@ -36,7 +36,11 @@ export default function AdminSeoPage() {
   const regen = async (category, slug) => {
     toast.loading('Regenerating…', { id: `regen-${slug}` })
     const r = await fetch('/api/admin/seo/regenerate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category, slug }) })
-    if (r.ok) { toast.success('Regenerated', { id: `regen-${slug}` }); await load() } else toast.error('Failed', { id: `regen-${slug}` })
+    if (r.ok) { toast.success('Regenerated', { id: `regen-${slug}` }); await load() } else {
+      let why = ''
+      try { why = (await r.json())?.reason || '' } catch (_) { /* no body */ }
+      toast.error(why ? `Not regenerated (${why}); the saved page is unchanged` : 'Failed', { id: `regen-${slug}` })
+    }
   }
   const togglePublish = async (item) => {
     const r = await fetch(`/api/admin/seo/publish`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ category: item.category, slug: item.slug, published: !item.published }) })

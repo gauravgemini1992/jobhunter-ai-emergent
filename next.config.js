@@ -224,6 +224,12 @@ const nextConfig = {
         source: '/(.*)\\.(png|jpg|jpeg|webp|svg|ico|woff|woff2|mp4)',
         headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
       },
+      {
+        // The default share picture (public/og-default.png) keeps its address when it is replaced, so it must not be cached "for ever" like the
+        // fingerprinted files above: one day, and a week of stale-while-revalidate. This rule comes after the general one so that it wins.
+        source: '/og-default.png',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=86400, stale-while-revalidate=604800' }],
+      },
     ]
   },
 }

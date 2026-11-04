@@ -40,15 +40,19 @@ const OPEN = [
   '/resume-examples', '/resume-examples/', '/resume-examples/data-analyst', '/interview-questions', '/interview-questions/data-analyst',
   '/career-roadmap', '/career-roadmap/data-analyst', '/company', '/company/google', '/salary', '/salary/data-analyst-in', '/robots.txt', '/sitemap.xml',
   '/api/og', '/api/og?title=Hello', '/og-default.png',
+  // a campaign link to a list page whose name begins like a signed-in tool ("Allow: /resume-examples$" alone would miss the query string)
+  '/resume-examples?utm_source=x', '/interview-questions?page=2',
 ]
 for (const p of OPEN) assert(robotsAllows(body, p), `crawlable: ${p}`)
-for (const g of PUBLIC_GROUP_PATHS) assert(robotsAllows(body, g) && robotsAllows(body, `${g}/anything`), `the ${g} list page and its pages can be opened (a crawler must open them to read "noindex")`)
+for (const g of PUBLIC_GROUP_PATHS) assert(robotsAllows(body, g) && robotsAllows(body, `${g}/anything`) && robotsAllows(body, `${g}?utm_source=x`), `the ${g} list page (also with a query string) and its pages can be opened (a crawler must open them to read "noindex")`)
 
 // --- Signed-in and internal pages are closed ---
 const CLOSED = [
   '/dashboard', '/dashboard/x', '/resume', '/resume/edit', '/ats', '/ats/x', '/jobs', '/jobs/123', '/applications', '/applications/9', '/coach', '/interview', '/interview/x',
   '/roadmap', '/timeline', '/achievements', '/reports', '/analytics', '/settings', '/admin', '/admin/users', '/api/anything', '/offers', '/companies',
   '/mock-interview', '/sign-in', '/sign-up', '/search', '/mic-test', '/design-system',
+  // the signed-in tools stay closed with a query string too (the "?" rule above is for the two list pages only)
+  '/resume?x=1', '/interview?x=1', '/dashboard?x=1',
 ]
 for (const p of CLOSED) assert(!robotsAllows(body, p), `not crawlable: ${p}`)
 

@@ -5,6 +5,7 @@ export const metadata = {
   description: 'Six intelligence engines, one narrative. Explainable, deterministic where it matters, and cinematic on purpose.',
   alternates: { canonical: '/why' },
   openGraph: { title: 'Why Not Cooked Jobs', description: 'One AI Career Operating System that sees the whole career.', url: `${process.env.NEXT_PUBLIC_BASE_URL || ''}/why`, type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Why Not Cooked Jobs', description: 'One AI Career Operating System that sees the whole career.', images: ['/og-default.png'] },
 }
 export default function Page() {
   return (

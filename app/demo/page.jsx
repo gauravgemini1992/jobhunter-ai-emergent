@@ -14,6 +14,7 @@ export const metadata = {
     type: 'website',
     images: ['/og-default.png'],
   },
+  twitter: { card: 'summary_large_image', title: 'Live Demo — The AI Career OS', description: 'See the full Career OS in action. Zero signup, zero commitment.', images: ['/og-default.png'] },
 }
 
 export default function DemoPage() {

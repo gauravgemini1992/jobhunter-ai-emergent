@@ -34,6 +34,9 @@ open them group by group after a check by hand.**
 - The groups stay **crawlable** in `robots.txt` on purpose: a crawler must be able to open a page to read its `noindex`.
 - A placeholder page ("being written") is always `noindex`, even when its group is open.
 - To open a group later: read a sample of its pages, set `NCJ_SEO_INDEX_GROUPS=salary` (for example), redeploy, then submit the sitemap again.
+  Note: once a group is open, the sitemap lists **every** address of that group, but a page nobody has opened yet is written on its first visit and
+  answers a `noindex` placeholder until then. Search Console will then report "Submitted URL marked noindex" for those addresses. Before opening a
+  group, either let the pages be written first (a crawl of the group, a few at a time) or accept those reports for the first days.
 - Code: `lib/seo-policy.js`. Tests: `tests/seo/seo-policy.mjs`.
 
 ## 3. Placeholder pages (the 97% problem)
@@ -45,7 +48,11 @@ throw the finished AI answer away, so the placeholder was served for ever. Inter
 - a visitor still waits at most `timeoutMs` (20 s), but the AI call keeps running and the real page is saved when it finishes: the next visit gets it;
 - a placeholder is shown to that visitor only and never saved (the object carries `reason`, `fallback: true`, `published: false`);
 - a placeholder saved by an older release is tried again on the next visit, then at most every 10 minutes if it keeps failing;
-- at most 3 pages are written at once (more answer "busy" for that visitor, without starting the cool-down), and two visitors of the same page share one AI call.
+- at most 3 pages are written at once (more answer "busy" for that visitor, without starting the cool-down), and two visitors of the same page share one AI call;
+  a visitor whose first look at the database was a moment too early looks once more before starting a second call;
+- an AI answer with no introduction of at least 100 characters, or with no question and answer, is refused before it is saved (reason `empty_content`):
+  the visitor sees the placeholder, the page is tried again after 10 minutes, and a forced "regenerate" never replaces a good page with an empty one.
+  Admin → SEO Pages → Regenerate says "Not regenerated (reason)" when no new page was written (the route answers 409, or 404 for an unknown page).
 
 Cost note: a crawler walking the library can now trigger first-view writes of real pages, which cost AI calls; the cap of three at a time bounds the rate.
 Tests: `tests/seo/seo-placeholder-pages.mjs`. The sitemap leaves out placeholder rows when it gathers `lastmod` dates.
@@ -58,7 +65,7 @@ Tests: `tests/seo/seo-placeholder-pages.mjs`. The sitemap leaves out placeholder
 - Left out of the sitemap: `/search`, `/design-system`, `/sign-in`, `/sign-up`, `/mic-test` and every closed group.
 - `robots.txt` (text in `lib/robots-txt.js`, tests in `tests/seo/robots-rules.mjs`): the signed-in folders are closed, and so are the sign-in pages and the
   search form. The old file closed `/resume-examples` and `/interview-questions` **by accident** (their names begin like `/resume` and `/interview`);
-  both are open again by name. `/api/og` is open so that Facebook, LinkedIn and X can fetch share pictures.
+  both are open again by name, also with a query string (`/resume-examples?utm_source=x`). `/api/og` is open so that Facebook, LinkedIn and X can fetch share pictures.
 
 ## 5. Page metadata
 
@@ -66,6 +73,10 @@ Tests: `tests/seo/seo-placeholder-pages.mjs`. The sitemap leaves out placeholder
 - The default canonical is `./` (the page itself). It was `/`, which named the home page as the original of every page that did not set its own.
 - Share picture: `public/og-default.png` (1200 x 630, under 100 KB). A page that sets its own `openGraph` or `twitter` object replaces the layout's whole
   object, so each such page names the picture itself. Eleven pages named pictures under `/og/` that were never made; they now use the default one.
+- A page that sets its own `openGraph` also sets its own `twitter` card (same title and description): without it the page inherits the layout's
+  `twitter` object and X shows the home page's title for it (18 pages did). The test fails if a page forgets.
+- `/og-default.png` keeps its address when it is replaced, so it is cached for one day (not "for ever" like the fingerprinted files); a replaced picture reaches
+  browsers and Cloudflare within a day, and Facebook, LinkedIn and X after they fetch it again (their own debuggers can force that).
 - Tests: `tests/seo/page-metadata.mjs`.
 
 ## 6. After release 22 is live: what to do, in order

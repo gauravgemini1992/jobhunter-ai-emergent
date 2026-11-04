@@ -10,6 +10,7 @@ export const metadata = {
   description: 'Recent releases, recently fixed bugs, and what\'s coming soon for the AI Career Operating System.',
   alternates: { canonical: '/changelog', types: { 'application/rss+xml': `${BASE}/feed.xml` } },
   openGraph: { title: 'Changelog · Not Cooked Jobs', description: 'Recent releases and coming-soon features.', url: `${BASE}/changelog`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Changelog · Not Cooked Jobs', description: 'Recent releases and coming-soon features.', images: ['/og-default.png'] },
   keywords: ['changelog', 'release notes', 'recent bug fixes', 'coming soon', 'notcookedjobs updates'],
 }
 

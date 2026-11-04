@@ -10,6 +10,7 @@ export const metadata = {
   description: 'Live status for every service that powers the AI Career OS — web, auth, six intelligence engines, AI providers. Scheduled maintenance and incident history included.',
   alternates: { canonical: '/status' },
   openGraph: { title: 'System Status · Not Cooked Jobs', description: 'All systems operational.', url: `${BASE}/status`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'System Status · Not Cooked Jobs', description: 'All systems operational.', images: ['/og-default.png'] },
   keywords: ['system status', 'uptime', 'incidents', 'notcookedjobs status', 'ai provider status'],
 }
 

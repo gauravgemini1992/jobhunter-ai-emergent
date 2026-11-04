@@ -11,6 +11,7 @@ export const metadata = {
   description: 'The Not Cooked Jobs Academy — ten focused programs on resume craft, ATS mastery, interviews, LinkedIn, negotiation, and career transitions. Cohorts open post-Beta.',
   alternates: { canonical: '/academy' },
   openGraph: { title: 'Not Cooked Jobs Academy', description: 'Ten focused programs on the Career OS.', url: `${BASE}/academy`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  twitter: { card: 'summary_large_image', title: 'Not Cooked Jobs Academy', description: 'Ten focused programs on the Career OS.', images: ['/og-default.png'] },
   keywords: ['career academy', 'career courses', 'career bootcamp', 'ai career academy', 'career transition course'],
 }
 
