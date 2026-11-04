@@ -81,17 +81,20 @@ independent review of the first version and are the parts that matter most when 
   writes; the app never stamps them by itself. `/pricing` and its FAQ say all of this, worded from the catalog. To give Free
   more, raise those caps or the number of days, or switch on more features in `plan.catalog.js`. Interviews never draw from the
   pool.
-* Known gaps in what the plans enforce, found by an independent read of the routes on 2 Nov 2026 and NOT fixed in this release (they
-  are the first item of the launch-readiness work). Until they are closed, the plan update (section 11, step 2) should not be
-  applied, because "after 2 days the tools lock" would not be true of these tools:
-  1. The resume check (`POST /api/resume/upload`, feature `resume_analysis`) and job search (`GET /api/jobs/search`, feature
-     `job_search`) have no allowance gate. The 2 resume checks and 5 job searches that the Pricing page quotes for Free are not
-     counted, and neither tool locks after the 2 days. The gates that do exist cover ATS matches, resume rewrite, cover letters,
-     LinkedIn review, skill-gap analysis, coach, interview preparation and the PDF exports.
-  2. The catalog lists the resume builder and the job tracker as locked after the 2 days, but no route checks that.
-  3. Interview allowances (typed, video) are enforced only while `NCJ_INTERVIEW_LIMITS=on` (section 11, step 5).
-  Closing 1 and 2 changes what accounts that exist today can do (a Free account would meet the 5 job searches and 2 resume checks
-  it is told about), so it ships behind a switch and needs the owner's yes, like the interview limits.
+* Plan gates that were missing, found by an independent read of the routes on 2 Nov 2026, and what Release 18 did about them (section 14
+  has the detail). Three gaps were found: (1) the resume check (`POST /api/resume/upload`, feature `resume_analysis`) and job search
+  (`GET /api/jobs/search`, feature `job_search`) had no allowance gate, so the 2 resume checks and 5 job searches that the Pricing
+  page quotes for Free were not counted and neither tool locked after the 2 days; (2) the catalog lists the resume builder and the
+  job tracker as locked after the 2 days, but no route checked that; (3) interview allowances (typed, video) are enforced only while
+  `NCJ_INTERVIEW_LIMITS=on` (section 11, step 5). Release 18 closes (1) and (2) in the code, for those four tools and for the other
+  AI and download doors that had no plan check either (every door of the API now has a decision in `services/gating/route-policy.js`
+  and a test that fails when a door has none). Gap (3) is NOT changed: it stays the owner's switch in step 5.
+  **Release 18 is inert until the plan update.** Every new check goes through `planGuard()` in `services/gating/feature-gate.js`,
+  which refuses nothing, counts nothing, audits nothing and writes nothing for a plan whose stored row has not been through the
+  explicit catalog upgrade (`catalog_version` below `PLAN_CATALOG_VERSION`, or none). So deploying Release 18 changes nothing for
+  any existing account; the plan update (section 11, step 2) is the single switch, and it turns on the new Free allowances, the
+  two-day lock and all of these checks together. The order therefore matters: Release 18 must be live BEFORE the plan update, or
+  these tools would stay open after the two days.
 * `POST /api/voice/interview/start` answers 503 `VOICE_DISABLED` before it reaches the allowance gate when the realtime voice
   service is not configured on the server. Nothing can start in that state, so there is nothing to charge.
 * A paid video-interview connection (the Simli avatar) can only be opened for a video interview that is running: not for a typed
@@ -125,6 +128,10 @@ independent review of the first version and are the parts that matter most when 
 | Free window | `services/entitlements/free-window.js` | Works out each person's two Free days: when they start (the later of the day the account was opened, looked up once from Clerk and kept in `account_opened`, and the day the plan update was applied), counts the Free allowances for those days, and says what stays open afterwards. |
 | Voice credits | `services/entitlements/voice-credits.service.js` | The balance of extra video interviews, with an append-only ledger. |
 | Interview gate | `services/entitlements/interview-limits.js` | One charge per interview start; gives it back on failure or technical fault; the kill switch. |
+| Plan guards | `services/gating/feature-gate.js` | `featureGate` / `consume` (the check that existed before Release 18) and, new in Release 18, `planGuard` / `planSettle` / `denialBody`: check a tool before the work, take ONE use only after the work succeeded, answer inert for a plan that has not had the plan update (section 14). |
+| Table of every door | `services/gating/route-policy.js` | One line for each of the 254 doors of the API, saying what stands in front of it (open, secret, signed in, admin, a plan tool, ...). `tests/billing/gating-coverage.test.mjs` fails when a door has no line or the code does not do what the line says. |
+| Job search rule | `services/gating/job-search-guard.js` | What counts as one search, taken before the job boards are asked and handed back when they fail. |
+| Studio rule | `services/gating/studio-policy.js` | Which plan tool each Studio step uses, and the locked marker a step stores when its tool is not in the plan. |
 | Indexes | `services/entitlements/billing-indexes.js` | Unique keys that make every money operation safe to repeat. |
 | Checkout and verify | `services/payments/checkout.service.js` | Makes the Razorpay order or subscription from a plan code; checks the "payment done" proof. |
 | Voice pack, passes | `services/payments/voice-pack.service.js`, `pass.service.js` (called `trial-pass.service.js` before 2 Nov 2026), `order-fulfilment.js` | One order, one fulfilment, however many times verify and the webhook both arrive. A pass is written once, under `subot_<order id>`. |
@@ -363,12 +370,14 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
 
 | Command | What it covers | Result at hand-over |
 | --- | --- | --- |
-| `npm run test:billing` | the 21 files in `tests/billing/` (300 tests): catalog, engine, checkout, passes (stacking, refunds, re-chaining), webhook, refunds and disputes, voice credits, interview gate, export gate, limit notice, admin tools, plan sync, seed and upgrade, the two-day Free window, margin model | all pass |
+| `npm run test:billing` | the 26 files in `tests/billing/` (402 tests): catalog, engine, checkout, passes (stacking, refunds, re-chaining), webhook, refunds and disputes, voice credits, interview gate, export gate, limit notice, admin tools, plan sync, seed and upgrade, the two-day Free window, margin model, and the five plan-gate files below | all pass |
+| `npm run test:gating` | the five Release 18 files (99 tests): `gating-coverage` (every door of the API against its line in `route-policy.js`, then 22 deliberately broken copies of the handler or the table that must each be caught), `gating-plans` (inert for every plan before the plan update, with a whole-database before-and-after comparison; the right answer for each of the six plans after it; settle and audit rules), `gating-job-search`, `gating-studio`, `gating-ui` (the refusal readers and the locked-scene card). The same five files are part of `test:billing` (they are not copied): use `test:gating` while working on the gates, `test:billing` for a full run, and never both in one run (a runner that goes through every `test:*` script should skip `test:gating`) | all pass |
 | `npm run test:policy-content` | the five policy pages, the pricing page, its plan cards with their quick-answer dropdowns, its plan finder and its FAQ against the catalog and `packages/seo/business.js`, run twice: passes mode, then `NCJ_BILLING_MODE=subscriptions` | 1,980 and 1,934 pass |
 | `npm run test:site-copy` | the public pages promise nothing the plans no longer give ("free during Beta", "unlimited", "Founding Access"), describe no page or button that does not exist, link only to mailboxes that are read, show no retired name, take every price from the catalog, and leave no visitor without JavaScript stuck on the loading screen | 89 pass |
 | `npm run test:e2e:billing` | Settings, then Billing in a browser, desktop and phone width: a renewing plan, a one-time pass, the Trial Pass, the Free plan during its two days and after them, adding time end to end, cancel flow, errors | 25 pass |
 | `npm run test:e2e:pricing-checkout` | `/pricing` to checkout to Billing, with a stand-in for Razorpay's window | 6 pass |
 | `npm run test:e2e:billing-api` (needs the throwaway MongoDB above) | the real API route on a real dev server and database: summary, 410, 503, 402s, signed webhook once, failed start gives the allowance back, admin routes refuse non-admins. Run in passes mode and with `NCJ_BILLING_MODE=subscriptions` | 7 pass, both modes |
+| `npm run test:e2e:plan-gates-api` (needs the throwaway MongoDB above) | the Release 18 gates over real HTTP: the real route handler on a real dev server and database, only sign-in stubbed. With every stored plan from before the plan update the job tracker, Studio, resume check and job search behave as they always did and nothing is counted or audited; the real admin route (`upgrade-plans`) previews, then applies the plan update and starts the Free person's two days; once they are over, ten gated doors answer the plain 402 (`FREE_WINDOW_ENDED`, `error`, `upgrade_url`) before any work and count nothing, while reading and removing what was saved stays open; a paid plan never meets the window | 6 pass |
 | `npm run test:e2e:policy-pages` | the five policy pages, the site footer and `/pricing` at desktop, tablet and phone width: the footer "Cookie settings" button, the small footer at the end of the home page, the plan cards with their quick-answer dropdowns (open, close, one at a time, keyboard, reduced motion, no JavaScript), the plan finder, the compare table, the section bar (one row that scrolls sideways on a phone) and what a paid plan's button asks the checkout API for. Run without the public key, with it, and with it in subscriptions mode | 61 pass and 1 skips without the key; all 62 pass with it, in both modes |
 | `npm run test:e2e:interview-limit-notice` | the "limit reached" notice on the interview page | 3 pass |
 | `node --import ./scripts/lib/register-at-alias.mjs tests/billing/margin-model.test.mjs` | the 40 percent margin rule on the real catalog, including the worst case of a pass bought mid-month (section 13) | 8 pass |
@@ -385,6 +394,9 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
    * counts resume analysis and ATS analysis as AI actions from then on: this is read from the code, not the database, so the
      shared monthly AI pool starts applying to those two features immediately. If a stored plan has no pool figure, nothing
      changes for it.
+   Release 18 (section 14) adds plan checks to the resume check, job search, resume builder, job tracker and the other AI and download
+   doors that had none. They are INERT at this step: for a stored plan that has not had step 2 they refuse nothing, count nothing,
+   audit nothing and write nothing (tests prove it for every plan and every tool), so this deploy changes nothing for any account.
    Everything else people see is unchanged until the next steps. One exception is the pages: the Pricing page, its FAQ and the
    policy pages are written from the catalog and the billing mode, so they change the moment the code is deployed. Until step 2
    they show the new prices and describe the two-day Free plan while the stored plans still hold the old prices and the old,
@@ -400,8 +412,11 @@ All of these run in the sandbox against a throwaway MongoDB (`MONGO_URL=mongodb:
    sets the new prices, the larger video interview allowances and the Trial Pass's included video interviews, and it is also what switches the Free window on (section
    4): it stamps `access_window_from` on the stored Free plan with the day it is applied. From that moment Free people lose the
    Word and PDF downloads, the resume rewrite and the other tools Free no longer includes, and everyone who already has an account
-   gets two days from that day (see "What could hurt existing users" below). Close the gaps listed in section 2 (resume check, job
-   search, resume builder and job tracker have no gate yet) BEFORE this step, or those tools stay open after the two days.
+   gets two days from that day (see "What could hurt existing users" below). Release 18 (section 14) must be live BEFORE this step:
+   it is what makes the resume check, job search, resume builder and job tracker lock after the two days and count their
+   allowances. Before applying, read the preview: every plan must show the action `upgrade` with a `stored_catalog_version` below 5.
+   A plan that shows `current` is already enforced by Release 18's checks, and a plan that shows `insert` is not stored at all, which the
+   engine treats as current (the catalog is the plan), so it is enforced too. In both cases say so before going on.
 3. Put the Razorpay TEST keys and the webhook secret in the environment, add the webhook in Razorpay with the events in
    section 9 and payment capture on Automatic, redeploy (the public key id is built into the page). Try a Trial Pass, a Basic
    pass, adding time to it, buying the other paid plan (it must be refused), an extra video interview and a refund in test mode, and look at
@@ -562,3 +577,99 @@ them only through a full rebuild and deploy; Pricing and Billing read it when th
    with a running pass can start a renewing plan, and the better plan counts while both run.
 4. Read the pages once more: the refund and renewal wording changes with the mode, and so does what Settings, then Billing
    shows.
+
+## 14. Plan gates for every tool (Release 18)
+
+Until Release 18 only some tools checked the person's plan. This release gives every door of the API a decision and puts the missing
+plan checks in front of the tools that had none: the resume check, job search, the resume builder and the job tracker (the four the audit
+named), and the other AI and download doors that were found the same way. It is written so that **deploying it changes nothing for any
+existing account**; the plan update (section 11, step 2) is the one switch.
+
+### How a gate works
+
+* `planGuard(userId, tool)` asks the entitlement engine "is this tool in the person's plan, are the free days open, is there allowance
+  left (and room in the AI pool)?" and answers with the plain 402 body every page already reads (`error` is the sentence, `code` says why:
+  `PLAN_REQUIRED`, `QUOTA_EXCEEDED`, `FAIR_USAGE_EXCEEDED`, `FREE_WINDOW_ENDED`; `upgrade_url` is `/pricing`).
+* `planGuard(userId, tool, { mode: 'access' })` asks only "is the tool in the plan and are the free days open?". The allowance is not looked
+  at and nothing is counted. It is used where the work is not the paid part (saving a note, accepting a version) and where a person who has
+  just used their last allowance must still be able to finish and read what they started.
+* `planSettle(guard, userId, tool)` takes ONE use, and the route calls it only after the work succeeded and its result was saved. A failed
+  AI call costs nobody a use. It does nothing for an access check, a refusal or an inert guard.
+* A few doors shape their answer instead of refusing (`plan_soft`): Nova answers a person without the Career Coach as the public product
+  guide and says so, and the morning briefing leaves out its AI polish.
+
+### What is gated
+
+| Tool (feature) | Doors | Kind | What is counted |
+| --- | --- | --- | --- |
+| Resume check (`resume_analysis`) | `POST /api/resume/upload`, `POST /api/intelligence/resume-review` | use | one use per check, after the analysis |
+| Job search (`job_search`) | `GET /api/jobs/search` (own guard, below), `GET /api/jobs/similar` | own guard, access | one use per NEW search |
+| Resume builder (`resume_builder`) | variants, accepting / rejecting / restoring / editing a version, promoting a master resume, opening a Studio session | access | nothing |
+| Job tracker (`job_tracker`) | adding, applying, and changing an application or an offer (stage, notes, reminders, documents, events, link) | access | nothing |
+| ATS match (`ats_analysis`) | resume project score, company match, career score, semantic role and skill matching, opportunity analysis, the re-score of a finalised version | use or access | one use per run that really scored |
+| Resume rewrite (`resume_rewrite`) | rewrite and optimise a resume | use | one use per run |
+| Career Coach (`career_coach`) | salary, offer negotiation and decision, copilot, job strategy, weekly report, daily brief | use | one use per answer the AI wrote |
+| Cover letter, interview preparation, LinkedIn, skill gap, bullet and section rewrites, Word and PDF downloads | the doors that already had `featureGate` and `consume` are unchanged; Release 18 adds the same tool to the doors beside them that had none (the intelligence cover letter, the mock-interview steps, the company summary) | before, use, access | as before |
+| Studio PDFs and the voice report PDF (`pdf_export`) | the three Studio exports and the voice interview report | use | one download |
+| The Studio's own steps | `POST /api/studio/session/:id/step/:step/run` | own guard | below |
+
+Every other door is open on purpose, needs only sign-in, or is admin or secret; `services/gating/route-policy.js` says which, one line each.
+At hand-over the 254 doors are: 12 public, 4 secret, 103 signed in, 61 admin, 22 use, 19 access, 19 the pre-Release-18 check, 3 soft,
+4 with a guard of their own (job search, the Studio steps, the two interview starts) and 7 that depend on the method or the sub-route.
+
+### Inert until the plan update
+
+A new check enforces only a plan whose stored row carries the current catalog stamp (`catalog_version` 5), which only the explicit catalog
+upgrade writes. For any other plan `planGuard` answers `ok`, `enforced: false`, code `NOT_ENFORCED`, and nothing is refused, counted,
+audited or written. `tests/billing/gating-plans.test.mjs` proves it for each of the six plans, each of the twelve tools, both modes and each
+older stamp (none, 1, 2, 3, 4), with the allowances already used up, by comparing the whole database before and after. A use that was never
+enforced is never counted, so nobody starts the new plans with their allowance already spent. Starting the app does not switch anything on
+either: the start only inserts plans that are missing.
+
+One edge to know: a plan that is not stored at all, or one first inserted by this build, is current by definition (the catalog is the plan)
+and so is enforced. The app inserted the six plans at its first start, so they should all be stored with an older stamp and this should not
+apply; reading the preview in section 11, step 2 is what confirms it before anything is switched on.
+
+### Job search: what counts as ONE search
+
+A new job title, place, country or scope counts, and so does the Refresh button. Scrolling to page 2, 3, ..., narrowing or re-sorting, asking
+the very same thing again within 30 minutes, and the empty search the page makes when it first opens do not count. The use is taken before
+the job boards are asked (atomically, so two tabs cannot take the last one) and handed back if the boards fail, so a failed search costs
+nothing. Once the allowance is used up, what the person already searched stays readable (the same query, page 2); only a new query is
+refused. `tests/billing/gating-job-search.test.mjs` covers each rule.
+
+### The Studio
+
+Each of the Studio's sixteen steps that does paid work uses the tool of the stand-alone page (ATS scan, interview preparation, bullet
+writing, job-description match, recruiter roadmap, LinkedIn, cover letters, learning plan), so the Studio never hands out a use the page would
+refuse. A step whose tool is not in the plan is stored as a LOCKED card (it says so in plain words and links to the plans) and still counts as
+done, so the guided walk goes on to the free steps after it. Running the step again after an upgrade replaces the card with the result. The
+recruiter step runs without the coach; the job-description step is locked only when both of its tools are missing. When the Free days are over the whole
+request is refused with `FREE_WINDOW_ENDED`. Locked cards never appear in the export bundle or the career report.
+
+### Left open on purpose, and limits to know
+
+* Deleting your own saved things (applications, offers, reminders, documents), reading them, and the employer link stay open on every plan and
+  after the free days: the plan decides what a person can start, not what they can take away or read.
+* Offers' compensation and readiness cards run when the page opens. They are access checks, so opening a page never spends an allowance.
+* On a plan that is enforced, opening a company page shows the saved match, or a "Calculate my match" button when there is none; nothing is
+  spent by opening the page. On a plan that is not enforced yet it works as before (computed on open).
+* A cover-letter step in the Studio can write up to six letters after one check, so a person with only a little room left in the AI pool can end
+  a single run up to five actions over it. The next check is refused.
+* The interview allowances (typed and video) are still enforced only while `NCJ_INTERVIEW_LIMITS=on` (section 11, step 5). Release 18 does not change that.
+
+### Two changes that are not plan checks (they apply to every plan)
+
+* The 20 refusals of the doors that already used `featureGate` (ATS analysis, the resume rewrites and cover letter, the Word and PDF
+  downloads, LinkedIn, the career tools, the interview tools) now return the same body as before **plus** the sentence under `error`, the field the
+  pages read. Nothing else about them changes.
+* Two doors had no rate limit and now have one: `POST /api/career/salary` and `POST /api/nova/briefing/refresh` take the existing `ai_light`
+  limit (60 a minute). Job search has a new `job_search` limit (30 a minute) that applies only to a search that is counted against the plan,
+  so before the plan update it applies to nothing.
+
+### Adding a route later
+
+Add the `if (route === ...)` to `app/api/[[...path]]/route.js`, then ONE line to `services/gating/route-policy.js` choosing the kind that is true.
+`npm run test:gating` fails with the door named when a door has no line, when a gate the line promises is missing from the code, when
+the code has a gate the line does not declare, when a plan answer is computed and never looked at, when a use is taken before the work or never
+taken, or when a tool is not in the registry or on a plan. Each of those checks is proved by a deliberately broken copy of the handler in the same test file.
