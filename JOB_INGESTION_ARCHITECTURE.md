@@ -186,8 +186,8 @@ Micro 8, Humana 2, Nike 1). Two changes, two commits: the HTTP client first, the
   (`WORKDAY_MAX_LISTINGS_PER_COMPANY` 2,000, `SMARTRECRUITERS_MAX_LISTINGS_PER_COMPANY` 5,000), time per company
   (`COMPANY_SOURCE_COMPANY_BUDGET_MS`, 120 s) and per run (`COMPANY_SOURCE_RUN_DEADLINE_MS`, 180 s; the cron's own
   limit is 280 s). Newest roles are fetched first; the rest wait for the next pull, and the company order rotates
-  every 3 hours so the same ones do not always wait. A role that is stored and unchanged is always kept alive, even
-  when the budget is spent.
+  every 3 hours and puts companies that have waited too long first (see 4), so the same ones do not always wait. A
+  role that is stored and unchanged is always kept alive, even when the budget is spent.
 - `WORKDAY_MAX_JOBS_PER_COMPANY` / `SMARTRECRUITERS_MAX_JOBS_PER_COMPANY` still work, as an optional ceiling on the roles
   stored per company (unset = none).
 - **Storage guard:** `JOB_STORE_MAX_ROWS` (30,000; `0` = off). Atlas M0 holds 512 MB and a stored role is about 7 KB.
@@ -200,10 +200,36 @@ a failed list page) is **partial**: it stores and refreshes what it reached, clo
 complete pull compares with the start of the last complete one, never with a partial one. A company that never
 becomes complete (a board larger than its listing ceiling) never closes roles; the 48-hour backstop is then the only net.
 
+**4. Who starts first** (`services/jobs/sources/run-order.js`, used by `ingestAll()`). A pull is a queue of companies
+and the memory guard, the detail budget or the run deadline can stop it before the queue is empty; whoever is at the
+back goes without. The 3-hourly rotation of the queue moves the start but knows nothing about who was actually pulled,
+so on a busy instance the same companies could be left out again and again, their roles would stop being refreshed and
+the 48-hour backstop would close them. The queue is therefore ordered by waiting time: a company whose last *attempt*
+(`last_attempted_sync` in `company_source_sync_state`) is older than 1.5 pull intervals (4.5 hours by default) is
+**overdue** and starts first, the longest-waiting first (a company never attempted counts as the longest); everyone
+else keeps the rotated order. A company that a stopped run skipped writes nothing, so it becomes overdue; one that was
+tried and failed does not (its next turn is its normal one). Hosts are still kept apart: a company is not started right
+after others of its host while another host is found within the next 8 places. One read of the (small) sync state per
+run; with no sync state, or if it cannot be read, the order is the rotated one. The effect, with a pull that always
+stops after 60% of the companies: without the rule the same 40% are never pulled; with it every company is pulled at
+least every second pull (`test:company-source-run-order`, section F of `test:release17-real-mongo`).
+`COMPANY_SOURCE_OVERDUE_FIRST=off` switches it off; `COMPANY_SOURCE_OVERDUE_AFTER_MS` (tests, benchmark) sets the age.
+
+**5. How long the memory guard waits** (`memory-guard.js`, `resolveRunLimits()` in `listing-window.js`). The web
+service has 512 MiB. When the process is already large (its resting size is above 70% of the limit, which is normal on
+a long-lived instance because V8 and glibc keep freed pages), the guard starts companies one at a time, and a new
+admission waits for the company in flight to finish. In Release 16 the wait was 60 s, right for a company that is
+done in seconds. A paging company (Workday, SmartRecruiters) may be in flight for its whole 120 s budget, so with 60 s
+the guard gave up on a healthy run (`wait_budget_exhausted`) and skipped the rest of the queue. The wait is now the
+company budget plus 15 s, 135 s by default (`COMPANY_SOURCE_MEMORY_WAIT_MS` sets it, minimum 1 s); only a company that
+overstays its own deadline can still trip the guard. Waiting adds no memory: while an admission waits, nothing new is
+started, so the peak stays what it was.
+
 **What you can see.** `[company-source] ingestion http {...}`, `ingestion paging {...}` (companies complete / partial,
 `partial_reasons`, list pages, details fetched / skipped / deferred, detail budget used, run deadline, store rows and
-cap), `STORAGE CAP REACHED`; in `job_pull_state.last_summary` the same counters (`http`, `paging`); per company in the
-run result `listings`, `details_fetched`, `details_skipped`, `partial`.
+cap), `ingestion queue {...}` (only when some company was overdue: how many, how many never attempted),
+`STORAGE CAP REACHED`; in `job_pull_state.last_summary` the same counters (`http`, `paging`); per company in the
+run result `listings`, `details_fetched`, `details_skipped`, `partial`; the run result also has a `queue` block.
 
 **Known limits (deliberate).**
 - A stored role's description is not read again while its list entry is unchanged (title, location, date): if an
@@ -218,10 +244,25 @@ run result `listings`, `details_fetched`, `details_skipped`, `partial`.
   plus already stored), not every listing the employer has.
 - A board with more listings than its ceiling (CVS Health on Workday; Bosch and JYSK on SmartRecruiters may too) never
   becomes complete.
+- **A large web process makes some pulls partial.** The web service has 512 MiB, and a long-lived process rests at
+  about 300 to 390 MB, above the guard's 70% line (358 MB). Then the guard runs the pull one company at a time, and the
+  180 s run deadline, not memory, decides how many companies one pull reaches. Offline benchmark (512 MB limit, the
+  registry's 140 companies with 54 of them paging, fake employers, five pulls 3 hours apart in one process): the pulls reached 140, 140, 86,
+  140 and 133 companies. What a pull did not reach went first in the next one (all 54 after the pull that stopped at
+  86); every company was attempted 4 to 5 times in the five pulls, none was left out, the longest wait was two pulls,
+  and the memory guard never skipped a company. The process peaked at 416 MB (the guard's hard line is 450 MB).
+  Before the 135 s wait and the queue rule the same benchmark gave 140, 140, 83, 14, 140 (queue rule only) and
+  140, 69, 140, 73, 75 (neither), with companies waiting three pulls. Fake employers are not real ones, so read this as
+  the shape of the behaviour, not as a forecast. On the live instance watch `ingestion paging` (`run_deadline`),
+  `ingestion queue` and `ingestion memory` (`skipped_for_memory`, `throttled`, peak RSS and heap). If pulls stay
+  partial run after run, a company's refresh stretches from 3 hours to 6 or 9, and the remedy is a bigger instance,
+  not code.
 
-Tests: `test:http-retry`, `test:listing-window`, `test:company-source-paging`, `test:release17-real-mongo` (the whole
-flow against a real MongoDB scratch database with fake 450-listing Workday and 300-listing SmartRecruiters boards; it
-skips itself when none is running), plus the edited `test:company-source-memory-guard`. `test:company-source-adapters`
+Tests: `test:http-retry`, `test:listing-window`, `test:company-source-paging`, `test:company-source-run-order` (the
+queue rule, including a deterministic starvation campaign), `test:release17-real-mongo` (the whole flow against a real
+MongoDB scratch database with fake 450-listing Workday and 300-listing SmartRecruiters boards, including the queue
+rule against real sync-state documents; it skips itself when none is running), plus the edited
+`test:company-source-memory-guard` (it also checks the guard's wait). `test:company-source-adapters`
 is the manual live check; it is not part of any automated run.
 
 ## Why this is a genuinely different system from what exists today
