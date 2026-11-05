@@ -265,6 +265,115 @@ rule against real sync-state documents; it skips itself when none is running), p
 `test:company-source-memory-guard` (it also checks the guard's wait). `test:company-source-adapters`
 is the manual live check; it is not part of any automated run.
 
+## Release 22 (Nov 2026): India, Australia, the UK and the UAE only; and a search cache that cannot fill the memory
+
+**Why.** Two production facts of 5 Nov 2026. (1) The 36,000-role storage cap was reached at the 05:00 UTC pull (2,850 new roles refused) and
+the 06:00 pull refused 5,353 more; about nine of every ten stored roles belong to countries nobody on the site searches in yet. Gaurav's
+instruction: "get only India, Australia, London, UAE jobs into our portal as of now, other countries we will plan later when we have traffic".
+(2) At 04:42:10 UTC the web process died of a JavaScript heap out of memory (Render `server_failed`, restart, about 3.5 minutes of 502s on and off):
+`jobs.service.js` kept every search it had answered in a `Map` of up to 500 entries, each holding a whole merged result set (roughly 5 to 12 MB),
+with no limit in bytes, and one live board (Arbeitnow, a 5.6 MB JSON body parsed afresh on every miss) tipped it over. Nothing leaked; the cache simply
+had no byte limit. The evidence is written at the top of `services/jobs/search-cache.js`.
+
+**1. The region rule** (`sources/job-region-policy.js`, names in `sources/job-region-places.js`). A role is judged by the text of its location: it
+names a place of an allowed country (a country, state, city or business district: "Bengaluru", "Pune, MH, India", "London", "Canary Wharf", "Dubai",
+"NSW") = **in**; names no place at all ("Remote", "Anywhere", empty) = **unplaced**, kept by default; names only places that are not allowed
+("Austin, TX", "Dublin, Ireland", "Remote - USA") = **out**; has words nobody can place ("Corporate Park Phase 2") = **unknown**, dropped and
+counted (it is a whitelist: an unknown name never lets a role in). Where it applies, one call to the policy file each time:
+1. ingestion (`company-source.service.js`): an out-of-region role is not stored and not refreshed, exactly like a role older than the age window.
+   One already stored stops being re-seen, is closed by the closure rule after two complete pulls, and is deleted by the retention sweep two
+   days later. The board's size for the closure rule is counted **before** the filter, so the sharp-drop and empty-pull checks are unchanged;
+2. the paging adapters (Workday, SmartRecruiters): the list entry says where the role is, so an out-of-region role costs no detail call.
+   SmartRecruiters trusts its structured country code first. Region-skipped Workday roles stay neutral for the 60-day early-stop tracker
+   (they are never fetched, so they carry no exact date; counting their day-label would reset the run of proof and the early stop would never fire).
+   A list entry that cannot be judged ("2 Locations", an unreadable name) still costs one detail call; if the service then drops the role it is
+   remembered for 24 hours (`sources/region-dropped-cache.js`: at most 20,000 roles, in the memory of the web process, empty after every deploy), and the
+   adapters treat it like a role whose list entry names another country: no detail call, no budget, still counted as listed. Without this memory the same
+   roles would be fetched again every hour and eat the per-company and per-run budgets;
+3. search over what is stored (`job-search-index.js`): a stored role outside the regions is never indexed, so it leaves the results at once;
+4. the live boards fetched on each search: their roles go through the same test **before** they are cached; a board that cannot have a role of an
+   allowed country (USAJOBS, Arbeitnow; Reed only while the UK is offered) is not asked at all (`skipped_region`); a search for a country that is
+   not offered (or whose name nobody can read: `u`, `12`, `Un ited`) asks nobody, answers empty with `_meta.region.notice`, and is handed back to the
+   person (`work_done` false: no plan use is taken). That decision is made before the cache and before the limiter, so such a search can neither fill
+   the cache nor wait in the queue (`_meta.cache` says `skip`, and nothing is cached); an empty country box is not a country and searches as before;
+5. the location picker (`/api/locations/meta`, `/api/locations/cities`) offers only the allowed countries and their states.
+
+**How a location text is read** (`job-region-policy.js`; the word lists are in `job-region-places.js`, and every rule below has a test in
+`tests/jobs/job-region-policy.mjs`). Only the first 300 characters are read. The text is cut into alternatives at `;`, `|`, line breaks, bullets, `&`,
+a slash with spaces around it and the words "and" / "or"; the role takes its best alternative (in beats unknown, unknown beats out, out beats unplaced), so
+"Remote - USA or London" is in. Inside an alternative, names of up to four words are matched, longest first, with accents ignored. A two-letter code
+(`TX`, `NSW`, `MH`) counts only when the text also has a lower-case letter ("Pune, MH" yes, "PUNE, MH" no). A foreign state, province or country
+that follows a place of ours which other countries share (Hyderabad, Sydney, Perth, London, Cambridge) turns the role **out** ("Hyderabad, TX",
+"London, Ontario", "Perth Amboy, NJ"); a name nobody else has (Mumbai, Bengaluru, Dubai, Canberra, the Indian and Australian states) is never turned out
+by what follows it (`CLEAR_NAMES`). Thirteen two-letter codes are a state of the US or Canada **and** of one of our countries (AR, AZ, CT, GA, IN, LA, MN, NL,
+OR, SK, TN, UT, WA; `AMBIGUOUS_STATE_CODES`): after a place no list knows they make the role **unknown**, never out (so the purge never deletes it), and they
+do not turn out a name that is clearly ours ("Hobart, IN" stays in; "Remote - IN" is unknown: Indiana or India). England, Scotland and Wales are also small US
+towns: they count as the UK unless a US state follows (`TOWN_COUNTRY_NAMES`). Text in a script we cannot read (Hindi, Arabic, Chinese ...) with no Latin place
+name in it is **unknown**.
+
+| Setting (web service) | Default | Meaning |
+|---|---|---|
+| `JOB_REGIONS` | `IN,AU,GB,AE` | Country codes offered (UK = GB, UAE = AE). `ALL` (also `OFF`, `ANY`, `NONE`, `WORLD`, `WORLDWIDE`, `GLOBAL`, `*`) switches the rule off, and the purge with it. An unreadable value means the default: a typo can neither empty the site nor open it. |
+| `JOB_REGIONS_KEEP_UNPLACED` | on | `off` drops a role with no place in its text ("Remote") too. |
+| `JOB_REGIONS_PURGE` | `dry-run` | `dry-run` counts the stored roles of other countries and logs it (`[region-purge]`), deletes nothing; `on` deletes them; `off` does nothing. Anything unreadable means `dry-run`. |
+| `JOB_REGIONS_PURGE_MAX_PER_RUN` / `JOB_REGIONS_PURGE_TIME_BUDGET_MS` | 6000 / 8000 | Deletes per hourly run (100 to 20,000) and the time box of the scan (1 to 30 s). |
+
+To add a country later: write its place names in `job-region-places.js` (STRONG / WEAK), add its code to `REGION_CODES`, list it in `JOB_REGIONS`. Nothing else changes.
+
+**2. The purge** (`maintenance/region-purge.js`, run by `maintenance.service.js` at the start of the hourly request, after the retention sweep). Without it the
+out-of-region rows keep filling the cap for about two to three days after the deploy, so new roles of the four countries are refused meanwhile.
+It deletes data, so it is a dry run until `JOB_REGIONS_PURGE=on`. It may delete only a role judged **out**: never one that is in, never one with no place,
+never one whose place is unreadable. The delete repeats the location text next to the ids, so a row rewritten since the lookup survives. A tripwire:
+nothing is deleted until at least one role has been judged **in** in the same run (proof that the rule recognizes the four countries; roles with no place or an
+unreadable place prove nothing, because a broken word list would leave exactly those). A run that holds as many roles to delete as it may delete in one run
+without one judged in, or that scans 1,000 roles or more, finds some out and none in, says so and deletes nothing (the dry run flags it too). Deletes go in
+slices of one batch (500 ids) with a 50 ms pause, also the roles held back until the first one judged in turned up; a run that is out of time stops between two
+slices (`timeBudgetExhausted`, `complete: false`) and the next hourly run carries on. The `[region-purge]` line carries the counts, up to five unreadable
+location texts (`unknownSamples`: names to add to `job-region-places.js`) and up to eight distinct location texts of roles judged out (`outSamples`, picked by a
+hash of the text, so they are a fair picture of what would go whatever the order of the store): read them in the dry-run line before switching the purge on.
+Saved jobs, favourites and applications keep their own copy of a role.
+
+**3. The search cache** (`search-cache.js`). A least-recently-used cache with a budget in estimated bytes, an entry cap, a time-to-live and a heap-pressure
+check (above 72% of the heap limit the cache empties itself and keeps nothing until it recovers); a result set that cannot be kept is still returned. Identical
+searches that arrive together share one fetch; at most two provider fan-outs run at once. `_meta.cache_stats` keeps `hits`, `misses`, `size` and adds `bytes`,
+`max_bytes`, `evictions`, `flushes`, `refused`.
+
+| Setting (web service) | Default | Meaning |
+|---|---|---|
+| `JOB_SEARCH_CACHE_MAX_MB` | a tenth of the V8 heap limit, 12 to 48 (about 26 MB here) | Estimated result data kept. |
+| `JOB_SEARCH_CACHE_MAX_ENTRIES` | 60 | 1 to 500. |
+| `JOB_SEARCH_CACHE_TTL_MS` | 3,600,000 | 60 s to 6 h (the old one-hour life). |
+| `JOB_SEARCH_CACHE_HEAP_PRESSURE` | 0.72 | 0.4 to 0.95: share of the heap limit above which the cache empties itself. |
+| `JOB_SEARCH_CONCURRENCY` | 2 | 1 to 8 provider fan-outs at once. |
+
+**What you can see.** `[company-source] ingestion region: ...` (how many roles were left out for their country and how many for an unreadable place, with up to five
+sample texts: a name missing from `job-region-places.js` shows up here), the run summary's `roles.region`, `roles.jobs_skipped_out_of_region`, `roles.jobs_region_unknown`,
+per company the same counters in the result and in `company_source_sync_state`, `[job-search-index] refreshed ... N stored roles outside the regions offered left out`,
+`[region-purge] {...}` once per hourly run, and `_meta.region` / `_meta.cache_stats` in every search response.
+
+**Known limits (deliberate).**
+- A role listed in several places is judged on its primary location only: Workday (the list entry shows one place and "N Locations"; the detail call is used when
+  the entry cannot be judged), and Lever, Ashby and Greenhouse (one location field is read; Lever's `allLocations` and Ashby's `secondaryLocations` are not). A role
+  based in San Francisco that is also open in London is therefore dropped.
+- A Workday or SmartRecruiters company whose list holds no in-region role older than the window, and of which we store none, is read to the end of its list on every
+  pull (list pages only, no detail calls), because nothing proves where the 60-day line is.
+- A place nobody could read is dropped and logged (`jobs_region_unknown`); ambiguous bare names (Cambridge, Oxford, Reading, Washington) are among them. The whole UK is
+  offered, not only London. "Remote - APAC" and "Remote - EMEA" are in, "Remote - Europe" is out. "Remote - IN" is unknown (Indiana or India), so it is dropped but never
+  purged. A name containing the word "and" is read as two places ("Tyne and Wear" is broken up). A list of names that includes a country of ours and one of another
+  ("Sydney, Singapore", "Hyderabad, Singapore") is out; a slash without spaces ("Mumbai/Singapore") is not a separator.
+- Text written entirely in capitals cannot use two-letter codes ("LONDON, ON", "BIRMINGHAM, AL" are kept). Small US towns named after places of ours that are
+  not in the lists ("Hobart, IN", "Madras, OR", "England, AR", "Scotland, CT") are kept. Street names that carry a country name are handled only for the listed
+  London and Sydney phrases.
+- Only the first 300 characters of a location text are read.
+- The dropped-role memory is per process: a second web instance, or a restart, starts empty and pays one extra round of detail calls.
+- The fallback read `getActiveJobs` (used only when the search index is switched off or failed) takes the first 1,000 live roles in natural order and applies the region test afterwards, so while many stored roles belong to other countries it can show fewer than 1,000 roles. The normal path, the search index, tests the region before ranking and is not affected.
+- The live board "adzuna" labels non-Indian salaries in USD; a role of one of our four countries other than India shows its pay with that label.
+- The picker's "Worldwide" entry stays and returns only roles of the offered countries (with the notice when a country is asked for).
+- USAJOBS and Arbeitnow are not asked while their countries are not offered.
+
+Tests: `test:job-region-policy`, `test:company-source-region`, `test:company-source-region-paging`, `test:region-purge`, `test:search-cache`,
+`test:search-region-service`, plus the older suites that now run with `JOB_REGIONS=ALL` (they test mechanics with fake roles in many cities).
+
 ## Why this is a genuinely different system from what exists today
 
 `PRODUCTION_SCHEDULER_DESIGN.md` describes the current architecture:

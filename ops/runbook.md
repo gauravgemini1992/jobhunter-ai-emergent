@@ -190,6 +190,44 @@ to bring back about the Release 16 caps; `COMPANY_SOURCE_HTTP_RETRIES=0` turns r
 
 ---
 
+## 5d · Job listings: India, Australia, the UK and the UAE only, and the search memory limits (Release 22)
+
+What it does: only roles of India, Australia, the UK and the UAE are stored and shown for now (plus roles with no place in their text, such as "Remote");
+a search for any other country answers empty with a notice. Search results are kept in a memory-bounded cache. Design: `JOB_INGESTION_ARCHITECTURE.md`
+(Release 22 section). The region settings are read on every use and the search cache settings when the service starts; on Render a change of an environment variable restarts the service anyway, which also empties the search cache.
+
+| Setting (web service) | Default | Meaning |
+|---|---|---|
+| `JOB_REGIONS` | `IN,AU,GB,AE` | Countries offered. **`ALL` is the kill switch**: the rule and the purge switch off, every country is stored and shown again (roles already deleted come back at the next pull). |
+| `JOB_REGIONS_KEEP_UNPLACED` | on | `off` also drops "Remote" and roles with no place. |
+| `JOB_REGIONS_PURGE` | `dry-run` | Deleting the stored roles of other countries: `dry-run` only counts (log line `[region-purge]`), `on` deletes up to 6,000 per hourly run, `off` stops it. **It deletes data: set `on` only after reading the dry-run counts.** |
+| `JOB_REGIONS_PURGE_MAX_PER_RUN` / `JOB_REGIONS_PURGE_TIME_BUDGET_MS` | 6000 / 8000 | Bounds of one run. |
+| `JOB_SEARCH_CACHE_MAX_MB` / `_MAX_ENTRIES` / `_TTL_MS` / `_HEAP_PRESSURE` / `JOB_SEARCH_CONCURRENCY` | about 26 / 60 / 1 h / 0.72 / 2 | Search cache budget (MB of estimated result data), entries, life, heap share at which it empties itself, and provider fan-outs at once. |
+
+**First deploy.** Search stops showing roles of other countries at once. They leave the database over about two to three days (closure after two complete pulls, then
+the retention sweep), or immediately with the purge on. Until they are gone they still count against `JOB_STORE_MAX_ROWS`. Expect the store to settle at roughly a
+fifth of its present size. Read the `[region-purge]` dry-run line of the first hourly run (`scanned`, `wouldDelete`, `tripwire`) before turning the purge on.
+
+**Checks after a deploy** (Render logs of the web service):
+1. `[company-source] ingestion region: ...` and `roles.jobs_skipped_out_of_region` rising, `roles.jobs_region_unknown` small; the five sample texts show place names to add.
+2. `[region-purge] {"mode":"dry-run" ...}` once per hourly run with `tripwire:false`. `tripwire:true` means the rule looks broken (not one scanned role was judged to be in one of the four countries): do not turn the purge on. The line also carries `in`, `out`, `unplaced`, `unknown`, `wouldDelete`, up to eight distinct `outSamples` (location texts of roles that would go: they must all be places outside the four countries) and up to five `unknownSamples` (texts nobody could read: names to add to `job-region-places.js`; such roles are dropped from the store and the results but never purged).
+3. `[job-search-index] refreshed ... stored roles outside the regions offered left out`.
+4. No `STORAGE CAP REACHED` line once the other-country rows are gone; `store.rows` against `store.cap` in `ingestion paging`.
+5. No `JavaScript heap out of memory` and no `server_failed` event for the web service; a search response's `_meta.cache_stats` shows `bytes` below `max_bytes`.
+
+**Turning the purge on.** Only after the first dry-run line looks right: `tripwire:false`, `wouldDelete` close to `out`, every `outSamples` text a place outside India, Australia, the UK and the UAE.
+Then set `JOB_REGIONS_PURGE=on` (a change of an environment variable restarts the service). Each hourly run deletes at most 6,000 roles in slices of 500 and stops at its time box
+(`timeBudgetExhausted:true`, `complete:false`: the next run carries on); the run that reports `out:0` and `complete:true` is the last one. Deleted rows cannot be restored, except that
+`JOB_REGIONS=ALL` brings roles of other countries back at the next pulls (they are fetched again from the employers' boards).
+
+**Searches for other countries.** A search for a country that is not offered answers empty with a notice and costs nothing (no board is asked, nothing is cached, no plan use is taken).
+A country name nobody can read is treated the same way.
+
+**Roll back / tune without a deploy.** `JOB_REGIONS=ALL` (rule and purge off); a country code that has no names in `job-region-places.js` (anything but IN, AU, GB, AE today) is ignored, so a new country
+needs its names added first (see the architecture doc); `JOB_REGIONS_PURGE=off` stops the purge; `JOB_SEARCH_CACHE_MAX_MB=12` halves the search cache.
+
+---
+
 ## 6 · Monitoring Checklist
 
 | Signal | Target | Alert threshold | Where |
