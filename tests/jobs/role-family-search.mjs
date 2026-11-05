@@ -17,6 +17,8 @@
 // Run: npm run test:role-family-search   (= node --import ./scripts/lib/register-at-alias.mjs tests/jobs/role-family-search.mjs)
 import { readFileSync } from 'node:fs'
 import { matchesQuery } from '../_support/fake-mongo.mjs'
+// Nov 2026: these tests are about ranking by role family (roles in many cities). The region rule (only India, Australia, the UK and the UAE) has its own suites, so it is switched off here.
+process.env.JOB_REGIONS = 'ALL'
 
 let failures = 0; let passed = 0
 function assert(cond, label) {

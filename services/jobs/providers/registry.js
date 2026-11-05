@@ -10,6 +10,8 @@ import { usajobsProvider } from './usajobs.provider.js'
 import { jobicyProvider } from './jobicy.provider.js'
 import { reedProvider } from './reed.provider.js'
 import { joobleProvider } from './jooble.provider.js'
+// Nov 2026: a board that cannot return a role of an allowed region is not asked at all (see job-region-policy.js providerCanServe()).
+import { providerCanServe, resolveRegionConfig } from '../sources/job-region-policy.js'
 
 const DEFAULT_TIMEOUT_MS = 8000
 
@@ -58,14 +60,19 @@ export class ProviderRegistry {
     }))
   }
 
-  async searchAll({ query, location, country, limit = 15, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  async searchAll({ query, location, country, limit = 15, timeoutMs = DEFAULT_TIMEOUT_MS, regionConfig = resolveRegionConfig() } = {}) {
+    // Nov 2026: only India, Australia, the UK and the UAE for now. A board whose roles can only be of another country (USAJOBS: US federal jobs,
+    // Arbeitnow: Germany) is not asked at all: the region rule would drop every role it returned, and Arbeitnow's 5.6 MB answer is parsed afresh
+    // on every search that misses the cache. Reported in skipped_region.
+    const served = this.enabled().filter(({ p }) => providerCanServe(p.name, regionConfig))
+    const skippedRegion = this.enabled().filter(({ p }) => !providerCanServe(p.name, regionConfig)).map(({ p }) => p.name)
     // ROUND 8: a country-locked provider (Adzuna, Reed) is skipped outright
     // when there's no country to give it — running it anyway would mean
     // either it errors out (harmless but wasteful) or, worse, some future
     // provider change defaults to a specific country and silently narrows
     // what the user asked to be an unrestricted/global search.
-    const runnable = this.enabled().filter(({ countryLocked }) => !countryLocked || !!country)
-    const skipped = this.enabled().filter(({ countryLocked }) => countryLocked && !country).map(({ p }) => p.name)
+    const runnable = served.filter(({ countryLocked }) => !countryLocked || !!country)
+    const skipped = served.filter(({ countryLocked }) => countryLocked && !country).map(({ p }) => p.name)
     const runners = runnable.map(({ p }) => {
       const started = Date.now()
       return withTimeout(p.search({ query, location, country, limit }), timeoutMs, p.name)
@@ -75,6 +82,7 @@ export class ProviderRegistry {
         })
     })
     for (const name of skipped) this.health.set(name, { ok: false, lastError: 'skipped: no country for a country-locked provider', lastRunAt: new Date().toISOString(), latencyMs: 0, count: 0 })
+    for (const name of skippedRegion) this.health.set(name, { ok: false, lastError: 'skipped: this board has no roles in the countries offered', lastRunAt: new Date().toISOString(), latencyMs: 0, count: 0 })
     const results = await Promise.all(runners)
     // Flatten + dedupe by (source:external_id) with title/company fallback
     const seen = new Set(); const jobs = []
@@ -89,7 +97,7 @@ export class ProviderRegistry {
       if (globalSeen.has(gk)) continue
       globalSeen.add(gk); finalJobs.push(j)
     }
-    return { jobs: finalJobs, results, skipped_country_locked: skipped }
+    return { jobs: finalJobs, results, skipped_country_locked: skipped, skipped_region: skippedRegion }
   }
 }
 

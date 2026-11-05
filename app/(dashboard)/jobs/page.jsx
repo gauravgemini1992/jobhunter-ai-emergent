@@ -424,7 +424,7 @@ export default function JobsPage() {
                 loc?.displayName ? `No jobs found for ${loc.displayName}.` :
                 'No jobs found.'
               }
-              why="Try a broader location, clear some filters, or search without a location restriction — the same query often surfaces more matches Worldwide or Remote."
+              why={meta?.region?.notice || "Try a broader location, clear some filters, or search without a location restriction — the same query often surfaces more matches Worldwide or Remote."}
               tone="cyan"
             />
             <div className="flex flex-wrap items-center justify-center gap-2">

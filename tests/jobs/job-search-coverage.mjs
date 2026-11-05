@@ -68,6 +68,8 @@ const root = path.resolve(here, '../..')
 // NEVER dialled: the cached handle below is the fake. (Overwritten unconditionally so a
 // real value in the shell can never be read or used by this test.)
 process.env.MONGO_URL = 'mongodb://offline-fake.invalid:27017/job-search-coverage-test'
+// Nov 2026: these tests are about which stored roles a search can reach (fake roles in many cities). The region rule (only India, Australia, the UK and the UAE) has its own suites, so it is switched off here.
+process.env.JOB_REGIONS = 'ALL'
 
 let failures = 0
 let passed = 0
@@ -696,7 +698,7 @@ await section('15. end to end via jobsService.search()', async () => {
   // response shape: unchanged
   assert(Object.keys(hit).sort().join() === '_meta,deep_links,items,pagination,providers', 'top-level response keys are unchanged')
   assert(Object.keys(hit.pagination).sort().join() === 'has_next,has_prev,page,page_size,total_found,total_pages', 'pagination keys are unchanged')
-  assert(Object.keys(hit._meta).sort().join() === 'cache,cache_stats,direct_source_jobs_count,filters,location,search_time_ms,skipped_providers,sort', '_meta keys are unchanged')
+  assert(Object.keys(hit._meta).sort().join() === 'cache,cache_stats,direct_source_jobs_count,filters,location,region,search_time_ms,skipped_providers,sort', '_meta keys are the old ones plus `region` (Nov 2026: which countries are offered, and a notice when a search asked for another)')
   const item = hit.items[0]
   const mustHave = ['external_id', 'title', 'company', 'description_html', 'description_text', 'remote', 'job_types', 'url', 'posted_date', 'created', 'source', 'source_job_id', 'application_url',
     'company_careers_url', 'workplace_type', 'first_seen_at', 'last_seen_at', 'last_verified_at', 'status', 'source_metadata', 'match', 'query_relevance', 'badges', 'is_favorite', 'posted_age_days', 'application_id', 'application_stage']

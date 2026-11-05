@@ -1265,7 +1265,8 @@ async function handler(request, { params }) {
     // the full city dataset (148k rows, ~8MB) must never reach the browser.
     if (route === '/locations/meta' && method === 'GET') {
       const { locationsService } = await import('@/services/locations/locations.service')
-      return cors(NextResponse.json({ countries: locationsService.allCountries(), states: locationsService.allStates() }))
+      // Nov 2026: only the countries offered for now (India, Australia, the UK and the UAE; JOB_REGIONS=ALL restores the whole list).
+      return cors(NextResponse.json({ countries: locationsService.offeredCountries(), states: locationsService.offeredStates() }))
     }
     if (route === '/locations/cities' && method === 'GET') {
       const u = new URL(request.url)
@@ -1275,6 +1276,7 @@ async function handler(request, { params }) {
       const limit = Math.min(Number(u.searchParams.get('limit')) || 50, 200)
       if (!countryCode) return cors(NextResponse.json({ error: 'countryCode required' }, { status: 400 }))
       const { locationsService } = await import('@/services/locations/locations.service')
+      if (!locationsService.isCountryOffered(countryCode)) return cors(NextResponse.json({ items: [] })) // not offered for now (see /locations/meta)
       return cors(NextResponse.json({ items: locationsService.citiesFor({ countryCode, stateCode, q, limit }) }))
     }
 

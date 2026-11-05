@@ -12,14 +12,22 @@ import { legacyJobKey } from './sources/canonical-job.js'
 // Release 16: aggregator results follow the same 60-day window as the stored roles (pure; see the policy file).
 import { keepAggregatorJobsInWindow, withProviderPostedDate } from './sources/job-age-policy.js'
 import { workDone } from '@/services/gating/work-flag.js'
+// Nov 2026: the result cache is bounded by BYTES as well as by entries, identical searches share one fetch, and only a few provider
+// fan-outs run at once (the old Map had no byte limit: it held up to 500 whole result sets, which ended in a heap-out-of-memory crash of
+// the web process on 5 Nov; the evidence is written at the top of search-cache.js).
+import { createSearchCache, createSingleFlight, createLimiter, resolveSearchCacheConfig, estimateJobsBytes } from './search-cache.js'
+// Nov 2026: only India, Australia, the UK and the UAE for now (job-region-policy.js). Live-board roles go through the same test as stored ones.
+import { resolveRegionConfig, keepJobsInRegions, countryCodeAllowed, regionNotice } from './sources/job-region-policy.js'
 
 // v3.1.0 — Enterprise search engine.
 // Server-side pagination, sort, filter, relevance, badges, dedup, LRU+TTL cache,
 // response envelope with performance metrics.
 
-const CACHE_TTL_MS = 60 * 60 * 1000 // 1h
-const CACHE_MAX_ENTRIES = 500
-const _jobsCache = new Map() // key -> { at, jobs, hits }
+// The cache keeps the same one-hour life as before (JOB_SEARCH_CACHE_TTL_MS changes it); what changed is that it is also limited in bytes.
+const searchCacheConfig = resolveSearchCacheConfig()
+const searchCache = createSearchCache(searchCacheConfig) // key -> { at, jobs, hits, skipped, directSourceCount, providersFailed }
+const searchFlights = createSingleFlight() // one fetch per identical search at a time
+const fanOutLimit = createLimiter(searchCacheConfig.concurrency) // at most a few provider fan-outs at a time
 let _cacheHits = 0, _cacheMiss = 0
 
 function cacheKey({ query, location, country, scope }) {
@@ -30,14 +38,29 @@ function cacheKey({ query, location, country, scope }) {
   return `${(query || '').toLowerCase().trim()}::${(location || '').toLowerCase().trim()}::${(country || '').toLowerCase().trim()}::${scope || 'country'}`
 }
 
-function pruneCache() {
-  // LRU-ish: drop oldest if over cap; also purge stale entries.
-  const now = Date.now()
-  for (const [k, v] of _jobsCache) if (now - v.at > CACHE_TTL_MS * 2) _jobsCache.delete(k)
-  if (_jobsCache.size > CACHE_MAX_ENTRIES) {
-    const oldest = [..._jobsCache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, _jobsCache.size - CACHE_MAX_ENTRIES)
-    for (const [k] of oldest) _jobsCache.delete(k)
+// The numbers shown in each response's _meta.cache_stats (hits, misses and size keep their old meaning).
+function cacheStats() {
+  const s = searchCache.stats()
+  return {
+    hits: _cacheHits, misses: _cacheMiss, size: s.entries,
+    bytes: s.bytes, max_bytes: s.maxBytes,
+    evictions: s.evictedBySize + s.evictedByCount, flushes: s.flushes, refused: s.refusedTooBig + s.refusedPressure,
   }
+}
+
+// _meta.region: which countries are offered right now, and a sentence for the one case where it explains an empty answer.
+// Nov 2026: a search for a country that is not offered yet (an old saved search, a typed link) asks nobody: every role it could return would be dropped by
+// the region rule anyway, and each live board costs a request. A country value that cannot be read at all (not a two- or three-letter code: "India", "zzz",
+// "12") is treated the same way -- otherwise every distinct junk value would start a full fan-out of its own. No country (Worldwide, Remote), or a blank one,
+// is not a country search and is never blocked; with the rule switched off nothing is.
+function countryNotOffered(country, config) {
+  const text = String(country ?? '').trim()
+  return text !== '' && countryCodeAllowed(text, config) !== true
+}
+
+function regionMeta(blockedCountry) {
+  const cfg = resolveRegionConfig()
+  return { enabled: cfg.enabled, countries: cfg.enabled ? [...cfg.regions] : null, notice: blockedCountry ? regionNotice(cfg) : null }
 }
 
 // Real-signal badges. No fake data.
@@ -130,6 +153,7 @@ async function fetchDirectSourceJobs({ query, location, country }) {
 async function fetchProviders({ query, location, country }) {
   const t = diag.start('jobs.providers.fetchAll', { query, location, country })
   try {
+    const regionConfig = resolveRegionConfig()
     // Ask providers for as many as they'll give (25 per is a reasonable ceiling
     // across Adzuna/Arbeitnow/Remotive free tiers).
     // ROUND 8: `country` is now either a real ISO code or undefined/null —
@@ -138,15 +162,17 @@ async function fetchProviders({ query, location, country }) {
     // falsy, rather than the old behavior of always defaulting to 'in' and
     // quietly restricting every "worldwide" or country-less search to India.
     const [res, directJobs] = await Promise.all([
-      providerRegistry.searchAll({ query, location, country, limit: 25 }),
+      providerRegistry.searchAll({ query, location, country, limit: 25, regionConfig }),
       fetchDirectSourceJobs({ query, location, country }),
     ])
     // Release 16: roles the provider itself dated before the 60-day window are dropped (what cannot be
     // judged is kept), and a role shows the provider's real posting date, never the "now" every provider
     // stamps when its source gave none. See keepAggregatorJobsInWindow() / withProviderPostedDate().
     const { kept: inWindow, dropped: tooOld } = keepAggregatorJobsInWindow(res.jobs || [])
-    const aggregatorJobs = inWindow.map(j => withProviderPostedDate(j))
-    t.ok({ jobs_count: res.jobs?.length || 0, direct_source_count: directJobs.length, aggregator_too_old: tooOld, skipped: res.skipped_country_locked || [] })
+    // Nov 2026: and only the roles of an allowed region stay (the stored roles were already judged when they were indexed).
+    const { kept: inRegion, dropped: outOfRegion } = keepJobsInRegions(inWindow, regionConfig)
+    const aggregatorJobs = inRegion.map(j => withProviderPostedDate(j))
+    t.ok({ jobs_count: res.jobs?.length || 0, direct_source_count: directJobs.length, aggregator_too_old: tooOld, aggregator_out_of_region: outOfRegion, skipped: res.skipped_country_locked || [], skipped_region: res.skipped_region || [] })
     // Direct-source jobs are listed FIRST — dedupeJobs() (below) keeps the
     // first occurrence of a given title+company+city key and drops later
     // duplicates, so a job present both via a verified direct company
@@ -176,31 +202,48 @@ export class JobsService {
     page = Math.max(1, Number(page) || 1)
     pageSize = [20, 50, 100].includes(Number(pageSize)) ? Number(pageSize) : 20
 
+    // A country that is not offered is answered right here: nobody is asked, nothing is cached (answering again costs nothing, and a made-up country
+    // must not take a cache entry from a real search), and it does not wait for the limiter below.
+    const regionBlocked = countryNotOffered(country, resolveRegionConfig())
     const key = cacheKey({ query, location, country, scope })
-    let cached = _jobsCache.get(key)
-    let cacheState = 'miss'
-    let allJobs
+    const cached = regionBlocked || forceRefresh ? undefined : searchCache.get(key) // the cache applies its own one-hour life
+    let cacheState = regionBlocked ? 'skip' : 'miss'
+    let allJobs = []
     let skippedProviders = []
     let directSourceCount = 0
     let providersFailed = false
 
-    if (!forceRefresh && cached && Date.now() - cached.at < CACHE_TTL_MS) {
+    if (regionBlocked) {
+      // allJobs stays empty
+    } else if (cached) {
       allJobs = cached.jobs; cached.hits = (cached.hits || 0) + 1; _cacheHits++; cacheState = 'hit'
       skippedProviders = cached.skipped || []
       directSourceCount = cached.directSourceCount || 0
       providersFailed = !!cached.providersFailed // an outage answer stays an outage answer for as long as the cache keeps it (an hour; unchanged)
     } else {
-      const { jobs: raw, skipped, directSourceCount: dsc, providersFailed: failed } = await fetchProviders({ query, location, country })
-      providersFailed = !!failed
-      allJobs = dedupeJobs(raw)
-      skippedProviders = skipped
-      // Recount after dedup — some direct-source jobs may have been
-      // superseded by nothing (they always win ties, see fetchProviders),
-      // but an aggregator duplicate of a direct job is dropped either way,
-      // so this stays an honest count of what's actually still in allJobs.
-      directSourceCount = allJobs.filter(j => typeof j.source === 'string' && j.source.startsWith('direct:')).length
-      _jobsCache.set(key, { at: Date.now(), jobs: allJobs, hits: 0, skipped, directSourceCount, providersFailed })
-      pruneCache(); _cacheMiss++
+      // Nov 2026: identical searches that arrive together share ONE fetch, and at most a few fan-outs run at once (search-cache.js: a burst of
+      // different searches used to hold every merged result set at the same time). The shared loader dedupes, files the result in the
+      // byte-bounded cache and hands it back; a result that cannot be kept (over the budget, or the heap is under pressure) is still returned.
+      const loaded = await searchFlights.run(key, () => fanOutLimit(async () => {
+        const { jobs: raw, skipped, providersFailed: failed } = await fetchProviders({ query, location, country })
+        const jobs = dedupeJobs(raw)
+        const entry = {
+          at: Date.now(), jobs, hits: 0, skipped,
+          // Recount after dedup — some direct-source jobs may have been
+          // superseded by nothing (they always win ties, see fetchProviders),
+          // but an aggregator duplicate of a direct job is dropped either way,
+          // so this stays an honest count of what's actually still in allJobs.
+          directSourceCount: jobs.filter(j => typeof j.source === 'string' && j.source.startsWith('direct:')).length,
+          providersFailed: !!failed,
+        }
+        searchCache.set(key, entry, estimateJobsBytes(jobs))
+        return entry
+      }))
+      allJobs = loaded.jobs
+      skippedProviders = loaded.skipped
+      directSourceCount = loaded.directSourceCount
+      providersFailed = loaded.providersFailed
+      _cacheMiss++
     }
 
     // Personalized scoring + badges enrichment (done once against the full set)
@@ -280,7 +323,10 @@ export class JobsService {
       _meta: {
         cache: cacheState,
         search_time_ms: Date.now() - start,
-        cache_stats: { hits: _cacheHits, misses: _cacheMiss, size: _jobsCache.size },
+        // hits / misses / size are the old numbers; bytes, max_bytes, evictions, flushes and refused are new (search-cache.js).
+        cache_stats: cacheStats(),
+        // Nov 2026: the places offered for now. `notice` is only set when the search asked for a country that is not offered yet.
+        region: regionMeta(regionBlocked),
         sort, filters: effectiveFilters,
         // ROUND 8 — transparency for exactly what location scope was
         // actually searched, and which providers were skipped because they
@@ -292,20 +338,22 @@ export class JobsService {
         // (services/jobs/sources/), never a documentation-only claim.
         direct_source_jobs_count: directSourceCount,
       },
-    }, !providersFailed) // work_done false = every job board failed (see services/gating/work-flag.js); not part of the JSON
+    // work_done false = nothing was fetched or delivered (see services/gating/work-flag.js; not part of the JSON): every job board failed, or the
+    // search asked for a country that is not offered yet (Nov 2026). In both cases the route hands the search back instead of taking a use for it.
+    }, !providersFailed && !regionBlocked)
   }
 
   // ---- Similar Jobs ----
   async similar({ userId, externalId, limit = 10 }) {
     // Find the source job across all cached results; fall back to a fresh search.
     let source = null
-    for (const { jobs } of _jobsCache.values()) {
+    for (const { jobs } of searchCache.values()) {
       source = jobs.find(j => String(j.external_id) === String(externalId))
       if (source) break
     }
     if (!source) return { items: [], reason: 'source_not_cached' }
     const bag = []
-    for (const { jobs } of _jobsCache.values()) bag.push(...jobs)
+    for (const { jobs } of searchCache.values()) bag.push(...jobs)
     const dedupBag = dedupeJobs(bag).filter(j => String(j.external_id) !== String(externalId))
     const scored = dedupBag.map(j => {
       const titleSim = normalizeTitleForDedup(j.title).split(' ').filter(t => normalizeTitleForDedup(source.title).includes(t)).length

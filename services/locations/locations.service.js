@@ -28,6 +28,8 @@ import fs from 'fs'
 import path from 'path'
 import countriesData from '@/packages/locations/countries.json'
 import statesData from '@/packages/locations/states.json'
+// Nov 2026: only India, Australia, the UK and the UAE for now -- the picker offers just those (relative import: the rule itself is plain JS).
+import { resolveRegionConfig, allowedCountryCodes } from '../jobs/sources/job-region-policy.js'
 
 let _citiesCache = null
 function loadCities() {
@@ -92,4 +94,19 @@ export const locationsService = {
 
   allCountries() { return countriesData },
   allStates() { return statesData },
+
+  // Nov 2026: what the location picker offers (GET /api/locations/meta). With the region rule on (the default) only the allowed countries and
+  // their states; with JOB_REGIONS=ALL everything, as before. allCountries()/allStates() above stay the whole dataset.
+  offeredCountries(config = resolveRegionConfig()) {
+    const codes = allowedCountryCodes(config)
+    return codes ? countriesData.filter(c => codes.includes(c.code)) : countriesData
+  },
+  offeredStates(config = resolveRegionConfig()) {
+    const codes = allowedCountryCodes(config)
+    return codes ? statesData.filter(s => codes.includes(s.countryCode)) : statesData
+  },
+  isCountryOffered(countryCode, config = resolveRegionConfig()) {
+    const codes = allowedCountryCodes(config)
+    return !codes || codes.includes(norm(countryCode).toUpperCase())
+  },
 }
