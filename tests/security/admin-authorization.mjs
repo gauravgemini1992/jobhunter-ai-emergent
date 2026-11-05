@@ -523,7 +523,16 @@ async function run() {
   assert(appFiles.includes('app/(dashboard)/admin/applications/page.jsx'), 'P6c2: the Applications page lives under the admin pages folder, so the admin layout gate covers it')
   assert(appFiles.filter(f => /^app\/api\//.test(f) && /\/admin\//.test(f)).length === 0, 'P6d: there is no second API folder for admin; every admin API goes through the guarded catch-all')
   const mwSrc = readFileSync(new URL('../../middleware.js', import.meta.url), 'utf8')
-  assert(mwSrc.includes("'/admin',") && mwSrc.includes("'/admin/:path*'"), 'P7: the sign-in middleware protects /admin and everything under it')
+  // Nov 2026 (Release 22): the list of pages that need sign-in moved out of middleware.js into lib/crawler-access.js (PROTECTED_PREFIXES), because the crawler
+  // rule needs the same list; the middleware builds the matcher from it ('/admin' and '/admin/:path*' for every entry). The test follows the list, and also
+  // proves the new crawler shortcut can never skip /admin, whatever the User-Agent says.
+  const { PROTECTED_PREFIXES, shouldBypassClerk } = await import('../../lib/crawler-access.js')
+  assert(PROTECTED_PREFIXES.includes('/admin')
+    && mwSrc.includes('PROTECTED_PREFIXES.flatMap((p) => [p, `${p}/:path*`])') && mwSrc.includes('if (isProtectedRoute(req)) await auth.protect()'),
+  'P7: the sign-in middleware protects /admin and everything under it (the entry is on PROTECTED_PREFIXES, which the matcher expands into /admin and /admin/:path*)')
+  const crawlerUas = ['Googlebot/2.1 (+http://www.google.com/bot.html)', 'Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)', 'Mozilla/5.0 AppleWebKit/537.36 (compatible; Googlebot/2.1)', '']
+  assert(['/admin', '/admin/', '/admin/access', '/admin/users/123', '/ADMIN', '/admin%2Faccess'].every(pathname => crawlerUas.every(userAgent => ['GET', 'HEAD', 'POST'].every(method => shouldBypassClerk({ method, pathname, userAgent }) === false))),
+  'P7b: the crawler shortcut never skips Clerk for /admin or anything under it, for any method or User-Agent')
   const bypass = /E2E_AUTH_BYPASS|AUTH_BYPASS|SKIP_AUTH|DISABLE_AUTH|NO_AUTH|BYPASS_AUTH|ADMIN_OVERRIDE|FORCE_ADMIN|IS_ADMIN_OVERRIDE/
   const scanned = []
   for (const dir of ['app', 'lib', 'services', 'packages', 'repositories', 'components', 'hooks']) {
