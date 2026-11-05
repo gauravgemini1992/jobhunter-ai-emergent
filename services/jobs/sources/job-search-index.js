@@ -282,6 +282,7 @@ export function createJobSearchIndex({
   hydrateTimeoutMs = DEFAULT_HYDRATE_TIMEOUT_MS,
   hydrateConcurrency = HYDRATE_CONCURRENCY,
   ranking = 'legacy',
+  regionOk = null,
 } = {}) {
   if (typeof getCollection !== 'function') throw new TypeError('createJobSearchIndex: getCollection is required')
   const refined = ranking === 'refined'
@@ -311,14 +312,19 @@ export function createJobSearchIndex({
     const rows = []
     const locations = new Map()
     let truncated = false
+    let scanned = 0
+    let outOfRegion = 0
     for await (const doc of cursor) { // leaving the loop closes the cursor
       if (ticket.cancelled) return null // timed out meanwhile: stop reading, keep nothing
+      if (++scanned % YIELD_EVERY_ROWS === 0) await yieldToEventLoop()
+      // Nov 2026: a stored role outside the regions offered (job-region-policy.js) is never indexed, so it leaves the results at once,
+      // before the hourly pull has closed it and the retention sweep has deleted it. It costs no index memory either.
+      if (regionOk && !regionOk(doc)) { outOfRegion++; continue }
       if (rows.length >= maxRows) { truncated = true; break }
       rows.push(toRow(doc, locations, refined))
-      if (rows.length % YIELD_EVERY_ROWS === 0) await yieldToEventLoop()
     }
     if (ticket.cancelled) return null
-    return { rows, truncated, approxBytes: estimateBytes(rows, locations), ms: Date.now() - startedAt }
+    return { rows, truncated, outOfRegion, approxBytes: estimateBytes(rows, locations), ms: Date.now() - startedAt }
   }
 
   function commit(built) {
@@ -326,7 +332,7 @@ export function createJobSearchIndex({
     refreshes++
     lastError = null
     nextAttemptAt = 0
-    say(`[job-search-index] refreshed: ${built.rows.length} live jobs indexed (posted in the last ${days()} days), ~${(built.approxBytes / 1048576).toFixed(1)} MB, ${built.ms} ms${built.truncated ? ' (TRUNCATED)' : ''}`)
+    say(`[job-search-index] refreshed: ${built.rows.length} live jobs indexed (posted in the last ${days()} days${built.outOfRegion ? `; ${built.outOfRegion} stored roles outside the regions offered left out` : ''}), ~${(built.approxBytes / 1048576).toFixed(1)} MB, ${built.ms} ms${built.truncated ? ' (TRUNCATED)' : ''}`)
     if (built.truncated) {
       say(`[job-search-index] WARNING: the index was truncated at maxRows=${maxRows}; live jobs beyond that cannot be found by search. Raise JOB_SEARCH_INDEX_MAX_ROWS (and re-check memory).`)
     }

@@ -9,12 +9,12 @@ export const isoAgo = (age, now = NOW) => new Date(now - age * DAY_MS).toISOStri
 
 export const labelOf = age => (age < 1 ? 'Posted Today' : age < 2 ? 'Posted Yesterday' : age < 30 ? `Posted ${Math.floor(age)} Days Ago` : 'Posted 30+ Days Ago')
 
-/** A Workday tenant with `rows` in list order: { id, age (days), title?, loc? }. Offsets at or beyond `total` WRAP to
+/** A Workday tenant with `rows` in list order: { id, age (days), title?, loc?, listLoc? (what the LIST says, e.g. '2 Locations'), detailLoc? (what the DETAIL says) }. Offsets at or beyond `total` WRAP to
  * the first page, like the real thing (Visa, offset 840 of 837). `reportedTotal` lets a test make the total lie. */
 export function fakeWorkday(rows, { reportedTotal, wrap = true, failListAt = null, failDetailFor = new Set(), ignoreOffset = false, noTotal = false, onCall = () => {} } = {}) {
   const calls = { list: [], detail: [], inFlight: 0, maxInFlight: 0 }
   const byPath = new Map(rows.map(r => [`/job/Loc/${r.id}`, r]))
-  const posting = r => ({ title: r.title || `Role ${r.id}`, externalPath: `/job/Loc/${r.id}`, locationsText: r.loc || 'Austin, TX', postedOn: r.label ?? labelOf(r.age), bulletFields: [r.id] })
+  const posting = r => ({ title: r.title || `Role ${r.id}`, externalPath: `/job/Loc/${r.id}`, locationsText: r.listLoc || r.loc || 'Austin, TX', postedOn: r.label ?? labelOf(r.age), bulletFields: [r.id] })
   const handler = async (url, opts = {}) => {
     onCall(url, opts)
     if (opts.method === 'POST') {
@@ -35,15 +35,22 @@ export function fakeWorkday(rows, { reportedTotal, wrap = true, failListAt = nul
     await Promise.resolve()
     calls.inFlight--
     if (!r || failDetailFor.has(r.id)) return { ok: false, status: 500, json: async () => ({}) }
-    return { ok: true, status: 200, json: async () => ({ jobPostingInfo: { title: r.title || `Role ${r.id}`, jobDescription: `<p>desc ${r.id}</p>`, jobReqId: r.id, location: r.loc || 'Austin, TX', timeType: 'Full time', startDate: r.noDate ? undefined : isoAgo(r.age, r.now ?? NOW), externalUrl: `https://wd.example/job/${r.id}` } }) }
+    return { ok: true, status: 200, json: async () => ({ jobPostingInfo: { title: r.title || `Role ${r.id}`, jobDescription: `<p>desc ${r.id}</p>`, jobReqId: r.id, location: r.detailLoc || r.loc || 'Austin, TX', timeType: 'Full time', startDate: r.noDate ? undefined : isoAgo(r.age, r.now ?? NOW), externalUrl: `https://wd.example/job/${r.id}` } }) }
   }
   return { calls, handler }
 }
 
-/** A SmartRecruiters company with `rows` in list order: { id, age (days), name?, city? }. An offset beyond the end answers with an empty page. */
+/** A SmartRecruiters company with `rows` in list order: { id, age (days), name?, city?, region?, country? (a code, '' = none), fullLocation?, location? (the whole object, e.g. {} for a role with no place at all) }. An offset beyond the end answers with an empty page. */
 export function fakeSr(rows, { failListAt = null, failDetailFor = new Set(), ignoreOffset = false, noTotal = false, onCall = () => {} } = {}) {
   const calls = { list: [], detail: [] }
-  const item = r => ({ id: r.id, name: r.name || `Role ${r.id}`, releasedDate: r.noDate ? undefined : isoAgo(r.age, r.now ?? NOW), location: { city: r.city || 'Berlin', region: 'BE', country: 'de', fullLocation: `${r.city || 'Berlin'}, BE, de` } })
+  // the place of a role: Berlin, BE, de unless the row says otherwise (city, region, country -- `country: ''` means "no code" --, fullLocation)
+  const place = r => {
+    const city = r.city || 'Berlin'
+    const region = r.region ?? 'BE'
+    const country = 'country' in r ? r.country : 'de'
+    return { city, region, country, fullLocation: r.fullLocation ?? `${city}, ${region}, ${country}` }
+  }
+  const item = r => ({ id: r.id, name: r.name || `Role ${r.id}`, releasedDate: r.noDate ? undefined : isoAgo(r.age, r.now ?? NOW), location: 'location' in r ? r.location : place(r) })
   const handler = async (url, opts = {}) => {
     onCall(url, opts)
     const u = new URL(url)

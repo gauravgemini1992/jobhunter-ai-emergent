@@ -35,6 +35,10 @@ import { jobContentHash, approxJobBytes } from './job-fingerprint.js'
 import { createJobSearchIndex, resolveSearchIndexConfig } from './job-search-index.js'
 import { resolveRankingMode } from '../search-helpers.js'
 import { classifyIngestedJob, insideWindowFilter, resolveMaxAgeDays, windowCutoffIso, withHonestPostedDate } from './job-age-policy.js'
+// Nov 2026: only India, Australia, the UK and the UAE for now. A role outside those places is treated like a role older than the window:
+// counted, not stored, not refreshed. The rule and its reasons are at the top of job-region-policy.js.
+import { resolveRegionConfig, jobRegionVerdict } from './job-region-policy.js'
+import { createDroppedRoleCache } from './region-dropped-cache.js' // roles dropped after their detail call are not fetched again for 24 hours
 import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
 import { createDetailBudget, resolveRunLimits } from './listing-window.js'
 import { overdueFirstOrder, resolveOverdueAfterMs, loadLastAttempts, syncKeyOfCompany } from './run-order.js'
@@ -298,13 +302,22 @@ export function createCompanySourceService({
   maxAgeDays = undefined,
   windowNow = Date.now,
   overdueAfterMs = undefined,
+  regionConfig = undefined, // Nov 2026: tests pass one; production passes nothing and the rule follows JOB_REGIONS (default IN, AU, GB, AE)
+  regionDroppedOptions = {}, // Nov 2026: { ttlMs, max, now } of the memory of dropped roles (tests move its clock); production uses 24 h and 20,000 roles
 } = {}) {
   async function jobsCol() { return (await getDb()).collection(COLLECTIONS.INGESTED_COMPANY_JOBS) }
   async function syncCol() { return (await getDb()).collection(COLLECTIONS.COMPANY_SOURCE_SYNC_STATE) }
   const windowDays = () => maxAgeDays ?? resolveMaxAgeDays()
+  const regionRule = () => regionConfig ?? resolveRegionConfig()
+  // Nov 2026: roles the region rule dropped AFTER their detail call (a list entry like "2 Locations" cannot be judged, so the adapter fetched the
+  // role and only then did the service see its real place). Never stored, so without this memory the next pull would fetch the same roles
+  // again, every hour, and spend the detail budgets on them. See region-dropped-cache.js. Held in the memory of this process only.
+  const droppedRoles = createDroppedRoleCache(regionDroppedOptions)
 
   // Read-only, in-process, built lazily on the first search (nothing is read at construction).
-  const searchIndex = createJobSearchIndex({ getCollection: jobsCol, log, now: windowNow, windowDays, ...resolveSearchIndexConfig(), ...searchIndexOptions })
+  // regionOk: a stored role outside the regions is never indexed, so it leaves the search results at once (before the ingestion has closed and
+  // deleted it); evaluated each time the index loads, so a change of JOB_REGIONS takes effect at the next reload.
+  const searchIndex = createJobSearchIndex({ getCollection: jobsCol, log, now: windowNow, windowDays, regionOk: job => jobRegionVerdict(job, regionRule()).keep, ...resolveSearchIndexConfig(), ...searchIndexOptions })
 
   return {
   searchIndex,
@@ -459,10 +472,17 @@ export function createCompanySourceService({
     // kept (inside the window)"; jobs_on_board is what the careers pages listed before the window.
     const closureSkipped = {}
     for (const r of results) if (r.closure_skipped && r.closure_skipped !== 'first_successful_pull') closureSkipped[r.closure_skipped] = (closureSkipped[r.closure_skipped] || 0) + 1
+    // Nov 2026: the region rule's share of the run: roles left out because they are in another country, and how many of those were left
+    // out only because their place could not be read (a name job-region-places.js does not hold yet; samples go to the log line below).
+    const regionRule_ = regionRule()
+    const regionUnknownSamples = [...new Set(results.flatMap(r => r.region_unknown_samples || []))].slice(0, 10)
     const roles = {
       window_days: windowDays(),
+      region: regionRule_.enabled ? regionRule_.regions.join(',') : 'off',
       jobs_on_board: sum('jobs_on_board'),
       jobs_skipped_too_old: sum('jobs_skipped_too_old'),
+      jobs_skipped_out_of_region: sum('jobs_skipped_out_of_region'),
+      jobs_region_unknown: sum('jobs_region_unknown'),
       jobs_undated: sum('jobs_undated'),
       jobs_closed: sum('jobs_closed'),
       backstop_closed: backstopClosed,
@@ -507,6 +527,9 @@ export function createCompanySourceService({
       log(`[company-source] ingestion memory ${JSON.stringify(memory)}${note}`)
       log(`[company-source] ingestion writes ${JSON.stringify(writes)}`)
       log(`[company-source] ingestion roles ${JSON.stringify(roles)}${roles.closure_errors ? ` -- ${roles.closure_errors} CLOSURE ERRORS (roles kept; see companies[].closure_error)` : ''}`)
+      if (roles.jobs_region_unknown > 0) {
+        log(`[company-source] ingestion region: ${roles.jobs_region_unknown} roles were left out because their place could not be read; examples: ${JSON.stringify(regionUnknownSamples)} -- add the names to services/jobs/sources/job-region-places.js if any of these is in ${regionRule_.label}`)
+      }
       log(`[company-source] ingestion http ${JSON.stringify(http)}${http.rate_limited ? ` -- ${http.rate_limited} HTTP 429 from ${http.companies_rate_limited} companies` : ''}`)
       if (queue.overdue > 0) {
         log(`[company-source] ingestion queue ${JSON.stringify(queue)} -- ${queue.overdue} companies had waited longer than ${queue.overdue_after_h} h since their last attempt (${queue.never_attempted} never) and started first`)
@@ -556,6 +579,7 @@ export function createCompanySourceService({
     try {
       const days = windowDays()
       const nowMs = Date.parse(now)
+      const region = regionRule() // Nov 2026: the places offered for now; read once per company so one pull judges every role by the same rule
       const col = await jobsCol()
       // Release 17: the adapters that page the whole in-window list (Workday, SmartRecruiters) are told which roles
       // of this company we already store, so a role we know and that has not changed costs no detail call (see
@@ -586,12 +610,29 @@ export function createCompanySourceService({
         // others ignore them): the roles we store, the detail calls left for the whole run, the storage guard.
         ctx: {
           http, nowMs, windowDays: days, limits, knownJobs: known, budget: run.budget, canAddNew: run.canAddNew,
+          regionConfig: region, // the paging adapters skip the detail call of a role whose list entry already names another country
+          regionDropped: region.enabled && sourceKey ? droppedRoles.forSource(sourceKey) : null, // ...and of a role this service dropped after its detail call in the last 24 h
           deadlineAt: Math.min(run.deadlineAt, limits.companyBudgetMs > 0 ? startedAt + limits.companyBudgetMs : Infinity),
         },
       })
       const responseTimeMs = Date.now() - startedAt
       const { jobs, meta, listed } = normalizeAdapterResult(out)
-      const seenIds = listed && Array.isArray(meta.seen_ids) ? meta.seen_ids : []
+      let seenIds = listed && Array.isArray(meta.seen_ids) ? meta.seen_ids : []
+      // Nov 2026: a role we already store that the adapter saw again without re-fetching it is only "touched" (seen now). One whose STORED place
+      // is outside the regions must not be touched: it is left alone so it stops being re-seen, is closed by the closure rule once two
+      // complete pulls have gone by without it, and is deleted by the retention sweep (the same road an older-than-the-window role takes).
+      // The adapters already skip roles whose list entry says so; this catches the ones whose list entry cannot ("2 Locations" over a stored
+      // "Austin, TX"). Counted in jobsSeenOutOfRegion, and in onBoard below, because the board did list them.
+      let jobsSeenOutOfRegion = 0
+      if (region.enabled && seenIds.length && known) {
+        const stillSeen = []
+        for (const id of seenIds) {
+          const stored = known.get(String(id))
+          if (stored && !jobRegionVerdict({ location: stored.location }, region).keep) jobsSeenOutOfRegion++
+          else stillSeen.push(id)
+        }
+        seenIds = stillSeen
+      }
       const detailFailed = new Set(listed && Array.isArray(meta.detail_failed_ids) ? meta.detail_failed_ids : [])
       // Only a pull that saw the company's WHOLE in-window list may close anything (the closure block below). An
       // adapter that returns a plain array has always answered with the whole list it was asked for.
@@ -656,9 +697,27 @@ export function createCompanySourceService({
       const verdicts = []
       let jobsSkippedTooOld = 0
       let jobsUndated = 0
+      // ---- Nov 2026: the region rule (job-region-policy.js) ----
+      // A role whose location names only places outside India, Australia, the UK and the UAE is not stored and not refreshed, exactly like an
+      // older-than-the-window role. "Unplaced" ones (Remote, Anywhere, no location) are kept; a role whose place we cannot read at all
+      // ("unknown") is dropped, like every name the whitelist does not hold, and shown in the log so a missing name gets added.
+      let jobsSkippedOutOfRegion = 0
+      let jobsRegionUnknown = 0
+      const regionUnknownSamples = []
       for (const job of jobs) {
         const verdict = classifyIngestedJob(job, nowMs, days)
         if (verdict.tooOld) { jobsSkippedTooOld++; continue }
+        const where = jobRegionVerdict(job, region)
+        if (!where.keep) {
+          jobsSkippedOutOfRegion++
+          if (listed && sourceKey) droppedRoles.add(sourceKey, job.source_job_id) // a paging adapter paid a detail call for this role: do not pay it again tomorrow
+          if (where.verdict === 'unknown') {
+            jobsRegionUnknown++
+            const text = String(job?.location ?? '').slice(0, 80)
+            if (regionUnknownSamples.length < 5 && !regionUnknownSamples.includes(text)) regionUnknownSamples.push(text)
+          }
+          continue
+        }
         if (verdict.undated) jobsUndated++
         kept.push(job)
         verdicts.push(verdict)
@@ -752,7 +811,12 @@ export function createCompanySourceService({
       let closureSkipped = null
       let closureError = null
       const completeClock = prior && 'last_complete_sync' in prior ? prior.last_complete_sync : (prior?.last_successful_sync ?? null)
-      const onBoard = listed ? jobs.length + seenIds.length : jobs.length // roles the pull saw on the list (a paging pull: fetched + known)
+      // Nov 2026: the board's size is what the careers page LISTED, so a role skipped for being in another country still counts: the adapter reports
+      // the ones it skipped before their detail call (meta.region_skipped), jobsSeenOutOfRegion holds the stored ones taken out of seenIds above, and
+      // `jobs` still holds the ones dropped by the loop above. The closure rule's sanity checks (an empty pull, a sharp drop) are therefore unchanged by the region rule.
+      const regionSkippedByAdapter = listed ? (Number(meta.region_skipped) || 0) : 0
+      const onBoard = listed ? jobs.length + seenIds.length + regionSkippedByAdapter + jobsSeenOutOfRegion : jobs.length // roles the pull saw on the list (a paging pull: fetched + known)
+      const jobsOutOfRegion = jobsSkippedOutOfRegion + regionSkippedByAdapter + jobsSeenOutOfRegion // every listed role left out because of its country
       const previousOnBoard = prior?.complete_jobs_on_board ?? prior?.jobs_on_board ?? prior?.job_count // job_count: sync state from before Release 16
       try {
         if (!complete) closureSkipped = 'incomplete_pull'
@@ -778,6 +842,7 @@ export function createCompanySourceService({
           $set: {
             company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null,
             job_count: kept.length + jobsTouchedSeen, jobs_on_board: onBoard, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated,
+            jobs_skipped_out_of_region: jobsOutOfRegion,
             response_time_ms: responseTimeMs, health, updated_at: now,
             ...completeFields,
           },
@@ -788,6 +853,8 @@ export function createCompanySourceService({
       return {
         company: company.company, ok: true, job_count: kept.length + jobsTouchedSeen, response_time_ms: responseTimeMs,
         jobs_on_board: onBoard, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated, jobs_closed: jobsClosed,
+        jobs_skipped_out_of_region: jobsOutOfRegion,
+        ...(jobsRegionUnknown ? { jobs_region_unknown: jobsRegionUnknown, region_unknown_samples: regionUnknownSamples } : {}),
         jobs_rewritten: jobsRewritten, jobs_unchanged: jobsUnchanged,
         approx_upload_kb: Math.round(approxUploadBytes / 1024),
         ...(closureSkipped ? { closure_skipped: closureSkipped } : {}),
@@ -851,7 +918,10 @@ export function createCompanySourceService({
     // before the retention sweep gets to delete it); an undated role is shown with the date we first
     // listed it, flagged posted_date_estimated, instead of the placeholder stamp (job-age-policy.js).
     const docs = await col.find({ status: 'active', ...insideWindowFilter(windowCutoffIso(windowNow(), windowDays())) }).limit(1000).toArray()
-    let jobs = docs.map(({ _id, dedup_key, created_at, content_hash, ...rest }) => withHonestPostedDate(rest))
+    // Nov 2026: only the countries offered for now (job-region-policy.js). This is the fallback read; the search index applies the same test.
+    const region = regionRule()
+    const inRegion = region.enabled ? docs.filter(d => jobRegionVerdict(d, region).keep) : docs
+    let jobs = inRegion.map(({ _id, dedup_key, created_at, content_hash, ...rest }) => withHonestPostedDate(rest))
     // Same lightweight free-text location narrowing the frontend already
     // applies via `filters.location` for aggregator results (jobs.service.js
     // applyFilters) — kept intentionally simple and honest: a substring

@@ -44,6 +44,11 @@ import {
   DAY_MS, parsePostedOn, workdayListingId, workdayKnownMatches, knownDateMs, createWindowTracker,
   sentinelOffsets, lastPageOffset, resolveRunLimits,
 } from '../listing-window.js'
+// Nov 2026: only India, Australia, the UK and the UAE for now. The list entry of a role already says where it is, so a role whose list entry names
+// ONLY places outside those (verdict 'out') costs no detail call -- the detail calls are the expensive part of a Workday pull. A list entry the rule
+// cannot judge ("2 Locations", an unreadable name) is NOT skipped: its detail has the real place and the service judges that. The rule arrives in
+// ctx.regionConfig (the service passes it); with none given the adapter filters nothing, which keeps it usable and testable on its own.
+import { classifyLocation } from '../job-region-policy.js'
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
 // greenhouse.adapter.js's identical constant for the full explanation.
@@ -76,6 +81,12 @@ export const workdayAdapter = {
     const budget = ctx?.budget || null // shared by every company of the run
     const deadlineAt = Number.isFinite(ctx?.deadlineAt) ? ctx.deadlineAt : Infinity
     const canAddNew = typeof ctx?.canAddNew === 'function' ? ctx.canAddNew : () => true // storage guard: false = no new roles
+    const regionConfig = ctx?.regionConfig && ctx.regionConfig.enabled ? ctx.regionConfig : null // null = no region rule here
+    const outOfRegion = text => !!regionConfig && classifyLocation(text, regionConfig).verdict === 'out'
+    // ctx.regionDropped (from the service, for THIS company): roles the service dropped after their detail call in the last 24 hours (a list entry
+    // such as "2 Locations" cannot be judged, so the detail was read, and the real place was another country). They are not fetched again: without
+    // this memory the same roles would eat the detail budgets of every pull, for ever, because a dropped role is never stored.
+    const rememberedDrop = id => !!regionConfig && id !== null && !!ctx?.regionDropped?.has(id)
     const maxListings = limits.workdayMaxListings
     const maxJobs = limits.workdayMaxJobs ?? Infinity
     let companyLeft = limits.workdayDetailBudget
@@ -85,7 +96,7 @@ export const workdayAdapter = {
     const seenIds = []
     const detailFailedIds = []
     const seenInRun = new Set() // a role that moved from one page to the next while we paged must not be handled twice
-    const st = { listings: 0, pages: 0, fetched: 0, skipped: 0, failed: 0, deferred: 0, refused: 0, tooOldKnown: 0, unknownLabels: 0, truncated: null, complete: false, stoppedEarly: false, exhausted: false, sentinelPages: 0 }
+    const st = { listings: 0, pages: 0, fetched: 0, skipped: 0, failed: 0, deferred: 0, refused: 0, tooOldKnown: 0, regionSkipped: 0, unknownLabels: 0, truncated: null, complete: false, stoppedEarly: false, exhausted: false, sentinelPages: 0 }
     let deferred = false // the detail budget ran out in this pull: known roles are still seen (and touched), unknown ones wait for the next run
 
     async function listPage(offset) {
@@ -157,7 +168,7 @@ export const workdayAdapter = {
         const label = parsePostedOn(item.postedOn)
         if (!label) st.unknownLabels++
         const k = id !== null ? known.get(id) : undefined
-        return { item, id, label, k, matches: !!k && workdayKnownMatches(k, item, nowMs, label), dup: id !== null && seenInRun.has(id) }
+        return { item, id, label, k, matches: !!k && workdayKnownMatches(k, item, nowMs, label), dup: id !== null && seenInRun.has(id), otherCountry: outOfRegion(item?.locationsText) || rememberedDrop(id) }
       })
       // 1. who needs a detail call? In list order (newest first), within the budgets. When the budget runs out the
       //    pull goes on in "deferred" mode (known roles are still seen, unknown ones are left for the next run) until
@@ -171,6 +182,10 @@ export const workdayAdapter = {
       for (let i = 0; i < plan.length; i++) {
         const p = plan[i]
         if (p.dup) continue
+        // Nov 2026: a role of another country costs nothing: no detail call, no budget, not stored, not refreshed (a stored copy stops being re-seen,
+        // is closed after two complete pulls and deleted by the retention sweep). It counts as "something we account for" here, so that in deferred
+        // mode a page of such roles does not look like the end of the stored part of the list.
+        if (p.otherCountry) { knownHere++; continue }
         if (p.k) knownHere++
         if (p.matches) {
           const ms = knownDateMs(p.k)
@@ -197,6 +212,19 @@ export const workdayAdapter = {
         st.listings++
         if (p.dup) continue
         if (p.id !== null) seenInRun.add(p.id)
+        if (p.otherCountry) { // never stored; the service counts it as listed (meta.region_skipped)
+          st.regionSkipped++
+          // What the window tracker may learn from a role we do not fetch. A date we HOLD (a stored copy) is exact evidence. A day-level label
+          // ("Posted 3 Days Ago") still says "this part of the list is recent" (and, out of order, "the list is not in date order"). But
+          // "Posted 30+ Days Ago", or no label, says nothing exact -- and no role of another country is ever fetched to give it a real date.
+          // Observing it anyway would reset the run of old roles the tracker is counting, so in a list that is mostly other countries the
+          // early stop at the 60-day line could never fire: every hourly pull would page the whole list and fetch the detail of every old role
+          // of ours (those are never stored, so they stay "unknown" for ever). Such a role is left out of the tracker: neither for nor against.
+          const storedMs = p.k ? knownDateMs(p.k) : null
+          if (storedMs !== null) tracker.observe({ ms: storedMs })
+          else if (p.label && !p.label.older) tracker.observe({ label: p.label })
+          continue
+        }
         if (p.aged) { st.tooOldKnown++; tracker.observe({ ms: knownDateMs(p.k) }); continue }
         if (p.matches) { // known and unchanged: no detail call
           const ms = knownDateMs(p.k)
@@ -307,6 +335,7 @@ export const workdayAdapter = {
         details_failed: st.failed,
         details_deferred: st.deferred,
         refused_storage_cap: st.refused,
+        region_skipped: st.regionSkipped,
         known_too_old: st.tooOldKnown,
         stopped_early: st.stoppedEarly,
         ordered: tracker.ordered,

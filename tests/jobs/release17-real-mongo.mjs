@@ -24,6 +24,8 @@
 process.env.COMPANY_SOURCE_HTTP_RETRIES = '0'
 process.env.COMPANY_SOURCE_HOST_SPACING_MS = '0'
 process.env.COMPANY_SOURCE_DETAIL_CONCURRENCY = '8'
+// Nov 2026: these flows are about paging, budgets and closure with fake employers whose roles sit in any city. The region rule (only India, Australia, the UK and the UAE) has its own suites, so it is switched off here.
+process.env.JOB_REGIONS = 'ALL'
 
 import { randomBytes } from 'node:crypto'
 import { MongoClient } from 'mongodb'

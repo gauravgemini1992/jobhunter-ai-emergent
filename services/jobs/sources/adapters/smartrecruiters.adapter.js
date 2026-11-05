@@ -42,6 +42,10 @@ import { resolveMaxAgeDays, windowCutoffMs } from '../job-age-policy.js'
 import {
   DAY_MS, smartrecruitersKnownMatches, knownDateMs, createWindowTracker, sentinelOffsets, lastPageOffset, resolveRunLimits,
 } from '../listing-window.js'
+// Nov 2026: only India, Australia, the UK and the UAE for now. A list entry carries a structured country code ("in", "us") beside the written
+// place, so a role of another country costs no detail call. The rule arrives in ctx.regionConfig (the service passes it); with none given the
+// adapter filters nothing, which keeps it usable and testable on its own. See job-region-policy.js.
+import { classifyLocation, countryCodeAllowed } from '../job-region-policy.js'
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
 // greenhouse.adapter.js's identical constant for the full explanation.
@@ -76,6 +80,22 @@ export const smartrecruitersAdapter = {
     const budget = ctx?.budget || null // shared by every company of the run
     const deadlineAt = Number.isFinite(ctx?.deadlineAt) ? ctx.deadlineAt : Infinity
     const canAddNew = typeof ctx?.canAddNew === 'function' ? ctx.canAddNew : () => true // storage guard: false = no new roles
+    const regionConfig = ctx?.regionConfig && ctx.regionConfig.enabled ? ctx.regionConfig : null // null = no region rule here
+    // true = the list entry names a country that is not offered. The structured code decides first (it is the more reliable of the two); a missing or
+    // unreadable code falls back to the written place, read the way the service reads it. A place the rule cannot judge is NOT skipped: its detail is read.
+    // ctx.regionDropped (from the service, for THIS company): roles the service dropped after their detail call in the last 24 hours (the structured
+    // code said "offered" but the written place could not be read). A dropped role is never stored, so without this memory the same roles would
+    // be fetched again by every pull and eat the detail budgets.
+    const otherCountryOf = item => {
+      if (!regionConfig) return false
+      const rememberedId = listIdOf(item)
+      if (rememberedId !== null && ctx?.regionDropped?.has(rememberedId)) return true
+      const loc = item?.location || {}
+      const byCode = countryCodeAllowed(loc.country, regionConfig)
+      if (byCode !== null) return byCode === false
+      const text = loc.fullLocation || [loc.city, loc.region, loc.country].filter(Boolean).join(', ') || 'Not specified'
+      return classifyLocation(text, regionConfig).verdict === 'out'
+    }
     const maxListings = limits.smartrecruitersMaxListings
     const maxJobs = limits.smartrecruitersMaxJobs ?? Infinity
     let companyLeft = limits.smartrecruitersDetailBudget
@@ -85,7 +105,7 @@ export const smartrecruitersAdapter = {
     const seenIds = []
     const detailFailedIds = []
     const seenInRun = new Set() // a role that moved from one page to the next while we paged must not be handled twice
-    const st = { listings: 0, pages: 0, fetched: 0, skipped: 0, failed: 0, deferred: 0, refused: 0, tooOld: 0, noDate: 0, truncated: null, complete: false, stoppedEarly: false, exhausted: false, sentinelPages: 0 }
+    const st = { listings: 0, pages: 0, fetched: 0, skipped: 0, failed: 0, deferred: 0, refused: 0, tooOld: 0, regionSkipped: 0, noDate: 0, truncated: null, complete: false, stoppedEarly: false, exhausted: false, sentinelPages: 0 }
     let deferred = false // the detail budget ran out in this pull: known roles are still seen (and touched), unknown ones wait for the next run
 
     async function listPage(offset) {
@@ -160,6 +180,7 @@ export const smartrecruitersAdapter = {
           old: ms !== null && Math.min(ms, nowMs) < cutoffMs, // the list itself says it is outside the window: never fetched, never stored
           matches: !!k && smartrecruitersKnownMatches(k, item),
           dup: id !== null && seenInRun.has(id),
+          otherCountry: otherCountryOf(item), // Nov 2026: never fetched, stored or refreshed (only judged for an in-window role: see below)
         }
       })
       // 1. who needs a detail call? In list order (newest first), within the budgets. When the budget runs out the
@@ -174,8 +195,11 @@ export const smartrecruitersAdapter = {
       for (let i = 0; i < plan.length; i++) {
         const p = plan[i]
         if (p.dup || p.id === null) continue
-        if (p.k) knownHere++
+        // An in-window role of another country counts as "something we account for" (like a stored role), so that in deferred mode a page of such
+        // roles does not look like the end of the stored part of the list.
+        if (p.k || (p.otherCountry && !p.old)) knownHere++
         if (p.old) continue
+        if (p.otherCountry) continue // no detail call, no budget, nothing stored or refreshed
         if (p.matches) {
           if (projected >= maxJobs) { stopReason = 'max_jobs_ceiling'; cut = i; break }
           projected++
@@ -202,6 +226,7 @@ export const smartrecruitersAdapter = {
         seenInRun.add(p.id)
         tracker.observe(p.ms !== null ? { ms: p.ms } : {})
         if (p.old) { st.tooOld++; continue }
+        if (p.otherCountry) { st.regionSkipped++; continue } // listed, in the window, in another country: the service counts it as on the board (meta.region_skipped)
         if (p.matches) { st.skipped++; seenIds.push(p.id); continue } // known and unchanged: no detail call
         if (p.deferred) { st.deferred++; continue }
         if (p.refused) { st.refused++; continue }
@@ -278,6 +303,7 @@ export const smartrecruitersAdapter = {
         details_failed: st.failed,
         details_deferred: st.deferred,
         refused_storage_cap: st.refused,
+        region_skipped: st.regionSkipped,
         listings_too_old: st.tooOld,
         stopped_early: st.stoppedEarly,
         ordered: tracker.ordered,
