@@ -3,6 +3,8 @@
 //
 //   1. a read-only storage report            ([db-usage] report ...)
 //   2. a bounded retention sweep             ([retention] sweep ...)
+//   3. the region clean-up                   ([region-purge] ...): stored roles of countries that are not offered. A DRY RUN
+//                                            unless JOB_REGIONS_PURGE=on (it deletes data; see region-purge.js)
 //
 // Both are isolated and best-effort: a failure in either is logged and swallowed,
 // nothing here can throw into the caller, and the whole thing is time-boxed by the
@@ -23,9 +25,14 @@
 //   ATLAS_STORAGE_LIMIT_MB          quota used for the percentage; default 512 (free M0). The
 //                                   percentage is of the LOGICAL size (data + index), which
 //                                   is what Atlas enforces; on-disk size is logged beside it
+//   JOB_REGIONS                     the countries offered (default IN,AU,GB,AE; ALL switches the rule, and the clean-up, off)
+//   JOB_REGIONS_PURGE=dry-run|on|off  default dry-run (counts, deletes nothing); unknown values fail safe to dry-run
+//   JOB_REGIONS_PURGE_MAX_PER_RUN   default 6000 deletes per run; JOB_REGIONS_PURGE_TIME_BUDGET_MS default 8000
 import { collectDbUsage, logDbUsage, resolveStorageLimitMb } from './db-usage.service.js'
 import { runRetentionSweep } from './retention.service.js'
 import { buildRetentionPolicies, resolveRetentionMode } from './retention.policy.js'
+import { runRegionPurge, resolveRegionPurgeSettings } from './region-purge.js'
+import { resolveRegionConfig } from '../jobs/sources/job-region-policy.js'
 
 const isOff = v => ['0', 'false', 'off', 'no'].includes(String(v ?? '').trim().toLowerCase())
 const describeError = e => String(e?.message || e).slice(0, 200)
@@ -63,7 +70,7 @@ export function createMaintenanceService({
       return { ok: false, error }
     }
 
-    const result = { ok: true, usage: null, retention: null }
+    const result = { ok: true, usage: null, retention: null, regionPurge: null }
 
     if (isOff(env.DB_USAGE_REPORT)) {
       result.usage = { skipped: true }
@@ -94,6 +101,22 @@ export function createMaintenanceService({
     } catch (e) {
       result.retention = { ok: false, error: describeError(e) }
       log.warn('[maintenance] retention sweep failed:', result.retention.error)
+    }
+
+    // Nov 2026: stored roles of countries that are not offered. After the retention sweep on purpose: the sweep's own deletes (and the space
+    // they free) come first, and this step is the smaller, time-boxed one. A dry run unless JOB_REGIONS_PURGE=on.
+    try {
+      result.regionPurge = await runRegionPurge({
+        db,
+        config: resolveRegionConfig(env),
+        ...resolveRegionPurgeSettings(env),
+        log,
+        ...(sleep ? { sleep } : {}),
+        ...(clock ? { clock } : {}),
+      })
+    } catch (e) {
+      result.regionPurge = { ok: false, error: describeError(e) }
+      log.warn('[maintenance] region purge failed:', result.regionPurge.error)
     }
 
     return result
