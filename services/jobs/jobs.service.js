@@ -294,8 +294,9 @@ export class JobsService {
       ? { ...filters, remote: 'true' }
       : filters
 
-    // Filter, then sort, then paginate
-    const filtered = applyFilters(enriched, effectiveFilters, { locationAliases: refined })
+    // Filter, then sort, then paginate. Release 23: the country the person picked goes along, so a place two of the offered countries share
+    // (Perth, Newcastle) is read as the one they chose (see place-match.js).
+    const filtered = applyFilters(enriched, effectiveFilters, { locationAliases: refined, country })
     const sorted = applySort(filtered, sort)
 
     const totalFound = sorted.length

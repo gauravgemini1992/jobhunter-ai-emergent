@@ -34,6 +34,7 @@ import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } fr
 import { jobContentHash, approxJobBytes } from './job-fingerprint.js'
 import { createJobSearchIndex, resolveSearchIndexConfig } from './job-search-index.js'
 import { resolveRankingMode } from '../search-helpers.js'
+import { makeLocationMatcher, placeCountryCodes } from '../place-match.js' // Release 23: the place test, for the fallback read (the index imports it too)
 import { classifyIngestedJob, insideWindowFilter, resolveMaxAgeDays, windowCutoffIso, withHonestPostedDate } from './job-age-policy.js'
 // Nov 2026: only India, Australia, the UK and the UAE for now. A role outside those places is treated like a role older than the window:
 // counted, not stored, not refreshed. The rule and its reasons are at the top of job-region-policy.js.
@@ -318,6 +319,8 @@ export function createCompanySourceService({
   // regionOk: a stored role outside the regions is never indexed, so it leaves the search results at once (before the ingestion has closed and
   // deleted it); evaluated each time the index loads, so a change of JOB_REGIONS takes effect at the next reload.
   const searchIndex = createJobSearchIndex({ getCollection: jobsCol, log, now: windowNow, windowDays, regionOk: job => jobRegionVerdict(job, regionRule()).keep, ...resolveSearchIndexConfig(), ...searchIndexOptions })
+  // Release 23: the refined place test (JOB_SEARCH_RANKING=legacy switches it off, here and in the index) -- also used by the fallback read below.
+  const refinedPlaces = searchIndexOptions.ranking === 'refined'
 
   return {
   searchIndex,
@@ -926,7 +929,16 @@ export function createCompanySourceService({
     // applies via `filters.location` for aggregator results (jobs.service.js
     // applyFilters) — kept intentionally simple and honest: a substring
     // match against the job's own location string, never a guess.
-    if (location) {
+    if (location && refinedPlaces) {
+      // Release 23: the same place test the search index asks (place-match.js), so this fallback answers a country, a state or "London" the way the
+      // index does -- a substring test finds "United Kingdom" only in a text that spells it. Remote roles still pass; the next step filters them.
+      const matches = makeLocationMatcher(location, country)
+      jobs = jobs.filter(j => {
+        if (j.workplace_type === 'remote') return true
+        const text = String(j.location || '')
+        return matches(text.toLowerCase(), matches.needsCodes ? placeCountryCodes(text) : undefined)
+      })
+    } else if (location) {
       const q = location.toLowerCase()
       jobs = jobs.filter(j => String(j.location || '').toLowerCase().includes(q) || j.workplace_type === 'remote')
     }
@@ -947,11 +959,12 @@ export function createCompanySourceService({
    * Whatever the index cannot serve -- switched off (JOB_SEARCH_INDEX=off), a
    * cold start that failed, a failed hydration -- falls back to
    * getActiveJobs(), i.e. to exactly the old behaviour, rather than failing
-   * the search. `country` is accepted for symmetry with getActiveJobs() and
-   * ignored there too. See job-search-index.js for the design. */
+   * the search. `country` (Release 23) is the country the person picked: it
+   * settles a place name that two of the offered countries share (Perth under
+   * Australia is not Perth in Scotland). See job-search-index.js for the design. */
   async searchActiveJobs({ query = '', location = '', country = null, limit } = {}) {
     if (!searchIndex.enabled) return this.getActiveJobs({ location, country })
-    const docs = await searchIndex.search({ query, location, limit })
+    const docs = await searchIndex.search({ query, location, country, limit })
     if (docs === null) return this.getActiveJobs({ location, country }) // nothing to serve from (the index already logged why)
     // Same internal-field stripping (and honest posted date) as getActiveJobs(). The index has already
     // applied the age window (job-search-index.js).

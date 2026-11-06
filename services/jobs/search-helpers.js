@@ -5,6 +5,14 @@
 // only resolves under the Next.js/webpack build (see jsconfig.json). No
 // behavior change: these are the exact same implementations that lived
 // inline in jobs.service.js before this extraction.
+//
+// Nov 2026 (Release 23): the place test moved out to place-match.js (with its word lists in place-names.js and the region rule it reads in
+// sources/job-region-policy.js). Those files are as plain as this one -- relative imports only -- so this file still loads under plain `node`.
+import { INDIA_PLACES } from './place-names.js'
+import { makeLocationMatcher, locationTerms, placeCountryCodes } from './place-match.js'
+
+// Kept as exports of this file: the Jobs search, the search index and the tests have always imported them from here.
+export { makeLocationMatcher, locationTerms }
 
 // Normalized-title dedup key. Strips punctuation, collapses whitespace, drops
 // common suffixes like (Remote) / – India / | Google.
@@ -45,7 +53,10 @@ export function isHiringFast(job, nowMs = Date.now()) {
 }
 
 // `options.locationAliases` (Release 17, off unless asked for): the location test also accepts the other names of the same place and, for a
-// country or a state, the places inside it (see makeLocationMatcher below) -- "Bengaluru" finds "Bangalore", "India" finds "Hyderabad, Telangana".
+// country or a state, the places inside it (see makeLocationMatcher in place-match.js) -- "Bengaluru" finds "Bangalore", "India" finds "Hyderabad, Telangana".
+// Release 23: a country, a state and a place the region rule knows are asked of that rule, which reads the text AS THE BOARD WROTE IT (so the
+// original-case text goes to placeCountryCodes, and the lower-cased copy to the matcher); `options.country` is the country the person picked
+// (a code or a name), which settles a name that two of the four countries share ("Perth" under Australia is not Perth in Scotland).
 export function applyFilters(jobs, filters = {}, options = {}) {
   let out = jobs
   if (filters.company) {
@@ -55,8 +66,11 @@ export function applyFilters(jobs, filters = {}, options = {}) {
   if (filters.location) {
     const q = String(filters.location).toLowerCase()
     if (options.locationAliases) {
-      const matches = makeLocationMatcher(q)
-      out = out.filter(j => matches(String(j.location || '').toLowerCase()))
+      const matches = makeLocationMatcher(String(filters.location), options.country)
+      out = out.filter(j => {
+        const text = String(j.location || '')
+        return matches(text.toLowerCase(), matches.needsCodes ? placeCountryCodes(text) : undefined)
+      })
     } else {
       out = out.filter(j => String(j.location || '').toLowerCase().includes(q))
     }
@@ -357,50 +371,6 @@ export function searchRankForJob(job, plan) {
 }
 
 // ---- places ------------------------------------------------------------------------------------------------------------------------------
-const PLACE_NAMES = [ // other names of the same place: any of them in a location text counts for all of them
-  ['bengaluru', 'bangalore', 'bengalooru', 'bangaluru'], ['gurugram', 'gurgaon'], ['mumbai', 'bombay'], ['chennai', 'madras'], ['kolkata', 'calcutta'],
-  ['kochi', 'cochin'], ['thiruvananthapuram', 'trivandrum'], ['mysuru', 'mysore'], ['visakhapatnam', 'vizag'], ['hyderabad', 'secunderabad'],
-  ['delhi', 'new delhi', 'ncr'], ['noida', 'greater noida'], ['united kingdom', 'uk'],
-]
-const PLACES_IN_STATE = { // a state names the places a job board actually writes
-  karnataka: ['bengaluru', 'bangalore', 'mysuru', 'mysore', 'hubli', 'mangaluru'], maharashtra: ['mumbai', 'bombay', 'pune', 'nagpur', 'nashik', 'thane', 'navi mumbai'],
-  telangana: ['hyderabad', 'secunderabad'], 'tamil nadu': ['chennai', 'madras', 'coimbatore', 'madurai'], haryana: ['gurugram', 'gurgaon', 'faridabad'],
-  'uttar pradesh': ['noida', 'lucknow', 'ghaziabad', 'greater noida', 'kanpur'], 'west bengal': ['kolkata', 'calcutta'], gujarat: ['ahmedabad', 'vadodara', 'surat', 'gandhinagar'],
-  kerala: ['kochi', 'cochin', 'thiruvananthapuram', 'trivandrum'], delhi: ['new delhi', 'delhi', 'ncr'],
-}
-const INDIA_PLACES = ['india', ...new Set([...PLACE_NAMES.flat().filter(n => !['united kingdom', 'uk'].includes(n)), 'pune', 'ahmedabad', 'jaipur', 'chandigarh', 'mohali', 'indore', 'lucknow',
-  'coimbatore', 'nagpur', 'bhubaneswar', 'vadodara', 'surat', 'nashik', 'thane', 'faridabad', 'ghaziabad', 'gandhinagar', 'madurai', 'hubli', 'mangaluru',
-  ...Object.keys(PLACES_IN_STATE).filter(k => k !== 'delhi'), 'andhra pradesh', 'rajasthan', 'madhya pradesh', 'odisha'])]
-const INDIA_NAMES = new Set(['india', 'in', 'ind', 'republic of india', 'bharat'])
-
-/** The words a location text may use for the place the person asked for ("india" -> India and its cities; "bengaluru" -> also "bangalore"). */
-export function locationTerms(place) {
-  const q = String(place || '').toLowerCase().trim()
-  if (!q) return []
-  if (INDIA_NAMES.has(q)) return INDIA_PLACES
-  if (PLACES_IN_STATE[q]) return [q, ...PLACES_IN_STATE[q]]
-  for (const names of PLACE_NAMES) if (names.includes(q)) return names
-  return [q]
-}
-
-/** (lower-cased location text) -> true when it names the asked-for place or something inside it; remembers answers (places repeat a lot). */
-export function makeLocationMatcher(place) {
-  const terms = locationTerms(place)
-  const memo = new Map()
-  return text => {
-    let r = memo.get(text)
-    if (r === undefined) {
-      r = false
-      for (const t of terms) {
-        let at = text.indexOf(t)
-        while (at !== -1) { // whole words only: "india" is not "Indianapolis", "pune" is not "puneet"
-          if ((at === 0 || !/[\p{L}\p{N}]/u.test(text[at - 1])) && (at + t.length === text.length || !/[\p{L}\p{N}]/u.test(text[at + t.length]))) { r = true; break }
-          at = text.indexOf(t, at + 1)
-        }
-        if (r) break
-      }
-      memo.set(text, r)
-    }
-    return r
-  }
-}
+// Release 23: makeLocationMatcher() and locationTerms() live in place-match.js (re-exported at the top of this file), the word lists they use in
+// place-names.js, and the places inside every state of the picker in region-places.generated.js. INDIA_PLACES (imported above) is the list
+// planQuery() uses to weigh a place word lightly in a query; it is the Release 17 list, unchanged.

@@ -57,7 +57,8 @@
 // What this module never does: write to Mongo, create an index, or cache full documents.
 // It has no dependency on the database driver -- the collection is injected -- so
 // tests/jobs/job-search-coverage.mjs drives it with in-memory fakes.
-import { queryTokens, scoreAgainstTokens, jobSearchHaystack, planQuery, scoreWithPlan, normalizeSearchText, makeLocationMatcher } from '../search-helpers.js'
+import { queryTokens, scoreAgainstTokens, jobSearchHaystack, planQuery, scoreWithPlan, normalizeSearchText } from '../search-helpers.js'
+import { makeLocationMatcher, placeCountryCodes, countryOfPlace } from '../place-match.js'
 import { insideWindowFilter, resolveMaxAgeDays, windowCutoffIso } from './job-age-policy.js'
 
 // The ONLY fields the scan reads back. _id is named so hydration can fetch by it.
@@ -156,6 +157,10 @@ function clampLimit(limit, fallback) {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, MAX_DIRECT_LIMIT) : fallback
 }
 
+// The countries a location text names ("GB", "IN,GB", ""), as ONE string object per distinct answer: a few thousand rows share a handful of them.
+const countryStrings = new Map()
+const internCountries = value => { let s = countryStrings.get(value); if (s === undefined) { countryStrings.set(value, value); s = value } return s }
+
 // One index row per live job: just enough to rank, narrow by location and order a browse.
 function toRow(doc, locations, refined = false) {
   const location = String(doc.location || '').toLowerCase()
@@ -173,6 +178,9 @@ function toRow(doc, locations, refined = false) {
     const title = normalizeSearchText(doc.title)
     row.hay = `${title} ${normalizeSearchText(doc.company)}`
     row.tl = title.length
+    // Release 23: which of the four countries the location says, read from the text as the board wrote it (a lower-cased copy cannot tell
+    // "Perth, WA" from "Tacoma, WA"). A search for a country, a state or a known city asks this, not the bare words.
+    row.cc = internCountries(placeCountryCodes(String(doc.location || '')))
   }
   return row
 }
@@ -196,6 +204,10 @@ function buildBrowseOrder(rows) {
 }
 
 const inLocation = (row, loc) => row.remote || row.loc.includes(loc)
+
+// Release 23: the place test of a row. A matcher that reads countries (a country, a state, a place the region rule knows) is given the
+// countries the row's location text names; any other matcher is given the lower-cased text alone, as before.
+const asksPlace = (matcher, row) => matcher(row.loc, matcher.needsCodes ? row.cc : undefined)
 
 // Top `n` rows by queryRelevance(): score descending, natural order within a score.
 // Scores are integers 0..100, so a bucket per score gives exactly the order a stable
@@ -226,7 +238,7 @@ function rankRefined(rows, plan, placeMatcher, n) {
   const buckets = []
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i]
-    if (placeMatcher && !placeMatcher(row.loc)) continue
+    if (placeMatcher && !asksPlace(placeMatcher, row)) continue
     const score = scoreWithPlan(row.hay, row.tl, plan)
     if (score > 0) (buckets[score] ||= []).push(i)
   }
@@ -244,7 +256,7 @@ function browse(idx, loc, n, placeMatcher = null) {
   const picked = []
   for (let k = 0; k < idx.browse.length && picked.length < n; k++) {
     const row = idx.rows[idx.browse[k]]
-    if (placeMatcher ? placeMatcher(row.loc) : (!loc || inLocation(row, loc))) picked.push(row)
+    if (placeMatcher ? asksPlace(placeMatcher, row) : (!loc || inLocation(row, loc))) picked.push(row)
   }
   return picked
 }
@@ -409,12 +421,12 @@ export function createJobSearchIndex({
     return out
   }
 
-  async function run(tokens, loc, n, plan) {
+  async function run(tokens, loc, n, plan, hint) {
     const idx = await ensureIndex()
     if (!idx) return null
     let picked
     if (refined) {
-      const placeMatcher = loc ? makeLocationMatcher(loc) : null
+      const placeMatcher = loc ? makeLocationMatcher(loc, hint || null) : null
       picked = tokens.length ? rankRefined(idx.rows, plan, placeMatcher, n) : browse(idx, loc, n, placeMatcher)
     } else {
       picked = tokens.length ? rankByQuery(idx.rows, tokens, loc, n) : browse(idx, loc, n)
@@ -423,8 +435,8 @@ export function createJobSearchIndex({
   }
 
   // Never rejects: anything that goes wrong is logged once and reported as "cannot serve".
-  async function runSafely(tokens, loc, n, plan) {
-    try { return await run(tokens, loc, n, plan) }
+  async function runSafely(tokens, loc, n, plan, hint) {
+    try { return await run(tokens, loc, n, plan, hint) }
     catch (e) {
       say(`[job-search-index] search failed (${safeMessage(e)}); falling back to the bounded read`)
       return null
@@ -441,15 +453,18 @@ export function createJobSearchIndex({
      * bounded read. It does not reject.
      * A blank query (or one with no word of 2+ characters) browses newest-first instead.
      */
-    async search({ query = '', location = '', limit } = {}) {
+    async search({ query = '', location = '', country = null, limit } = {}) {
       const tokens = queryTokens(query)
       const loc = String(location || '').toLowerCase()
       const n = clampLimit(limit, defaultLimit)
       const plan = refined && tokens.length ? planQuery(query) : null
-      const key = `${plan ? plan.key : tokens.join(' ')}\u0000${loc}\u0000${n}`
+      // Release 23: the country the person picked ("GB", "United Kingdom", ...) when it is one of the four offered: it settles a place name two of
+      // them share ("Perth" under Australia is not Perth in Scotland). Part of the key, because it changes which rows the place test keeps.
+      const hint = refined && loc ? (countryOfPlace(country) || '') : ''
+      const key = `${plan ? plan.key : tokens.join(' ')}\u0000${loc}\u0000${hint}\u0000${n}`
       let shared = searches.get(key)
       if (!shared) { // identical in-flight searches share one ranking pass and one hydration
-        shared = runSafely(tokens, loc, n, plan).finally(() => { if (searches.get(key) === shared) searches.delete(key) })
+        shared = runSafely(tokens, loc, n, plan, hint).finally(() => { if (searches.get(key) === shared) searches.delete(key) })
         searches.set(key, shared)
       }
       const docs = await shared
