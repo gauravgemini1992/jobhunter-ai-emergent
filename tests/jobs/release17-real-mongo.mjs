@@ -184,6 +184,9 @@ try {
   // that decide.
   {
     global.fetch = async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ jobs: [], content: [], jobPostings: [], total: 0 }), text: async () => '' })
+    // Release 24: the heavy lane (COMPANY_SOURCE_HEAVY_LANE, tests/jobs/company-source-heavy-lane.mjs) makes a heavy board wait for its turn, so it passes
+    // the guard later than its place in the queue; this section counts places in the queue itself, so it runs with the lane off.
+    process.env.COMPANY_SOURCE_HEAVY_LANE = 'off'
     const { loadLastAttempts, syncKeyOfCompany } = await import('../../services/jobs/sources/run-order.js')
     const registry = createCompanySourceService({ getDb: async () => db, log: () => {} }).listRegistry().filter(c => c.enabled)
     const N = registry.length
@@ -237,7 +240,7 @@ try {
   }
 } finally {
   global.fetch = originalFetch
-  for (const k of ['JOB_STORE_MAX_ROWS', 'WORKDAY_DETAIL_BUDGET_PER_RUN', 'SMARTRECRUITERS_DETAIL_BUDGET_PER_RUN']) delete process.env[k]
+  for (const k of ['JOB_STORE_MAX_ROWS', 'WORKDAY_DETAIL_BUDGET_PER_RUN', 'SMARTRECRUITERS_DETAIL_BUDGET_PER_RUN', 'COMPANY_SOURCE_HEAVY_LANE']) delete process.env[k]
   try { await db.dropDatabase() } catch { /* best effort */ }
   await client.close().catch(() => {})
 }

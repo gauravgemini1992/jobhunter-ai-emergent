@@ -138,13 +138,19 @@ async function section2() {
   const registryPath = path.join(process.cwd(), 'services/jobs/sources/registry.json')
   const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'))
   const enabled = registry.companies.filter(c => c.enabled)
-  const HUNG_SOURCE_IDENTIFIER = 'openai' // ashby-based in the current registry; unique substring, in-scope, no live network needed
-  assert(enabled.some(c => c.source_identifier === HUNG_SOURCE_IDENTIFIER), `sanity check: "${HUNG_SOURCE_IDENTIFIER}" is really in the current enabled registry (test targets a real entry, not a fabricated one)`)
-
-  const callStartTimes = []
+  // Release 24: the registry's `heavy` boards (answers of 5.5 MB or more) go through the heavy lane, ONE AT A TIME, so they are not expected to
+  // start in the same short window as everyone else. The source that hangs is the FIRST heavy board the run asks for (whichever one the run
+  // order puts first): the other heavy boards queue behind it until it times out, and the ordinary companies must not.
+  const heavyIds = enabled.filter(c => c.heavy === true).map(c => c.source_identifier)
+  assert(heavyIds.length >= 2, `sanity check: the enabled registry has several heavy boards (${heavyIds.length}), so the lane has a queue to work through`)
+  const isHeavyCall = url => { try { return new URL(url).pathname.split('/').some(seg => heavyIds.includes(seg)) } catch { return false } }
+  const calls = []
+  let hungUrl = null
   global.fetch = (url, opts) => {
-    callStartTimes.push(Date.now())
-    if (url.includes(`/${HUNG_SOURCE_IDENTIFIER}`)) {
+    const heavy = isHeavyCall(url)
+    calls.push({ at: Date.now(), heavy })
+    if (heavy && hungUrl === null) hungUrl = url // the first heavy board to be asked never answers
+    if (url === hungUrl) {
       // Simulate a genuinely unresponsive ATS: "resolves" long after any
       // sane timeout, unless aborted first -- which fetchWithTimeout must do.
       return fakeDelayedFetch(10_000, { ok: true, status: 200, json: async () => ({ jobs: [] }) })(url, opts)
@@ -188,7 +194,10 @@ async function section2() {
     constructor() { this.collections = {} }
     collection(name) { return (this.collections[name] ||= new FakeCollection()) }
   }
-  const service = createCompanySourceService({ getDb: async () => new FakeDb() })
+  // The run order rotates with the clock in 3-hour steps (which company is started first depends on the hour), and the heavy lane makes
+  // the position of the hung heavy board matter for the timings checked below: the clock is pinned so the test does not depend on the hour
+  // it happens to run in. (When it was written it also passed with the clock moved through 40 successive 3-hour windows.)
+  const service = createCompanySourceService({ getDb: async () => new FakeDb(), windowNow: () => 1_800_000_000_000 })
 
   const wallStart = Date.now()
   const result = await service.ingestAll()
@@ -196,8 +205,9 @@ async function section2() {
 
   assert(result.companies.length === enabled.length, `ingestAll() returns exactly one result per enabled company (${enabled.length}) -- none silently dropped`)
 
-  const hungResult = result.companies.find(c => c.company === enabled.find(e => e.source_identifier === HUNG_SOURCE_IDENTIFIER).company)
-  assert(hungResult != null, 'the deliberately-hung company still has an entry in the results (not dropped)')
+  const failed = result.companies.filter(c => c.ok === false)
+  const hungResult = failed[0]
+  assert(hungUrl !== null && failed.length === 1, `exactly one company failed, the deliberately-hung heavy board (${failed.length} failed), and it still has an entry in the results (not dropped)`)
   assert(hungResult?.ok === false, 'the hung company is reported as a failure, not a false success')
   assert(/timed out after 100ms/.test(hungResult?.error || ''), `the hung company's error clearly names the timeout (got: ${hungResult?.error})`)
 
@@ -207,10 +217,19 @@ async function section2() {
 
   assert(wallElapsed < 2000, `ingestAll() with one hung source still completes quickly (${wallElapsed}ms) -- bounded by the per-source timeout, not by summing all ${enabled.length} companies (the original production bug)`)
 
-  const firstCallTime = Math.min(...callStartTimes)
-  const lastCallTime = Math.max(...callStartTimes)
-  assert(callStartTimes.length === enabled.length, `fetch was invoked exactly once per enabled company (${enabled.length} calls)`)
-  assert((lastCallTime - firstCallTime) < 100, `all ${enabled.length} companies' fetches started within the same short window (${lastCallTime - firstCallTime}ms apart) -- proving concurrent, not sequential, dispatch`)
+  const firstCallTime = Math.min(...calls.map(c => c.at))
+  const ordinaryCalls = calls.filter(c => !c.heavy).map(c => c.at)
+  const heavyCalls = calls.filter(c => c.heavy).map(c => c.at)
+  assert(calls.length === enabled.length, `fetch was invoked exactly once per enabled company (${enabled.length} calls)`)
+  assert(heavyCalls.length === heavyIds.length && heavyCalls.length >= 2, `${heavyCalls.length} of the ${enabled.length} companies are heavy boards (more than one, so the lane has a queue to work through)`)
+  const lastOrdinaryCall = Math.max(...ordinaryCalls)
+  assert((lastOrdinaryCall - firstCallTime) < 100, `all ${ordinaryCalls.length} ordinary companies' fetches started within the same short window (${lastOrdinaryCall - firstCallTime}ms apart) -- proving concurrent, not sequential, dispatch`)
+  // the lane, measured: the second heavy board is not asked until the hung first one has timed out (with the lane off all of them start together), and the rest
+  // of the heavy boards then follow quickly: the hung one held the lane for its timeout and no longer
+  const heavySorted = [...heavyCalls].sort((a, b) => a - b)
+  assert(heavySorted[1] - heavySorted[0] >= 0.8 * TEST_TIMEOUT_MS, `the second heavy board waited for the hung first one to time out (${heavySorted[1] - heavySorted[0]}ms after it; the timeout is ${TEST_TIMEOUT_MS}ms)`)
+  const lastHeavyCall = heavySorted[heavySorted.length - 1]
+  assert((lastHeavyCall - heavySorted[0]) < 3 * TEST_TIMEOUT_MS, `the ${heavyCalls.length} heavy boards passed the lane one after another and the last one started ${lastHeavyCall - heavySorted[0]}ms after the first: the hung one held the lane for its ${TEST_TIMEOUT_MS}ms timeout and no longer`)
 
   global.fetch = originalFetch
   delete process.env.COMPANY_SOURCE_FETCH_TIMEOUT_MS

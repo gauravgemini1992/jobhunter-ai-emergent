@@ -27,6 +27,10 @@ delete process.env.COMPANY_SOURCE_OVERDUE_AFTER_MS
 delete process.env.INGEST_EVERY_HOURS
 delete process.env.COMPANY_SOURCE_CHEAP_FIRST
 delete process.env.COMPANY_SOURCE_URGENT_AFTER_H
+// Release 24: the registry marks its very large boards `heavy` and the service lets those through a gate one at a time. A heavy board that
+// waits for its turn starts later than its place in the order, which would blur the places counted below, so this file runs with the lane off;
+// the lane has its own test (tests/jobs/company-source-heavy-lane.mjs).
+process.env.COMPANY_SOURCE_HEAVY_LANE = 'off'
 
 const { overdueFirstOrder, spreadByHost, resolveOverdueAfterMs, resolveCheapFirst, resolveUrgentAfterMs, URGENT_AFTER_HOURS, loadLastAttempts, syncKeyOfCompany, OVERDUE_FACTOR, DEFAULT_AVOID_LAST } = await import('../../services/jobs/sources/run-order.js')
 const { interleavedOrder, hostGroupOfCompany } = await import('../../services/jobs/sources/http-retry.js')
@@ -272,11 +276,26 @@ const registryOf = svc => svc.listRegistry().filter(c => c.enabled)
   assert(qLine && qLine.includes(`"overdue":${M}`) && qLine.includes('started first'), 'D1: and prints one greppable "ingestion queue" line')
   const syncFinds = db.collection('company_source_sync_state').calls.filter(c => c.op === 'find')
   assert(syncFinds.length === 1, 'D1: the sync state is read once for the whole run')
-  const fresh1 = never.size + invalid.size
-  const pos = n => started.indexOf(n)
-  const lastUnseen = Math.max(...[...never, ...invalid].map(pos))
-  assert(never.has(started[0]) || invalid.has(started[0]), 'D1: the first company to start is one that was never attempted')
-  assert(lastUnseen < fresh1 + 7, `D1: every never-attempted company starts within the first ${fresh1 + 7} places (${fresh1} of them, plus at most the look-ahead of 8 minus one); the last one started at place ${lastUnseen + 1}`)
+  const unseen = n => never.has(n) || invalid.has(n)
+  const hostOfName = n => hostGroupOfCompany(registry.find(c => c.company === n))
+  assert(unseen(started[0]), 'D1: the first company to start is one that was never attempted')
+  // A company attempted 7 hours ago may start ahead of a never-attempted one only to keep hosts apart (spreadByHost): the never-attempted
+  // company at the head of the queue then has the host of one of the last three starts. How many places the last never-attempted company
+  // takes depends on how many of them share a host (one host starts at most once in four places, and Greenhouse is 40 % of the registry), so
+  // a fixed "within the first N places" bound would have to be changed every time the registry grows.
+  let jumps = 0; let unexplained = 0
+  started.forEach((n, p) => {
+    if (unseen(n)) return
+    const waiting = started.slice(p + 1).filter(unseen)
+    if (!waiting.length) return
+    jumps++
+    const recent = started.slice(Math.max(0, p - DEFAULT_AVOID_LAST), p).map(hostOfName)
+    if (!waiting.some(w => recent.includes(hostOfName(w)))) unexplained++
+  })
+  assert(unexplained === 0, `D1: a 7-hour-old company starts ahead of a never-attempted one only to keep hosts apart: each of the ${jumps} times, a never-attempted company that was still waiting had the host of one of the last ${DEFAULT_AVOID_LAST} starts (${unexplained} unexplained)`)
+  const median = list => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)]
+  const placeOf = n => started.indexOf(n)
+  assert(median([...never, ...invalid].map(placeOf)) < median([...overdue].map(placeOf)), 'D1: and, taken as a whole, the never-attempted ones go first: the middle one of them starts before the middle one of the 7-hour-old companies')
 
   // ---- D2: same data, the rule switched off: the old (rotated) order decides who runs
   const dbOff = new FakeDb({ company_source_sync_state: docs })

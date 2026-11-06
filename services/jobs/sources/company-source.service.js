@@ -28,7 +28,7 @@ import { ashbyAdapter } from './adapters/ashby.adapter.js'
 import { workdayAdapter } from './adapters/workday.adapter.js'
 import { smartrecruitersAdapter } from './adapters/smartrecruiters.adapter.js'
 import { canonicalDedupKey } from './canonical-job.js'
-import { mapWithConcurrencyLimit } from './concurrency.js'
+import { mapWithConcurrencyLimit, mapWithHeavyLane, resolveHeavyLaneLimit } from './concurrency.js'
 import { createHttpStats, interleavedOrder, hostGroupOfCompany, DeadlineExceededError } from './http-retry.js'
 import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } from './memory-guard.js'
 import { jobContentHash, approxJobBytes } from './job-fingerprint.js'
@@ -439,7 +439,13 @@ export function createCompanySourceService({
     const startMarginMs = Math.min(5_000, Math.floor(limits.runDeadlineMs / 10))
     const pastDeadline = () => Date.now() >= run.deadlineAt - startMarginMs
     const skippedForDeadline = c => ({ company: c.company, ok: false, skipped: true, error: 'skipped_run_deadline', reason: 'run_deadline' })
-    const ranInOrder = await mapWithConcurrencyLimit(order, COMPANY_SOURCE_INGEST_CONCURRENCY, async (idx) => {
+    // Release 24: the registry marks its very large boards `heavy` (one answer of about 5.5 MB or more, read into memory and parsed at once,
+    // up to ~110 MB of RSS each). The memory guard looks at the process only when a company STARTS, so four heavy boards started within the
+    // same second were all admitted and grew together. Of the heavy ones only COMPANY_SOURCE_HEAVY_LANE (1 by default, off = no limit) are in
+    // flight at a time. A heavy board that finds the lane full does not hold a worker: the free worker takes the next company that may start
+    // and the heavy board goes as soon as a worker and a lane place are free (mapWithHeavyLane in concurrency.js).
+    const heavyLimit = resolveHeavyLaneLimit()
+    const runCompany = async (idx) => {
       const c = companies[idx]
       // No sync-state write for a skipped company (deadline or memory): it keeps its previous health/
       // last_successful_sync untouched rather than being falsely marked failed.
@@ -452,7 +458,17 @@ export function createCompanySourceService({
         if (pastDeadline()) return skippedForDeadline(c) // admit() may have waited
         return await this.ingestOne(c, run)
       } finally { slot.release() }
-    })
+    }
+    let ranInOrder
+    let heavyLane = { limit: 0, boards: 0, passed_over: 0, waited_ms: 0 }
+    if (heavyLimit > 0) {
+      const out = await mapWithHeavyLane(order, COMPANY_SOURCE_INGEST_CONCURRENCY,
+        { laneLimit: heavyLimit, isHeavy: idx => companies[idx].heavy === true }, runCompany)
+      ranInOrder = out.results
+      heavyLane = { limit: heavyLimit, ...out.lane }
+    } else {
+      ranInOrder = await mapWithConcurrencyLimit(order, COMPANY_SOURCE_INGEST_CONCURRENCY, runCompany)
+    }
     const settled = new Array(companies.length)
     ranInOrder.forEach((r, k) => { settled[order[k]] = r })
     const results = settled.map((r, i) =>
@@ -473,6 +489,7 @@ export function createCompanySourceService({
       peak_heap_used_mb: peak.peak_heap_used_mb,
       throttled: guard.throttled,
       skipped_for_memory: guard.skipped,
+      heavy_lane: heavyLane, // Release 24: { limit (0 = off), heavy boards handed to a worker, heavy boards passed over because the lane was full, ms they waited for their place }
     }
     // What the run actually put on the wire to Atlas (see job-fingerprint.js):
     // jobs_rewritten were new/changed and went up in full, jobs_unchanged only

@@ -98,6 +98,7 @@
         "test:listing-window": "node tests/jobs/listing-window.mjs",
         "test:company-source-paging": "node tests/jobs/company-source-paging.mjs",
         "test:company-source-run-order": "node tests/jobs/company-source-run-order.mjs",
+        "test:company-source-heavy-lane": "node tests/jobs/company-source-heavy-lane.mjs",
         "test:board-vetting": "node tests/jobs/board-vetting.mjs",
         "test:verify-company-source": "node tests/jobs/verify-company-source.mjs",
         "verify:company-source": "node scripts/verify-company-source.mjs",
