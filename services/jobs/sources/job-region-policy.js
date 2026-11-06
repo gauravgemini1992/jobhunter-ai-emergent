@@ -37,7 +37,7 @@
 // JOB_REGIONS. Nothing else needs to change.
 import {
   REGION_CODES, REGION_NAMES, STRONG, STRONG_REGION_WORDS, WEAK, COUNTRY_NAMES, US_STATE_NAMES, US_STATE_CODES, CA_PROVINCE_NAMES, CA_PROVINCE_CODES,
-  FOREIGN_COUNTRIES, FOREIGN_CITIES, FOREIGN_PHRASES, NEUTRAL_WORDS, AMBIGUOUS_STATE_CODES, CLEAR_NAMES, TOWN_COUNTRY_NAMES,
+  FOREIGN_COUNTRIES, FOREIGN_CITIES, FOREIGN_PHRASES, NEUTRAL_WORDS, AMBIGUOUS_STATE_CODES, CLEAR_NAMES, TOWN_COUNTRY_NAMES, AND_PLACES, STATE_NAMES,
 } from './job-region-places.js'
 
 export { REGION_CODES, REGION_NAMES }
@@ -92,7 +92,7 @@ function fold(text) {
   return String(text ?? '').normalize('NFD').replace(/\p{M}+/gu, '').replace(/[ıßøæœłđðþØÆŒŁĐÐÞ]/g, ch => EXTRA_LETTERS[ch])
 }
 
-// phrase -> { k: 'T' target | 'F' foreign | 'N' neutral, c: country code, weak?: true, sub?: 'state' | 'country' | 'other' }
+// phrase -> { k: 'T' target | 'F' foreign | 'N' neutral, c: country code, weak?: true, clear?: true, state?: true (a clear name that is a state), sub?: 'state' | 'country' | 'other' }
 function normalizePhrase(text) {
   return fold(text)
     .toLowerCase()
@@ -109,6 +109,7 @@ function put(map, phrase, entry) {
 }
 const AMBIGUOUS = new Set(AMBIGUOUS_STATE_CODES) // TN, WA, GA, IN ...: a state code of the US/Canada AND of one of the four countries
 const CLEAR = new Map(REGION_CODES.map(code => [code, new Set((CLEAR_NAMES[code] || []).map(normalizePhrase))])) // names nobody else has
+const STATES = new Map(REGION_CODES.map(code => [code, new Set((STATE_NAMES[code] || []).map(normalizePhrase))])) // the clear names that are a state or a territory
 const TOWN_NAMED = new Set(TOWN_COUNTRY_NAMES.map(normalizePhrase)) // England, Scotland, Wales: also small US towns
 for (const w of NEUTRAL_WORDS) put(LEX, w, { k: 'N' })
 for (const n of US_STATE_NAMES) put(LEX, n, { k: 'F', c: 'US', sub: 'state' })
@@ -117,7 +118,10 @@ for (const [code, names] of Object.entries(FOREIGN_COUNTRIES)) for (const n of n
 for (const [n, code] of FOREIGN_PHRASES) put(LEX, n, { k: 'F', c: code, sub: 'other' })
 for (const [code, names] of Object.entries(FOREIGN_CITIES)) for (const n of names) put(LEX, n, { k: 'F', c: code, sub: 'other' })
 for (const code of REGION_CODES) {
-  for (const n of STRONG[code] || []) put(LEX, n, CLEAR.get(code).has(normalizePhrase(n)) ? { k: 'T', c: code, clear: true } : { k: 'T', c: code })
+  for (const n of STRONG[code] || []) {
+    const key = normalizePhrase(n)
+    put(LEX, n, !CLEAR.get(code).has(key) ? { k: 'T', c: code } : STATES.get(code).has(key) ? { k: 'T', c: code, clear: true, state: true } : { k: 'T', c: code, clear: true })
+  }
   for (const n of WEAK[code] || []) put(LEX, n, { k: 'T', c: code, weak: true })
   for (const n of COUNTRY_NAMES[code] || []) { // the name of the country itself: it settles the question
     put(LEX, n, TOWN_NAMED.has(normalizePhrase(n)) ? { k: 'T', c: code, sub: 'country', town: true } : { k: 'T', c: code, sub: 'country' })
@@ -269,6 +273,86 @@ export function classifyLocation(text, config = resolveRegionConfig()) {
   const frozen = Object.freeze({ verdict: best.verdict, codes: Object.freeze([...best.codes]) })
   memo.set(key, frozen)
   return frozen
+}
+
+// ---------------------------------------------------------------------------------------------- which countries a text names (the place search)
+// Release 23. A search for a country of the Jobs page ("United Kingdom", "Australia") has to find "London", "Sydney, NSW" and "Dubai" as well as
+// the texts that spell the country: it asks THIS rule which of the four countries a role's text names, the rule that already decides which roles the
+// site keeps, so what a search finds and what the site stores can never disagree about where a place is. Differences from classifyLocation():
+//   * it always reads against all four countries, whatever JOB_REGIONS says (that setting decides what is STORED, not what a visitor can ask for);
+//   * it reads EVERY alternative of the text ("London; Bengaluru" names two countries; classifyLocation stops at the first one that is in);
+//   * a country the text names outright -- the name of a country or its code ("UK", "United Kingdom", "Australia", "GB", "AU") -- outranks every other name beside it
+//     except the places nobody else has: "Newcastle, UK" is Newcastle upon Tyne, "Perth, Scotland" is not Perth in Western Australia, "Penrith, Cumbria, United Kingdom"
+//     is not Penrith in New South Wales, and "Sydney, New South Wales, Australia, APAC" is Australian, not Indian because APAC stands beside it. A clear name
+//     (Dubai, Mumbai, New South Wales) stays: "Dubai, Mumbai, India" lists two places. Where no country is named, every name counts (the rule keeps such a text either
+//     way, so none of this changes a verdict);
+//   * a name that another country shares ("Canterbury", "Camden", "Windsor") followed directly by a STATE of a different allowed country is a place of that state:
+//     "Canterbury, NSW" is Australian only (a suburb of Sydney), as "London, Ontario" is Canadian. A clear CITY after a name does not do this ("London, Dubai" lists two places);
+//   * the few names that hold the word "and" (AND_PLACES: "Tyne and Wear", "Perth and Kinross", "Jammu and Kashmir") are ONE place, not a list of two.
+const ALL_COUNTRIES = new Set(REGION_CODES)
+const countriesMemo = new Map()
+const COUNTRY_WORD = Object.freeze({ IN: 'India', AU: 'Australia', GB: 'United Kingdom', AE: 'United Arab Emirates' })
+
+// "Tyne and Wear" -> the country it is in, written as that country's name: the text is only read for countries, and a place of that country IS the country
+// named. "Tyne & Wear", "Tyne&Wear", "Tyne &amp; Wear" and "Tyne-and-Wear" are the same name; "Wear and Tyne" is not one.
+const AND_PLACE_COUNTRY = new Map()
+for (const code of REGION_CODES) for (const n of AND_PLACES[code] || []) { const key = normalizePhrase(n); if (key) AND_PLACE_COUNTRY.set(key, code) }
+const AND_PLACE_PATTERN = AND_PLACE_COUNTRY.size === 0 ? null : new RegExp(`(?<![a-z0-9])(?:${[...AND_PLACE_COUNTRY.keys()]
+  .sort((a, b) => b.length - a.length) // the longest name first: "dadra and nagar haveli and daman and diu" before "dadra and nagar haveli"
+  .map(phrase => phrase.split(' and ').map(part => part.split(' ').join('[\\s,-]+')).join('(?:\\s+and\\s+|\\s*&(?:amp;)?\\s*|-and-)'))
+  .join('|')})(?![a-z0-9])`, 'gi')
+function shieldAndPlaces(text) {
+  if (!AND_PLACE_PATTERN) return text
+  return fold(text).replace(AND_PLACE_PATTERN, m => COUNTRY_WORD[AND_PLACE_COUNTRY.get(normalizePhrase(m.replace(/&amp;/gi, '&')))] || m)
+}
+
+// "Canterbury, NSW", "Windsor, Queensland", "Camden South, Australia" (South Australia): a name that is shared with another country, followed directly by a STATE of an
+// allowed country other than its own, is a place of that state ("City, State"), as "London, Ontario" is a place of Ontario. A clear CITY after it is no such qualifier.
+const qualifiedByState = (hits, i) => {
+  const h = hits[i]
+  const next = hits[i + 1]
+  return !!next && !h.clear && !h.sub && !h.raw && next.k === 'T' && next.state === true && next.c !== h.c
+}
+
+function segmentCountries(segment) {
+  const v = judgeSegment(segment, ALL_COUNTRIES)
+  if (v.verdict !== 'in' || v.codes.length < 2) return v.verdict === 'in' ? v.codes : []
+  const { hits } = scan(segment)
+  const everywhere = new Set() // the country of every name that counts (a demoted one -- "London, Ontario" -- does not, nor "Canterbury" in "Canterbury, NSW")
+  const named = new Set() // countries the text names outright: the name of a country or its code ("UK", "Australia", "GB", "AU")
+  const clear = new Set() // countries of names nobody else has (Dubai, Mumbai, New South Wales)
+  for (let i = 0; i < hits.length; i++) {
+    const h = hits[i]
+    if (h.k !== 'T' || !ALL_COUNTRIES.has(h.c) || demoted(hits, i) || qualifiedByState(hits, i)) continue
+    everywhere.add(h.c)
+    if (h.sub === 'country' || h.raw) named.add(h.c)
+    if (h.clear) clear.add(h.c)
+  }
+  if (named.size === 0) return [...everywhere]
+  return [...new Set([...named, ...clear])]
+}
+
+/**
+ * The countries (of India, Australia, the UK and the UAE) a location text names, as a comma-separated string in the order IN, AU, GB, AE: "GB",
+ * "IN,GB" ("London; Bengaluru"); "" when it names none ("Remote", "Anywhere", "London, Ontario", "Austin, TX"). Read from the text as the board wrote it:
+ * a lower-cased copy cannot tell "Perth, WA" from "Tacoma, WA" nor "Birmingham, AL" from "Birmingham". Remembered per text.
+ */
+export function placeCountries(text) {
+  const whole = typeof text === 'string' ? text : String(text ?? '')
+  const key = whole.length > MAX_TEXT ? whole.slice(0, MAX_TEXT) : whole
+  const cached = countriesMemo.get(key)
+  if (cached !== undefined) return cached
+  const found = new Set()
+  if (key.trim() !== '') {
+    for (const segment of shieldAndPlaces(key).split(SEGMENT_SPLIT)) {
+      if (segment.trim() === '') continue
+      for (const code of segmentCountries(segment)) found.add(code)
+    }
+  }
+  const result = REGION_CODES.filter(code => found.has(code)).join(',')
+  if (countriesMemo.size >= MEMO_LIMIT) countriesMemo.clear()
+  countriesMemo.set(key, result)
+  return result
 }
 
 /** true = keep. With the rule switched off every text is kept. */

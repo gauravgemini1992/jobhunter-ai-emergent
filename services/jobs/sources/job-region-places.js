@@ -121,6 +121,21 @@ export const STRONG_REGION_WORDS = Object.freeze([
   ['gcc', 'AE'], ['middle east', 'AE'], ['uk and ireland', 'GB'], ['uk ireland', 'GB'], ['uki', 'GB'], ['apj', 'IN'],
 ])
 
+// ---------------------------------------------------------------------------------------------------- names that hold the word "and"
+// The rule reads "A and B" (and "A & B") as a LIST of two places: right for "Sydney and Melbourne", wrong for the council areas and the union territories below
+// ("Tyne and Wear" is one place, not "Tyne" and "Wear"). Release 23's reader of the place search (job-region-policy.js placeCountries()) reads each of these as
+// ONE place of the country given here; the rule that decides what is STORED is not told about them and still splits as before, so nothing stored changes.
+// Written in natural form; normalized where used. Longer names first is not needed: the reader sorts them.
+export const AND_PLACES = Object.freeze({
+  GB: ['tyne and wear', 'perth and kinross', 'dumfries and galloway', 'argyll and bute', 'brighton and hove', 'bath and north east somerset', 'cheshire west and chester',
+    'telford and wrekin', 'redcar and cleveland', 'windsor and maidenhead', 'hammersmith and fulham', 'kensington and chelsea', 'barking and dagenham',
+    'antrim and newtownabbey', 'ards and north down', 'causeway coast and glens', 'derry city and strabane', 'fermanagh and omagh', 'lisburn and castlereagh',
+    'mid and east antrim', 'newry mourne and down', 'armagh city banbridge and craigavon', 'armagh banbridge and craigavon', 'city and county of swansea', 'city and county of cardiff'],
+  IN: ['jammu and kashmir', 'andaman and nicobar islands', 'andaman and nicobar', 'dadra and nagar haveli and daman and diu', 'dadra and nagar haveli', 'daman and diu', 'lahul and spiti'],
+  AU: [],
+  AE: [],
+})
+
 // ---------------------------------------------------------------------------------------------------- WEAK target names
 export const WEAK = Object.freeze({
   IN: ['salem', 'kota', 'delhi', 'indian'], // "Indian Wells, CA" and "Indian Trail, NC" are US towns: a weak name is demoted by a US state after it
@@ -150,6 +165,16 @@ export const CLEAR_NAMES = Object.freeze({
   AU: ['canberra', 'new south wales', 'nsw', 'queensland', 'qld', 'western australia', 'south australia', 'tasmania', 'northern territory', 'australian capital territory',
     'gold coast', 'townsville', 'cairns', 'geelong', 'wollongong', 'sunshine coast'],
   AE: ['dubai', 'abu dhabi', 'sharjah', 'ajman', 'fujairah', 'ras al khaimah', 'umm al quwain', 'al ain'],
+  GB: [],
+})
+
+// The clear names above that are a STATE or a territory, not a city. Release 23's reader of the place search (job-region-policy.js placeCountries()) lets one of these,
+// standing right after another name, say which country that name is in: "Canterbury, NSW" is a suburb of Sydney, not the town in Kent, and "Windsor, Queensland" is
+// not Windsor in Berkshire. (A clear CITY after a name is no such qualifier: "London, Dubai" lists two places.) Every name here must also be in CLEAR_NAMES; the test checks it.
+export const STATE_NAMES = Object.freeze({
+  IN: ['karnataka', 'maharashtra', 'tamil nadu', 'telangana', 'kerala', 'gujarat', 'rajasthan', 'uttar pradesh', 'haryana', 'andhra pradesh', 'madhya pradesh', 'odisha', 'west bengal'],
+  AU: ['new south wales', 'nsw', 'queensland', 'qld', 'western australia', 'south australia', 'tasmania', 'northern territory', 'australian capital territory'],
+  AE: [],
   GB: [],
 })
 

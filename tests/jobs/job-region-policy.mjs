@@ -16,11 +16,11 @@
 import {
   DEFAULT_REGIONS, REGION_CODES, REGION_NAMES,
   resolveRegionConfig, classifyLocation, isLocationInRegions, jobRegionVerdict, keepJobsInRegions,
-  countryCodeAllowed, providerCanServe, allowedCountryCodes, regionNotice,
+  countryCodeAllowed, providerCanServe, allowedCountryCodes, regionNotice, placeCountries,
 } from '../../services/jobs/sources/job-region-policy.js'
 import {
   STRONG, WEAK, COUNTRY_NAMES, FOREIGN_COUNTRIES, FOREIGN_CITIES, FOREIGN_PHRASES, US_STATE_NAMES, CA_PROVINCE_NAMES, NEUTRAL_WORDS,
-  US_STATE_CODES, CA_PROVINCE_CODES, AMBIGUOUS_STATE_CODES, CLEAR_NAMES, TOWN_COUNTRY_NAMES,
+  US_STATE_CODES, CA_PROVINCE_CODES, AMBIGUOUS_STATE_CODES, CLEAR_NAMES, TOWN_COUNTRY_NAMES, STATE_NAMES,
 } from '../../services/jobs/sources/job-region-places.js'
 
 let failures = 0
@@ -501,6 +501,118 @@ assert(same([...TOWN_COUNTRY_NAMES].sort(), ['england', 'scotland', 'wales']) &&
   assert(classifyLocation('Pune ' + long, DEFAULT).verdict === 'in', 'a place named at the start of a very long text is found')
   assert(classifyLocation(long + ' Pune', DEFAULT).verdict === 'unknown', 'a place named after the first 300 characters is not read')
   assert(classifyLocation(`${'Remote, '.repeat(30)}Pune`, DEFAULT).verdict === 'in', 'a 240-character text is read to its end')
+}
+
+// ------------------------------------------------------------------------------------------------ 11. which countries a text names (Release 23)
+// The place search of the Jobs page asks THIS rule where a role's text is, instead of looking for the bare words: a search for "United Kingdom" has
+// to find "London", "Manchester" and "Edinburgh, Scotland", a search for "Australia" has to find "Sydney, NSW", and neither may find
+// "London, Ontario" or "Tacoma, WA". placeCountries() is the one function it asks; the search suites (tests/jobs/search-country-places.mjs and
+// search-region-service.mjs) pin what the search does with the answer, this block pins the answer itself.
+{
+  const NAMES_ONE = [
+    ['London', 'GB'], ['London, UK', 'GB'], ['Manchester, UK', 'GB'], ['Birmingham', 'GB'], ['Cardiff', 'GB'], ['Edinburgh, Scotland', 'GB'], ['Glasgow, Scotland', 'GB'], ['Belfast', 'GB'], ['Greater London', 'GB'],
+    ['Hybrid - London, UK', 'GB'], ['Remote, UK', 'GB'], ['UK', 'GB'], ['United Kingdom', 'GB'], ['England', 'GB'], ['Wales', 'GB'], ['Northern Ireland', 'GB'], ['Newcastle upon Tyne', 'GB'],
+    ['Sydney', 'AU'], ['Sydney, NSW', 'AU'], ['Brisbane', 'AU'], ['Canberra', 'AU'], ['Hobart, TAS', 'AU'], ['Perth', 'AU'], ['Perth, WA', 'AU'], ['Melbourne, VIC, Australia', 'AU'], ['Remote, Australia', 'AU'], ['Australia', 'AU'],
+    ['Dubai', 'AE'], ['Dubai, UAE', 'AE'], ['Abu Dhabi', 'AE'], ['Abu Dhabi Emirate', 'AE'], ['Sharjah', 'AE'], ['Ras Al Khaimah', 'AE'], ['United Arab Emirates', 'AE'],
+    ['Mumbai', 'IN'], ['New Delhi', 'IN'], ['Delhi NCR', 'IN'], ['Bangalore Urban', 'IN'], ['Whitefield, Bengaluru', 'IN'], ['Pune, Maharashtra', 'IN'], ['Hyderabad, Telangana', 'IN'], ['Bengaluru, Karnataka, India', 'IN'],
+    ['Gurgaon; Noida; Pune', 'IN'], ['Remote - India', 'IN'], ['India', 'IN'], ['Mumbai, Singapore', 'IN'],
+  ]
+  const wrongOne = NAMES_ONE.filter(([t, code]) => placeCountries(t) !== code).map(([t, code]) => `${JSON.stringify(t)} -> ${JSON.stringify(placeCountries(t))} (wanted ${code})`)
+  assert(wrongOne.length === 0, `${NAMES_ONE.length} texts that name a place of one country are read as that country (bare city names and spelled-out countries alike)${wrongOne.length ? ': ' + wrongOne.join('; ') : ''}`)
+  // the same texts are kept by the rule that decides what the site stores: the search and the store agree on every one of them
+  const disagree = NAMES_ONE.filter(([t, code]) => { const v = classifyLocation(t, DEFAULT); return v.verdict !== 'in' || !v.codes.includes(code) }).map(([t]) => JSON.stringify(t))
+  assert(disagree.length === 0, `and the storing rule keeps every one of them, credited to the same country (${disagree.length ? 'disagree: ' + disagree.join('; ') : 'no disagreement'})`)
+
+  const NAMES_NONE = ['Remote', 'Anywhere', 'Austin, TX', 'London, Ontario', 'London, ON', 'Tacoma, WA', 'Birmingham, AL', 'Manchester, NH', 'Wales, WI', 'Indianapolis, IN',
+    'Singapore', 'Dublin, Ireland', 'Hyderabad, Singapore', 'Sydney, Singapore', 'tacoma, wa', '']
+  const wrongNone = NAMES_NONE.filter(t => placeCountries(t) !== '').map(t => `${JSON.stringify(t)} -> ${JSON.stringify(placeCountries(t))}`)
+  assert(wrongNone.length === 0, `${NAMES_NONE.length} texts that name none of the four countries (remote, US and Canadian namesakes, other countries, empty) are read as no country${wrongNone.length ? ': ' + wrongNone.join('; ') : ''}`)
+  assert(placeCountries(null) === '' && placeCountries(undefined) === '' && placeCountries(12345) === '' && placeCountries({}) === '' && placeCountries(NaN) === '', 'a missing or non-text location is read as no country, never an error')
+
+  // a name two of the countries share is settled by what stands beside it
+  assert(placeCountries('Newcastle, UK') === 'GB' && placeCountries('Newcastle, NSW') === 'AU', 'Newcastle is Newcastle upon Tyne beside "UK" and Newcastle in New South Wales beside "NSW"')
+  assert(placeCountries('Perth, Scotland') === 'GB' && placeCountries('Perth, WA') === 'AU' && placeCountries('Perth') === 'AU', 'Perth is Scottish beside "Scotland", Australian beside "WA" and on its own')
+  // the text is read as the board wrote it: a two-letter code only counts in capitals beside a lower-case word
+  assert(placeCountries('Perth, WA') === 'AU' && placeCountries('Tacoma, WA') === '', '"WA" is Western Australia beside Perth and Washington beside Tacoma')
+  assert(placeCountries('LONDON, ON') === 'GB', 'known limit: a text written all in capitals cannot use its state code, so "LONDON, ON" is read as London (the storing rule keeps it too)')
+
+  // a text that lists places of several countries names all of them, always in the order India, Australia, UK, UAE
+  assert(placeCountries('London; Bengaluru') === 'IN,GB' && placeCountries('Bengaluru, India; London, UK') === 'IN,GB', 'two countries in one text: both are named, in the fixed order (India before the UK, whichever comes first in the text)')
+  assert(placeCountries('London and Dubai') === 'GB,AE' && placeCountries('Dubai & London') === 'GB,AE' && placeCountries('Sydney / London') === 'AU,GB' && placeCountries('Bengaluru | Pune | London') === 'IN,GB', 'a list split by "and", "&", "/" or "|" is read place by place')
+  assert(placeCountries('Dubai; London; Mumbai') === 'IN,GB,AE', 'three countries: all three, in the fixed order')
+  // a region whose NAME holds the word "and" is read whole (Release 23, after the independent review): it is one place, not the end of one and the start of another
+  assert(placeCountries('Tyne and Wear') === 'GB' && placeCountries('Tyne & Wear') === 'GB' && placeCountries('Tyne&Wear') === 'GB' && placeCountries('Jammu and Kashmir') === 'IN' && placeCountries('Dumfries and Galloway') === 'GB',
+    'Tyne and Wear, Dumfries and Galloway and Jammu and Kashmir are read as one place each, with or without "&" (the storing rule still splits them: a text with nothing else in it is not stored, as before)')
+  // a name that something beside it turns into a place of another country is not counted, even in a text that names places of two of ours
+  const DEMOTED = ['Birmingham, AL, Dubai, Mumbai', 'London, Ontario, Dubai, Mumbai', 'Tacoma, WA, Dubai, Mumbai', 'Sydney, Nova Scotia, Dubai, Mumbai', 'Perth Amboy, NJ, Dubai, Mumbai']
+  const wrongDemoted = DEMOTED.filter(t => placeCountries(t) !== 'IN,AE').map(t => `${JSON.stringify(t)} -> ${JSON.stringify(placeCountries(t))}`)
+  assert(wrongDemoted.length === 0, `${DEMOTED.length} texts that list Dubai and Mumbai after a US or Canadian look-alike (Birmingham, AL; London, Ontario ...) name India and the UAE only${wrongDemoted.length ? ': ' + wrongDemoted.join('; ') : ''}`)
+
+  // Release 23, after the independent review. A country the text names outright ("United Kingdom", "Australia", the code GB) settles the places beside it, whatever
+  // kind of name they are: "Penrith, Cumbria, United Kingdom" is Cumbria's Penrith, not the one in New South Wales, and "Sydney, New South Wales, Australia, APAC" is
+  // Sydney, not India (APAC stands for India only when nothing better is said). Only a CLEAR name (Mumbai, Dubai ...) stays beside a named country: there the text
+  // lists two places, as the storing rule already reads "Mumbai, Singapore".
+  const SETTLED = [
+    ['Penrith, Cumbria, United Kingdom', 'GB'], ['Croydon, Australia', 'AU'], ['Windsor, UK', 'GB'], ['Hove, Australia', 'AU'], ['Sydney, Scotland', 'GB'],
+    ['Sydney, New South Wales, Australia, APAC', 'AU'], ['Remote, Australia, APAC', 'AU'], ['Australia, APAC', 'AU'], ['India, APAC', 'IN'], ['APAC', 'IN'], ['Remote - EMEA', 'GB'],
+    ['Newcastle, GB', 'GB'], ['Perth, GB', 'GB'], ['Newcastle, AU', 'AU'],
+    ['Dubai, Mumbai, India', 'IN,AE'], ['India, UK', 'IN,GB'], ['Australia, India', 'IN,AU'],
+  ]
+  const wrongSettled = SETTLED.filter(([t, codes]) => placeCountries(t) !== codes).map(([t, codes]) => `${JSON.stringify(t)} -> ${JSON.stringify(placeCountries(t))} (wanted ${codes})`)
+  assert(wrongSettled.length === 0, `${SETTLED.length} texts that name a country outright are read as that country (a clear name beside it stays; anything else yields)${wrongSettled.length ? ': ' + wrongSettled.join('; ') : ''}`)
+  // ... and a "Name and Name" that is ONE region is not a list: the county of Newcastle is Tyne and Wear, the council area of Perth is Perth and Kinross
+  const WHOLE = [
+    ['Newcastle, Tyne and Wear', 'GB'], ['Newcastle, Tyne & Wear', 'GB'], ['Newcastle, Tyne and Wear, United Kingdom', 'GB'], ['Perth and Kinross', 'GB'], ['Perth and Kinross, Scotland, UK', 'GB'],
+    ['Perth &amp; Kinross', 'GB'],
+  ]
+  const wrongWhole = WHOLE.filter(([t, codes]) => placeCountries(t) !== codes).map(([t, codes]) => `${JSON.stringify(t)} -> ${JSON.stringify(placeCountries(t))} (wanted ${codes})`)
+  assert(wrongWhole.length === 0, `${WHOLE.length} texts with Tyne and Wear or Perth and Kinross are read as the UK, not as Newcastle or Perth in Australia${wrongWhole.length ? ': ' + wrongWhole.join('; ') : ''}`)
+  // "City, State": a name another country shares (Canterbury, Camden, Windsor ...), followed directly by a STATE of a different allowed country, is a place of that state
+  const QUALIFIED = [
+    ['Canterbury, NSW', 'AU'], ['Canterbury NSW', 'AU'], ['Camden, NSW', 'AU'], ['Kensington, New South Wales', 'AU'], ['Enfield, NSW', 'AU'], ['Greenwich, NSW', 'AU'], ['Chester, NSW', 'AU'],
+    ['Croydon, NSW', 'AU'], ['Windsor, Queensland', 'AU'], ['Hamilton, QLD', 'AU'], ['Camden South, Australia', 'AU'], ['Cardiff South, Australia', 'AU'], ['Blackburn South, Australia', 'AU'],
+    ['Leeds, Tasmania', 'AU'], ['Bristol, Western Australia', 'AU'], ['Salem, Maharashtra', 'IN'], ['Camden, Karnataka', 'IN'],
+  ]
+  const wrongQualified = QUALIFIED.filter(([t, codes]) => placeCountries(t) !== codes).map(([t, codes]) => `${JSON.stringify(t)} -> ${JSON.stringify(placeCountries(t))} (wanted ${codes})`)
+  assert(wrongQualified.length === 0, `${QUALIFIED.length} "City, State" texts whose city is shared with another country are read as the country of the state (Canterbury, NSW is Sydney's, not Kent's)${wrongQualified.length ? ': ' + wrongQualified.join('; ') : ''}`)
+  // ... but only a STATE does that: a clear CITY beside a name lists two places, and the same country's state changes nothing
+  const STILL_TWO = [
+    ['Mumbai, NSW', 'IN,AU'], ['Dubai, Queensland', 'AU,AE'], // a clear name is never turned into a place of the state beside it
+    ['Remote, GB, NSW', 'AU,GB'], // nor is a country code: the text names the UK AND a state of Australia
+    ['London, Dubai', 'GB,AE'], ['Dubai, London', 'GB,AE'], ['London, Mumbai', 'IN,GB'], ['Camden, Mumbai', 'IN,GB'], ['Sydney, Mumbai', 'IN,AU'], ['Perth, Dubai', 'AU,AE'], ['Pune, Perth', 'IN,AU'],
+    ['Canterbury, Kent', 'GB'], ['Canterbury, UK', 'GB'], ['Canterbury, Australia', 'AU'], ['Sydney, NSW', 'AU'], ['Perth, Western Australia', 'AU'], ['Camden, England', 'GB'],
+    ['Canterbury, Sydney, NSW', 'AU,GB'], // KNOWN LIMIT: only a state right after the name qualifies it, so the suburb-then-city form is read as both
+    ['London, Sydney NSW', 'AU,GB'], // ... which is also what keeps a list of a city and a suburb read as the two places it names
+  ]
+  const wrongTwo = STILL_TWO.filter(([t, codes]) => placeCountries(t) !== codes).map(([t, codes]) => `${JSON.stringify(t)} -> ${JSON.stringify(placeCountries(t))} (wanted ${codes})`)
+  assert(wrongTwo.length === 0, `${STILL_TWO.length} texts with a clear city, the state of the same country, or a country beside the name are read as before${wrongTwo.length ? ': ' + wrongTwo.join('; ') : ''}`)
+  // ... and the storing rule is untouched: it still credits "Canterbury, NSW" to both countries and keeps it, so nothing stored changes
+  const sc = classifyLocation('Canterbury, NSW', DEFAULT)
+  assert(sc.verdict === 'in' && sc.codes.includes('GB') && sc.codes.includes('AU'), 'the storing rule still keeps "Canterbury, NSW" and credits it to both countries (the search is the only reader that settles it)')
+  // the lists in the lexicon: every state is a clear name of its own country (the rule treats a state as a name nobody else has)
+  const stateNotClear = Object.entries(STATE_NAMES).flatMap(([code, list]) => list.filter(n => !(CLEAR_NAMES[code] || []).includes(n)).map(n => `${n} (${code})`))
+  assert(stateNotClear.length === 0, `every STATE_NAMES entry is also a CLEAR_NAMES entry of the same country${stateNotClear.length ? ': ' + stateNotClear.join(', ') : ''}`)
+  // the lists still work: "and" between two places is still the end of one and the start of the next
+  assert(placeCountries('Sydney and Melbourne') === 'AU' && placeCountries('London and Bengaluru') === 'IN,GB' && placeCountries('Perth and Dubai') === 'AU,AE' && placeCountries('Tyne and Wear and London') === 'GB' && placeCountries('Wear and Tyne') === '',
+    'a list split by "and" is still read place by place ("Perth and Dubai" is two places, "Tyne and Wear and London" is two, "Wear and Tyne" is none)')
+  // the storing rule is untouched by all of this: it keeps every text above that it kept before (and names no country the search does not)
+  const notKept = [...SETTLED, ...WHOLE].filter(([t]) => classifyLocation(t, DEFAULT).verdict !== 'in').map(([t]) => JSON.stringify(t))
+  assert(notKept.length === 0, `the storing rule keeps all of those texts (${notKept.length ? 'not kept: ' + notKept.join('; ') : 'all in'})`)
+  const beyond = SETTLED.filter(([t, codes]) => { const seen = classifyLocation(t, DEFAULT).codes; return codes.split(',').some(c => !seen.includes(c)) }).map(([t]) => JSON.stringify(t))
+  assert(beyond.length === 0, `and the search names no country that the storing rule did not see in them${beyond.length ? ': ' + beyond.join('; ') : ''}`)
+
+  // it does not look at the JOB_REGIONS setting: that decides what is STORED, a visitor can still ask for a country that is not stored
+  const indiaOnly = resolveRegionConfig({ JOB_REGIONS: 'IN' })
+  assert(classifyLocation('London, UK', indiaOnly).verdict === 'out' && placeCountries('London, UK') === 'GB', 'with only India stored the rule drops "London, UK", but placeCountries still says it is a text of the UK')
+
+  // a very long text is cut at 300 characters, like the storing rule: it can neither take time nor fill the memo
+  const long = 'Zzzxq '.repeat(20_000)
+  const t0 = performance.now()
+  let last = ''
+  for (let i = 0; i < 100; i++) last = placeCountries(`${i} ${long}`)
+  const ms = performance.now() - t0
+  assert(last === '' && ms < 300, `100 distinct texts of 120,000 characters are read in ${Math.round(ms)} ms (limit 300)`)
+  assert(placeCountries('Pune ' + long) === 'IN' && placeCountries(long + ' Pune') === '', 'a place named at the start of a very long text is found, one named after the first 300 characters is not read')
 }
 
 console.log(failures ? `\n${failures} FAILED` : '\nall job-region-policy checks passed')
