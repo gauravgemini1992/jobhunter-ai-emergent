@@ -248,6 +248,42 @@ deploy the previous commit.
 
 ---
 
+## 5f · Job listings: more employers, and the very large boards one at a time (Release 24)
+
+What it does: 45 more employer boards that hire in India, Australia, the UK and the UAE are read every hour (185 registry entries, 183 enabled), and the registry's very large boards (`"heavy": true`, an answer of
+5.5 MB or more) are read one at a time instead of four together, so their memory never adds up, while every other company keeps running four at a time (a heavy board that has to wait does not hold a worker: the
+free worker takes the next company). Two boards that have no role in the four countries (Carvana, DoorDash) are switched off. The quick-boards-first order
+of Release 19 (`JOB_INGESTION_ARCHITECTURE.md`, section 4b) ships with it. Design, the measurements and the limits: `JOB_INGESTION_ARCHITECTURE.md` (Release 24 section).
+
+| Setting (web service) | Default | Meaning |
+|---|---|---|
+| `COMPANY_SOURCE_HEAVY_LANE` | `1` | How many heavy boards may be read at the same time. `2` to `4` widens the lane; `off` / `0` / `false` / `no` removes it (heavy boards then run like any other, four at a time). A change of an environment variable restarts the service. |
+
+**Checks after a deploy** (Render logs of the web service):
+1. `[company-source] ingestion memory {...}`: `heavy_lane` shows `{ limit: 1, boards, passed_over, waited_ms }`: `boards` is the heavy boards handed to a worker (about 10 in a full run), `passed_over` how many of them found the lane full at
+   least once (up to 9 is normal) and `waited_ms` the time those spent waiting for their place, added up over the boards (ten boards queued behind each other add up; it is not a delay of the run, the other companies carry on meanwhile);
+   `peak_rss_mb` stays below the guard's soft line (358 MB) and `skipped_for_memory` is 0.
+2. `[company-source] ingestion queue {...}`: the first run after the deploy shows `never_attempted` of about 45 (the new boards go first), later runs 0; `cheap_first:true`.
+3. `[company-source] ingestion paging {...}`: `run_deadline.skipped_companies` stays 0 or small, `store.rows` grows by about 1,100 over the first pulls (it was 7,446 on 6 Nov; the cap is 36,000).
+4. A heavy board whose turn came after the run deadline's start margin is reported `skipped_run_deadline` (it is not started and the memory guard is not asked); if the same heavy boards are skipped every run, the lane is costing too much clock:
+   widen it to `2` (more memory at once) or switch a low-yield heavy board off.
+5. No `JavaScript heap out of memory` and no `server_failed` event for the web service.
+6. A run far longer than 240 s: a board's answer may have stopped halfway (the HTTP client gives up only after about 300 s, as it always did). The ordinary companies are not held up by it; the other heavy boards wait behind it.
+
+**Adding a board.** (1) The slug is the last part of the board's address (`jobs.lever.co/<slug>`, `job-boards.greenhouse.io/<slug>`, `jobs.ashbyhq.com/<slug>`). (2) `npm run verify:company-source -- greenhouse:<slug>:<Company name>` (several at once,
+or `--file list.txt`, where `#` starts a comment; add `--small-ok` for an India-first startup or an Australian or UAE employer, `--days N` (14 to 365) to change the 30-day window, `--json out.json` to keep the numbers); it asks the employer's API once per
+board (never a retry) and counts the roles the way the pull stores them, age window first and then the region rule: kept (placed in India, Australia, the UK or the UAE and inside the window), unplaced (stored, but no search by place finds them), too old, outside the regions. The command exits 0 when at least one board gave a verdict,
+1 when every board failed (usually the network), 2 for a mistake in the command. (3) Read the verdict: ADD adds it; ADD (heavy) adds it with `"heavy": true`; HOUSEHOLD, TOO HEAVY, RECRUITER, THIN,
+NONE and FAILED do not (a person can still decide for a HOUSEHOLD name). The verdict is a snapshot of one moment: a board already in the registry that reads THIN can stay while it costs next to nothing to read (Thoughtworks, 0.45 MB, moved from 5 kept roles to 2 within an hour on 6 Nov); one that reads NONE is read every hour for nothing and is switched off.
+The unnamed-clients check is a heuristic with known misses; if a board's roles look like somebody else's vacancies, read a few of them yourself. (4) Add the entry to `services/jobs/sources/registry.json` (company, domain, careers_url, ats_provider, `source_type: "direct"`, source_identifier, ingestion_adapter, enabled, `fortune500: null`,
+country, industry, startup, heavy) with the country, industry and startup flag taken from the company's own pages, then `npm run test:company-source-registry` and `npm run test:company-source-heavy-lane` and deploy. Workday and SmartRecruiters boards page their list and are checked in the browser, not by this command.
+
+**Bringing a switched-off board back.** Each one has a `disabled_reason` that says what brings it back (Carvana and DoorDash: the region rule widening to include the US). Set `enabled` to `true` and deploy.
+
+**Roll back without a deploy.** `COMPANY_SOURCE_HEAVY_LANE=off` removes the lane; `COMPANY_SOURCE_CHEAP_FIRST=off` puts the order of Release 17 back (and removes the urgent block). Removing a board is a registry change and so a deploy.
+
+---
+
 ## 6 · Monitoring Checklist
 
 | Signal | Target | Alert threshold | Where |
