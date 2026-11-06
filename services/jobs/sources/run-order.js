@@ -28,8 +28,33 @@
 // sync state), the order is exactly the order the caller passed in. The whole thing is a pure function plus a sync-state read;
 // it cannot fail a run (the caller wraps it) and it writes nothing.
 //
+// RELEASE 19 (Nov 2026) -- QUICK BOARDS FIRST. The live pulls of 4 Nov showed that "longest waiting first" alone is not enough
+// when the boards differ a thousandfold in cost: a Greenhouse, Lever or Ashby board is ONE request (a second or two), a Workday
+// or SmartRecruiters board pages its whole list and fetches up to 150 details (about a minute of a worker while it is being
+// filled for the first time). The 54 paging companies of the 140 waited longest, so they took all four workers for the whole run
+// deadline and the 86 quick boards behind them were never reached: the pulls started 62, 30 and 11 companies, memory and CPU
+// idle, because the clock was the limit. Among the overdue companies the QUICK ones therefore start first (longest-waiting first
+// inside the group), then the paging ones (longest-waiting first). The tax on the paging boards is bounded: the 86 quick boards
+// need about a minute of all four workers together, and a quick board that was attempted in the last pull is not overdue again
+// for one and a half pull intervals, so it cannot take that time twice in a row.
+// The caller says which companies page (`costOf`); without it the order is the one of Release 17.
+//
+// ...AND A SAFETY NET FOR THE PAGING ONES. If runs are cut very short (the memory guard serializing them, a slow employer, a
+// short deadline) the quick group can be larger than what one run reaches, and then the quick boards would be overdue again
+// before the paging ones ever got a turn: the paging companies would wait until the 48-hour backstop closed their roles. So a
+// company whose last attempt is KNOWN and older than URGENT_AFTER (24 hours by default, never less than twice the overdue age)
+// goes before everything, quick or paging, longest-waiting first. In normal running nobody is ever that old and the tier is
+// empty. A company that was never attempted has no age, so it cannot become urgent; what keeps it from waiting for ever is the
+// lead: the single longest-waiting paging company (a never-attempted one first) starts before the quick ones, which run beside
+// it on the other workers and are done within the minute it takes. So every pull that starts anything makes progress with the
+// paging group, and every paging company is reached within as many pulls as there are paging companies at the very worst.
+// Each block (urgent, lead, quick, paging) is spread by host on its own.
+//
 // SWITCH. COMPANY_SOURCE_OVERDUE_FIRST=off puts the run back to the plain rotated order. COMPANY_SOURCE_OVERDUE_AFTER_MS
 // (milliseconds) replaces the default threshold; it exists for the tests and the benchmark, nothing needs it in production.
+// COMPANY_SOURCE_CHEAP_FIRST=off keeps the overdue rule but puts quick and paging companies back into one list ordered by
+// waiting time only (the order of Release 17, and then there is no urgent tier either). COMPANY_SOURCE_URGENT_AFTER_H (hours)
+// replaces the 24 hours; off|0|false removes the urgent tier.
 
 import { resolveIngestEveryHours } from './pull-schedule.js'
 
@@ -45,6 +70,25 @@ export function resolveOverdueAfterMs(env = process.env) {
   const raw = String(env?.COMPANY_SOURCE_OVERDUE_AFTER_MS ?? '').trim()
   if (/^\d+(\.\d+)?$/.test(raw) && Number(raw) > 0) return Number(raw)
   return Math.round(OVERDUE_FACTOR * resolveIngestEveryHours(env) * HOUR_MS)
+}
+
+/** Do the quick companies start before the paging ones among the overdue? On unless COMPANY_SOURCE_CHEAP_FIRST is off|0|false. */
+export function resolveCheapFirst(env = process.env) {
+  const sw = String(env?.COMPANY_SOURCE_CHEAP_FIRST ?? '').trim().toLowerCase()
+  return !(sw === 'off' || sw === '0' || sw === 'false')
+}
+
+/** Hours after which a company with a KNOWN last attempt starts before everything else (the safety net under the quick-first rule). */
+export const URGENT_AFTER_HOURS = 24
+
+/** The age (ms) after which a known last attempt makes a company urgent; 0 = no urgent tier. Never below twice the overdue age,
+ * so the tier cannot swallow the overdue group at a short test threshold. Off with the overdue rule itself (overdueAfterMs 0). */
+export function resolveUrgentAfterMs(env = process.env, overdueAfterMs = 0) {
+  if (!(overdueAfterMs > 0)) return 0
+  const raw = String(env?.COMPANY_SOURCE_URGENT_AFTER_H ?? '').trim().toLowerCase()
+  if (raw === 'off' || raw === '0' || raw === 'false') return 0
+  const hours = /^\d+(\.\d+)?$/.test(raw) && Number(raw) > 0 ? Number(raw) : URGENT_AFTER_HOURS
+  return Math.max(Math.round(hours * HOUR_MS), 2 * overdueAfterMs)
 }
 
 /** The key one company's sync-state document is found under (the same pair ingestOne() writes it with). */
@@ -71,13 +115,19 @@ export async function loadLastAttempts(sync) {
  * @param {(index: number) => (number|null)} o.attemptedAtMs   when that company was last attempted (ms); null/undefined = never or unknown
  * @param {number} o.nowMs
  * @param {number} o.overdueAfterMs      0 or less = leave the order alone
+ * @param {number} [o.urgentAfterMs=0]   with `costOf`: a company whose last attempt is KNOWN and older than this goes before everything else
+ *                                       (never below `overdueAfterMs`); 0 or missing = no urgent tier
  * @param {(company: object) => string} [o.groupOf]  host group, for keeping same-host companies apart among the overdue ones
+ * @param {(company: object) => boolean} [o.costOf]  true = a company that pages its list (Workday, SmartRecruiters) and can take most of a run. With it
+ *                                                  the overdue companies start in four blocks: urgent, the one longest-waiting paging company
+ *                                                  (the lead), the quick ones (false), the rest of the paging ones (true), longest-waiting first
+ *                                                  inside each; without it there is one block (the order of Release 17)
  * @param {number} [o.avoidLast=3]       a company is not started right after others of its host while one of the last `avoidLast` starts is that host
  * @param {number} [o.lookahead]         how far down the longest-waiting list the spreading may look (default max(8, 2 x (avoidLast + 1)))
- * @returns {{ order: number[], overdue: number, never_attempted: number }}
+ * @returns {{ order: number[], overdue: number, never_attempted: number, urgent: number }}
  */
-export function overdueFirstOrder({ companies, baseOrder, attemptedAtMs, nowMs, overdueAfterMs, groupOf, avoidLast = DEFAULT_AVOID_LAST, lookahead }) {
-  const unchanged = { order: baseOrder, overdue: 0, never_attempted: 0 }
+export function overdueFirstOrder({ companies, baseOrder, attemptedAtMs, nowMs, overdueAfterMs, urgentAfterMs = 0, groupOf, costOf, avoidLast = DEFAULT_AVOID_LAST, lookahead }) {
+  const unchanged = { order: baseOrder, overdue: 0, never_attempted: 0, urgent: 0 }
   if (!Array.isArray(baseOrder) || baseOrder.length === 0) return unchanged
   if (!(overdueAfterMs > 0) || !Number.isFinite(nowMs) || typeof attemptedAtMs !== 'function') return unchanged
   const at = new Map()
@@ -90,16 +140,47 @@ export function overdueFirstOrder({ companies, baseOrder, attemptedAtMs, nowMs, 
   if (late.length === 0) return unchanged
   const never = late.filter(i => at.get(i) === null).length
   const key = i => (at.get(i) === null ? -Infinity : at.get(i))
+  // Release 19: when the caller says which companies page (costOf) the overdue ones start in four blocks, longest-waiting first
+  // inside each (a never-attempted company counts as the longest waiting):
+  //   0 urgent  a KNOWN last attempt older than urgentAfterMs, quick or paging;
+  //   1 lead    the single longest-waiting paging company: it starts first and the quick ones run beside it on the other workers,
+  //             so that every pull makes progress with the paging group however short the pull turns out (a never-attempted paging
+  //             company has no age and could otherwise stay behind the quick ones for ever when pulls are cut short);
+  //   2 quick   the rest of the quick ones;
+  //   3 paging  the rest of the paging ones.
+  // A costOf that throws counts the company as paging. Without costOf there is one block: the order of Release 17.
+  const tiered = typeof costOf === 'function'
+  const urgentCut = tiered && urgentAfterMs > 0 && Number.isFinite(urgentAfterMs) ? Math.max(urgentAfterMs, overdueAfterMs) : Infinity
+  const pages = i => { try { return costOf(companies[i]) ? 1 : 0 } catch { return 1 } }
+  const block = new Map(late.map(i => {
+    if (!tiered) return [i, 0]
+    const t = at.get(i)
+    return [i, t !== null && nowMs - t > urgentCut ? 0 : pages(i) ? 3 : 2]
+  }))
   // Array.prototype.sort is stable: companies with the same last attempt (all the never-attempted ones) keep their base order.
-  const sorted = [...late].sort((a, b) => { const x = key(a); const y = key(b); return x < y ? -1 : x > y ? 1 : 0 })
+  const byBlockThenAge = (a, b) => {
+    const ga = block.get(a); const gb = block.get(b)
+    if (ga !== gb) return ga - gb
+    const x = key(a); const y = key(b)
+    return x < y ? -1 : x > y ? 1 : 0
+  }
+  let sorted = [...late].sort(byBlockThenAge)
+  const urgent = tiered ? sorted.filter(i => block.get(i) === 0).length : 0
+  if (tiered && sorted.some(i => block.get(i) === 2)) { // only worth a block of its own when quick companies are ahead of it
+    const lead = sorted.find(i => block.get(i) === 3)
+    if (lead !== undefined) { block.set(lead, 1); sorted = [...late].sort(byBlockThenAge) }
+  }
   // When the overdue companies are already in the order the base order has them in (the first run: nobody was ever attempted),
   // that order is kept as it is: it is already spread.
   const alreadyInOrder = sorted.every((v, k) => v === late[k])
+  // Each block is spread on its own and the blocks are put one after the other: a block is worked through in order, and letting the
+  // look-ahead reach across the border would pull paging companies in between the last quick ones (each of which then waits for
+  // the paging ones to finish).
   const lateOrder = alreadyInOrder || typeof groupOf !== 'function'
     ? sorted
-    : spreadByHost(sorted, i => groupOf(companies[i]), avoidLast, lookahead)
+    : [0, 1, 2, 3].flatMap(g => spreadByHost(sorted.filter(i => block.get(i) === g), i => groupOf(companies[i]), avoidLast, lookahead))
   const lateSet = new Set(late)
-  return { order: [...lateOrder, ...baseOrder.filter(i => !lateSet.has(i))], overdue: late.length, never_attempted: never }
+  return { order: [...lateOrder, ...baseOrder.filter(i => !lateSet.has(i))], overdue: late.length, never_attempted: never, urgent }
 }
 
 /**

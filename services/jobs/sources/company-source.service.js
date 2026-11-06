@@ -42,7 +42,7 @@ import { resolveRegionConfig, jobRegionVerdict } from './job-region-policy.js'
 import { createDroppedRoleCache } from './region-dropped-cache.js' // roles dropped after their detail call are not fetched again for 24 hours
 import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
 import { createDetailBudget, resolveRunLimits } from './listing-window.js'
-import { overdueFirstOrder, resolveOverdueAfterMs, loadLastAttempts, syncKeyOfCompany } from './run-order.js'
+import { overdueFirstOrder, resolveOverdueAfterMs, resolveCheapFirst, resolveUrgentAfterMs, loadLastAttempts, syncKeyOfCompany } from './run-order.js'
 
 // Release 16 (Nov 2026): two rules decide that a role is no longer shown, and both live in their own
 // small files so they can be tested without a database --
@@ -403,22 +403,35 @@ export function createCompanySourceService({
     // memory guard or the deadline to stop every run partway, the same companies could go without again and again.
     // So the companies whose last attempt is older than one and a half pull intervals (never attempted counts as
     // oldest) go FIRST, the longest-waiting first; everyone else keeps the rotated order (run-order.js). Needs only the
-    // sync state; with none, or if it cannot be read, the order is exactly the rotated one.
+    // sync state; with none, or if it cannot be read, the order is exactly the rotated one. Release 19: among the
+    // overdue ones the quick boards (one request each) start before the paging ones (Workday, SmartRecruiters), which
+    // can hold a worker for a minute or more: on 4 Nov the paging ones took the whole run and 129 of 140 never started.
     let order = rotated
     const afterMs = overdueAfterMs ?? resolveOverdueAfterMs()
-    const queue = { overdue: 0, never_attempted: 0, overdue_after_h: afterMs > 0 ? Math.round(afterMs / 360_000) / 10 : null }
+    const cheapFirst = resolveCheapFirst()
+    // ...and under that, a safety net for the paging ones: a company whose last attempt is known and older than a day goes
+    // before everything (run-order.js), so short or degraded runs cannot leave them for the 48-hour backstop to close.
+    const urgentAfterMs = cheapFirst ? resolveUrgentAfterMs(process.env, afterMs) : 0
+    const queue = {
+      overdue: 0, never_attempted: 0, urgent: 0,
+      overdue_after_h: afterMs > 0 ? Math.round(afterMs / 360_000) / 10 : null,
+      urgent_after_h: urgentAfterMs > 0 ? Math.round(urgentAfterMs / 360_000) / 10 : null,
+      cheap_first: cheapFirst,
+    }
     if (afterMs > 0) {
       try {
         const attempts = await loadLastAttempts(await syncCol())
         if (attempts.size) {
           const picked = overdueFirstOrder({
-            companies, baseOrder: rotated, nowMs: Date.now(), overdueAfterMs: afterMs, groupOf: hostGroupOfCompany,
+            companies, baseOrder: rotated, nowMs: Date.now(), overdueAfterMs: afterMs, urgentAfterMs, groupOf: hostGroupOfCompany,
+            costOf: cheapFirst ? (c => !!listAwareSourceOf(c)) : undefined,
             avoidLast: Math.max(0, COMPANY_SOURCE_INGEST_CONCURRENCY - 1), // the others in flight while one starts
             attemptedAtMs: i => attempts.get(syncKeyOfCompany(companies[i])) ?? null,
           })
           order = picked.order
           queue.overdue = picked.overdue
           queue.never_attempted = picked.never_attempted
+          queue.urgent = picked.urgent
         }
       } catch { order = rotated } // never a reason not to ingest
     }
@@ -535,7 +548,7 @@ export function createCompanySourceService({
       }
       log(`[company-source] ingestion http ${JSON.stringify(http)}${http.rate_limited ? ` -- ${http.rate_limited} HTTP 429 from ${http.companies_rate_limited} companies` : ''}`)
       if (queue.overdue > 0) {
-        log(`[company-source] ingestion queue ${JSON.stringify(queue)} -- ${queue.overdue} companies had waited longer than ${queue.overdue_after_h} h since their last attempt (${queue.never_attempted} never) and started first`)
+        log(`[company-source] ingestion queue ${JSON.stringify(queue)} -- ${queue.overdue} companies had waited longer than ${queue.overdue_after_h} h since their last attempt (${queue.never_attempted} never) and started first${queue.cheap_first ? ', the quick boards before the paging ones' : ''}${queue.urgent ? `; ${queue.urgent} had waited longer than ${queue.urgent_after_h} h and went before everything` : ''}`)
       }
       if (paging.companies > 0 || paging.run_deadline.skipped_companies > 0) {
         const pnote = paging.run_deadline.skipped_companies ? ` -- RUN DEADLINE: ${paging.run_deadline.skipped_companies} COMPANIES NOT STARTED`

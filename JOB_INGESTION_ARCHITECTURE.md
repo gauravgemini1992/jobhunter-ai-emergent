@@ -215,6 +215,33 @@ stops after 60% of the companies: without the rule the same 40% are never pulled
 least every second pull (`test:company-source-run-order`, section F of `test:release17-real-mongo`).
 `COMPANY_SOURCE_OVERDUE_FIRST=off` switches it off; `COMPANY_SOURCE_OVERDUE_AFTER_MS` (tests, benchmark) sets the age.
 
+**4b. Quick boards first (Release 19).** The rule above orders the overdue companies by waiting time alone, and that is
+not enough when boards differ a thousandfold in cost. A Greenhouse, Lever or Ashby board is one request (a second or
+two); a Workday or SmartRecruiters board pages its list and, while it is being filled for the first time, fetches up to
+150 details (about a minute of a worker). On 4 Nov the live pulls started 62, 30 and then 11 of the 140 companies, with
+memory and CPU idle: the 54 paging companies had waited longest, took all four workers for the whole run deadline, and
+the 86 quick boards behind them were never reached. The clock, not memory, was the limit (about 8-10 requests a second
+in all). Among the overdue companies the order is now four blocks, longest-waiting first inside each (never attempted
+counts as longest): **urgent** (last attempt known and older than 24 h, quick or paging), the **lead** (the single
+longest-waiting paging company, so that every pull makes progress with the paging group whatever happens), the **quick**
+boards, the rest of the **paging** boards. Each block is spread by host on its own. The quick boards need about a minute
+of all four workers together and are not overdue again for 1.5 pull intervals, so the tax on the paging boards is
+bounded (about 6-9% fewer paging starts in the model below). The urgent block is the safety net: if runs are cut so short
+that the quick group alone fills them, a paging company that has been pulled before still cannot wait past a day (the
+48-hour backstop would close its roles). What it does not promise: a paging company that was *never* attempted has no age
+and can only rely on the lead (one per pull) while pulls stay that short; in a healthy run it starts within the first
+minute anyway.
+
+Model (`tests/jobs/company-source-run-order.mjs`, section F: 4 workers, a quick board 1.5 s and a paging board 65 s
+for ever, the worst case; real paging pulls get cheaper once a board is filled, because known roles cost no detail call):
+longest gap between two pulls of one board, Release 17 order against Release 19 order. Hourly pull, 240 s deadline:
+quick 4.9 h -> 2.0 h, paging 4.0 h -> 4.0 h. Three-hourly pull, 180 s deadline: quick 18 h -> 6 h, paging 15 h -> 18 h.
+Companies started per pull: 31-59 -> 93 and 25 on alternate pulls (hourly). Pulls cut to 30 companies: paging boards that
+were pulled before stay within about a day (27 h), quick 15 h (Release 17 order: 21 h and 18 h, evenly).
+`COMPANY_SOURCE_CHEAP_FIRST=off` puts the order of Release 17 back (and there is then no urgent block);
+`COMPANY_SOURCE_URGENT_AFTER_H` (hours, default 24, never less than twice the overdue age; `off` removes the block).
+The `ingestion queue` line and the run result's `queue` block now also carry `urgent`, `urgent_after_h`, `cheap_first`.
+
 **5. How long the memory guard waits** (`memory-guard.js`, `resolveRunLimits()` in `listing-window.js`). The web
 service has 512 MiB. When the process is already large (its resting size is above 70% of the limit, which is normal on
 a long-lived instance because V8 and glibc keep freed pages), the guard starts companies one at a time, and a new
@@ -255,8 +282,12 @@ run result `listings`, `details_fetched`, `details_skipped`, `partial`; the run 
   140, 69, 140, 73, 75 (neither), with companies waiting three pulls. Fake employers are not real ones, so read this as
   the shape of the behaviour, not as a forecast. On the live instance watch `ingestion paging` (`run_deadline`),
   `ingestion queue` and `ingestion memory` (`skipped_for_memory`, `throttled`, peak RSS and heap). If pulls stay
-  partial run after run, a company's refresh stretches from 3 hours to 6 or 9, and the remedy is a bigger instance,
-  not code.
+  partial run after run, a company's refresh stretches from 3 hours to 6 or 9.
+  **Correction (4 Nov, live):** the first live pulls were limited by the clock, not by memory (peak 251 MB against the
+  guard's 358 MB, CPU about 4%): four workers, about 8-10 requests a second, a paging board worth about a minute of a
+  worker while it is first filled. The remedy is not a bigger instance. It is (1) the quick-first order (4b), (2) while
+  the first fill is under way, `INGEST_EVERY_HOURS=1` and a longer `COMPANY_SOURCE_RUN_DEADLINE_MS` (240000, the cron
+  call is cut off at 280 s), then back to 3 hours once every board refreshes within one pull.
 
 Tests: `test:http-retry`, `test:listing-window`, `test:company-source-paging`, `test:company-source-run-order` (the
 queue rule, including a deterministic starvation campaign), `test:release17-real-mongo` (the whole flow against a real

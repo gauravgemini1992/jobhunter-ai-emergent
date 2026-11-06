@@ -13,7 +13,10 @@
 //   D. ingestAll() on the real registry (in-memory database): the production default threshold with seeded ages, the sync state is
 //      read once, results still come back in registry order, nothing is written for ordering, every failure path keeps the old order
 //   E. starvation: a run that always stops after 60% of the companies, with and without the rule
+//   F. Release 19 -- quick boards first: the two switches, the four blocks (urgent, lead, quick, paging) of the pure rule, a randomized
+//      property check, ingestAll() on the real registry (default on, the switches), and a model of whole pulls (4 workers, slot-seconds)
 //
+// A to E pin the order of Release 17 (COMPANY_SOURCE_CHEAP_FIRST=off while they run); F runs with the Release 19 defaults.
 // Fully offline: global.fetch is stubbed (every board is empty), the database is the in-memory stand-in, the guard is a stub.
 // Run with: node tests/jobs/company-source-run-order.mjs
 
@@ -22,8 +25,10 @@ process.env.COMPANY_SOURCE_HOST_SPACING_MS = '0'
 delete process.env.COMPANY_SOURCE_OVERDUE_FIRST
 delete process.env.COMPANY_SOURCE_OVERDUE_AFTER_MS
 delete process.env.INGEST_EVERY_HOURS
+delete process.env.COMPANY_SOURCE_CHEAP_FIRST
+delete process.env.COMPANY_SOURCE_URGENT_AFTER_H
 
-const { overdueFirstOrder, spreadByHost, resolveOverdueAfterMs, loadLastAttempts, syncKeyOfCompany, OVERDUE_FACTOR, DEFAULT_AVOID_LAST } = await import('../../services/jobs/sources/run-order.js')
+const { overdueFirstOrder, spreadByHost, resolveOverdueAfterMs, resolveCheapFirst, resolveUrgentAfterMs, URGENT_AFTER_HOURS, loadLastAttempts, syncKeyOfCompany, OVERDUE_FACTOR, DEFAULT_AVOID_LAST } = await import('../../services/jobs/sources/run-order.js')
 const { interleavedOrder, hostGroupOfCompany } = await import('../../services/jobs/sources/http-retry.js')
 const { createCompanySourceService } = await import('../../services/jobs/sources/company-source.service.js')
 const { FakeDb, FakeCollection } = await import('../_support/fake-mongo.mjs')
@@ -214,7 +219,8 @@ const run = (times, over = {}) => overdueFirstOrder({ companies: companies12, ba
 }
 
 // ------------------------------------------------------------------------------------------ D + E. ingestAll(): real registry
-global.fetch = async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ jobs: [], content: [], jobPostings: [], total: 0 }), text: async () => '' })
+process.env.COMPANY_SOURCE_CHEAP_FIRST = 'off' // D and E are about the order of Release 17; F below runs with the Release 19 defaults
+global.fetch =async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ jobs: [], content: [], jobPostings: [], total: 0 }), text: async () => '' })
 const stopAfter = k => {
   let n = 0
   return {
@@ -354,6 +360,257 @@ const registryOf = svc => svc.listRegistry().filter(c => c.enabled)
   }
   const bound = Math.ceil(N / K) + 1
   assert(worstGap <= bound + 0, `E4: no company ever waited more than ${worstGap} runs between two pulls (bound ${bound}; ceil(${N}/${K}) = ${Math.ceil(N / K)} plus the first run)`)
+}
+
+// ------------------------------------------------------------------------------------------ F. Release 19: quick boards first
+delete process.env.COMPANY_SOURCE_CHEAP_FIRST // the Release 19 defaults from here on
+
+// F1/F2: the two switches
+{
+  assert(resolveCheapFirst({}) === true && ['on', '1', 'true', 'yes', ''].every(v => resolveCheapFirst({ COMPANY_SOURCE_CHEAP_FIRST: v }) === true), 'F1: the quick-first rule is on by default and for any value but off|0|false')
+  assert(['off', 'OFF', ' Off ', '0', 'false', 'FALSE'].every(v => resolveCheapFirst({ COMPANY_SOURCE_CHEAP_FIRST: v }) === false), 'F1: COMPANY_SOURCE_CHEAP_FIRST=off|0|false switches it off')
+  assert(resolveCheapFirst(undefined) === true && resolveCheapFirst(null) === true, 'F1: a missing env object is the default (on)')
+  assert(URGENT_AFTER_HOURS === 24 && resolveUrgentAfterMs({}, 4.5 * HOUR) === 24 * HOUR && resolveUrgentAfterMs({}, 1.5 * HOUR) === 24 * HOUR, 'F2: the urgent age is 24 hours by default (for 3-hourly and hourly pulls alike)')
+  assert(resolveUrgentAfterMs({}, 36 * HOUR) === 72 * HOUR && resolveUrgentAfterMs({ COMPANY_SOURCE_URGENT_AFTER_H: '2' }, 4.5 * HOUR) === 9 * HOUR, 'F2: it is never less than twice the overdue age (24-hour pull -> 72 h; "2" hours with a 4.5-hour overdue age -> 9 h)')
+  assert(resolveUrgentAfterMs({ COMPANY_SOURCE_URGENT_AFTER_H: '12' }, 4.5 * HOUR) === 12 * HOUR && resolveUrgentAfterMs({ COMPANY_SOURCE_URGENT_AFTER_H: '30.5' }, 4.5 * HOUR) === 30.5 * HOUR, 'F2: COMPANY_SOURCE_URGENT_AFTER_H (hours) replaces the 24')
+  assert(['abc', '-5', '', ' ', '1e3', 'NaN', 'yes'].every(v => resolveUrgentAfterMs({ COMPANY_SOURCE_URGENT_AFTER_H: v }, 4.5 * HOUR) === 24 * HOUR), 'F2: a garbage or negative value is ignored (24 h)')
+  assert(['off', 'OFF', '0', 'false'].every(v => resolveUrgentAfterMs({ COMPANY_SOURCE_URGENT_AFTER_H: v }, 4.5 * HOUR) === 0), 'F2: off|0|false removes the urgent tier (0)')
+  assert(resolveUrgentAfterMs({}, 0) === 0 && resolveUrgentAfterMs({}, undefined) === 0 && resolveUrgentAfterMs(undefined, 4.5 * HOUR) === 24 * HOUR, 'F2: with the overdue rule itself off there is no urgent tier; a missing env object is the default')
+}
+
+// F3-F6: the pure rule. Companies 0-6 page (wd1, wd5); 7-11 are quick (sr, gh).
+{
+  const PAGING = c => c.group === 'wd1' || c.group === 'wd5'
+  const runF = (times, over = {}) => overdueFirstOrder({ companies: companies12, baseOrder: base12, attemptedAtMs: i => times[i] ?? null, nowMs: NOW, overdueAfterMs: AFTER, costOf: PAGING, ...over })
+  const ages = h => Object.fromEntries(Object.entries(h).map(([i, v]) => [i, v === null ? null : agoH(v)]))
+  const pagingOld = ages({ 0: 40, 1: 39, 2: 38, 3: 37, 4: 36, 5: 35, 6: 34, 7: 10, 8: 9, 9: 8, 10: 7, 11: 6 })
+
+  const f3 = runF(pagingOld)
+  assert(same(f3.order, [0, 7, 8, 9, 10, 11, 1, 2, 3, 4, 5, 6]) && f3.overdue === 12 && f3.urgent === 0 && f3.never_attempted === 0,
+    `F3: all overdue, the paging ones 25+ hours older: the longest-waiting paging company (the lead) starts first, then ALL the quick ones (longest-waiting first), then the other paging ones: ${f3.order.join(',')}`)
+  const f3old = runF(pagingOld, { costOf: undefined })
+  assert(same(f3old.order, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) && f3old.urgent === 0, 'F3: without costOf the order is the one of Release 17 (longest-waiting first: all the paging ones, then the quick ones)')
+
+  const f3b = runF({ ...pagingOld, 11: null, 5: null })
+  assert(same(f3b.order, [5, 11, 7, 8, 9, 10, 0, 1, 2, 3, 4, 6]) && f3b.never_attempted === 2,
+    `F3: a never-attempted company heads its own block: the never-attempted paging company is the lead, the never-attempted quick one is the first quick one: ${f3b.order.join(',')}`)
+  const f3c = runF({ ...pagingOld, 2: agoH(3), 9: agoH(3) })
+  assert(same(f3c.order.slice(0, 10), [0, 7, 8, 10, 11, 1, 3, 4, 5, 6]) && same(f3c.order.slice(10), base12.filter(i => i === 2 || i === 9)) && f3c.overdue === 10,
+    'F3: companies that are not overdue stay behind all of them, in the order they had');
+
+  // F4: the urgent block
+  const mixed = ages({ 0: 12, 1: 14, 2: 16, 3: 30, 4: 26, 5: 18, 6: 20, 7: 10, 8: 9, 9: 8, 10: 7, 11: 6 })
+  const u1 = runF(mixed, { urgentAfterMs: 24 * HOUR })
+  assert(same(u1.order, [3, 4, 6, 7, 8, 9, 10, 11, 5, 2, 1, 0]) && u1.urgent === 2, `F4: the two paging companies that waited more than 24 h (30 h, 26 h) go before everything; then the lead (20 h), the quick ones, the other paging ones: ${u1.order.join(',')}`)
+  const u0 = runF(mixed)
+  assert(same(u0.order, [3, 7, 8, 9, 10, 11, 4, 6, 5, 2, 1, 0]) && u0.urgent === 0, 'F4: no urgentAfterMs -> no urgent block (the lead is simply the longest-waiting paging company)')
+  const uNever = runF({ ...mixed, 0: null }, { urgentAfterMs: 24 * HOUR })
+  assert(same(uNever.order, [3, 4, 0, 7, 8, 9, 10, 11, 6, 5, 2, 1]) && uNever.urgent === 2, 'F4: a never-attempted company has no age and is not urgent; it is the lead')
+  const uQuick = runF({ ...mixed, 8: agoH(40) }, { urgentAfterMs: 24 * HOUR })
+  assert(same(uQuick.order, [8, 3, 4, 6, 7, 9, 10, 11, 5, 2, 1, 0]) && uQuick.urgent === 3, 'F4: a QUICK company that waited more than 24 h is urgent too (longest-waiting first among the urgent ones)')
+  const uEdge = runF({ ...mixed, 3: NOW - 24 * HOUR, 4: NOW - 24 * HOUR - 1 }, { urgentAfterMs: 24 * HOUR })
+  assert(uEdge.urgent === 1 && uEdge.order[0] === 4 && uEdge.order[1] === 3, 'F4: exactly 24 h is not urgent, 24 h and one millisecond is (and the 24-hour one is then the lead)')
+  const uClamp = runF(pagingOld, { urgentAfterMs: 1 * HOUR })
+  assert(uClamp.urgent === 12 && same(uClamp.order, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]), 'F4: an urgent age below the overdue age counts as the overdue age: every overdue company is urgent and the order is longest-waiting first')
+  const uNoCost = runF(mixed, { costOf: undefined, urgentAfterMs: 24 * HOUR })
+  assert(uNoCost.urgent === 0 && same(uNoCost.order, [3, 4, 6, 5, 2, 1, 0, 7, 8, 9, 10, 11]), 'F4: without costOf there is no urgent block either: the order of Release 17')
+  const thrower = runF(pagingOld, { costOf: c => { if (c.company === 'C8') throw new Error('boom'); return PAGING(c) } })
+  assert(same(thrower.order, [0, 7, 9, 10, 11, 1, 2, 3, 4, 5, 6, 8]), 'F4: a costOf that throws counts that company as paging (C8 goes to the end with the paging ones)')
+
+  // F5: the lead only exists to get ahead of quick companies
+  const onlyPaging = runF(ages({ 0: 40, 1: 39, 2: 38, 3: 37, 4: 36, 5: 35, 6: 34, 7: 3, 8: 3, 9: 3, 10: 3, 11: 3 }))
+  assert(same(onlyPaging.order, [0, 1, 2, 3, 4, 5, 6, ...base12.filter(i => i >= 7)]) && onlyPaging.overdue === 7, 'F5: only paging companies overdue -> simply longest-waiting first')
+  const onlyQuick = runF(ages({ 0: 3, 1: 3, 2: 3, 3: 3, 4: 3, 5: 3, 6: 3, 7: 10, 8: 9, 9: 8, 10: 7, 11: 6 }))
+  assert(same(onlyQuick.order, [7, 8, 9, 10, 11, ...base12.filter(i => i <= 6)]) && onlyQuick.overdue === 5, 'F5: only quick companies overdue -> longest-waiting first, no lead')
+
+  // F6: each block is spread by host on its own: the look-ahead does not reach across a border
+  const withHosts = runF(pagingOld, { groupOf })
+  assert(isPermutation(withHosts.order, 12) && PAGING(companies12[withHosts.order[0]]) && same([...withHosts.order.slice(1, 6)].sort((a, b) => a - b), [7, 8, 9, 10, 11]) && same([...withHosts.order.slice(6)].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6]),
+    `F6: with host spreading on, the lead is first, the five quick companies are still together right behind it, and the other paging ones follow: ${withHosts.order.join(',')}`)
+  const tail = runF(ages({ 0: 40, 1: 39, 2: 38, 3: 37, 4: 36, 5: 35, 6: 34, 9: 10, 10: 9, 11: 8, 7: 3, 8: 3 }), { groupOf })
+  assert(same(tail.order.slice(1, 4), [9, 10, 11]), `F6: three quick companies of ONE host (gh) are not interleaved with paging ones of other hosts (that would hold the last quick ones back for a minute each): ${tail.order.join(',')}`)
+}
+
+// F7: a randomized property check of the four blocks
+{
+  let seedF = 777
+  const rndF = () => { seedF = (seedF * 1664525 + 1013904223) % 4294967296; return seedF / 4294967296 }
+  let bad = 0
+  let why = ''
+  const trials = 500
+  for (let t = 0; t < trials; t++) {
+    const n = 1 + Math.floor(rndF() * 90)
+    const nGroups = 1 + Math.floor(rndF() * 6)
+    const cs = Array.from({ length: n }, (_, i) => ({ company: `R${i}`, group: `g${Math.floor(rndF() * nGroups)}`, pages: rndF() < 0.4 }))
+    const base = interleavedOrder(cs, groupOf)
+    const rot = Math.floor(rndF() * n)
+    const baseOrder = [...base.slice(rot), ...base.slice(0, rot)]
+    const times = cs.map(() => { const x = rndF(); return x < 0.15 ? null : x < 0.2 ? NOW + HOUR : NOW - rndF() * 60 * HOUR })
+    const after = (0.5 + rndF() * 6) * HOUR
+    const urgentMs = rndF() < 0.3 ? 0 : (1 + rndF() * 40) * HOUR
+    const useGroups = rndF() < 0.5
+    const r = overdueFirstOrder({ companies: cs, baseOrder, attemptedAtMs: i => times[i], nowMs: NOW, overdueAfterMs: after, urgentAfterMs: urgentMs, groupOf: useGroups ? groupOf : undefined, costOf: c => c.pages })
+    const isLate = i => times[i] === null || NOW - times[i] > after
+    const cut = urgentMs > 0 ? Math.max(urgentMs, after) : Infinity
+    const isUrgent = i => times[i] !== null && NOW - times[i] > cut
+    const age = i => (times[i] === null ? Infinity : NOW - times[i])
+    const late = baseOrder.filter(isLate)
+    const oldestFirst = (a, b) => age(b) - age(a) || late.indexOf(a) - late.indexOf(b) // (Infinity - Infinity is NaN: falls through to the base order)
+    const urgentB = late.filter(isUrgent).sort(oldestFirst)
+    const restL = late.filter(i => !isUrgent(i))
+    const quickB = restL.filter(i => !cs[i].pages).sort(oldestFirst)
+    const pagingAll = restL.filter(i => cs[i].pages).sort(oldestFirst)
+    const hasLead = quickB.length > 0 && pagingAll.length > 0
+    const leadB = hasLead ? [pagingAll[0]] : []
+    const pagingB = hasLead ? pagingAll.slice(1) : pagingAll
+    const blocks = [urgentB, leadB, quickB, pagingB]
+    const fail = m => { if (!why) why = `trial ${t}: ${m}`; bad++ }
+    if (!isPermutation(r.order, n)) { fail('not a permutation'); continue }
+    if (r.overdue !== late.length || r.urgent !== urgentB.length || r.never_attempted !== late.filter(i => times[i] === null).length) { fail('wrong counts'); continue }
+    if (!same(r.order.slice(late.length), baseOrder.filter(i => !isLate(i)))) { fail('the companies that are not overdue changed order or place'); continue }
+    let pos = 0
+    let blockOk = true
+    for (const b of blocks) {
+      const got = r.order.slice(pos, pos + b.length)
+      pos += b.length
+      if (!useGroups) { if (!same(got, b)) blockOk = false; continue }
+      if (!same([...got].sort((x, y) => x - y), [...b].sort((x, y) => x - y))) { blockOk = false; continue }
+      const reach = Math.max(8, 2 * (DEFAULT_AVOID_LAST + 1))
+      if (Math.max(0, ...got.map((i, p) => b.indexOf(i) - p)) > reach - 1) blockOk = false
+      for (const g of new Set(cs.map(c => c.group))) if (!same(got.filter(i => cs[i].group === g), b.filter(i => cs[i].group === g))) blockOk = false
+    }
+    if (!blockOk) fail(useGroups ? 'a block is not a host-spread permutation of its strict order' : 'the blocks are not exactly urgent, lead, quick, paging (longest-waiting first)')
+  }
+  assert(bad === 0, `F7: ${trials} random queues (1-90 companies, 1-6 hosts, 40% paging, never-attempted, future timestamps, any thresholds, host spreading on and off): counts right, the not-overdue ones untouched, and the head is exactly urgent / lead / quick / paging, longest-waiting first (host-spread inside each block: same-host order kept, nobody moved forward more than the look-ahead) (${bad} violations${why ? '; first: ' + why : ''})`)
+}
+
+// F8: ingestAll() on the real registry
+{
+  const registry = registryOf(createCompanySourceService({ getDb: async () => new FakeDb() }))
+  const N = registry.length
+  const isPaging = c => c.ats_provider === 'workday' || c.ats_provider === 'smartrecruiters'
+  const paging = registry.filter(isPaging)
+  const quick = registry.filter(c => !isPaging(c))
+  const P = paging.length
+  const Q = quick.length
+  const pagingNames = new Set(paging.map(c => c.company))
+  const quickNames = new Set(quick.map(c => c.company))
+  assert(P >= 20 && Q >= 20 && P + Q === N, `F8: the registry holds ${Q} quick and ${P} paging companies`)
+  const docsFor = (agePaging, ageQuick, skip = () => false) => registry.filter(c => !skip(c)).map(c => ({ company: c.company, source_identifier: c.source_identifier, ats_provider: c.ats_provider, last_attempted_sync: iso(Date.now() - (isPaging(c) ? agePaging : ageQuick) * HOUR) }))
+  const go = async (docs, k, env = {}) => {
+    const saved = {}
+    for (const [key, v] of Object.entries(env)) { saved[key] = process.env[key]; process.env[key] = v }
+    try {
+      const logs = []
+      const db = new FakeDb({ company_source_sync_state: docs })
+      const svc = createCompanySourceService({ getDb: async () => db, createGuard: () => stopAfter(k), log: l => logs.push(l), windowNow: () => PINNED })
+      const started = probe(svc)
+      const res = await svc.ingestAll()
+      return { started, res, logs }
+    } finally { for (const [key, v] of Object.entries(saved)) { if (v === undefined) delete process.env[key]; else process.env[key] = v } }
+  }
+
+  // default: everybody overdue, the paging ones 12 hours older (the situation of 4 Nov)
+  const s1 = await go(docsFor(20, 8), 1 + Q)
+  assert(pagingNames.has(s1.started[0]) && s1.started.slice(1).every(n => quickNames.has(n)) && new Set(s1.started.slice(1)).size === Q && s1.started.length === 1 + Q,
+    `F8: by default the lead (one paging company) starts first and then ALL ${Q} quick companies, although every paging company has waited 12 hours longer`)
+  const q1 = s1.res.queue
+  assert(q1.overdue === N && q1.never_attempted === 0 && q1.urgent === 0 && q1.cheap_first === true && q1.overdue_after_h === 4.5 && q1.urgent_after_h === 24, `F8: and the run reports it: ${JSON.stringify(q1)}`)
+  const line1 = s1.logs.find(l => l.includes('ingestion queue'))
+  assert(line1 && line1.includes('the quick boards before the paging ones') && !line1.includes('went before everything'), 'F8: the "ingestion queue" line says the quick boards go first (and nothing urgent)')
+
+  // the switch: the order of Release 17 (the paging ones, being older, fill the first places)
+  const sOff = await go(docsFor(20, 8), P, { COMPANY_SOURCE_CHEAP_FIRST: 'off' })
+  const pagingInFirstP = sOff.started.filter(n => pagingNames.has(n)).length
+  assert(pagingNames.has(sOff.started[0]) && pagingInFirstP >= P - 7 && sOff.started.length === P, `F8: COMPANY_SOURCE_CHEAP_FIRST=off: the first ${P} places are (nearly) all paging companies, as in Release 17 (${pagingInFirstP} of ${P}); the quick ones wait behind them`)
+  assert(sOff.res.queue.cheap_first === false && sOff.res.queue.urgent === 0 && sOff.res.queue.urgent_after_h === null && !sOff.logs.some(l => l.includes('quick boards before')), 'F8: and the report says the rule is off, with no urgent tier')
+
+  // urgent: the paging ones have waited 30 hours
+  const s2 = await go(docsFor(30, 8), P)
+  assert(s2.started.length === P && s2.started.every(n => pagingNames.has(n)) && s2.res.queue.urgent === P, `F8: paging companies that waited 30 hours (more than 24) are urgent and start before the quick ones: the first ${P} starts are exactly them`)
+  assert(s2.logs.find(l => l.includes('ingestion queue'))?.includes('went before everything'), 'F8: and the line says so')
+  const s3 = await go(docsFor(13, 8), P, { COMPANY_SOURCE_URGENT_AFTER_H: '12' })
+  assert(s3.started.every(n => pagingNames.has(n)) && s3.res.queue.urgent === P && s3.res.queue.urgent_after_h === 12, 'F8: COMPANY_SOURCE_URGENT_AFTER_H=12 makes 13-hour-old paging companies urgent')
+  const s4 = await go(docsFor(30, 8), 1 + Q, { COMPANY_SOURCE_URGENT_AFTER_H: 'off' })
+  assert(pagingNames.has(s4.started[0]) && s4.started.slice(1).every(n => quickNames.has(n)) && s4.res.queue.urgent === 0 && s4.res.queue.urgent_after_h === null, 'F8: COMPANY_SOURCE_URGENT_AFTER_H=off: no urgent block (lead, then the quick ones), nothing counted')
+
+  // never attempted paging companies (no sync document at all) are the lead and then wait behind the quick ones
+  const s5 = await go(docsFor(0, 8, isPaging), 1 + Q)
+  assert(pagingNames.has(s5.started[0]) && s5.started.slice(1).every(n => quickNames.has(n)) && s5.res.queue.never_attempted === P && s5.res.queue.urgent === 0, `F8: ${P} paging companies never attempted: one of them is the lead, the ${Q} overdue quick ones follow, the other never-attempted paging ones come after (not urgent: no age)`)
+  assert(s1.res.companies.length === N && same(s1.res.companies.map(c => c.company), registry.map(c => c.company)), 'F8: results still come back in registry order')
+}
+
+// F9: a model of whole pulls: 4 workers, slot-seconds (a quick board 1.5 s, a paging board 65 s: the cost of a board being filled for the
+// first time, kept for ever here, which is the worst case), the order of Release 17 against the order of Release 19
+{
+  function simulatePulls({ cadenceH, deadlineS, hours, mode, maxStarts = Infinity, workers = 4 }) {
+    const cs = []
+    const add = (count, group, pages) => { for (let i = 0; i < count; i++) cs.push({ company: `${group}-${i}`, group, pages }) }
+    add(47, 'greenhouse', false); add(21, 'lever', false); add(18, 'ashby', false)
+    add(15, 'wd5', true); add(8, 'wd1', true); add(6, 'wd3', true); add(2, 'wd12', true); add(2, 'wd108', true); add(21, 'smartrecruiters', true)
+    const n = cs.length
+    const spread = interleavedOrder(cs, groupOf)
+    const t0 = 1_800_000_000_000
+    const last = new Array(n).fill(null)
+    const times = cs.map(() => [])
+    const overdueAfterMs = Math.round(OVERDUE_FACTOR * cadenceH * HOUR)
+    const urgentAfterMs = mode === 'r19' ? resolveUrgentAfterMs({}, overdueAfterMs) : 0
+    const steps = Math.floor(hours / cadenceH)
+    const perPull = []
+    for (let p = 0; p < steps; p++) {
+      const T = t0 + p * cadenceH * HOUR
+      const shift = (p * 7) % n
+      const rotated = [...spread.slice(shift), ...spread.slice(0, shift)]
+      // like ingestAll(): with no attempt known at all (the very first pull) the rotated order is used as it is
+      const order = last.every(x => x === null) ? rotated
+        : overdueFirstOrder({ companies: cs, baseOrder: rotated, attemptedAtMs: i => last[i], nowMs: T, overdueAfterMs, urgentAfterMs, groupOf, costOf: mode === 'r19' ? (c => c.pages) : undefined, avoidLast: workers - 1 }).order
+      const free = new Array(workers).fill(T)
+      const deadlineAt = T + deadlineS * 1000
+      const margin = Math.min(5000, Math.floor(deadlineS * 100))
+      let started = 0
+      for (const idx of order) {
+        if (started >= maxStarts) break
+        let w = 0
+        for (let k = 1; k < workers; k++) if (free[k] < free[w]) w = k
+        if (free[w] >= deadlineAt - margin) break
+        last[idx] = free[w]
+        times[idx].push(free[w])
+        free[w] += (cs[idx].pages ? 65 : 1.5) * 1000
+        started++
+      }
+      perPull.push(started)
+    }
+    const end = t0 + steps * cadenceH * HOUR
+    const gapH = pred => { let g = 0; cs.forEach((c, i) => { if (!pred(c)) return; const ts = [...times[i], end]; for (let k = 1; k < ts.length; k++) g = Math.max(g, (ts[k] - ts[k - 1]) / HOUR) }); return g }
+    const firstH = pred => { let g = 0; cs.forEach((c, i) => { if (pred(c)) g = Math.max(g, ((times[i][0] ?? end) - t0) / HOUR) }); return g }
+    return { perPull, quickGap: gapH(c => !c.pages), pagingGap: gapH(c => c.pages), quickFirst: firstH(c => !c.pages), pagingFirst: firstH(c => c.pages), attempts: (pred) => cs.reduce((s, c, i) => s + (pred(c) ? times[i].length : 0), 0) }
+  }
+  const fmt = x => Math.round(x * 10) / 10
+  const run = (mode, cadenceH, deadlineS, hours, maxStarts) => simulatePulls({ cadenceH, deadlineS, hours, mode, maxStarts })
+
+  for (const [cadenceH, deadlineS, hours] of [[1, 240, 96], [3, 180, 144]]) {
+    const off = run('off', cadenceH, deadlineS, hours)
+    const r17 = run('r17', cadenceH, deadlineS, hours)
+    const r19 = run('r19', cadenceH, deadlineS, hours)
+    const label = `${cadenceH}-hourly pull, ${deadlineS} s deadline, ${hours} h`
+    console.log(`   model (${label}): longest gap between two pulls -- Release 17 quick ${fmt(r17.quickGap)} h / paging ${fmt(r17.pagingGap)} h; Release 19 quick ${fmt(r19.quickGap)} h / paging ${fmt(r19.pagingGap)} h; companies started in pulls 2-7: R17 ${r17.perPull.slice(1, 7).join(',')} R19 ${r19.perPull.slice(1, 7).join(',')}`)
+    assert(r19.quickGap <= 2 * cadenceH + 0.1, `F9: ${label}: with the new order no quick board goes more than two pull intervals without a pull (${fmt(r19.quickGap)} h <= ${2 * cadenceH} h)`)
+    assert(r17.quickGap > 3 * cadenceH, `F9: ${label}: ...where the order of Release 17 leaves some quick board ${fmt(r17.quickGap)} h (more than three intervals)`)
+    assert(r19.pagingGap <= r17.pagingGap + 1.5 * cadenceH, `F9: ${label}: the paging boards pay a bounded price: longest gap ${fmt(r19.pagingGap)} h against ${fmt(r17.pagingGap)} h (at most 1.5 intervals more)`)
+    assert(r19.pagingGap < 48 && r19.quickGap < 48 && r17.pagingGap < 48 && off.quickGap >= 0, `F9: ${label}: nobody comes near the 48-hour backstop in either order (R19 paging ${fmt(r19.pagingGap)} h)`)
+    assert(r19.quickFirst <= cadenceH * 2 && r19.pagingFirst <= r17.pagingFirst + 2 * cadenceH, `F9: ${label}: every board gets its first pull soon: quick within ${fmt(r19.quickFirst)} h, paging within ${fmt(r19.pagingFirst)} h (Release 17: ${fmt(r17.pagingFirst)} h)`)
+    assert(r19.attempts(c => !c.pages) > 1.4 * r17.attempts(c => !c.pages) && r19.attempts(c => c.pages) > 0.85 * r17.attempts(c => c.pages), `F9: ${label}: the quick boards are pulled ${fmt(r19.attempts(c => !c.pages) / r17.attempts(c => !c.pages))} times as often, the paging boards at ${fmt(r19.attempts(c => c.pages) / r17.attempts(c => c.pages))} of their old rate`)
+    assert(r19.perPull.slice(1).every(x => x >= 8), `F9: ${label}: no pull of the model starts fewer than 8 companies`)
+    if (cadenceH === 1) assert(Math.min(...off.perPull.slice(1)) <= r19.perPull[1] + 100 && off.quickGap > 2 * r19.quickGap, `F9: ${label}: with the overdue rule off (the plain rotation) the longest gap is ${fmt(Math.max(off.quickGap, off.pagingGap))} h`)
+  }
+
+  // pulls that are cut very short: at most 30 companies per pull (the memory guard, a slow employer) at a 3-hour cadence
+  const d17 = run('r17', 3, 180, 480, 30)
+  const d19 = run('r19', 3, 180, 480, 30)
+  console.log(`   model (pulls cut to 30 companies, 3-hourly, 20 days): Release 17 gaps quick ${fmt(d17.quickGap)} h / paging ${fmt(d17.pagingGap)} h; Release 19 quick ${fmt(d19.quickGap)} h / paging ${fmt(d19.pagingGap)} h, first pull of a paging board within ${fmt(d19.pagingFirst)} h`)
+  assert(d19.pagingGap <= 24 + 3 * 5, `F9: pulls cut to 30 companies: a paging board that has been pulled before never waits much more than the 24-hour urgent age (${fmt(d19.pagingGap)} h gap between two pulls)`)
+  assert(d19.pagingFirst <= (54 + 1) * 3, `F9: ...and the lead guarantees that even a paging board that has never been pulled is reached: within ${fmt(d19.pagingFirst)} h (54 paging boards, one lead per pull of 3 h)`)
+  assert(d19.quickGap <= 24 + 3 * 5, `F9: ...while no quick board waits more than ${fmt(d19.quickGap)} h`)
 }
 
 console.log(`\n${passed} passed, ${failures} failed`)

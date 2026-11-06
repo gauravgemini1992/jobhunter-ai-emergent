@@ -205,6 +205,9 @@ try {
       }
       return seen
     }
+    // F1-F3 are about the overdue rule of Release 17 itself (a run cut by COUNT: every company costs one place), so they pin the order of
+    // Release 17; F4 below runs the Release 19 default (quick boards first, see tests/jobs/company-source-run-order.mjs section F).
+    process.env.COMPANY_SOURCE_CHEAP_FIRST = 'off'
     const off = await campaign(0, 2)
     const attemptsOff = await loadLastAttempts(sync)
     assert(off[0].ran === K && off[1].ran === K && attemptsOff.size === K && off.every(o => o.queue.overdue === 0), `F1: WITHOUT the rule two runs that each stop after ${K} of ${N} companies reach the same ${attemptsOff.size} companies (${N - attemptsOff.size} never pulled)`)
@@ -215,6 +218,22 @@ try {
     assert(attemptsOn.size === N, `F2: ...so after two runs that each stop after ${K}, every one of the ${N} companies has been pulled (${attemptsOn.size})`)
     const stamps = registry.map(c => attemptsOn.get(syncKeyOfCompany(c)))
     assert(stamps.every(Number.isFinite), 'F3: the timestamps that decided are the real documents\' last_attempted_sync values, read back through the projection')
+
+    // F4 (Release 19): the default order against real sync documents. The situation of 4 Nov: every paging company (Workday, SmartRecruiters)
+    // last attempted 20 hours ago, every quick one 8 hours ago. The lead (one paging company) starts, then ALL the quick ones.
+    delete process.env.COMPANY_SOURCE_CHEAP_FIRST
+    const isPaging = c => c.ats_provider === 'workday' || c.ats_provider === 'smartrecruiters'
+    const Q = registry.filter(c => !isPaging(c)).length
+    await sync.deleteMany({})
+    await sync.insertMany(registry.map(c => ({ company: c.company, source_identifier: c.source_identifier, ats_provider: c.ats_provider, last_attempted_sync: new Date(Date.now() - (isPaging(c) ? 20 : 8) * 3_600_000).toISOString() })))
+    const s4 = createCompanySourceService({ getDb: async () => db, createGuard: () => stopAfter(1 + Q), log: () => {}, windowNow: () => PINNED })
+    const started4 = []
+    const real4 = s4.ingestOne.bind(s4)
+    s4.ingestOne = async (c, r) => { started4.push(c); return real4(c, r) }
+    const res4 = await s4.ingestAll()
+    assert(started4.length === 1 + Q && isPaging(started4[0]) && started4.slice(1).every(c => !isPaging(c)) && new Set(started4.slice(1).map(c => c.company)).size === Q,
+      `F4: Release 19 default on real documents: the longest-waiting paging company starts first, then all ${Q} quick ones, though every paging company has waited 12 hours longer`)
+    assert(res4.queue.cheap_first === true && res4.queue.overdue === N && res4.queue.urgent === 0 && res4.queue.urgent_after_h === 24, `F4: ...and the queue report says so: ${JSON.stringify(res4.queue)}`)
   }
 } finally {
   global.fetch = originalFetch
