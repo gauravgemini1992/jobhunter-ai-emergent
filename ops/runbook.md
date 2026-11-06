@@ -228,6 +228,23 @@ needs its names added first (see the architecture doc); `JOB_REGIONS_PURGE=off` 
 
 ---
 
+## 5e · Searching by country, state or city (Release 23)
+
+What it does: a search for a country, state or city, as the Jobs page picker sends it, finds the stored and the live roles of that place however the employer wrote it ("London", "Cochin",
+"Bangalore Urban", "Dubai - UAE"). Before, a search for the UK found only 3 of the 280 place names the region rule knows. Nothing is stored differently: no migration, nothing to re-index, no new
+setting. Design, known limits and the evidence: `JOB_INGESTION_ARCHITECTURE.md` (Release 23 section). The list of picker places the matcher uses is generated (`npm run generate:region-places`,
+checked by `npm run check:region-places`); regenerate it only when the picker data (`services/locations/data/cities.json`, `packages/locations/states.json`) changes.
+
+**Checks after a deploy** (Render logs of the web service, and one look at the Jobs page):
+1. `[job-search-index] refreshed ...` once at start and then about every ten minutes, with no error line next to it.
+2. On the Jobs page one search each for a country (United Kingdom), a state (Maharashtra) and a city (London) shows roles of that place only, and the same search asked a second time answers faster.
+3. No `JavaScript heap out of memory` and no `server_failed` event for the web service; the index costs about 0.4 MB more memory at 36,000 roles.
+
+**Roll back without a deploy.** `JOB_SEARCH_RANKING=legacy` restores the old place test everywhere (index and live boards), with its old misses; nothing else needs to change. The other way back is to
+deploy the previous commit.
+
+---
+
 ## 6 · Monitoring Checklist
 
 | Signal | Target | Alert threshold | Where |

@@ -374,6 +374,93 @@ per company the same counters in the result and in `company_source_sync_state`, 
 Tests: `test:job-region-policy`, `test:company-source-region`, `test:company-source-region-paging`, `test:region-purge`, `test:search-cache`,
 `test:search-region-service`, plus the older suites that now run with `JOB_REGIONS=ALL` (they test mechanics with fake roles in many cities).
 
+## Release 23 (Nov 2026): a search for a place finds the roles of that place
+
+**Why.** Measured on 6 Nov 2026 against Release 22 with tests of the shape in `tests/jobs/search-country-places.mjs`. The Jobs page sends the place a person
+picked as plain text (`location=United Kingdom` for a country, `location=New South Wales` for a state, `location=Dubai` for a city) and the search kept a role
+only when that text, or one of a few other names of it, stood in the role's own location text. A search for the UK found 3 of the 280 places the region rule
+knows ("London, UK" yes, "London", "Manchester", "Edinburgh, Scotland", "Cardiff" no), the UAE found 1 of 47, Australia 5 of 85, India 70 of 329; a state found
+only texts that held its own name; a picker city written with a qualifier ("Bangalore Urban", "Cochin", "City of London") found nothing. Those are exactly the four
+countries the site offers, so a visitor who picked the UK, the UAE or Australia saw almost nothing although the roles were stored. The live boards' roles were thrown
+out by the same test (`applyFilters`).
+
+**What changed.** Nothing that is stored or kept: the region rule, the age window and the pulls are untouched. Only which of the kept roles a search for a place returns.
+1. `services/jobs/place-match.js` (new) answers one question three ways, for stored roles and for live-board roles alike (`makeLocationMatcher(place, hint)`):
+   a **country** is the region rule's reading of the role's text (`placeCountries()` in `job-region-policy.js`: it reads every alternative of the text against all four
+   countries whatever `JOB_REGIONS` says, so what a search finds and what the site stores can never disagree about where "Sydney, NSW", "Perth, WA" or "London" is,
+   and "London, Ontario" and "Birmingham, AL" stay out); a **state, emirate or nation** is found when the text names it (or another name of it: NSW, Orissa) or is read
+   as a place of that country and names a place inside it; a **city or anything else** is found by its names, its other spellings (`PLACE_NAMES`), the picker's
+   qualifier taken off ("Bangalore Urban" is Bangalore, but only when what is left is a place somebody knows) and the districts a board names instead of the city
+   (Whitefield, DIFC). When the region rule or the picker's data knows the place, the text must also read as that country. The country the person picked
+   (`country` in the request) settles a name two of the four share, whichever way the board wrote the text: "Perth" under Australia is Western Australia, under the UK
+   it is Scotland, "Newcastle" under the UK is Newcastle upon Tyne and never Newcastle in New South Wales.
+2. `services/jobs/place-names.js` (new) holds the word lists. `services/jobs/region-places.generated.js` is generated from the location picker's own data
+   (`services/locations/data/cities.json`, `packages/locations/states.json`) by `scripts/generate-region-places.mjs` (`npm run generate:region-places`;
+   `npm run check:region-places` fails when the file is out of date, and a test runs the same check under nine system languages: the file does not depend on the
+   machine that made it), so the places a person can pick and the places a search finds come from one list. The generator drops names under four letters or over four
+   words, numbers, foreign places, the names of other states, a few ordinary words that are places in the data ("South", "East", "Sector": `GENERIC_WORDS`), a name that
+   two or more regions of one country share unless it is the famous one (`HOME_REGION`: Kota is Rajasthan's), and two small places that only get in the way of a big one
+   (`DROP_FROM_REGION`: Newcastle in County Down against Newcastle upon Tyne, Dwarka in Gujarat against the Dwarka of Delhi that every board means); it corrects two quirks of
+   the data (Northern Ireland's towns are filed under "North Yorkshire"; the UK's counties have no towns).
+3. Wiring: `search-helpers.js` (`applyFilters` gives the matcher the original-case text's countries and the picked country), `jobs.service.js` (passes `country` on),
+   `sources/job-search-index.js` (every row carries `cc`, the countries its text names, one shared string per answer; the picked country is part of the key of an
+   in-flight search, so two countries never share an answer), `sources/company-source.service.js` (the fallback read uses the same matcher). `sources/job-region-policy.js`
+   only gained `placeCountries()`; `sources/job-region-places.js` gained the two lists it reads (`AND_PLACES`, `STATE_NAMES`).
+4. **Rollback:** `JOB_SEARCH_RANKING=legacy` (the existing setting) restores the old place test everywhere, index and live boards; nothing else needs to change.
+
+**The independent review (6 Nov 2026).** A second reader ran the place lists over every picker city and over the 17,333 real role locations and reported nine findings;
+eight were reproduced and fixed, one is a documented limit. Each was written first as a failing test (sections G and H of `test:search-country-places`, section 6 of
+`test:search-place-service`, section 11 of `test:job-region-policy`):
+1. *The picked country did not settle a shared name* ("Newcastle" under the UK also found Newcastle, NSW): the country the person picked is now a gate on the text's countries,
+   and a typed name is read as itself ("Newcastle upon Tyne" is never widened by the shorter "Newcastle").
+2. *"Tyne and Wear", "Perth and Kinross", "Jammu and Kashmir" were split at "and"* and read as Newcastle-or-Perth in Australia: the 32 names that hold "and" (`AND_PLACES`) are one
+   place when the search reads a text. The rule that decides what is STORED still splits them, so nothing stored changed.
+3. *A country the text names outright did not outrank the names beside it* ("Penrith, Cumbria, United Kingdom" was also Australian, "Sydney, New South Wales, Australia, APAC" also Indian):
+   the name or code of a country settles the text, except for names nobody else has ("Dubai, Mumbai, India" still names two places).
+4. *The picker's spelling was not the boards'* (Newcastle upon Tyne, Kingston upon Hull, Brighton and Hove, "Stratford-upon-Avon" against "-on-", Al Fujairah, Ar Ruways, Khawr Fakkan,
+   Musaffah, and the council areas written "A and B"): linked in `place-names.js` and in the matcher (`upon`/`on`, the parts of an "A and B" name).
+5. *A street is not a town* ("Hosur Road, Bangalore" was found by Tamil Nadu, 7 real roles; Dwarka in Delhi by Gujarat): a name directly followed by road, street, lane, avenue, highway and
+   the like is a street (not "St", "Main" or "Cross": those are names too), and Dwarka is not in Gujarat's list.
+6. *A text listing several places is judged as a whole* ("London, Ontario; Manchester, UK" is found by London under the UK): left as a limit, see below (none of the 17,333 real roles has that shape).
+7. *A place called "constructor" crashed the matcher* (the word lists are plain objects): lookups ask the table whether it really holds the name.
+8. *The generated file depended on the language of the machine* (a Czech or Slovak machine sorts "Ch" after "H"): fixed order, code-point comparison.
+9. *Doc and tests*: the heap figure below was re-measured with the garbage collector exposed (the first figure was wrong), and the real-data claim is now a test over the saved data.
+While testing the fixes one more rule turned up and is in: a name another country shares, followed directly by a STATE of a different allowed country, is a place of that state ("Canterbury, NSW" is
+a suburb of Sydney, not the town in Kent; a clear city after a name does not do this: "London, Dubai" lists two places).
+
+**Cost.** About 0.4 MB more heap for a 36,000-role index (10.64 MB before, 11.04 MB after, measured with `node --expose-gc` and a garbage collection either side; this includes the
+remembered answer for each of the 3,669 distinct real texts) and about 0.1 s once per index refresh (first search 0.52-0.54 s before, 0.64-0.68 s after, on a busy machine). Speed of one search
+over the same 36,000 roles (real location texts, quiet two-core machine, three runs): a search with no place 12-13 ms; a country or state search 14-20 ms the first time and 9-15 ms when the
+same place is asked again (the answer for a place is remembered); a city search 8-12 ms. Before this release the same place searches took 3-7 ms, but they missed most of the roles (for example
+12 hits for New South Wales where it now finds 241 in this test set), so the extra 5-15 ms is the price of finding them.
+No change to what is stored, no migration, nothing to re-index (the search index refreshes itself in the background after ten minutes,
+`JOB_SEARCH_INDEX_TTL_MS`, and is built afresh at every deploy).
+
+**Known limits (deliberate).**
+- A text that lists several places is judged as a whole: "London, Ontario; Manchester, UK" is found by a London search under the UK because the text names the UK somewhere. No real role has that shape (0 of 17,333).
+- A text the region rule cannot read is not stored, so a search cannot find it: that includes the state codes VIC, TAS, ACT and NT on their own ("Hamilton, VIC"; "Brighton, VIC" reads as Brighton, England),
+  and names the rule has no word for ("Burton-on-Trent" alone). Only three real texts contain VIC, all with "Australia".
+- The picker's data lists the UK's counties and London boroughs but no towns under them, so a county is found only by roles that name it ("Maidstone, Kent" is under
+  Kent, a bare "Maidstone" is not); the nations (England, Scotland, Wales, Northern Ireland) carry their cities. The UAE has 39 picker cities.
+- A name that several states of one country share is kept only under the famous one ("Kota" is Rajasthan's), so a bare "Bilaspur" or "Richmond" is found by none of the state searches.
+- Without a country (the Jobs page always sends one with a state or a city) "Perth" and "Newcastle" read as Australian, and a UK county without its country ("Newcastle, Staffordshire") may read as both;
+  only the Indian state codes that are not ordinary words are read after a place (MH, KA, GJ, AP, TN, TG, TS, WB, RJ, not UP, OR, HR, MP); text written in capitals cannot use codes.
+- Only a state RIGHT AFTER a shared name settles it: "Canterbury, Sydney, NSW" reads as both countries. A clear city beside a name lists two places, so "London, Dubai" is found under both the UK and the UAE.
+- A text that starts with the name of a state ("Victoria Park, WA") is found by that state when it reads as Australian.
+- "Tyne and Wear" alone is now read as the UK by the search, but the storing rule still does not keep a text with nothing else in it, so such a role is not stored.
+- Dwarka is not in Gujarat's list (the one boards mean is in Delhi): a role in Dwarka, Gujarat is found under Gujarat only when its text says Gujarat.
+- Place names the picker's data lacks (Stansted) match only through a country search or a district list (`PLACES_INSIDE`).
+- A call of the matcher without the countries (`matcher(text)`) is the plain whole-word test of Release 17, which cannot tell "London" from "London, Ontario"; the Jobs page never uses it.
+
+**Real data.** `tests/_support/real-job-locations-2026-11-05.json` holds the location text of the 17,333 roles (140 company boards) that the public job-board APIs returned on 5 Nov 2026 (3,669 distinct
+texts, 17,332 with a text). Section H of `test:search-country-places` runs the claims over it: 4,321 roles read as roles of the four countries; no text is read as a country the storing rule would refuse
+it for; every text the site stores as a place of the four is found by a search for at least one country; the real index and `applyFilters` return the same roles for 35 places; and the
+real texts that the first version got wrong (Hosur Road, Dwarka) and the real Newcastles are answered right.
+
+Tests: `test:search-country-places` (matcher, index, generated lists, the picker sweeps, the saved real data), `test:search-place-service` (the whole search through `jobsService.search()` with the region rule
+on and off, stored and live roles, the index and the fallback read, the picked-country hint, the rollback switch, the review's findings end to end), `test:job-region-policy` (section 11, `placeCountries()`),
+`check:region-places`; the older place tests in `test:role-family-search` pin the plain whole-word test.
+
 ## Why this is a genuinely different system from what exists today
 
 `PRODUCTION_SCHEDULER_DESIGN.md` describes the current architecture:
