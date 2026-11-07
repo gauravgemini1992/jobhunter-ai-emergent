@@ -317,16 +317,22 @@ to paging the board in full, exactly as before (Release 24), and a fall-back can
 
 ---
 
-## 5h · Job listings: ten more employers, US addresses written backwards, a gentler board checker (Release 28)
+## 5h · Job listings: twenty more employers, US addresses written backwards, a gentler board checker, a Workday measuring tape (Release 28)
 
-What it does: ten more employer boards that hire in India, Australia, the UK and the UAE are read every hour (Sumo Logic, New Relic, Pure Storage, Samsara, The Trade Desk, Neo4j, Contentful, Paddle, Marshmallow, Aleph; 195 registry entries, 193 enabled). The region rule now
-also drops a US town called England, Scotland or Wales when the address is written state first ("TX - Wales", "US-FL-Lake Wales"). The board checker (`npm run verify:company-source`) can be slowed with `VERIFY_SPACING_MS=1300` and stops, with exit code 3, as soon as a host answers 403 or 429.
-No new setting. Design, the measurements and the limits: `JOB_INGESTION_ARCHITECTURE.md` (Release 28 section).
+What it does: twenty more employer boards that hire in India, Australia, the UK and the UAE are read every hour (205 registry entries, 203 enabled). Ten are on Greenhouse, Ashby and Lever (Sumo Logic, New Relic, Pure Storage, Samsara, The Trade Desk, Neo4j, Contentful, Paddle, Marshmallow, Aleph)
+and ten on Workday (HP Inc., Workday, 3M, Chevron, Red Hat, FactSet, Motorola Solutions, Syneos Health, RSM Australia, King & Wood Mallesons). The region rule now also drops a US town called England, Scotland or Wales when the address is written state first ("TX - Wales", "US-FL-Lake Wales").
+The board checker (`npm run verify:company-source`) can be slowed with `VERIFY_SPACING_MS=1300` and stops, with exit code 3, as soon as a host answers 403 or 429; `npm run probe:workday-board -- <tenant>.<shard>/<site>:<Company name>` does the same job for a Workday board (two requests at most).
+Ten more Fortune 500 members are cited in the coverage report (`npm run coverage:report`: 31 of 500). No new setting. Design, the measurements and the limits: `JOB_INGESTION_ARCHITECTURE.md` (Release 28 section).
 
 **Checks after a deploy** (Render logs of the web service):
-1. `[company-source] ingestion queue {...}`: the first pull after the deploy shows `never_attempted` of about 10 (new boards go first), later pulls 0.
-2. `[company-source] ingestion memory {...}`: `peak_rss_mb` stays below the guard's soft line (358 MB) and `skipped_for_memory` is 0. Samsara (4.9 MB) and Pure Storage (4.2 MB) are the two largest additions and are not heavy; if the pull is throttled more often than before, mark them `"heavy": true` in `registry.json`.
-3. `[company-source] ingestion paging {...}`: `store.rows` grows by about 100 over the first pulls (7,651 at 18:00 UTC on 7 Nov; the cap is 36,000); `run_deadline.skipped_companies` stays 0 or small.
+1. `[company-source] ingestion queue {...}`: the first pull after the deploy shows `never_attempted` of about 20 (new boards go first), later pulls 0.
+2. `[company-source] ingestion memory {...}`: `peak_rss_mb` stays below the guard's soft line (358 MB) and `skipped_for_memory` is 0. Samsara (4.9 MB) and Pure Storage (4.2 MB) are the two largest Greenhouse additions and are not heavy; if the pull is throttled more often than before, mark them `"heavy": true` in `registry.json`.
+3. `[company-source] ingestion paging {...}`: the 19:00 UTC pull on 7 Nov, before the release, read `partial` 3, `details_deferred` 108, `list_pages` 574, `details_fetched` 1,086 (detail budget used 1,146 of 2,500), `run_deadline.elapsed_ms` 237,115 of 240,000 and `skipped_companies` 0. After the deploy `partial` and `details_deferred` rise for the first few pulls (the new Workday boards are filled with one detail call per role) and then settle;
+   `skipped_companies` should stay 0 or small. If it stays high for several pulls, the pull is out of time: switch a new Workday board off or raise `COMPANY_SOURCE_RUN_DEADLINE_MS` (an environment change, so a restart). `store.rows` grows by a few hundred over the first pulls (7,619 at 19:00 UTC on 7 Nov; the cap is 36,000).
+4. `[company-source] ingestion http {...}`: `rate_limited` stays 0 (a Workday shard shared by more of our boards is asked at the same pace: 4 in flight, 100 ms apart).
+5. `[company-source] ingestion scope {...}`: `applied` rises by about 8 (the new Workday boards that are asked for our countries only); `fallback_reasons` gain `no_gain` for RSM Australia and King & Wood Mallesons (small boards that are mostly ours), which is normal.
+
+**Next step, not done yet.** Hitachi (750 roles in India, 48 list pages), KBR (512 roles in our countries, 26 pages), Bolton Clarke and Hungry Jack's were measured and left out on purpose until the effect of these twenty on the 240-second pull has been seen; Hitachi is the one to add first.
 
 **Roll back.** Removing a board is a registry change (`"enabled": false` with a `disabled_reason`) and so a deploy; the roles it stored are closed and age out like any other. The region-rule change is code: deploy the previous commit.
 
