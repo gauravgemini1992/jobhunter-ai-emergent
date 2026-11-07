@@ -229,7 +229,7 @@ if (ready) {
     check(typeof addr === 'string' && addr === `${key}@notcookedjobs.com`, `email ${key}@notcookedjobs.com is defined`, `got ${addr}`)
   }
   check(P.minAge === 18, 'minimum age is 18')
-  check(P.updated === '4 November 2026', 'policies are dated 4 November 2026')
+  check(P.updated === '7 November 2026', 'policies are dated 7 November 2026')
   check(P.refundWindowWorkingDays === 7, 'refund window is 7 working days')
   check(P.lightUsePercent === 10, 'light-use threshold is 10 percent')
   check(P.repeatRefundHours === 48, 'a repeat purchase can be refunded within 48 hours')
@@ -641,7 +641,8 @@ if (ready) {
   // below is checked against the code that keeps it, so the page cannot say something the app does not do.
   has('privacy', /Your details\./, 'has a "Your details" entry in what we collect')
   has('privacy', /full name/i, 'says the app asks for a full name')
-  has('privacy', /mobile number/i, 'says a mobile number can be added')
+  has('privacy', /mobile number/i, 'says the app asks for a mobile number')
+  has('privacy', /Both are required to use the app/, 'says the name and the mobile number are both required')
   has('privacy', /record of what you agreed to/i, 'says what the person agreed to is recorded')
   has('privacy', /date and the version of the wording/i, 'says each agreement is recorded with its date and the version of the wording')
   has('privacy', /offers? (and product news )?by email/i, 'covers offers by email')

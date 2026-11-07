@@ -98,7 +98,7 @@ await t.test('the welcome step saves the name, the number, the agreement and the
 await t.test('the offers box is only on when the form says exactly true', async () => {
   for (const [id, v, expected] of [['user_O1', true, true], ['user_O2', 'true', false], ['user_O3', 1, false], ['user_O4', 'on', false], ['user_O5', undefined, false], ['user_O6', null, false]]) {
     await call(id, 'GET', '/me/profile')
-    const r = await call(id, 'PUT', '/me/profile', { full_name: 'Test Person', accept_terms: true, offers_opt_in: v })
+    const r = await call(id, 'PUT', '/me/profile', { full_name: 'Test Person', phone: '98765 43210', accept_terms: true, offers_opt_in: v })
     t.eq(r.status, 200)
     t.eq(r.body.profile.offers.granted, expected, `offers_opt_in ${JSON.stringify(v)}`)
   }
@@ -114,9 +114,41 @@ await t.test('without the Terms tick, or with a bad name or number, nothing is s
   t.eq(d.full_name, null)
   t.eq(d.terms, null)
   t.eq(await events.countDocuments({ clerk_id: 'user_BAD' }), 0)
-  const r2 = await call('user_BAD', 'PUT', '/me/profile', { full_name: 'Fine Name', accept_terms: 'yes' })
+  const r2 = await call('user_BAD', 'PUT', '/me/profile', { full_name: 'Fine Name', phone: '98765 43210', accept_terms: 'yes' })
   t.eq(r2.status, 400, 'a string "yes" is not a tick')
   t.ok(r2.body.errors.accept_terms)
+})
+
+await t.test('the mobile number is required: the welcome step refuses it missing, says so under the number, and saves nothing', async () => {
+  await call('user_NOPHONE', 'GET', '/me/profile')
+  for (const missing of [undefined, null, '', '  ']) {
+    const r = await call('user_NOPHONE', 'PUT', '/me/profile', { full_name: 'No Phone', phone: missing, accept_terms: true, offers_opt_in: true })
+    t.eq(r.status, 400, JSON.stringify(missing))
+    t.eq(r.body.ok, false)
+    t.eq(Object.keys(r.body.errors), ['phone'], 'only the number is reported')
+    t.ok(/mobile number/i.test(r.body.errors.phone), 'the message names the number')
+  }
+  const d = await users.findOne({ clerk_id: 'user_NOPHONE' })
+  t.eq(d.full_name, null)
+  t.eq(d.phone, null)
+  t.eq(d.terms, null)
+  t.eq(await events.countDocuments({ clerk_id: 'user_NOPHONE' }), 0)
+  const view = await call('user_NOPHONE', 'GET', '/me/profile', {}, { now: plusMin(1) })
+  t.eq(view.body.profile.needs_welcome, true, 'the welcome step is still owed')
+})
+
+await t.test('a person recorded before the number was required is sent back to the welcome step once, with the name filled in', async () => {
+  await call('user_PRE', 'GET', '/me/profile')
+  await users.updateOne({ clerk_id: 'user_PRE' }, { $set: { full_name: 'Pre Number', terms: { version: TERMS_VERSION, accepted_at: T0.toISOString() }, profile_completed_at: T0.toISOString() } })
+  const seen = await call('user_PRE', 'GET', '/me/profile', {}, { now: plusMin(1) })
+  t.eq(seen.body.profile.needs_welcome, true)
+  t.eq(seen.body.profile.full_name, 'Pre Number')
+  t.eq(seen.body.profile.phone, null)
+  const done = await call('user_PRE', 'PUT', '/me/profile', { full_name: 'Pre Number', phone: '98765 43210', accept_terms: true }, { now: plusMin(2) })
+  t.eq(done.status, 200)
+  t.eq(done.body.profile.needs_welcome, false)
+  const later = await call('user_PRE', 'GET', '/me/profile', {}, { now: plusMin(3) })
+  t.eq(later.body.profile.needs_welcome, false, 'and not asked again')
 })
 
 await t.test('a body that is not valid JSON is a 400, not a crash', async () => {
@@ -129,9 +161,9 @@ await t.test('a body that is not valid JSON is a 400, not a crash', async () => 
 
 await t.test('a person can only ever change their own record, whatever ids the request carries', async () => {
   await call('user_VICTIM', 'GET', '/me/profile')
-  await call('user_VICTIM', 'PUT', '/me/profile', { full_name: 'Vicky Victim', accept_terms: true })
+  await call('user_VICTIM', 'PUT', '/me/profile', { full_name: 'Vicky Victim', phone: '98765 43210', accept_terms: true })
   await call('user_MALLORY', 'GET', '/me/profile')
-  const sneaky = { userId: 'user_VICTIM', user_id: 'user_VICTIM', clerk_id: 'user_VICTIM', id: 'user_VICTIM', is_admin: true, tier: 'premium', email: 'victim@example.com', full_name: 'Mallory', accept_terms: true, offers_opt_in: true }
+  const sneaky = { userId: 'user_VICTIM', user_id: 'user_VICTIM', clerk_id: 'user_VICTIM', id: 'user_VICTIM', is_admin: true, tier: 'premium', email: 'victim@example.com', full_name: 'Mallory', phone: '91234 56789', accept_terms: true, offers_opt_in: true }
   for (const [method, route] of [['PUT', '/me/profile'], ['PUT', '/me/details'], ['PUT', '/me/consent']]) {
     await call('user_MALLORY', method, route, { ...sneaky, offers: true })
   }
@@ -145,17 +177,23 @@ await t.test('a person can only ever change their own record, whatever ids the r
   t.ok(!('tier' in mallory) && !('is_admin' in mallory), 'no extra fields are stored from the body')
 })
 
-await t.test('Settings can change the name and number, and clear the number, without touching any agreement or answer', async () => {
+await t.test('Settings can change the name and number but never clear the number, and never touch any agreement or answer', async () => {
   await call('user_SET', 'GET', '/me/profile')
   await call('user_SET', 'PUT', '/me/profile', { full_name: 'Sam Settings', phone: '+919876543210', accept_terms: true, offers_opt_in: true })
   const before = await users.findOne({ clerk_id: 'user_SET' })
-  const r = await call('user_SET', 'PUT', '/me/details', { full_name: 'Samuel Settings', phone: '', accept_terms: false, offers_opt_in: false }, { now: plusMin(30) })
+  const r = await call('user_SET', 'PUT', '/me/details', { full_name: 'Samuel Settings', phone: '+44 7911 123456', accept_terms: false, offers_opt_in: false }, { now: plusMin(30) })
   t.eq(r.status, 200)
   t.eq(r.body.profile.full_name, 'Samuel Settings')
-  t.eq(r.body.profile.phone, null)
+  t.eq(r.body.profile.phone, '+447911123456')
   const after = await users.findOne({ clerk_id: 'user_SET' })
   t.eq(after.terms, before.terms, 'the agreement is untouched')
   t.eq(after.offers_consent, before.offers_consent, 'the offers answer is untouched')
+  for (const cleared of ['', '   ', null, undefined]) {
+    const gone = await call('user_SET', 'PUT', '/me/details', { full_name: 'Samuel Settings', phone: cleared }, { now: plusMin(31) })
+    t.eq(gone.status, 400, `${JSON.stringify(cleared)}: the number is required, so it cannot be cleared`)
+    t.eq(Object.keys(gone.body.errors), ['phone'])
+  }
+  t.eq((await users.findOne({ clerk_id: 'user_SET' })).phone, '+447911123456', 'the number is still there')
   const bad = await call('user_SET', 'PUT', '/me/details', { full_name: '', phone: 'abc' })
   t.eq(bad.status, 400)
   t.eq(Object.keys(bad.body.errors).sort(), ['full_name', 'phone'])
@@ -164,7 +202,7 @@ await t.test('Settings can change the name and number, and clear the number, wit
 
 await t.test('the offers switch turns e-mail on and off, each change with its own time, and refuses anything that is not a real true or false', async () => {
   await call('user_SW', 'GET', '/me/profile')
-  await call('user_SW', 'PUT', '/me/profile', { full_name: 'Switch Person', accept_terms: true, offers_opt_in: true })
+  await call('user_SW', 'PUT', '/me/profile', { full_name: 'Switch Person', phone: '98765 43210', accept_terms: true, offers_opt_in: true })
   const off = await call('user_SW', 'PUT', '/me/consent', { offers: false }, { now: plusMin(60) })
   t.eq(off.status, 200)
   t.eq(off.body.profile.offers.granted, false)

@@ -1,7 +1,7 @@
 'use client'
 // The welcome step: asked once of everyone who signs in, before they use the app.
 //
-//   - Full name (required), mobile number (optional), a Terms and Privacy tick (required), and an optional offers tick that is
+//   - Full name (required), mobile number (required), a Terms and Privacy tick (required), and an optional offers tick that is
 //     NEVER pre-ticked. What is recorded with each answer is described in services/users/user-profile.service.js.
 //   - It opens only if the server says this person still owes it (a new person, someone who signed up before it existed, or
 //     anyone after the Terms change). Opening the app is also what records the visit (GET /api/me/profile), so this component
@@ -28,12 +28,11 @@ const TERMS_LINKS = [
   { label: 'Privacy Policy', href: '/privacy' },
 ]
 
-function Field({ id, label, optional, hint, error, children }) {
+function Field({ id, label, hint, error, children }) {
   return (
     <div>
       <label htmlFor={id} className="text-xs uppercase tracking-[0.18em] text-muted-foreground">
         {label}
-        {optional ? <span className="ml-1.5 normal-case tracking-normal text-muted-foreground/70">(optional)</span> : null}
       </label>
       <div className="mt-1.5">{children}</div>
       {hint && !error ? <p id={`${id}-hint`} className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{hint}</p> : null}
@@ -137,7 +136,7 @@ export function WelcomeGate() {
             <div className="min-w-0">
               <Dialog.Title className="text-lg font-semibold leading-tight">Before you start</Dialog.Title>
               <Dialog.Description className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                Tell us what to call you. It takes about ten seconds, and you will only see this once.
+                Tell us your name and mobile number. It takes about ten seconds, and you will only see this once.
               </Dialog.Description>
             </div>
           </div>
@@ -162,7 +161,6 @@ export function WelcomeGate() {
             <Field
               id="welcome-phone"
               label="Mobile number"
-              optional
               hint="With the country code, for example +91 98765 43210. We only use it to reach you about your account, or if you ask us to."
               error={errors.phone}
             >
@@ -176,6 +174,7 @@ export function WelcomeGate() {
                 autoComplete="tel"
                 maxLength={30}
                 placeholder="+91 98765 43210"
+                aria-required="true"
                 aria-invalid={errors.phone ? 'true' : undefined}
                 aria-describedby={errors.phone ? 'welcome-phone-error' : 'welcome-phone-hint'}
                 className="h-11 rounded-2xl"

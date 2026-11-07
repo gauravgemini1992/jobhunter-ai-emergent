@@ -9,7 +9,7 @@
 //     packages/seo/business.js), written as year-month-day. When those pages change materially, change both together: the next time
 //     each person comes in they are asked to agree again. The same test refuses a mismatch.
 
-export const TERMS_VERSION = '2026-11-04'
+export const TERMS_VERSION = '2026-11-07'
 
 export const TERMS_WORDING = 'I agree to the Terms of Service and the Privacy Policy.'
 

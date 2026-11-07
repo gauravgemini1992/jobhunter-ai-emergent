@@ -14,7 +14,7 @@ racing itself is still one record).
 | `email` | Their email address from Clerk, lower case. |
 | `signin_name` | The name Clerk holds. It is never shown as if the person confirmed it. |
 | `full_name` | Only what the person typed or confirmed in the welcome step or in Settings. `null` until then. |
-| `phone` | Optional mobile number, saved as `+` and digits (E.164). |
+| `phone` | Mobile number, required, saved as `+` and digits (E.164). It is asked in the welcome step and can be changed, but not cleared, in Settings. `null` only for a person recorded before it was required (or added by the backfill below), who is asked for it once. |
 | `first_seen_at`, `last_seen_at`, `createdAt`, `updatedAt` | When we first saw them, last saw them, created and last changed the record. |
 | `visit_count` | Separate visits: a new visit is counted when they come back after at least 30 minutes away. |
 | `source` | `app` (they opened the app) or `clerk_backfill` (added later by the admin action below). |
@@ -31,11 +31,15 @@ Writes to the visit fields are throttled: at most one small write every ten minu
 ## The welcome step
 
 `packages/ui/welcome/WelcomeGate.jsx`, mounted once in `app/(dashboard)/layout.jsx`. It opens only when the server says the person still
-owes it (`needs_welcome`: no confirmed full name, or no agreement to the current `TERMS_VERSION`). Opening the app is also what records the
-visit (`GET /api/me/profile`).
+owes it (`needs_welcome`: no confirmed full name, no mobile number, or no agreement to the current `TERMS_VERSION`; the rule is
+`needsWelcome()` in `services/users/user-profile.service.js`, and the admin "welcome step pending" view repeats it as a database query,
+`WELCOME_PENDING` in `services/users/admin-user-data.js`: change them together). Opening the app is also what records the visit
+(`GET /api/me/profile`).
 
 - Full name: required, letters with spaces, hyphens, apostrophes and dots. Single-word names are allowed.
-- Mobile number: optional, with country code, checked and stored as +E.164.
+- Mobile number: required, with country code, checked and stored as +E.164. The server refuses a missing number in the welcome step and
+  in Settings alike (`cleanPhone()` in `services/users/profile-validation.js`), so it cannot be skipped or cleared by calling the API
+  directly. The number is not verified (no SMS or one-time code); it is only checked for a plausible shape.
 - Terms and Privacy tick: required.
 - "Send me occasional offers and product news by email": optional, and never ticked for the person. (`OFFERS_DEFAULT_TICKED = false`.)
   A person's own earlier answer is kept if they come back to the step.
@@ -49,12 +53,16 @@ this order is that the Terms are agreed to before the animation's own first save
 
 Everyone who signed in before this release sees the step once, on their next visit.
 
+On 7 November 2026 the mobile number became required (it was optional from 4 November). That moved the policy date and `TERMS_VERSION`
+to 7 November, so every person who had already finished the step is asked once more: their name and number are filled in, and they
+tick the Terms again (a new `terms` row in `user_consent_events`). Someone who left the number empty before is asked for it then.
+
 ## Versions of the words
 
 `services/users/consent-wording.js` holds the wording of the two tick boxes and their version names:
 
-- `TERMS_VERSION` (for example `2026-11-04`) must equal the date on the policy pages (`BUSINESS.policy.updated` in
-  `packages/seo/business.js`, for example "4 November 2026"). `tests/users/consent-wording.test.mjs` fails if they differ.
+- `TERMS_VERSION` (for example `2026-11-07`) must equal the date on the policy pages (`BUSINESS.policy.updated` in
+  `packages/seo/business.js`, for example "7 November 2026"). `tests/users/consent-wording.test.mjs` fails if they differ.
 - `OFFERS_WORDING_VERSION` names the exact offers sentence.
 
 When the Terms or the Privacy Policy change in a way that needs agreement again, change the date in `business.js` and `TERMS_VERSION`
@@ -63,7 +71,7 @@ offers sentence changes, add a new entry to `OFFERS_WORDINGS` and point `OFFERS_
 
 ## Changing details later
 
-Settings, Profile, "Your details" (`packages/ui/welcome/YourDetailsCard.jsx`): name, mobile number, and the offers switch. The offers
+Settings, Profile, "Your details" (`packages/ui/welcome/YourDetailsCard.jsx`): name, mobile number (it can be changed, never cleared), and the offers switch. The offers
 switch records each change with its time. The Notifications tab only points to it. The older "Product news" switch in Notifications is a
 separate, inert setting and is not a consent. Never use it to decide who may be emailed.
 

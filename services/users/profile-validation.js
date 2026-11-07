@@ -1,4 +1,4 @@
-// What a person may type about themselves: the full name, the optional mobile number and the two ticks.
+// What a person may type about themselves: the full name, the mobile number (required) and the two ticks.
 //
 // Pure functions with no database and no framework, so the browser form, the server routes and the tests all share one set of rules.
 // The messages are written for the person who reads them under the box, in plain words.
@@ -32,16 +32,18 @@ export function cleanFullName(input) {
 }
 
 const PHONE_HELP = 'Please enter a mobile number with its country code, for example +91 98765 43210.'
+const PHONE_MISSING = 'Please enter your mobile number with its country code, for example +91 98765 43210.'
 
 /**
- * Tidy and check the optional mobile number. Nothing typed is fine (`value: null`). A number that is typed is stored in the
+ * Tidy and check the mobile number, which is required: nothing typed (or only spaces) is an error, in the welcome step and in the
+ * Settings card alike, so a number that has been given can never be cleared. A number that is typed is stored in the
  * international form: a plus sign and 8 to 15 digits. A bare 10-digit number, or one with a leading 0 or 91, is read as Indian.
  */
 export function cleanPhone(input) {
-  if (input === undefined || input === null) return { ok: true, value: null }
+  if (input === undefined || input === null) return { ok: false, error: PHONE_MISSING }
   if (typeof input !== 'string') return { ok: false, error: PHONE_HELP }
   const s = input.replace(/[\s .\-()]/gu, '')
-  if (s === '') return { ok: true, value: null }
+  if (s === '') return { ok: false, error: PHONE_MISSING }
   if (!/^\+?\d+$/.test(s)) return { ok: false, error: 'Please use digits only in the number (spaces and dashes are fine).' }
 
   let digits = s
@@ -67,7 +69,7 @@ export function cleanPhone(input) {
 /**
  * Read the whole form. Only the named fields are looked at; anything else a client sends (a `userId`, a plan, an admin flag) is
  * ignored. `accept_terms` must be the boolean `true`, and the offers box is on only when it is exactly `true`.
- * `detailsOnly` is the Settings card: name and number, with no ticks (it never changes a consent).
+ * `detailsOnly` is the Settings card: name and number, with no ticks (it never changes a consent). The number is required in both.
  */
 export function readProfileInput(body, { detailsOnly = false } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {

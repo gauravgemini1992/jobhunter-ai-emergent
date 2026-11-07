@@ -5,6 +5,7 @@ import { suite, dbSetup, giveSubscription } from './_helpers.mjs'
 
 const db = await dbSetup()
 const { userProfileService: svc } = await import('@/services/users/user-profile.service.js')
+const { TERMS_VERSION } = await import('@/services/users/consent-wording.js')
 const data = await import('@/services/users/admin-user-data.js')
 const { listUsers, adminUserDataRoute, USER_EXPORT_COLUMNS, EXPORT_MAX_ROWS } = data
 
@@ -15,14 +16,14 @@ const NOW = new Date()
 const T0 = new Date('2026-10-20T10:00:00.000Z')
 const plusDays = (d) => new Date(T0.getTime() + d * 86_400_000)
 
-// ---- a small crowd, made the way the real app makes it ----
+// ---- a small crowd, made the way the real app makes it (the welcome step needs the number, so every finished person has one) ----
 async function person(id, email, { name = null, phone = null, offers = null, terms = false, signinName = null, day = 0 } = {}) {
   await svc.touch({ userId: id, email, signinName, now: plusDays(day) })
   if (name && terms) await svc.complete({ userId: id, email, signinName, input: { full_name: name, phone, accept_terms: true, offers_opt_in: offers === true }, now: plusDays(day) })
   else if (offers !== null) await svc.setOffers({ userId: id, email, granted: offers, now: plusDays(day) })
 }
 await person('u_aarav', 'Aarav.Shah@example.com', { name: 'Aarav Shah', phone: '9876543210', offers: true, terms: true, signinName: 'Aarav S', day: 0 })
-await person('u_bina', 'bina@example.com', { name: 'Bina Rao', offers: false, terms: true, day: 1 })
+await person('u_bina', 'bina@example.com', { name: 'Bina Rao', phone: '9123456789', offers: false, terms: true, day: 1 })
 await person('u_chen', 'chen.wei@example.com', { name: 'Chen Wei', phone: '+14155552671', offers: true, terms: true, day: 2 })
 await person('u_dev', 'dev@example.com', { signinName: 'Dev Patel', day: 3 })       // signed in, never did the welcome step
 await person('u_esha', 'esha@example.com', { offers: false, day: 4 })               // signed in, answered only the offers switch
@@ -83,7 +84,7 @@ await t.test('what is typed in the search box is text, never a pattern', async (
   t.eq(await total('a|b'), 0)
   t.eq(await total('^'), 0)
   t.eq(await total('x'.repeat(500)), 0, 'a very long search is cut down, not passed on')
-  t.eq(await total('1'), 0, 'a single digit is too short to search numbers, so only e-mails and names are looked at (two of these people have a 1 in their number)')
+  t.eq(await total('1'), 0, 'a single digit is too short to search numbers, so only e-mails and names are looked at (all three of the people with a number have a 1 in it)')
 })
 
 await t.test('the three views: everybody, people who said yes to offers, people who still owe the welcome step', async () => {
@@ -95,6 +96,23 @@ await t.test('the three views: everybody, people who said yes to offers, people 
   t.eq(await ids(undefined), ['u_aarav', 'u_bina', 'u_chen', 'u_dev', 'u_esha'])
   const both = await listUsers({ filter: 'offers', q: 'chen', now: NOW })
   t.eq(both.items.map((u) => u.clerk_id), ['u_chen'], 'a view and a search together')
+})
+
+await t.test('a person with a name and the current Terms but no mobile number still owes the welcome step, in the list and in the app alike', async () => {
+  // A record as the earlier version left it, before the number was required.
+  const iso = '2026-10-01T00:00:00.000Z'
+  await users.insertOne({ id: 'u_old', clerk_id: 'u_old', email: 'old.timer@example.com', full_name: 'Old Timer', signin_name: null, phone: null, createdAt: iso, first_seen_at: iso, last_seen_at: iso, visit_count: 1, terms: { version: TERMS_VERSION, accepted_at: iso }, profile_completed_at: iso, offers_consent: { granted: false, at: null, wording_version: null, source: null } })
+  const ids = async (filter) => (await listUsers({ filter, now: NOW })).items.map((u) => u.clerk_id).sort()
+  t.eq(await ids('welcome'), ['u_dev', 'u_esha', 'u_old'])
+  t.eq((await listUsers({ limit: 1, now: NOW })).summary.welcome_pending, 3)
+  const row = (await listUsers({ q: 'old.timer', now: NOW })).items[0]
+  t.eq(row.welcome_done, false, 'the list shows the welcome step as not done')
+  t.eq(svc.toView(await users.findOne({ clerk_id: 'u_old' })).needs_welcome, true, 'and the app agrees')
+  // once the number is given they drop out of the view, with no new agreement logged (the Terms were already current)
+  await svc.complete({ userId: 'u_old', email: 'old.timer@example.com', input: { full_name: 'Old Timer', phone: '98765 43211', accept_terms: true }, now: plusDays(40) })
+  t.eq(await ids('welcome'), ['u_dev', 'u_esha'])
+  await users.deleteOne({ clerk_id: 'u_old' })
+  await db.collection('user_consent_events').deleteMany({ clerk_id: 'u_old' })
 })
 
 await t.test('pages: the total is for the whole search, and the page size is held between 1 and 200', async () => {
@@ -112,7 +130,7 @@ await t.test('pages: the total is for the whole search, and the page size is hel
 
 await t.test('the summary counts everyone, not just the page on show', async () => {
   const r = await listUsers({ limit: 1, now: NOW })
-  t.eq(r.summary, { total: 5, with_name: 3, with_phone: 2, offers_yes: 2, welcome_pending: 2 })
+  t.eq(r.summary, { total: 5, with_name: 3, with_phone: 3, offers_yes: 2, welcome_pending: 2 })
 })
 
 // =========================== the export ===========================

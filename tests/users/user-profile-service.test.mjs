@@ -3,7 +3,7 @@
 import { suite, dbSetup } from './_helpers.mjs'
 
 const db = await dbSetup()
-const { userProfileService: svc, TOUCH_WRITE_EVERY_MS, VISIT_GAP_MS } = await import('@/services/users/user-profile.service.js')
+const { userProfileService: svc, TOUCH_WRITE_EVERY_MS, VISIT_GAP_MS, needsWelcome, newUserDoc } = await import('@/services/users/user-profile.service.js')
 const { TERMS_VERSION, OFFERS_WORDING_VERSION } = await import('@/services/users/consent-wording.js')
 
 const t = suite('user-profile-service')
@@ -88,11 +88,11 @@ await t.test('the welcome step saves the name, the number, the agreement and the
 
 await t.test('saying yes to offers is recorded as yes, with the wording version', async () => {
   const when = plusMin(T0, 6)
-  const r = await svc.complete({ userId: 'user_C', email: 'c@example.com', input: { full_name: 'Chitra Nair', phone: '', accept_terms: true, offers_opt_in: true }, now: when })
+  const r = await svc.complete({ userId: 'user_C', email: 'c@example.com', input: { full_name: 'Chitra Nair', phone: '91234 56789', accept_terms: true, offers_opt_in: true }, now: when })
   t.eq(r.ok, true)
   const d = await users.findOne({ clerk_id: 'user_C' })
   t.eq(d.offers_consent, { granted: true, at: when.toISOString(), wording_version: OFFERS_WORDING_VERSION, source: 'welcome' })
-  t.eq(d.phone, null)
+  t.eq(d.phone, '+919123456789')
 })
 
 await t.test('a form with a mistake saves nothing and says which field to fix', async () => {
@@ -108,16 +108,29 @@ await t.test('a form with a mistake saves nothing and says which field to fix', 
 })
 
 await t.test('without the terms tick nothing is saved, even with a good name', async () => {
-  const r = await svc.complete({ userId: 'user_D', email: 'd@example.com', input: { full_name: 'Dev Malhotra', accept_terms: false }, now: at(T0) })
+  const r = await svc.complete({ userId: 'user_D', email: 'd@example.com', input: { full_name: 'Dev Malhotra', phone: '98765 43210', accept_terms: false }, now: at(T0) })
   t.eq(r.ok, false)
-  t.ok(r.errors.accept_terms)
+  t.eq(Object.keys(r.errors), ['accept_terms'])
   const d = await users.findOne({ clerk_id: 'user_D' })
   t.eq(d?.full_name ?? null, null)
   t.eq(d?.terms ?? null, null)
 })
 
+await t.test('without the mobile number nothing is saved, even with a good name and the tick', async () => {
+  for (const missing of [undefined, null, '', '   ']) {
+    const r = await svc.complete({ userId: 'user_D', email: 'd@example.com', input: { full_name: 'Dev Malhotra', phone: missing, accept_terms: true, offers_opt_in: true }, now: at(T0) })
+    t.eq(r.ok, false, JSON.stringify(missing))
+    t.eq(Object.keys(r.errors), ['phone'], 'only the number is reported')
+  }
+  const d = await users.findOne({ clerk_id: 'user_D' })
+  t.eq(d?.full_name ?? null, null)
+  t.eq(d?.phone ?? null, null)
+  t.eq(d?.terms ?? null, null)
+  t.eq(await events.countDocuments({ clerk_id: 'user_D' }), 0, 'no agreement and no answer were logged')
+})
+
 await t.test('pressing Continue twice does not write the agreement twice', async () => {
-  const input = { full_name: 'Esha Verma', accept_terms: true, offers_opt_in: true }
+  const input = { full_name: 'Esha Verma', phone: '98765 43210', accept_terms: true, offers_opt_in: true }
   await svc.complete({ userId: 'user_E', email: 'e@example.com', input, now: at(T0) })
   await svc.complete({ userId: 'user_E', email: 'e@example.com', input, now: plusMin(T0, 1) })
   const ev = await events.find({ clerk_id: 'user_E' }).toArray()
@@ -135,10 +148,43 @@ await t.test('when the Terms are updated, the person is asked again, with their 
   t.eq(view.full_name, 'Esha Verma')
   t.eq(view.terms.accepted, false)
   t.eq(view.offers.granted, true, 'their offers answer is shown as it stands, not reset')
-  const r = await svc.complete({ userId: 'user_E', email: 'e@example.com', input: { full_name: 'Esha Verma', accept_terms: true, offers_opt_in: true }, now: plusMin(T0, 3) })
+  const r = await svc.complete({ userId: 'user_E', email: 'e@example.com', input: { full_name: 'Esha Verma', phone: '98765 43210', accept_terms: true, offers_opt_in: true }, now: plusMin(T0, 3) })
   t.eq(r.view.needs_welcome, false)
   t.eq((await events.find({ clerk_id: 'user_E', kind: 'terms' }).toArray()).length, 2, 'the new agreement is a second entry')
   t.eq((await events.find({ clerk_id: 'user_E', kind: 'offers' }).toArray()).length, 1, 'an unchanged offers answer is not logged again')
+})
+
+await t.test('the welcome step is owed until there is a name, a mobile number and the current Terms', () => {
+  const ok = { full_name: 'Asha Rao', phone: '+919876543210', terms: { version: TERMS_VERSION, accepted_at: T0 } }
+  t.eq(needsWelcome(ok), false)
+  t.eq(needsWelcome({ ...ok, full_name: null }), true, 'no name')
+  t.eq(needsWelcome({ ...ok, phone: null }), true, 'no number: it is required')
+  t.eq(needsWelcome({ ...ok, phone: '' }), true, 'an empty number counts as none')
+  t.eq(needsWelcome({ ...ok, phone: undefined }), true, 'a missing number counts as none')
+  t.eq(needsWelcome({ ...ok, terms: { version: '2026-01-01', accepted_at: T0 } }), true, 'older Terms')
+  t.eq(needsWelcome({ ...ok, terms: null }), true, 'no agreement at all')
+  t.eq(needsWelcome(null), true)
+  t.eq(needsWelcome(undefined), true)
+})
+
+await t.test('a person recorded before the number was required is asked once, with the name filled in, and the Terms are not logged again', async () => {
+  // A record as the earlier version left it: a confirmed name and the current Terms, but no number.
+  await users.insertOne({ ...newUserDoc({ id: 'user_OLD', email: 'old@example.com', signinName: null, iso: T0 }), full_name: 'Omkar Pai', phone: null, terms: { version: TERMS_VERSION, accepted_at: T0 }, profile_completed_at: T0 })
+  const seen = await svc.view({ userId: 'user_OLD', email: 'old@example.com', now: plusMin(T0, 1) })
+  t.eq(seen.needs_welcome, true, 'no number, so the welcome step comes back')
+  t.eq(seen.full_name, 'Omkar Pai')
+  t.eq(seen.phone, null)
+  t.eq(seen.terms.accepted, true, 'their agreement to the current Terms stands')
+  const refused = await svc.complete({ userId: 'user_OLD', email: 'old@example.com', input: { full_name: 'Omkar Pai', phone: '', accept_terms: true }, now: plusMin(T0, 2) })
+  t.eq(refused.ok, false, 'Continue without a number does not let them in')
+  const r = await svc.complete({ userId: 'user_OLD', email: 'old@example.com', input: { full_name: 'Omkar Pai', phone: '91234 56789', accept_terms: true }, now: plusMin(T0, 3) })
+  t.eq(r.ok, true)
+  t.eq(r.view.needs_welcome, false)
+  t.eq(r.view.phone, '+919123456789')
+  t.eq((await users.findOne({ clerk_id: 'user_OLD' })).terms.accepted_at, T0, 'the same version of the Terms is not recorded again')
+  t.eq(await events.countDocuments({ clerk_id: 'user_OLD', kind: 'terms' }), 0)
+  const again = await svc.view({ userId: 'user_OLD', email: 'old@example.com', now: plusMin(T0, 4) })
+  t.eq(again.needs_welcome, false, 'and they are not asked again')
 })
 
 await t.test('turning offers off in Settings is recorded with its own time, and the old yes stays in the history', async () => {
@@ -179,17 +225,20 @@ await t.test('the Settings card changes the name and the number but never the ag
   t.eq(d.phone, '+447911123456')
   t.eq(d.offers_consent, before.offers_consent)
   t.eq(d.terms, before.terms)
-  const cleared = await svc.updateDetails({ userId: 'user_C', email: 'c@example.com', input: { full_name: 'Chitra Nair-Iyer', phone: '' }, now: plusMin(T0, 31) })
-  t.eq(cleared.ok, true)
-  t.eq((await users.findOne({ clerk_id: 'user_C' })).phone, null)
-  const bad = await svc.updateDetails({ userId: 'user_C', email: 'c@example.com', input: { full_name: '=cmd', phone: '' }, now: plusMin(T0, 32) })
+  for (const missing of ['', '   ', null, undefined]) {
+    const cleared = await svc.updateDetails({ userId: 'user_C', email: 'c@example.com', input: { full_name: 'Chitra Nair-Iyer', phone: missing }, now: plusMin(T0, 31) })
+    t.eq(cleared.ok, false, `${JSON.stringify(missing)}: the number is required, so it cannot be cleared`)
+    t.eq(Object.keys(cleared.errors), ['phone'])
+  }
+  t.eq((await users.findOne({ clerk_id: 'user_C' })).phone, '+447911123456', 'the number that was there stays')
+  const bad = await svc.updateDetails({ userId: 'user_C', email: 'c@example.com', input: { full_name: '=cmd', phone: '+44 7911 123456' }, now: plusMin(T0, 32) })
   t.eq(bad.ok, false)
   t.eq((await users.findOne({ clerk_id: 'user_C' })).full_name, 'Chitra Nair-Iyer')
 })
 
 await t.test('one person cannot change another: every call acts on the id it is given and a body cannot name someone else', async () => {
   const before = await users.findOne({ clerk_id: 'user_B' })
-  await svc.complete({ userId: 'user_G', email: 'g@example.com', input: { full_name: 'Gita Sen', accept_terms: true, userId: 'user_B', clerk_id: 'user_B' }, now: plusMin(T0, 40) })
+  await svc.complete({ userId: 'user_G', email: 'g@example.com', input: { full_name: 'Gita Sen', phone: '98765 43210', accept_terms: true, userId: 'user_B', clerk_id: 'user_B' }, now: plusMin(T0, 40) })
   const after = await users.findOne({ clerk_id: 'user_B' })
   t.eq(after.full_name, before.full_name)
   t.eq((await users.findOne({ clerk_id: 'user_G' })).full_name, 'Gita Sen')

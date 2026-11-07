@@ -48,7 +48,7 @@ export const privacy = {
           type: 'ul',
           items: [
             '**Sign-in details.** Clerk, our sign-in provider, holds your email address, name, profile picture and sign-in details. We keep your Clerk user ID with your data, and we read your email address from Clerk when we need to send you a message you have asked for.',
-            '**Your details.** The first time you open the app after signing in, we ask for your full name, and you can add a mobile number if you wish. We keep these in our own database, with a copy of your email address and sign-in name from Clerk, the dates of your first and latest visit, and the number of separate visits you have made. We also keep a record of what you agreed to: the Terms of Service and this policy, and your answer about offers by email, each with the date and the version of the wording you saw.',
+            '**Your details.** The first time you open the app after signing in, we ask for your full name and your mobile number. Both are required to use the app. We keep these in our own database, with a copy of your email address and sign-in name from Clerk, the dates of your first and latest visit, and the number of separate visits you have made. We also keep a record of what you agreed to: the Terms of Service and this policy, and your answer about offers by email, each with the date and the version of the wording you saw.',
             '**Resumes.** The text we extract from each resume you upload, with its file name, size, format and page count, the analysis we create, and the versions you save. We do not keep the original file. We read the text while we handle your upload, and only the text is saved.',
             '**Career profile.** A structured profile (roles, skills, education and similar) that AI extracts from your resume, and the target roles and preferences you set.',
             '**Jobs and applications.** The jobs you search for, save or mark as favourites, your saved searches, and the applications and offers you track, with the notes, dates and reminders you add.',
@@ -103,7 +103,7 @@ export const privacy = {
             'send your resume text, job descriptions, answers and messages to the AI providers listed below, so that they can produce your results',
             PASSES ? 'apply the limits of your plan, take payments and process refunds' : 'apply the limits of your plan, take payments and manage renewals and refunds',
             'send the messages you have asked for, such as reminders and notifications, and reply when you write to us',
-            'know who uses the Service and reach you about your account, using your name and email address and, if you gave one, your mobile number',
+            'know who uses the Service and reach you about your account, using your name, email address and mobile number',
             'send you occasional offers and product news by email, but only if you said yes to that',
             'keep the Service secure, prevent abuse and fraud, and find and fix errors',
             'understand in general how the Service is used, so that we can improve it',

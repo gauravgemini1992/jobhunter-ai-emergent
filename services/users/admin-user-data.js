@@ -6,7 +6,7 @@
 //   GET  /admin/users/export         the spreadsheet (CSV) of a view or a search. It is audited, and it is refused when the audit entry cannot be written.
 //   POST /admin/users/backfill       { confirm: true }  records everyone the sign-in provider (Clerk) knows who has no record yet
 //
-// What the export holds is what people gave us (name, optional mobile number, their answers to the Terms and offers questions) and what the
+// What the export holds is what people gave us (name, mobile number, their answers to the Terms and offers questions) and what the
 // app knows about their use (first and last seen, visits, plan). The audit entry holds who, when, from where and what was asked for, and the
 // number of rows, never the data itself. Spreadsheet formulas are neutralised by services/users/csv.js.
 import crypto from 'node:crypto'
@@ -46,7 +46,8 @@ const refuse = (status, code, error, extra = {}) => answer(status, { ok: false, 
 
 // ------------------------------------------------------------ the search
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const WELCOME_PENDING = { $or: [{ full_name: null }, { 'terms.version': { $ne: TERMS_VERSION } }] }
+// The same rule as needsWelcome() in user-profile.service.js: no confirmed name, no mobile number, or no agreement to the current Terms.
+const WELCOME_PENDING = { $or: [{ full_name: null }, { phone: null }, { 'terms.version': { $ne: TERMS_VERSION } }] }
 
 function searchClause(q) {
   const text = typeof q === 'string' ? q.trim().slice(0, 60) : ''

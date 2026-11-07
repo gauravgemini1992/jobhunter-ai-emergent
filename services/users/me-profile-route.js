@@ -3,8 +3,8 @@
 // is ever read as an id, an e-mail address, a plan or an admin flag. It has the same shape as services/payments/admin-billing.js.
 //
 //   GET /me/profile    record that the person is here (a small throttled write) and say whether the welcome step is still to do
-//   PUT /me/profile    the welcome step: { full_name, phone?, accept_terms: true, offers_opt_in?: true }
-//   PUT /me/details    Settings: { full_name, phone? }. It never changes an agreement or the offers answer.
+//   PUT /me/profile    the welcome step: { full_name, phone, accept_terms: true, offers_opt_in?: true }. The number is required.
+//   PUT /me/details    Settings: { full_name, phone }. The number is required, so it cannot be cleared. It never changes an agreement or the offers answer.
 //   PUT /me/consent    Settings: { offers: true | false }. The offers switch, both ways, each change recorded with its time.
 //
 // Every answer is `{ status, body }`; the browser only ever receives the safe view (services/users/user-profile.service.js toView).

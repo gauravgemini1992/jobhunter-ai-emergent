@@ -2,7 +2,7 @@
 //
 //   touch()          written when a person signs in and opens the app; throttled, so a busy session is one small write every ten minutes
 //   view()           touch() plus the safe subset the browser needs (does this person still owe the welcome step?)
-//   complete()       the welcome step: full name, optional mobile number, the Terms agreement, the optional offers answer
+//   complete()       the welcome step: full name, mobile number (required), the Terms agreement, the optional offers answer
 //   setOffers()      the Settings switch for offers e-mail, both ways, each change recorded with its own time
 //   updateDetails()  the Settings card for name and number; it never touches an agreement or an answer
 //   consentHistory() every agreement and every offers answer this person has ever given, oldest first
@@ -76,8 +76,11 @@ export function newUserDoc({ id, email, signinName, iso, source = 'app', created
   }
 }
 
+// A person still owes the welcome step when there is no confirmed name, no mobile number (it is required, so someone who was
+// recorded before it was is asked once too), or no agreement to the current Terms. services/users/admin-user-data.js keeps the
+// same rule as a database query (WELCOME_PENDING); change them together.
 export function needsWelcome(doc) {
-  return !doc?.full_name || doc?.terms?.version !== TERMS_VERSION
+  return !doc?.full_name || !doc?.phone || doc?.terms?.version !== TERMS_VERSION
 }
 
 /** The part of a record the person's own browser may receive. */

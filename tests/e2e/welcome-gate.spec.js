@@ -105,6 +105,8 @@ test.describe('The welcome step and Your details', () => {
       await expect(gate.getByRole('heading', { name: 'Before you start' })).toBeVisible()
       await expect(gate.getByLabel('Full name')).toHaveValue('Asha Verma') // from their sign-in name, to confirm or change
       await expect(gate.getByLabel(/Mobile number/)).toHaveValue('')
+      await expect(gate.getByLabel(/Mobile number/)).toHaveAttribute('aria-required', 'true')
+      await expect(gate.getByText('(optional)')).toHaveCount(0) // the number is required, so nothing beside it is called optional
       const terms = gate.getByRole('checkbox', { name: /I agree to the Terms of Service and the Privacy Policy/ })
       const offers = gate.getByRole('checkbox', { name: /Yes, send me occasional offers and product news by email/ })
       await expect(terms).toHaveAttribute('aria-checked', 'false')
@@ -182,6 +184,15 @@ test.describe('The welcome step and Your details', () => {
 
       await name.fill('Asha Verma')
       await cont.click()
+      // The mobile number is required too, so with it empty both problems are reported together and the cursor goes to the first one.
+      await expect(gate.getByText('Please enter your mobile number with its country code, for example +91 98765 43210.')).toBeVisible()
+      await expect(gate.getByText('Please tick the box to agree to the Terms of Service and Privacy Policy to continue.')).toBeVisible()
+      await expect(phone).toBeFocused()
+      await expect(phone).toHaveAttribute('aria-invalid', 'true')
+
+      await phone.fill('98765 43210')
+      await expect(gate.getByText(/Please enter your mobile number/)).toHaveCount(0) // the message goes as soon as they type
+      await cont.click()
       await expect(gate.getByText('Please tick the box to agree to the Terms of Service and Privacy Policy to continue.')).toBeVisible()
       await expect(gate.getByRole('checkbox', { name: /I agree to the Terms of Service/ })).toBeFocused()
 
@@ -222,10 +233,30 @@ test.describe('The welcome step and Your details', () => {
       await goto(page, QUIET_PAGE)
       const gate = page.getByTestId('welcome-gate')
       await expect(gate).toBeVisible({ timeout: 90000 })
+      await gate.getByLabel(/Mobile number/).fill('98765 43210')
       await gate.getByRole('checkbox', { name: /I agree to the Terms of Service/ }).click()
       await gate.getByRole('button', { name: 'Continue', exact: true }).click()
       await expect(gate).toBeHidden({ timeout: 15000 })
-      expect(state.puts).toEqual([{ full_name: 'Asha Verma', phone: '', accept_terms: true, offers_opt_in: false }])
+      expect(state.puts).toEqual([{ full_name: 'Asha Verma', phone: '98765 43210', accept_terms: true, offers_opt_in: false }])
+    })
+
+    test('someone who left the number empty before is asked for it now, with their name already filled in, and nothing is sent without it', async ({ page }) => {
+      const state = { profile: owing({ full_name: 'Asha Verma', phone: null }) }
+      await mockApi(page, state)
+      await goto(page, QUIET_PAGE)
+      const gate = page.getByTestId('welcome-gate')
+      await expect(gate).toBeVisible({ timeout: 90000 })
+      await expect(gate.getByLabel('Full name')).toHaveValue('Asha Verma')
+      await expect(gate.getByLabel(/Mobile number/)).toHaveValue('')
+      await gate.getByRole('checkbox', { name: /I agree to the Terms of Service/ }).click()
+      await gate.getByRole('button', { name: 'Continue', exact: true }).click()
+      await expect(gate.getByText('Please enter your mobile number with its country code, for example +91 98765 43210.')).toBeVisible()
+      await expect(gate.getByLabel(/Mobile number/)).toBeFocused()
+      expect(state.puts || [], 'nothing was sent without a number').toHaveLength(0)
+      await gate.getByLabel(/Mobile number/).fill('98765 43210')
+      await gate.getByRole('button', { name: 'Continue', exact: true }).click()
+      await expect(gate).toBeHidden({ timeout: 15000 })
+      expect(state.puts).toEqual([{ full_name: 'Asha Verma', phone: '98765 43210', accept_terms: true, offers_opt_in: false }])
     })
 
     test('someone who agreed to offers earlier sees their own answer, but must agree to the Terms again', async ({ page }) => {
@@ -259,6 +290,7 @@ test.describe('The welcome step and Your details', () => {
       await goto(page, QUIET_PAGE)
       const gate = page.getByTestId('welcome-gate')
       await expect(gate).toBeVisible({ timeout: 90000 })
+      await gate.getByLabel(/Mobile number/).fill('98765 43210')
       await gate.getByRole('checkbox', { name: /I agree to the Terms of Service/ }).click()
       await gate.getByRole('button', { name: 'Continue', exact: true }).click()
       await expect(gate.getByText('We could not save that just now.')).toBeVisible()
@@ -272,6 +304,7 @@ test.describe('The welcome step and Your details', () => {
       state.profile = owing(); state.putMode = 'fail'
       await page.reload({ waitUntil: 'domcontentloaded' })
       await expect(page.getByTestId('welcome-gate')).toBeVisible({ timeout: 60000 })
+      await page.getByTestId('welcome-gate').getByLabel(/Mobile number/).fill('98765 43210')
       await page.getByTestId('welcome-gate').getByRole('checkbox', { name: /I agree to the Terms of Service/ }).click()
       await page.getByTestId('welcome-gate').getByRole('button', { name: 'Continue', exact: true }).click()
       await page.getByRole('button', { name: 'Continue without saving for now' }).click()
@@ -344,6 +377,7 @@ test.describe('The welcome step and Your details', () => {
       await expect(page.getByRole('button', { name: /^Skip/ })).toHaveCount(0)
       await expect(page.getByRole('dialog', { name: /tour step/i })).toHaveCount(0)
 
+      await gate.getByLabel(/Mobile number/).fill('98765 43210')
       await gate.getByRole('checkbox', { name: /I agree to the Terms of Service/ }).click()
       await gate.getByRole('button', { name: 'Continue', exact: true }).click()
       await expect(gate).toBeHidden({ timeout: 15000 })
@@ -393,11 +427,27 @@ test.describe('The welcome step and Your details', () => {
       const card = page.getByTestId('your-details')
       await expect(card).toBeVisible({ timeout: 90000 })
       await card.getByLabel('Full name').fill('Asha Rao Verma')
-      await card.getByLabel(/Mobile number/).fill('')
+      await card.getByLabel(/Mobile number/).fill('98765 43211')
       await card.getByRole('button', { name: 'Save details' }).click()
       await expect(page.getByText('Your details are saved.')).toBeVisible()
-      expect(state.details).toEqual([{ full_name: 'Asha Rao Verma', phone: '' }])
+      expect(state.details).toEqual([{ full_name: 'Asha Rao Verma', phone: '98765 43211' }])
       await expect(card.getByRole('button', { name: 'Save details' })).toBeDisabled() // saved, so nothing left to save
+    })
+
+    test('the number cannot be cleared: the card asks for it and sends nothing', async ({ page }) => {
+      const state = { profile: done() }
+      await mockApi(page, state)
+      await goto(page, '/settings')
+      const card = page.getByTestId('your-details')
+      await expect(card).toBeVisible({ timeout: 90000 })
+      await expect(card.getByLabel(/Mobile number/)).toHaveAttribute('aria-required', 'true')
+      await card.getByLabel(/Mobile number/).fill('')
+      await card.getByRole('button', { name: 'Save details' }).click()
+      await expect(card.getByText('Please enter your mobile number with its country code, for example +91 98765 43210.')).toBeVisible()
+      await expect(card.getByLabel(/Mobile number/)).toHaveAttribute('aria-invalid', 'true')
+      expect(state.details || [], 'nothing was sent').toHaveLength(0)
+      await card.getByLabel(/Mobile number/).fill('+919876543210') // back to what it was: the message goes and Save is only for real changes
+      await expect(card.getByText(/Please enter your mobile number/)).toHaveCount(0)
     })
 
     test('checks the details before sending, and shows the server message under the right field', async ({ page }) => {

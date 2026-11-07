@@ -14,7 +14,7 @@ export default async function DashboardLayout({ children }) {
       <PerfBeacon />
       {children}
       <FeedbackMessenger />
-      {/* Opening the app records the visit and, for anyone who still owes it, shows the one-time welcome step (full name, optional mobile, Terms tick). */}
+      {/* Opening the app records the visit and, for anyone who still owes it, shows the one-time welcome step (full name, mobile number, Terms tick). */}
       <WelcomeGate />
       {/* v4.1 Nova V3 · Batch 1 — Tour lives at the layout level so it survives route changes. It waits for the welcome step. */}
       <DashboardTourMount />

@@ -150,7 +150,7 @@ export function YourDetailsCard() {
             {errors.full_name ? <p id="details-name-error" role="alert" className="mt-1.5 text-xs leading-relaxed text-destructive">{errors.full_name}</p> : null}
           </div>
           <div>
-            <label htmlFor="details-phone" className={labelClass}>Mobile number <span className="normal-case tracking-normal text-muted-foreground/70">(optional)</span></label>
+            <label htmlFor="details-phone" className={labelClass}>Mobile number</label>
             <Input
               id="details-phone"
               type="tel"
@@ -160,6 +160,7 @@ export function YourDetailsCard() {
               autoComplete="tel"
               maxLength={30}
               placeholder="+91 98765 43210"
+              aria-required="true"
               aria-invalid={errors.phone ? 'true' : undefined}
               aria-describedby={errors.phone ? 'details-phone-error' : 'details-phone-hint'}
               className="mt-1.5 h-10 rounded-2xl"
