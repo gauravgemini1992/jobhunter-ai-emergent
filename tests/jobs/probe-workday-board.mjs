@@ -94,6 +94,7 @@ const line = (out, name) => out.split('\n').find(l => l.includes(name)) || ''
   assert(/whole board 1060 roles/.test(l) && /our countries 158 \(2 filter values\)/.test(l), 'it shows the whole board and the filtered total')
   assert(/fresh on page 17/.test(l), 'fresh counts the roles of the page inside 30 days (17 of 20; three are "30+ days")')
   assert(/8 list pages \(53 for the whole board\)/.test(l), 'pages: 158 / 20 = 8 filtered against 53 for the whole board')
+  assert(/by country \(any age\) IN 120, GB 40/.test(l), 'the board\'s own country counts are shown for our countries (the 900 for the United States are left out)')
   assert(/1 board probed with 2 requests/.test(r.out), 'the closing line counts the boards and the requests')
 }
 

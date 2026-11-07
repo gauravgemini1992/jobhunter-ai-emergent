@@ -16,7 +16,8 @@
 //
 // WHAT IT SAYS. The list of a Workday board carries only a day-coarse label ("Posted Today", "Posted 5 Days Ago", ... "Posted 30+ Days Ago"), so
 // the window of a role can only be judged up to 30 days, which is also the window of production (JOB_MAX_AGE_DAYS=30); --days takes 1 to 30.
-// `fresh` is the number of roles on that first page (the filtered one when there is one) that are inside the window. The list is newest-first
+// `by country` is what the board's own filter group counts for each of our countries (any age; a site that names two countries counts under both; `other` = names the
+// region rule cannot place, which may still be ours). `fresh` is the number of roles on that first page (the filtered one when there is one) that are inside the window. The list is newest-first
 // ONLY MOSTLY (Adobe's is not), so a page that mixes fresh and old roles is a good sign the board is thin but not a proof; a page that is all
 // fresh means "20 or more" and the true count needs paging. `pages` is what the pull would pay in list requests (the filtered total / 20 when the
 // filter applies, else the whole board / 20), `detail calls` are one per NEW role on top of that (the pull caps them per company and per run).
@@ -30,8 +31,8 @@
 // Exit code: 0 when at least one board gave a verdict, 1 when every board FAILED, 2 for a mistake in the command, 3 when a host answered 403 or
 // 429 and the run stopped there (what was already measured is still printed and written to --json).
 import fs from 'node:fs'
-import { resolveRegionConfig, classifyLocation } from '../services/jobs/sources/job-region-policy.js'
-import { planRegionScope } from '../services/jobs/sources/workday-region-scope.js'
+import { resolveRegionConfig, classifyLocation, placeCountries } from '../services/jobs/sources/job-region-policy.js'
+import { planRegionScope, listFacetGroups } from '../services/jobs/sources/workday-region-scope.js'
 import { parsePostedOn } from '../services/jobs/sources/listing-window.js'
 
 const USAGE = 'usage: node scripts/probe-workday-board.mjs tenant.wdN/site[:Company name] ... [--file list.txt] [--small-ok] [--days 30] [--json out.json]\n' +
@@ -120,6 +121,28 @@ async function ask(url, body) {
 const freshOn = (items) => items.filter(it => { const p = parsePostedOn(it?.postedOn); return !!p && !p.older && p.days <= days }).length
 const ours = (items) => items.filter(it => classifyLocation(String(it?.locationsText ?? ''), cfg).verdict !== 'out').length // "2 Locations" and unreadable names are not judged here: the pull reads their detail
 
+// How many roles of the whole board (any age) each of our countries has, read from the filter group the planner would use (a country group first, else the
+// site group) through the region rule and placeCountries(): { IN: 60, GB: 30, other: 4 }. `other` = values the rule cannot place (a role there may still be ours).
+// An upper bound: a site that names two countries counts under both. null when the board offers no readable group.
+const COUNTRY_GROUP = /countr/i
+const SITE_GROUP = /^(locations?|primarylocation)$/i
+function countryCounts(facets) {
+  const groups = listFacetGroups(facets).filter(g => g.values.length > 0)
+  const byDepth = (a, b) => a.depth - b.depth || a.order - b.order
+  const g = groups.filter(x => COUNTRY_GROUP.test(x.param) || COUNTRY_GROUP.test(x.descriptor)).sort(byDepth)[0] || groups.filter(x => SITE_GROUP.test(x.param)).sort(byDepth)[0]
+  if (!g) return null
+  const by = {}
+  for (const v of g.values) {
+    if (v.count === null) continue
+    const verdict = classifyLocation(v.descriptor, cfg).verdict
+    if (verdict === 'out') continue
+    const codes = verdict === 'in' ? placeCountries(v.descriptor).split(',').filter(Boolean) : []
+    if (!codes.length) by.other = (by.other || 0) + v.count
+    for (const c of codes) by[c] = (by[c] || 0) + v.count
+  }
+  return by
+}
+
 async function probe(w) {
   const base = `https://${w.tenant}.${w.shard}.myworkdayjobs.com/wday/cxs/${w.tenant}/${w.site}/jobs`
   const r = { name: w.name, board: `${w.tenant}.${w.shard}/${w.site}`, requests: 0 }
@@ -131,6 +154,7 @@ async function probe(w) {
   if (!Number.isFinite(total) || total < 0 || !items) return { ...r, verdict: 'FAILED', why: 'the answer is not a Workday job list' }
   r.total = total
   if (total === 0) return { ...r, verdict: 'NONE', why: 'the board lists no role' }
+  try { r.by_country = countryCounts(first.json.facets) } catch { r.by_country = null }
   let plan
   try { plan = planRegionScope(first.json.facets, { regionConfig: cfg, unscopedTotal: total }) } catch { plan = { scope: false, reason: 'planner_error' } }
   r.pages_whole = Math.ceil(total / PAGE)
@@ -177,6 +201,7 @@ for (let k = 0; k < wanted.length; k++) {
   if (r.total !== undefined) bits.push(`whole board ${r.total} roles`)
   if (r.scoped_total !== null && r.scoped_total !== undefined) bits.push(`our countries ${r.scoped_total} (${r.ticked} filter values)`)
   else if (r.mode) bits.push(r.mode)
+  if (r.by_country && Object.keys(r.by_country).length) bits.push(`by country (any age) ${Object.entries(r.by_country).map(([c, n]) => `${c} ${n}`).join(', ')}`)
   if (r.fresh_label !== undefined) bits.push(`fresh on page ${r.fresh_label}`)
   if (r.pages !== undefined) bits.push(`${r.pages} list pages (${r.pages_whole} for the whole board)`)
   console.log(`${r.verdict.padEnd(12)} ${r.name} [${r.board}]${bits.length ? ` ${bits.join('; ')}` : ''} -- ${r.why}`)
