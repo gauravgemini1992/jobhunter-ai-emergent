@@ -273,7 +273,7 @@ of Release 19 (`JOB_INGESTION_ARCHITECTURE.md`, section 4b) ships with it. Desig
 **Adding a board.** (1) The slug is the last part of the board's address (`jobs.lever.co/<slug>`, `job-boards.greenhouse.io/<slug>`, `jobs.ashbyhq.com/<slug>`). (2) `npm run verify:company-source -- greenhouse:<slug>:<Company name>` (several at once,
 or `--file list.txt`, where `#` starts a comment; add `--small-ok` for an India-first startup or an Australian or UAE employer, `--days N` (14 to 365) to change the 30-day window, `--json out.json` to keep the numbers); it asks the employer's API once per
 board (never a retry) and counts the roles the way the pull stores them, age window first and then the region rule: kept (placed in India, Australia, the UK or the UAE and inside the window), unplaced (stored, but no search by place finds them), too old, outside the regions. The command exits 0 when at least one board gave a verdict,
-1 when every board failed (usually the network), 2 for a mistake in the command. (3) Read the verdict: ADD adds it; ADD (heavy) adds it with `"heavy": true`; HOUSEHOLD, TOO HEAVY, RECRUITER, THIN,
+1 when every board failed (usually the network), 2 for a mistake in the command, 3 when a host answered 403 or 429 and the run stopped there (add `VERIFY_SPACING_MS=1300` in the shell to ask more slowly). (3) Read the verdict: ADD adds it; ADD (heavy) adds it with `"heavy": true`; HOUSEHOLD, TOO HEAVY, RECRUITER, THIN,
 NONE and FAILED do not (a person can still decide for a HOUSEHOLD name). The verdict is a snapshot of one moment: a board already in the registry that reads THIN can stay while it costs next to nothing to read (Thoughtworks, 0.45 MB, moved from 5 kept roles to 2 within an hour on 6 Nov); one that reads NONE is read every hour for nothing and is switched off.
 The unnamed-clients check is a heuristic with known misses; if a board's roles look like somebody else's vacancies, read a few of them yourself. (4) Add the entry to `services/jobs/sources/registry.json` (company, domain, careers_url, ats_provider, `source_type: "direct"`, source_identifier, ingestion_adapter, enabled, `fortune500: null`,
 country, industry, startup, heavy) with the country, industry and startup flag taken from the company's own pages, then `npm run test:company-source-registry` and `npm run test:company-source-heavy-lane` and deploy. Workday and SmartRecruiters boards page their list and are checked in the browser, not by this command.
@@ -314,6 +314,21 @@ to paging the board in full, exactly as before (Release 24), and a fall-back can
 `{"mode":"empty","of":2000}` (no role of ours, one request; 2,000 is the list's total, which for T-Mobile is a ceiling: the United States alone is counted at 2,441) or `{"off":"no_gain"}` (paged in full, with the reason).
 
 **Roll back without a deploy.** `COMPANY_SOURCE_WORKDAY_SCOPE=off` (the next pull pages every Workday board in full). The other way back is to deploy the previous commit.
+
+---
+
+## 5h · Job listings: ten more employers, US addresses written backwards, a gentler board checker (Release 28)
+
+What it does: ten more employer boards that hire in India, Australia, the UK and the UAE are read every hour (Sumo Logic, New Relic, Pure Storage, Samsara, The Trade Desk, Neo4j, Contentful, Paddle, Marshmallow, Aleph; 195 registry entries, 193 enabled). The region rule now
+also drops a US town called England, Scotland or Wales when the address is written state first ("TX - Wales", "US-FL-Lake Wales"). The board checker (`npm run verify:company-source`) can be slowed with `VERIFY_SPACING_MS=1300` and stops, with exit code 3, as soon as a host answers 403 or 429.
+No new setting. Design, the measurements and the limits: `JOB_INGESTION_ARCHITECTURE.md` (Release 28 section).
+
+**Checks after a deploy** (Render logs of the web service):
+1. `[company-source] ingestion queue {...}`: the first pull after the deploy shows `never_attempted` of about 10 (new boards go first), later pulls 0.
+2. `[company-source] ingestion memory {...}`: `peak_rss_mb` stays below the guard's soft line (358 MB) and `skipped_for_memory` is 0. Samsara (4.9 MB) and Pure Storage (4.2 MB) are the two largest additions and are not heavy; if the pull is throttled more often than before, mark them `"heavy": true` in `registry.json`.
+3. `[company-source] ingestion paging {...}`: `store.rows` grows by about 100 over the first pulls (7,651 at 18:00 UTC on 7 Nov; the cap is 36,000); `run_deadline.skipped_companies` stays 0 or small.
+
+**Roll back.** Removing a board is a registry change (`"enabled": false` with a `disabled_reason`) and so a deploy; the roles it stored are closed and age out like any other. The region-rule change is code: deploy the previous commit.
 
 ---
 
