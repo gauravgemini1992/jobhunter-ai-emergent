@@ -185,6 +185,21 @@ export function tallyScope(results, enabled) {
   return { enabled: !!enabled, applied, empty, fallback: summaries.length - applied - empty, fallback_reasons: reasons, filtered_roles: listed, of_roles: of }
 }
 
+/** Release 30: the companies a run could not read at all, in the short form the log carries. A company the run never started (the run's deadline, the memory guard)
+ * is not a failure: it keeps its health and starts first next run. `count` is every failure; `companies` holds at most `max` of them, in registry order, each with the start of its
+ * error. Before this line existed, a board that began answering "tenant not found" (NXP Semiconductors on Workday, seen on 7 Nov 2026 with 33 Workday boards in the registry and
+ * 32 of them read) showed only in the admin source-health report, which nobody reads at night. */
+export function summarizeFailures(results, { max = 20, maxLen = 140 } = {}) {
+  const cap = Number.isInteger(max) && max > 0 ? max : 20
+  const len = Number.isInteger(maxLen) && maxLen > 1 ? maxLen : 140
+  const failed = (Array.isArray(results) ? results : []).filter(r => r && r.ok === false && r.skipped !== true)
+  const companies = failed.slice(0, cap).map(r => {
+    const flat = (typeof r.error === 'string' ? r.error : '').replace(/\s+/g, ' ').trim() || 'unknown error'
+    return { company: String(r.company ?? ''), error: flat.length > len ? `${flat.slice(0, len - 1)}…` : flat }
+  })
+  return { count: failed.length, companies }
+}
+
 /** Pure, unit-testable source-health classifier (Directive #2 Step 3, Part
  * 11): Healthy / Warning / Failed / Disabled — computed from real sync
  * state only, never invented or inferred from the registry's static claims.
@@ -592,6 +607,7 @@ export function createCompanySourceService({
       store: { rows: run.store.rows, cap: run.store.cap, new_roles_refused: sum('refused_storage_cap') },
       scope: tallyScope(listedRuns, resolveWorkdayScopeSwitch()), // Release 25: the Workday country filter (workday-region-scope.js)
     }
+    const failures = summarizeFailures(results) // Release 30: the companies that could not be read at all (not the ones the run never started)
     // Greppable lines in the web service's own logs as well as in the response
     // body the cron job prints (the memory line says so if the guard had to act).
     try {
@@ -604,6 +620,9 @@ export function createCompanySourceService({
         log(`[company-source] ingestion region: ${roles.jobs_region_unknown} roles were left out because their place could not be read; examples: ${JSON.stringify(regionUnknownSamples)} -- add the names to services/jobs/sources/job-region-places.js if any of these is in ${regionRule_.label}`)
       }
       log(`[company-source] ingestion http ${JSON.stringify(http)}${http.rate_limited ? ` -- ${http.rate_limited} HTTP 429 from ${http.companies_rate_limited} companies` : ''}`)
+      if (failures.count > 0) { // Release 30: which employers could not be read this run, and why (the admin source-health report holds the same reasons)
+        log(`[company-source] ingestion failures ${JSON.stringify(failures)} -- ${failures.count} ${failures.count === 1 ? 'company' : 'companies'} could not be read this run${failures.count > failures.companies.length ? ` (the first ${failures.companies.length} are listed)` : ''}`)
+      }
       if (queue.overdue > 0) {
         log(`[company-source] ingestion queue ${JSON.stringify(queue)} -- ${queue.overdue} companies had waited longer than ${queue.overdue_after_h} h since their last attempt (${queue.never_attempted} never) and started first${queue.cheap_first ? ', the quick boards before the paging ones' : ''}${queue.urgent ? `; ${queue.urgent} had waited longer than ${queue.urgent_after_h} h and went before everything` : ''}`)
       }
@@ -620,7 +639,7 @@ export function createCompanySourceService({
         log(`[company-source] STORAGE CAP REACHED: ${paging.store.rows} stored roles, cap ${paging.store.cap} (JOB_STORE_MAX_ROWS) -- ${paging.store.new_roles_refused} new roles were NOT added this run; roles already stored are still refreshed`)
       }
     } catch { /* logging must never fail a run */ }
-    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles, http, paging, queue }
+    return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles, http, failures, paging, queue }
   },
 
   async ingestOne(company, runArg = null) {

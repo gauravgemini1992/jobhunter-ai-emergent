@@ -725,6 +725,24 @@ Tests: `test:old-role-cache` (46 assertions: the switch, what can and cannot be 
 the service pull after pull, a restart, the switch in both directions, two companies with the same role id, a re-post that is then stored, the clock of the memory, a wider window, a full memory, the closure of a vanished role and the absence of a sharp drop on a board where old roles outnumber stored ones, a partial pull; a whole `ingestAll()` run on the real registry and its paging block, log line and schedule summary).
 The new tests were also run against 15 deliberate breaks of the code (a board size that ignores remembered roles, no write on a spot check, no label check, no window check, the memory consulted for stored roles, and others): 14 make a test fail; the 15th (the memory also asked about a role listed twice) changes nothing, because a repeated role is skipped before the memory is looked at.
 
+## Release 30 (Nov 2026): the pull's log names the employers it could not read
+
+**What was wrong.** A company that was started and could not be read left its reason in one place only: its sync state in the database (`last_error`, `health`), which the owner sees in the admin source-health report. The pull's log counted such a company nowhere. On 7 Nov 2026 the `ingestion paging` line said `companies 53` for 33 Workday boards and 21 SmartRecruiters boards (those two adapters are the ones it counts) and one of the 54 was missing from it: NXP Semiconductors (`nxp.wd3/careers`) had answered Workday's "tenant not found" (HTTP 422, an empty message) at every pull, and nobody could tell from the logs which company it was, or that it was failing at all.
+
+**What changed.** One pure function, `summarizeFailures(results, { max = 20, maxLen = 140 })`, and one log line in `ingestAll` of `services/jobs/sources/company-source.service.js`:
+
+`[company-source] ingestion failures {"count":N,"companies":[{"company":"…","error":"…"}]} -- N companies could not be read this run`
+
+written right after the `ingestion http` line and only when N is above 0. A failure is a company that was started and answered `ok: false`; a company the run did not start (`skipped`: the run deadline, the memory guard) is not a failure and not listed. At most 20 companies are named, in registry order, each with its error flattened to one line and cut at 140 characters; `count` is always the full number, and the sentence says "(the first 20 are listed)" when the list is cut. The same object is `failures` in the value `ingestAll()` returns. A log that throws still cannot fail the run (the line sits inside the same try-block as the other summary lines).
+
+**Not changed.** No request, no stored role, no sync state, no setting, no closure rule. The result gains one field; nothing reads it yet.
+
+Tests: `test:company-source-failure-log` (35 assertions: the function on an empty and a non-list input, skipped results, the cap of 20 and a custom cap, a bad cap, the 140-character cut, whitespace in an error, a missing error, no change to its input; `ingestAll` with a small registry and a stubbed `ingestOne` for a few failures with one skipped and one throw, 25 failures capped at 20, no failure, only skipped, a log that throws, and the order of the lines). Eight deliberate breaks of the code were run against it and all eight make a test fail.
+
+**How to read it.** Runbook section 5j.
+
+**Rollback.** Deploy the previous commit; nothing depends on this release.
+
 ## Why this is a genuinely different system from what exists today
 
 `PRODUCTION_SCHEDULER_DESIGN.md` describes the current architecture:
