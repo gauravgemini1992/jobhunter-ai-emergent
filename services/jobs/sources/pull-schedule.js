@@ -148,7 +148,7 @@ export function summarizeRun(result) {
     // Release 17: how many HTTP 429s / retries the employers' APIs cost this run (services/jobs/sources/http-retry.js)
     http: plainNumbers(result.http, ['retries', 'rate_limited', 'backoff_ms', 'companies_rate_limited']),
     // Release 17: how the paging adapters (Workday, SmartRecruiters) did: companies pulled completely vs partially, and the calls they cost
-    paging: plainNumbers(result.paging, ['companies', 'complete', 'partial', 'stopped_early', 'list_pages', 'details_fetched', 'details_skipped', 'details_deferred']),
+    paging: plainNumbers(result.paging, ['companies', 'complete', 'partial', 'stopped_early', 'list_pages', 'details_fetched', 'details_skipped', 'details_old_skipped', 'details_deferred']),
   }
 }
 

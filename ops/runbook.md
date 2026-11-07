@@ -330,6 +330,24 @@ No new setting. Design, the measurements and the limits: `JOB_INGESTION_ARCHITEC
 
 **Roll back.** Removing a board is a registry change (`"enabled": false` with a `disabled_reason`) and so a deploy; the roles it stored are closed and age out like any other. The region-rule change is code: deploy the previous commit.
 
+## 5i · Job listings: the hourly pull stops paying for the same too-old Workday roles (Release 29)
+
+What it does: a Workday role is dated only by its detail call (the list says "Posted 30+ Days Ago"), and a role older than the window is never stored, so every hourly pull used to pay for it again: the page where the list crosses the window line, every old role of a list that is not in date order (Cisco, Adobe) and
+the first role of each spot-check page. On 7 Nov 2026 that was roughly 700 to 1,100 detail calls an hour while the store did not grow (7,764 rows at 13:04 UTC, 7,619 at 19:04 UTC), and the pull spent 237 of its 240 seconds. The web process now remembers each role it has found older than the window (employer, role id, its date, its title) for 7 days from the last time the list showed it,
+at most 20,000 roles (about 5 MB), and skips its detail call while the list still shows the same title and a day label that fits the date. A role that is re-posted or renamed, or a window raised above the remembered date, is fetched again as before. Nothing is written to the database. A restart empties the memory, so the first pull after every deploy pays once, as before.
+The age window, the closing of vanished roles, the early stop at the window line, the spot checks that confirm the list order, the region rule and the detail budgets are unchanged; the board size and the too-old figure still count the remembered roles. Design, measurements and limits: `JOB_INGESTION_ARCHITECTURE.md` (Release 29 section).
+
+**Checks after a deploy** (Render logs of the web service):
+1. `[company-source] ingestion paging {...}`, the FIRST pull after the deploy: `details_old_skipped` is 0 (the memory is empty) and the figures look like the pulls before it. The SECOND pull, an hour later on the same instance: `details_old_skipped` (detail calls not paid) is several hundred and `details_fetched` falls from about 1,000 (1,086 at 19:04 UTC on 7 Nov) toward a few hundred.
+   `run_deadline.elapsed_ms` falls (237,115 at 19:04 UTC), and `partial` (3) and `details_deferred` (108) fall, because the time and budget the repeats used now go to roles not read yet. A restart (a deploy, a crash) shows as one pull that pays again, then the saving returns.
+2. `[company-source] ingestion roles {...}`: `jobs_on_board` and `jobs_skipped_too_old` must NOT fall when the memory fills (remembered roles are counted as listed); a fall of `jobs_on_board` of more than a few percent between two pulls of unchanged boards, or a new `sharp_drop` in `closure_skipped`, is a bug in this release: set the switch below to off and tell the developer.
+3. `[company-source] ingestion memory {...}`: `peak_rss_mb` at or below the earlier pulls (fewer detail answers are held at once) and `skipped_for_memory` 0.
+4. If `details_fetched` stays above about 700 on the second pull and `details_old_skipped` is small, the repeated calls are not old roles. Compare `details_fetched` with `jobs_rewritten` in `[company-source] ingestion writes {...}` (roles new or changed): the difference is roles fetched and then dropped (another country, which is remembered for 24 hours; too old, remembered since this release) or whose detail failed. That is the next thing to look at.
+5. Expect to see calls remain for a list that moves: when an employer posts a role, everything moves down one place and the first role of each spot-check page is a role nobody has looked at yet (about three calls for that company that hour; the next hour they are free).
+
+**Switch.** `COMPANY_SOURCE_OLD_ROLE_MEMORY=off` (also `0`, `false`, `no`) in the Render environment: the memory is neither read nor written and the pull pays as in Release 28. An environment change restarts the service; the memory is empty anyway after a restart, so switching it back on costs one pull of full price.
+**Roll back.** Deploy the previous commit (no stored data depends on this release).
+
 ---
 
 ## 6 · Monitoring Checklist

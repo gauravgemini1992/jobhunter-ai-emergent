@@ -96,6 +96,27 @@ export const workdayAdapter = {
     // such as "2 Locations" cannot be judged, so the detail was read, and the real place was another country). They are not fetched again: without
     // this memory the same roles would eat the detail budgets of every pull, for ever, because a dropped role is never stored.
     const rememberedDrop = id => !!regionConfig && id !== null && !!ctx?.regionDropped?.has(id)
+    // Release 29: ctx.oldRoles (from the service, for THIS company): roles an earlier pull of this process fetched and found OLDER than the window. Such a role is
+    // never stored, so without this memory every hourly pull would pay its detail call again, and it is the roles on the page where the list crosses the window
+    // line (a page is fetched as a whole) and every old role of a list whose order cannot be trusted that were paid for again and again (old-role-cache.js).
+    // Returns { ms, title } only while the remembered date is still outside the window AND the list still agrees with it: same title, and a day label that fits
+    // the date (a re-posted role shows a younger label, so it is fetched again). Anything else returns null: the role is handled as an unknown one.
+    // The memory is an optimization: whatever goes wrong inside it, the role is simply handled as an unknown one (a detail call), never a failed company.
+    const rememberedOld = (id, item, label) => {
+      if (id === null || typeof ctx?.oldRoles?.get !== 'function') return null
+      try {
+        const r = ctx.oldRoles.get(id)
+        if (!r || !Number.isFinite(r.ms) || Math.min(r.ms, nowMs) >= cutoffMs) return null
+        const asStored = { title: r.title, posted_at: new Date(r.ms).toISOString(), detail_ok: true, date_unknown: false }
+        return workdayKnownMatches(asStored, item, nowMs, label) ? r : null
+      } catch { return null }
+    }
+    // ...and the way in: a detail call that shows a role to be older than the window. The title kept is the one the LIST shows, because that is what the next
+    // pull compares it with. Nothing is kept for a role without an id or a readable date, or one inside the window.
+    const rememberOld = (id, ms, title) => {
+      if (id === null || !Number.isFinite(ms) || typeof ctx?.oldRoles?.add !== 'function') return
+      try { if (Math.min(ms, nowMs) < cutoffMs) ctx.oldRoles.add(id, ms, title) } catch { /* see above: never a reason to fail a pull */ }
+    }
     const maxListings = limits.workdayMaxListings
     const maxJobs = limits.workdayMaxJobs ?? Infinity
     let companyLeft = limits.workdayDetailBudget
@@ -105,7 +126,7 @@ export const workdayAdapter = {
     const seenIds = []
     const detailFailedIds = []
     const seenInRun = new Set() // a role that moved from one page to the next while we paged must not be handled twice
-    const st = { listings: 0, pages: 0, fetched: 0, skipped: 0, failed: 0, deferred: 0, refused: 0, tooOldKnown: 0, regionSkipped: 0, unknownLabels: 0, truncated: null, complete: false, stoppedEarly: false, exhausted: false, sentinelPages: 0 }
+    const st = { listings: 0, pages: 0, fetched: 0, skipped: 0, failed: 0, deferred: 0, refused: 0, tooOldKnown: 0, oldSkipped: 0, oldSpotChecks: 0, regionSkipped: 0, unknownLabels: 0, truncated: null, complete: false, stoppedEarly: false, exhausted: false, sentinelPages: 0 }
     let deferred = false // the detail budget ran out in this pull: known roles are still seen (and touched), unknown ones wait for the next run
     // Release 25: the list filter every list request carries once the first answer has been read ({} = none, the whole board, as before), and what became of
     // the decision (meta.scope; undefined when the service did not ask for a filter)
@@ -228,7 +249,9 @@ export const workdayAdapter = {
         const label = parsePostedOn(item.postedOn)
         if (!label) st.unknownLabels++
         const k = id !== null ? known.get(id) : undefined
-        return { item, id, label, k, matches: !!k && workdayKnownMatches(k, item, nowMs, label), dup: id !== null && seenInRun.has(id), otherCountry: outOfRegion(item?.locationsText) || rememberedDrop(id) }
+        const dup = id !== null && seenInRun.has(id)
+        const otherCountry = outOfRegion(item?.locationsText) || rememberedDrop(id)
+        return { item, id, label, k, matches: !!k && workdayKnownMatches(k, item, nowMs, label), dup, otherCountry, old: !k && !dup && !otherCountry ? rememberedOld(id, item, label) : null }
       })
       // 1. who needs a detail call? In list order (newest first), within the budgets. When the budget runs out the
       //    pull goes on in "deferred" mode (known roles are still seen, unknown ones are left for the next run) until
@@ -254,6 +277,7 @@ export const workdayAdapter = {
           projected++
           continue
         }
+        if (p.old) continue // Release 29: remembered as older than the window: no detail call, no budget (step 3 counts it and gives the tracker its date)
         if (deferred) { p.deferred = true; continue }
         if (!p.k && !canAddNew()) { p.refused = true; continue } // storage guard: at the cap no NEW role is added (and none is fetched)
         if (projected >= maxJobs) { stopReason = 'max_jobs_ceiling'; cut = i; break }
@@ -285,6 +309,7 @@ export const workdayAdapter = {
           else if (p.label && !p.label.older) tracker.observe({ label: p.label })
           continue
         }
+        if (p.old) { st.oldSkipped++; tracker.observe({ ms: p.old.ms }); continue } // Release 29: older than the window, found so by an earlier pull: its exact date is all the tracker needs
         if (p.aged) { st.tooOldKnown++; tracker.observe({ ms: knownDateMs(p.k) }); continue }
         if (p.matches) { // known and unchanged: no detail call
           const ms = knownDateMs(p.k)
@@ -301,6 +326,7 @@ export const workdayAdapter = {
           st.fetched++
           jobs.push(toJob(p.item, d))
           const ms = startMsOf(d)
+          rememberOld(p.id, ms, p.item.title) // Release 29: the service will drop it as too old and never store it; the next pull must not pay for it again
           tracker.observe(ms !== null ? { ms } : { label: p.label })
           continue
         }
@@ -343,12 +369,14 @@ export const workdayAdapter = {
         // the first one on the page is the newest if the page is in date order: it must be outside the window
         const first = items[0]
         let ms = knownDateMs(known.get(workdayListingId(first)))
+        if (ms === null) { const o = rememberedOld(workdayListingId(first), first, parsePostedOn(first.postedOn)); if (o) { ms = o.ms; st.oldSpotChecks++ } } // Release 29: an earlier pull found it older than the window: no detail call
         if (ms === null) {
           const why = grantDetail()
           if (why) return false
           const r = await fetchDetail(first)
           if (!r.ok) return false
           ms = startMsOf(r.detail)
+          rememberOld(workdayListingId(first), ms, first.title) // Release 29: a spot-check role never comes back as a job, so only here can it be learned
         }
         if (ms === null || (nowMs - Math.min(ms, nowMs)) / DAY_MS <= days + SLACK_DAYS) return false
       }
@@ -401,6 +429,8 @@ export const workdayAdapter = {
         refused_storage_cap: st.refused,
         region_skipped: st.regionSkipped,
         known_too_old: st.tooOldKnown,
+        details_old_skipped: st.oldSkipped + st.oldSpotChecks, // Release 29: detail calls NOT paid because an earlier pull had found the role older than the window (listed roles and spot-check pages)
+        old_from_memory: st.oldSkipped, // Release 29: the listed roles among them: the service counts them in the board's size and in its too-old figure, as when they were fetched and dropped
         stopped_early: st.stoppedEarly,
         ordered: tracker.ordered,
         list_pages: st.pages,

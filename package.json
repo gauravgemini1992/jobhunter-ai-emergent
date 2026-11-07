@@ -127,6 +127,8 @@
         "test:job-region-policy": "node tests/jobs/job-region-policy.mjs",
         "test:company-source-region": "node tests/jobs/company-source-region.mjs",
         "test:company-source-region-paging": "node tests/jobs/company-source-region-paging.mjs",
+        "test:old-role-cache": "node tests/jobs/old-role-cache.mjs",
+        "test:company-source-old-roles": "node tests/jobs/company-source-old-roles.mjs",
         "test:region-purge": "node tests/maintenance/region-purge.mjs",
         "test:search-cache": "node tests/jobs/search-cache.mjs",
         "test:search-region-service": "node --import ./scripts/lib/register-at-alias.mjs tests/jobs/search-region-service.mjs",

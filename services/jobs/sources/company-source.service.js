@@ -40,6 +40,7 @@ import { classifyIngestedJob, insideWindowFilter, resolveMaxAgeDays, windowCutof
 // counted, not stored, not refreshed. The rule and its reasons are at the top of job-region-policy.js.
 import { resolveRegionConfig, jobRegionVerdict } from './job-region-policy.js'
 import { createDroppedRoleCache } from './region-dropped-cache.js' // roles dropped after their detail call are not fetched again for 24 hours
+import { createOldRoleCache, resolveOldRoleMemorySwitch } from './old-role-cache.js' // Release 29: roles found older than the window are not fetched again for a week (COMPANY_SOURCE_OLD_ROLE_MEMORY=off turns it off)
 import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
 import { createDetailBudget, resolveRunLimits } from './listing-window.js'
 import { resolveWorkdayScopeSwitch } from './workday-region-scope.js' // Release 25: COMPANY_SOURCE_WORKDAY_SCOPE (on unless off)
@@ -336,6 +337,7 @@ export function createCompanySourceService({
   overdueAfterMs = undefined,
   regionConfig = undefined, // Nov 2026: tests pass one; production passes nothing and the rule follows JOB_REGIONS (default IN, AU, GB, AE)
   regionDroppedOptions = {}, // Nov 2026: { ttlMs, max, now } of the memory of dropped roles (tests move its clock); production uses 24 h and 20,000 roles
+  oldRoleOptions = {}, // Release 29: { ttlMs, max, now } of the memory of roles older than the window (tests move its clock); production uses 7 days and 20,000 roles
 } = {}) {
   async function jobsCol() { return (await getDb()).collection(COLLECTIONS.INGESTED_COMPANY_JOBS) }
   async function syncCol() { return (await getDb()).collection(COLLECTIONS.COMPANY_SOURCE_SYNC_STATE) }
@@ -345,6 +347,11 @@ export function createCompanySourceService({
   // role and only then did the service see its real place). Never stored, so without this memory the next pull would fetch the same roles
   // again, every hour, and spend the detail budgets on them. See region-dropped-cache.js. Held in the memory of this process only.
   const droppedRoles = createDroppedRoleCache(regionDroppedOptions)
+  // Release 29: the same idea for the roles that are older than the window. A paging adapter pays a detail call to learn a role's real date; an older role is
+  // never stored, so without this memory the next pull (and the one after, every hour) would pay for it again. The Workday adapter writes what it learns (also
+  // from its spot-check pages, whose roles never come back as jobs) and reads it before each detail call; this service only owns the memory and hands each
+  // company its own view of it. See old-role-cache.js (held in this process only).
+  const oldRoles = createOldRoleCache(oldRoleOptions)
 
   // Read-only, in-process, built lazily on the first search (nothing is read at construction).
   // regionOk: a stored role outside the regions is never indexed, so it leaves the search results at once (before the ingestion has closed and
@@ -578,6 +585,7 @@ export function createCompanySourceService({
       list_pages: sum('list_pages'),
       details_fetched: sum('details_fetched'),
       details_skipped: sum('details_skipped'),
+      details_old_skipped: sum('details_old_skipped'), // Release 29: detail calls NOT paid because an earlier pull had found the role older than the window
       details_deferred: sum('details_deferred'),
       detail_budget: { limit: limits.globalDetailBudget, used: run.budget.used },
       run_deadline: { limit_ms: limits.runDeadlineMs, elapsed_ms: Date.now() - run.startedAt, skipped_companies: results.filter(r => r.error === 'skipped_run_deadline').length },
@@ -649,6 +657,7 @@ export function createCompanySourceService({
       const days = windowDays()
       const nowMs = Date.parse(now)
       const region = regionRule() // Nov 2026: the places offered for now; read once per company so one pull judges every role by the same rule
+      const oldRoleMemoryOn = resolveOldRoleMemorySwitch() // Release 29: read once per company, like the rule above (a changed variable applies at the next company)
       const col = await jobsCol()
       // Release 17: the adapters that page the whole in-window list (Workday, SmartRecruiters) are told which roles
       // of this company we already store, so a role we know and that has not changed costs no detail call (see
@@ -681,6 +690,7 @@ export function createCompanySourceService({
           http, nowMs, windowDays: days, limits, knownJobs: known, budget: run.budget, canAddNew: run.canAddNew,
           regionConfig: region, // the paging adapters skip the detail call of a role whose list entry already names another country
           regionDropped: region.enabled && sourceKey ? droppedRoles.forSource(sourceKey) : null, // ...and of a role this service dropped after its detail call in the last 24 h
+          oldRoles: oldRoleMemoryOn && sourceKey ? oldRoles.forSource(sourceKey) : null, // Release 29: ...and of a role an earlier pull found older than the window (Workday reads it)
           workdayScope: resolveWorkdayScopeSwitch(), // Release 25: the Workday adapter may ask the employer's own list for the offered countries only (workday-region-scope.js); only Workday reads it
           deadlineAt: Math.min(run.deadlineAt, limits.companyBudgetMs > 0 ? startedAt + limits.companyBudgetMs : Infinity),
         },
@@ -885,7 +895,11 @@ export function createCompanySourceService({
       // the ones it skipped before their detail call (meta.region_skipped), jobsSeenOutOfRegion holds the stored ones taken out of seenIds above, and
       // `jobs` still holds the ones dropped by the loop above. The closure rule's sanity checks (an empty pull, a sharp drop) are therefore unchanged by the region rule.
       const regionSkippedByAdapter = listed ? (Number(meta.region_skipped) || 0) : 0
-      const onBoard = listed ? jobs.length + seenIds.length + regionSkippedByAdapter + jobsSeenOutOfRegion : jobs.length // roles the pull saw on the list (a paging pull: fetched + known)
+      // Release 29: ...and the same for the roles the adapter did not fetch because an earlier pull found them older than the window (meta.old_from_memory). They are listed
+      // roles all the same: before the memory they were fetched and dropped just above, so they counted in the board and in the too-old figure. They still do, which keeps
+      // the board the same size from one pull to the next (the closure rule compares it with the last complete pull's) when the memory fills, empties (a deploy) or is switched off.
+      const oldFromMemory = listed ? (Number(meta.old_from_memory) || 0) : 0
+      const onBoard = listed ? jobs.length + seenIds.length + regionSkippedByAdapter + jobsSeenOutOfRegion + oldFromMemory : jobs.length // roles the pull saw on the list (a paging pull: fetched + known)
       const jobsOutOfRegion = jobsSkippedOutOfRegion + regionSkippedByAdapter + jobsSeenOutOfRegion // every listed role left out because of its country
       const previousOnBoard = prior?.complete_jobs_on_board ?? prior?.jobs_on_board ?? prior?.job_count // job_count: sync state from before Release 16
       try {
@@ -911,7 +925,7 @@ export function createCompanySourceService({
         {
           $set: {
             company: company.company, last_successful_sync: now, last_attempted_sync: now, last_error: null,
-            job_count: kept.length + jobsTouchedSeen, jobs_on_board: onBoard, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated,
+            job_count: kept.length + jobsTouchedSeen, jobs_on_board: onBoard, jobs_skipped_too_old: jobsSkippedTooOld + oldFromMemory, jobs_undated: jobsUndated,
             jobs_skipped_out_of_region: jobsOutOfRegion,
             response_time_ms: responseTimeMs, health, updated_at: now,
             ...completeFields,
@@ -922,7 +936,7 @@ export function createCompanySourceService({
       )
       return {
         company: company.company, ok: true, job_count: kept.length + jobsTouchedSeen, response_time_ms: responseTimeMs,
-        jobs_on_board: onBoard, jobs_skipped_too_old: jobsSkippedTooOld, jobs_undated: jobsUndated, jobs_closed: jobsClosed,
+        jobs_on_board: onBoard, jobs_skipped_too_old: jobsSkippedTooOld + oldFromMemory, jobs_undated: jobsUndated, jobs_closed: jobsClosed,
         jobs_skipped_out_of_region: jobsOutOfRegion,
         ...(jobsRegionUnknown ? { jobs_region_unknown: jobsRegionUnknown, region_unknown_samples: regionUnknownSamples } : {}),
         jobs_rewritten: jobsRewritten, jobs_unchanged: jobsUnchanged,
@@ -935,6 +949,7 @@ export function createCompanySourceService({
           listings: meta.listings_seen ?? 0,
           details_fetched: meta.details_fetched ?? 0,
           details_skipped: meta.details_skipped ?? 0,
+          ...(meta.details_old_skipped ? { details_old_skipped: meta.details_old_skipped } : {}), // Release 29: older than the window, remembered from an earlier pull
           ...(meta.details_deferred ? { details_deferred: meta.details_deferred } : {}),
           list_pages: meta.list_pages ?? 0,
           ...(meta.stopped_early ? { stopped_early: true } : {}),
