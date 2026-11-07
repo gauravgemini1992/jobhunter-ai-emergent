@@ -631,6 +631,7 @@ if (ready) {
   has('privacy', /no (self-service|self-serve)|do not (yet )?have a (self-service|self-serve)|not (yet )?a (self-service|self-serve)/i, 'is honest that there is no self-serve export or delete button')
   has('privacy', new RegExp(`${P.minAge}`), 'states the minimum age')
   has('privacy', /outside India/i, 'says some processing happens outside India')
+  has('privacy', /Clerk[^.]*profile picture/i, 'says Clerk holds the profile picture (the Settings photo picker keeps the photo with Clerk, not in our own database)')
   has('privacy', /recording/i, 'covers recordings')
   has('privacy', /transcript/i, 'covers transcripts')
   has('privacy', /delete a recording|deleting a recording|delete any recording|delete the recording/i, 'says a recording can be deleted on request')

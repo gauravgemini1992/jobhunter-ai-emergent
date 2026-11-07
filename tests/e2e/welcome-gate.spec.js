@@ -542,4 +542,167 @@ test.describe('The welcome step and Your details', () => {
       await shot(page, 'details-phone')
     })
   })
+
+  // The profile photo picker, and the layout of the Profile tab around it. The stand-in for Clerk (scripts/e2e/stubs/clerk.js) keeps the
+  // photo in memory like Clerk does, can be told to refuse a file (window.__stubPhotoMode), and draws Clerk's account box at Clerk's fixed
+  // 880px by 704px, so a page that fails to make room for it is clipped here as it was for real people.
+  test.describe('Settings → Profile → photo and layout', () => {
+    // A real 1x1 picture, so the browser can draw what was chosen.
+    const TINY_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    const calls = (page) => page.evaluate(() => window.__stubPhotoCalls || [])
+
+    async function openProfile(page, { mode } = {}) {
+      const state = { profile: done() }
+      await mockApi(page, state)
+      if (mode) await page.addInitScript((m) => { window.__stubPhotoMode = m }, mode)
+      await goto(page, '/settings')
+      const photo = page.getByTestId('profile-photo')
+      await expect(photo).toBeVisible({ timeout: 90000 })
+      return photo
+    }
+
+    test('offers a photo picker with the same limits Clerk enforces, and no Remove button while there is no photo of their own', async ({ page }) => {
+      const photo = await openProfile(page)
+      await expect(photo.getByRole('button', { name: 'Upload photo' })).toBeEnabled()
+      await expect(photo.getByRole('button', { name: 'Remove photo' })).toHaveCount(0)
+      await expect(photo.getByText('JPG, PNG, GIF or WebP, up to 10 MB.')).toBeVisible()
+      await expect(photo.getByTestId('profile-photo-input')).toHaveAttribute('accept', 'image/png,image/jpeg,image/gif,image/webp')
+      await expect(photo.getByTestId('profile-photo-image')).toHaveAttribute('alt', 'Your profile photo')
+      await expect(page.getByTestId('your-details').getByText('You can change your photo, name and mobile number here.')).toBeVisible()
+      await shot(page, 'photo-none')
+    })
+
+    test('turns away a file that is not a picture, is too big, or is a HEIC photo, in plain words, and sends nothing', async ({ page }) => {
+      const photo = await openProfile(page)
+      const input = photo.getByTestId('profile-photo-input')
+      const alert = photo.getByTestId('profile-photo-error')
+
+      await input.setInputFiles({ name: 'cv.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') })
+      await expect(alert).toHaveText('That file is not a picture we can use. Please choose a JPG, PNG, GIF or WebP image.')
+
+      await input.setInputFiles({ name: 'huge.png', mimeType: 'image/png', buffer: Buffer.alloc(10 * 1000 * 1000 + 1) })
+      await expect(alert).toHaveText('That picture is larger than 10 MB. Please choose a smaller one.')
+
+      await input.setInputFiles({ name: 'IMG_0001.heic', mimeType: 'image/heic', buffer: Buffer.from('x') })
+      await expect(alert).toContainText('HEIC')
+      await shot(page, 'photo-turned-away')
+
+      expect(await calls(page), 'nothing reached Clerk').toEqual([])
+      await expect(photo.getByRole('button', { name: 'Upload photo' })).toBeEnabled()
+    })
+
+    test('uploads a picture, shows it at once, and from then on offers Change photo and Remove photo', async ({ page }) => {
+      const photo = await openProfile(page)
+      await photo.getByTestId('profile-photo-input').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: TINY_PNG })
+      await expect(page.getByText('Your photo is saved.')).toBeVisible()
+      await expect(photo.getByTestId('profile-photo-image')).toHaveAttribute('src', /^data:image\/png;base64,/)
+      await expect(photo.getByRole('button', { name: 'Change photo' })).toBeVisible()
+      await expect(photo.getByRole('button', { name: 'Remove photo' })).toBeVisible()
+      await expect(photo.getByRole('button', { name: 'Upload photo' })).toHaveCount(0)
+      await expect(photo.getByTestId('profile-photo-error')).toHaveCount(0)
+      expect(await calls(page)).toEqual([{ name: 'me.png', type: 'image/png', size: TINY_PNG.length }])
+      await shot(page, 'photo-saved')
+    })
+
+    test('while a picture is on its way the buttons wait, so it cannot be sent twice', async ({ page }) => {
+      const photo = await openProfile(page)
+      await page.evaluate(() => { window.__stubPhotoDelay = 1500 }) // a slow Clerk, so there is time to look while it waits
+      await photo.getByTestId('profile-photo-input').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: TINY_PNG })
+      await expect(photo.getByRole('button', { name: /Saving/ })).toBeDisabled()
+      await expect(photo.getByTestId('profile-photo-input')).toBeAttached()
+      await expect(page.getByText('Your photo is saved.')).toBeVisible()
+      expect((await calls(page)).length).toBe(1)
+    })
+
+    test('Remove photo asks Clerk to remove it, and goes back to Upload photo', async ({ page }) => {
+      const photo = await openProfile(page)
+      await photo.getByTestId('profile-photo-input').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: TINY_PNG })
+      await expect(photo.getByRole('button', { name: 'Remove photo' })).toBeVisible()
+      await photo.getByRole('button', { name: 'Remove photo' }).click()
+      await expect(page.getByText('Your photo is removed.')).toBeVisible()
+      await expect(photo.getByRole('button', { name: 'Upload photo' })).toBeVisible()
+      await expect(photo.getByRole('button', { name: 'Remove photo' })).toHaveCount(0)
+      await expect(photo.getByTestId('profile-photo-image')).toHaveAttribute('src', /^data:image\/svg\+xml/)
+      expect(await calls(page)).toEqual([{ name: 'me.png', type: 'image/png', size: TINY_PNG.length }, { removed: true }])
+    })
+
+    for (const [mode, text] of [['too-big', 'That picture is larger than 10 MB.'], ['wrong-type', 'That file is not a picture we can use.']]) {
+      test(`when Clerk itself refuses a file (${mode}) it says why in our words, and the old picture stays`, async ({ page }) => {
+        const photo = await openProfile(page, { mode })
+        await photo.getByTestId('profile-photo-input').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: TINY_PNG })
+        await expect(photo.getByTestId('profile-photo-error')).toContainText(text)
+        await expect(photo.getByRole('button', { name: 'Upload photo' })).toBeEnabled()
+        await expect(photo.getByRole('button', { name: 'Remove photo' })).toHaveCount(0)
+        expect((await calls(page)).length).toBe(1) // it was sent once, and Clerk said no
+      })
+    }
+
+    test('when saving fails it says so and lets them try again, and a later choice clears the message', async ({ page }) => {
+      const photo = await openProfile(page, { mode: 'fail' })
+      const input = photo.getByTestId('profile-photo-input')
+      await input.setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: TINY_PNG })
+      await expect(photo.getByTestId('profile-photo-error')).toHaveText('We could not save your photo just now. Please try again.')
+      await expect(page.getByText('Your photo is saved.')).toHaveCount(0)
+      await page.evaluate(() => { window.__stubPhotoMode = 'ok' }) // the connection is back
+      await input.setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: TINY_PNG }) // the same file again still counts as a choice
+      await expect(page.getByText('Your photo is saved.')).toBeVisible()
+      await expect(photo.getByTestId('profile-photo-error')).toHaveCount(0)
+    })
+
+    test('if the picture cannot be loaded, two letters stand in for it instead of a broken-image mark', async ({ page }) => {
+      const photo = await openProfile(page)
+      await page.evaluate(() => {
+        const img = document.querySelector('[data-testid="profile-photo-image"]')
+        if (img) img.dispatchEvent(new Event('error'))
+      })
+      await expect(photo.getByTestId('profile-photo-letters')).toHaveText('AV') // from the name on the profile, Asha Verma
+      await expect(photo.getByTestId('profile-photo-image')).toHaveCount(0)
+    })
+
+    // The Profile tab used to be clipped on any window narrower than about 1500px, because Clerk's box is 880px wide. Judge every
+    // control that sits at the right-hand edge of the panel, at the sizes people actually use.
+    for (const [width, height] of [[1024, 768], [1185, 800], [1440, 900], [1920, 1080]]) {
+      test(`at ${width}px wide nothing in the Profile tab is pushed past the edge of the window`, async ({ page }) => {
+        await page.setViewportSize({ width, height })
+        const photo = await openProfile(page)
+        await expect(page.getByTestId('clerk-account-box')).toBeVisible()
+        await expect(photo).toBeVisible()
+        const measured = await page.evaluate(() => {
+          const vw = document.documentElement.clientWidth
+          const pick = (sel) => { const el = document.querySelector(sel); if (!el) return { sel, found: false }; const r = el.getBoundingClientRect(); return { sel, found: true, right: Math.round(r.right), height: Math.round(r.height) } }
+          return {
+            vw,
+            sideways: document.documentElement.scrollWidth - vw,
+            controls: ['#details-name', '#details-phone', '#details-offers', '[data-testid="profile-photo"]', '[data-testid="clerk-account-box"]', '.cl-cardBox'].map(pick),
+          }
+        })
+        for (const c of measured.controls) {
+          expect(c.found, `${c.sel} is on the page`).toBe(true)
+          expect(c.right, `${c.sel} ends inside the window (${measured.vw}px)`).toBeLessThanOrEqual(measured.vw)
+        }
+        expect(measured.sideways, 'the page does not scroll sideways').toBeLessThanOrEqual(0)
+        // Clerk's box now takes the height of what is in it, not a fixed 704px with a tall empty space under it.
+        const box = measured.controls.find((c) => c.sel === '.cl-cardBox')
+        expect(box.height).toBeLessThan(400)
+        await shot(page, `profile-tab-${width}`)
+      })
+    }
+
+    test('on a phone the photo row and the Clerk box fit and nothing sticks out sideways', async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      const photo = await openProfile(page)
+      await expect(page.getByTestId('clerk-account-box')).toBeVisible()
+      const stickOut = await page.evaluate(() => {
+        const w = window.innerWidth
+        return ['[data-testid="your-details"]', '[data-testid="clerk-account-box"]'].map((sel) => {
+          const root = document.querySelector(sel)
+          return [...root.querySelectorAll('*'), root].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > w + 1 }).length
+        })
+      })
+      expect(stickOut).toEqual([0, 0])
+      await photo.getByRole('button', { name: 'Upload photo' }).scrollIntoViewIfNeeded()
+      await expect(photo.getByRole('button', { name: 'Upload photo' })).toBeInViewport()
+      await shot(page, 'photo-phone')
+    })
+  })
 })

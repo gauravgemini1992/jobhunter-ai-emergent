@@ -1,6 +1,7 @@
 'use client'
 // Settings → Profile → "Your details": the same details the welcome step asks for, kept up to date by the person themselves.
 //
+//   - The profile photo is chosen, changed or removed here (ProfilePhotoField: it is kept by Clerk, not in our own database).
 //   - Full name and mobile number can be changed here (the server checks them with the same rules as the welcome step).
 //   - The offers switch can be turned on or off at any time. Each change is recorded with its date, so "I turned it off" is honoured
 //     and provable. Turning it on here is the person's own choice; nothing about it is ticked for them.
@@ -14,6 +15,7 @@ import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { cleanFullName, readProfileInput } from '@/services/users/profile-validation.js'
 import { loadProfile, saveDetails, saveOffers } from './profile-api.js'
+import { ProfilePhotoField } from './ProfilePhotoField'
 
 function longDate(iso) {
   const d = iso ? new Date(iso) : null
@@ -125,9 +127,13 @@ export function YourDetailsCard() {
   return (
     <section data-testid="your-details" aria-labelledby="your-details-heading" className="mb-8 rounded-2xl border border-border/40 bg-background/40 p-5">
       <h4 id="your-details-heading" className="text-sm font-semibold">Your details</h4>
-      <p className="mt-1 text-sm text-muted-foreground">What we keep about you. You can change your name and mobile number here.</p>
+      <p className="mt-1 text-sm text-muted-foreground">What we keep about you. You can change your photo, name and mobile number here.</p>
 
-      <form noValidate onSubmit={onSave} className="mt-4 space-y-4">
+      <div className="mt-4">
+        <ProfilePhotoField name={profile.full_name || form.full_name} />
+      </div>
+
+      <form noValidate onSubmit={onSave} className="mt-5 space-y-4">
         <div>
           <div className={labelClass}>Email</div>
           <div data-testid="your-details-email" className="mt-1.5 text-sm text-foreground/90 break-all">{profile.email || 'Not available'}</div>

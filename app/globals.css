@@ -266,6 +266,20 @@
 /* Utility class name aliases used across app */
 .container { max-width: 1400px; }
 
+/* Settings → Profile → "Sign-in and account". Clerk's <UserProfile /> draws a box that is a fixed 880px wide and 704px tall whatever
+   room it is given. In a narrower panel that pushed the whole Settings panel past the edge of the window, so the mobile number box,
+   the offers switch and Clerk's own "Update profile" button could not be seen or reached, and it left a tall empty space under the two
+   rows it shows. Clerk sets those sizes in its own runtime styles, hence !important; the rules touch only the box inside
+   .ncj-clerk-profile (app/(dashboard)/settings/page.jsx). The box now takes the width of its panel and the height of what is in it
+   (its edit forms open inside the box and make it taller). */
+.ncj-clerk-profile .cl-userProfile-root,
+.ncj-clerk-profile .cl-cardBox {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  height: auto !important;
+}
+
 
 /* --------------------------------- A11y --------------------------------- */
 /* Consistent focus ring across the OS */

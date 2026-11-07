@@ -22,6 +22,8 @@ racing itself is still one record).
 | `profile_completed_at` | When the welcome step was finished. |
 | `offers_consent` | `{ granted, at, wording_version, source }`: their answer about offers by email. `granted` is `false` until they say yes. |
 
+The profile photo is not stored here: it is kept by Clerk (see "The profile photo" below).
+
 Every agreement and every offers answer is also appended to `user_consent_events` (`clerk_id`, `kind` = `terms` or `offers`, `granted`,
 `version`, `source`, `at`). That collection is only ever added to. A row is written only when something really changed, and the write is
 conditional, so pressing Continue twice or using two tabs cannot log an answer twice.
@@ -71,9 +73,36 @@ offers sentence changes, add a new entry to `OFFERS_WORDINGS` and point `OFFERS_
 
 ## Changing details later
 
-Settings, Profile, "Your details" (`packages/ui/welcome/YourDetailsCard.jsx`): name, mobile number (it can be changed, never cleared), and the offers switch. The offers
+Settings, Profile, "Your details" (`packages/ui/welcome/YourDetailsCard.jsx`): profile photo, name, mobile number (it can be changed, never cleared), and the offers switch. The offers
 switch records each change with its time. The Notifications tab only points to it. The older "Product news" switch in Notifications is a
 separate, inert setting and is not a consent. Never use it to decide who may be emailed.
+
+## The profile photo
+
+Settings, Profile, "Your details" starts with a profile photo (`packages/ui/welcome/ProfilePhotoField.jsx`). The picture is kept by Clerk, not in
+our database. The picker hands the chosen file to Clerk (`user.setProfileImage({ file })`, and `{ file: null }` to remove it) and shows what Clerk
+now holds. The round pictures in the sidebar, the top bar and the phone menu are Clerk's own `UserButton`, so they change by themselves. Nothing
+about the photo is written to `users`.
+
+- Rules (`packages/ui/welcome/profile-photo.js`): JPG, PNG, GIF or WebP, up to 10 MB (ten million bytes). They are Clerk's own limits, checked
+  first so a wrong file is turned away in plain words before anything is sent. A HEIC photo (some phones save these) gets its own message. If
+  Clerk still refuses a file, its two "wrong file" answers (`avatar_file_size_exceeded`, `avatar_file_type_invalid`) get our matching sentence;
+  anything else gets the general one, never a raw message.
+- Choosing a file uploads it at once. "Remove photo" appears only when there is a picture of their own (`user.hasImage`). If the picture cannot be
+  loaded, two letters stand in for it.
+- The Privacy Policy already says Clerk holds the person's profile picture (the "Sign-in details" paragraph and the Clerk row in the table of
+  services; `tests/policy/policy-content.test.mjs` checks it), so the picker needs no change to the policy or to the Terms date.
+- Before this the only photo control was Clerk's own "Update profile" button in the account box lower on the page. On windows narrower than about
+  1500px that box pushed the whole panel past the edge, so that button (and the mobile number box and the offers switch) could not be seen.
+
+### The Settings Profile layout
+
+Clerk's `<UserProfile />` draws a box that is a fixed 880px wide and 704px tall whatever room it is given, and it sets those sizes in its own
+runtime styles. So `app/(dashboard)/settings/page.jsx` uses `minmax(0, 1fr)` for the panel column (a plain `1fr` refuses to be narrower than its
+widest content) and wraps the box in `.ncj-clerk-profile`, whose rules in `app/globals.css` give Clerk's root and card box `width: 100%` and
+`height: auto` (with `!important`, to beat Clerk's own styles; its edit forms open inside the box and make it taller). The end-to-end stand-in for
+Clerk (`scripts/e2e/stubs/clerk.js`) now draws a box of the same size with the same class names, so the "photo and layout" tests in
+`tests/e2e/welcome-gate.spec.js` fail if the page ever stops making room for it.
 
 ## Admin
 
@@ -111,7 +140,8 @@ the law requires it, as the Privacy Policy says.
 
 ## Tests
 
-- `tests/users/*.test.mjs`: the record, validation, wording versions, the routes, the admin list, export and backfill, and the welcome logic.
+- `tests/users/*.test.mjs`: the record, validation, wording versions, the routes, the admin list, export and backfill, the welcome logic, and the
+  profile photo rules (`profile-photo.test.mjs`).
 - `tests/e2e/welcome-gate.spec.js`, `tests/e2e/admin-users-page.spec.js`: the welcome step, the Settings card and the admin page in a real browser
   (they use the stubbed sign-in harness; the header of each file says how to run it).
 - `tests/policy/policy-content.test.mjs`: the Privacy Policy and Terms sentences about these details are checked against the code.

@@ -131,7 +131,10 @@ export default function SettingsPage() {
         tone="gold"
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-4">
+      {/* minmax(0, 1fr), not 1fr: a plain 1fr column refuses to be narrower than its widest content, and Clerk's account box is a fixed
+          880px wide, so on a laptop-sized window the whole right-hand panel was pushed past the edge and clipped (the mobile number
+          box, the offers switch and Clerk's "Update profile" button were out of reach). min-w-0 lets the panel shrink to fit. */}
+      <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-4">
         <GlassCard className="p-3">
           <nav className="flex flex-col gap-1">
             {tabs.map(t => { const Icon = t.icon; return (
@@ -142,13 +145,16 @@ export default function SettingsPage() {
           </nav>
         </GlassCard>
 
-        <GlassCard className="p-6 min-h-[500px]">
+        <GlassCard className="p-6 min-h-[500px] min-w-0">
           {tab === 'profile' && (
             <div>
               <h3 className="font-semibold mb-4">Profile</h3>
               <YourDetailsCard />
               <h4 className="text-sm font-semibold mb-3">Sign-in and account</h4>
-              <UserProfile appearance={{ elements: { rootBox: 'w-full', card: 'shadow-none bg-transparent border-0', navbar: 'hidden' } }} />
+              {/* ncj-clerk-profile: see app/globals.css, which makes Clerk's fixed-size box fit the panel it is in. */}
+              <div className="ncj-clerk-profile">
+                <UserProfile appearance={{ elements: { rootBox: 'w-full', card: 'shadow-none bg-transparent border-0', navbar: 'hidden' } }} />
+              </div>
             </div>
           )}
           {tab === 'career-profile' && (
