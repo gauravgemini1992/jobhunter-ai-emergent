@@ -13,6 +13,7 @@
 
 import fs from 'fs'
 import path from 'path'
+import { ADAPTER_NAMES } from '../services/jobs/sources/company-source.service.js' // the adapters the pull really has, so this line cannot go stale again
 
 const registryPath = path.join(process.cwd(), 'services/jobs/sources/registry.json')
 const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'))
@@ -31,8 +32,8 @@ if (f500Verified.length) {
 } else {
   console.log('  (none verified — see NOTCOOKEDJOBS_PROGRESS.md for why: most Fortune 500 companies run Workday/iCIMS/SuccessFactors/custom ATS, which this round did not implement adapters for.)')
 }
-console.log(`\nAdapters implemented: greenhouse, lever, ashby`)
-console.log(`Adapters NOT implemented: official company APIs (case-by-case), smartrecruiters, icims, workday, other ATS — see JOB_INGESTION_ARCHITECTURE.md`)
+console.log(`\nAdapters implemented: ${ADAPTER_NAMES.join(', ')}`)
+console.log(`Adapters NOT implemented: official company APIs (case-by-case), iCIMS, SuccessFactors, Taleo and other ATS — see JOB_INGESTION_ARCHITECTURE.md`)
 
 if (!process.env.MONGO_URL) {
   console.log('\nMONGO_URL not configured in this environment — cannot report live sync status')
