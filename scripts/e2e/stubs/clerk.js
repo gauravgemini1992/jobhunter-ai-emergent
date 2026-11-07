@@ -59,4 +59,16 @@ export function useUser() {
   const user = React.useSyncExternalStore(subscribe, () => current, () => current)
   return { isLoaded: true, isSignedIn: true, user }
 }
+// Clerk's window with the account settings. `openUserProfile` is what the Security tab calls; the stand-in only records the call
+// (window.__clerkOpened, in order) so a test can see which page it asked for.
+//   window.__stubNoClerkWindow = true   makes openUserProfile throw, as if Clerk's window could not be opened
+export function useClerk() {
+  return {
+    openUserProfile(props) {
+      if (typeof window !== 'undefined' && window.__stubNoClerkWindow) throw new Error('Clerk window unavailable')
+      if (typeof window !== 'undefined') window.__clerkOpened = [...(window.__clerkOpened || []), props ?? {}]
+    },
+  }
+}
+
 export function useAuth() { return { isLoaded: true, isSignedIn: true, userId: 'user_test', getToken: async () => 'tok', signOut: async () => {} } }

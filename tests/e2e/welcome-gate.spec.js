@@ -705,4 +705,37 @@ test.describe('The welcome step and Your details', () => {
       await shot(page, 'photo-phone')
     })
   })
+
+  // The Security tab used to have one button whose click just switched to the Profile tab: Clerk's account box there hides Clerk's own menu
+  // (navbar: 'hidden'), so Clerk's Security page (password, devices) could not be reached at all. It now opens Clerk's window on that page.
+  // The stand-in for Clerk records the call in window.__clerkOpened.
+  test.describe('Settings → Security', () => {
+    async function openSecurityTab(page) {
+      await mockApi(page, { profile: done() })
+      await goto(page, '/settings')
+      await expect(page.getByTestId('your-details')).toBeVisible({ timeout: 90000 }) // the page is drawn and alive: a click before this is lost
+      await page.getByRole('button', { name: 'Security', exact: true }).click()
+      const open = page.getByTestId('security-open')
+      await expect(open).toBeVisible({ timeout: 90000 })
+      return open
+    }
+
+    test('the button asks Clerk to open its window on the Security page and the person stays on this tab', async ({ page }) => {
+      const open = await openSecurityTab(page)
+      await expect(page.getByText('Change your password and see the devices you are signed in on.')).toBeVisible()
+      expect(await page.evaluate(() => window.__clerkOpened || []), 'nothing is opened before the click').toEqual([])
+      await open.click()
+      expect(await page.evaluate(() => window.__clerkOpened)).toEqual([{ __experimental_startPath: '/security' }])
+      await expect(page.getByRole('heading', { name: 'Security', exact: true })).toBeVisible()
+      await expect(page.getByTestId('clerk-account-box'), 'it did not jump to the Profile tab').toHaveCount(0)
+      await shot(page, 'security-tab')
+    })
+
+    test('without Clerk\'s window the button falls back to the Profile tab instead of doing nothing', async ({ page }) => {
+      const open = await openSecurityTab(page)
+      await page.evaluate(() => { window.__stubNoClerkWindow = true })
+      await open.click()
+      await expect(page.getByTestId('clerk-account-box')).toBeVisible()
+    })
+  })
 })

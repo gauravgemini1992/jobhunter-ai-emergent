@@ -1,5 +1,5 @@
 'use client'
-import { useUser } from '@clerk/nextjs'
+import { useUser, useClerk } from '@clerk/nextjs'
 import { UserProfile } from '@clerk/nextjs'
 import { useEffect, useState } from 'react'
 import { GlassCard } from '@/packages/ui/cards/GlassCard'
@@ -18,6 +18,7 @@ import { YourDetailsCard } from '@/packages/ui/welcome/YourDetailsCard'
 
 export default function SettingsPage() {
   const { user } = useUser()
+  const clerk = useClerk()
   const { theme, setTheme } = useTheme()
   const [prefs, setPrefs] = useState({ default_provider: 'openai', notifications: { email: true, product: true, email_categories: { application_reminders: true, interview_reminders: true, offer_reminders: true } } })
   const [tab, setTab] = useState('profile')
@@ -109,6 +110,13 @@ export default function SettingsPage() {
       email_categories: { ...prefs.notifications?.email_categories, [key]: !emailCategoryOn(key) },
     },
   })
+
+  const openSecurity = () => {
+    try {
+      if (typeof clerk?.openUserProfile === 'function') { clerk.openUserProfile({ __experimental_startPath: '/security' }); return }
+    } catch { /* fall through to the old behaviour */ }
+    setTab('profile') // Clerk's window is not available: the account box in Profile is the next best place
+  }
 
   const tabs = [
     { key: 'profile',        label: 'Profile',        icon: User },
@@ -373,8 +381,11 @@ export default function SettingsPage() {
           {tab === 'security' && (
             <div>
               <h3 className="font-semibold mb-2">Security</h3>
-              <p className="text-sm text-muted-foreground mb-4">Manage your password, connected accounts and active sessions via your Clerk profile.</p>
-              <Button onClick={() => setTab('profile')} className="bg-purple-500 hover:bg-purple-600 rounded-2xl">Open Security Settings</Button>
+              <p className="text-sm text-muted-foreground mb-4">Change your password and see the devices you are signed in on. This opens your sign-in settings in a small window on top of this page.</p>
+              {/* Clerk's own Security page. The account box in Profile hides Clerk's menu (navbar: 'hidden'), so its Security page cannot be reached from
+                  there; this opens Clerk's window straight on it. __experimental_startPath is Clerk's way to choose the page; if a Clerk version ignores it,
+                  the window still opens with its own menu (Profile and Security) and one click gets there. */}
+              <Button data-testid="security-open" onClick={openSecurity} className="bg-purple-500 hover:bg-purple-600 rounded-2xl">Open Security Settings</Button>
             </div>
           )}
 
