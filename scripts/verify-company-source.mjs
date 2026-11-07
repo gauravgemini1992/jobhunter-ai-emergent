@@ -11,7 +11,8 @@
 // Greenhouse, Lever and Ashby only: those answer with the whole board in ONE request. Workday and SmartRecruiters boards are paged and are
 // checked in the browser.
 //
-// ONE request per board (the polite retry of the pull is switched off here whatever the shell says), spaced 700 ms apart, through the same
+// ONE request per board (the polite retry of the pull is switched off here whatever the shell says), spaced 700 ms apart (VERIFY_SPACING_MS=1300
+// makes it slower, never faster), through the same
 // adapters the hourly pull uses, so the numbers are what the pull would see. Each role goes through the same two rules the pull applies before
 // it stores a role, in the pull's order:
 //   1. the age window: a role older than the window is not stored; a role with no posting date is (the window cannot judge it);
@@ -38,13 +39,15 @@
 //   NONE         no kept role at all (a board like that is read every hour for nothing; do not add it, switch it off if it is in the registry)
 //   FAILED       the board did not answer, or lists nothing
 //
-// The exit code is 0 when at least one board gave a verdict, 1 when every board FAILED (usually the network), 2 for a mistake in the command.
+// The exit code is 0 when at least one board gave a verdict, 1 when every board FAILED (usually the network), 2 for a mistake in the command,
+// 3 when a host answered 403 or 429 and the run stopped there (the boards already checked are still printed and written to --json).
 //
 // The size classes come from the sizes measured on 6 Nov 2026 (the median board is 0.75 MB, the biggest 17.6 MB). The company's
 // country, industry and startup flag are NOT guessed here: fill them from the company's own pages.
 import fs from 'node:fs'
 import { MIN_MAX_AGE_DAYS, MAX_MAX_AGE_DAYS } from '../services/jobs/sources/job-age-policy.js' // pure: nothing here reads the environment
 
+const SPACING_MS = Math.max(700, Number.parseInt(process.env.VERIFY_SPACING_MS || '', 10) || 700) // between two boards; the environment can only make it slower
 const USAGE = 'usage: node scripts/verify-company-source.mjs ats:slug[:Company name] ... [--file list.txt] [--small-ok] [--days 30] [--json out.json]\n' +
   '       ats is greenhouse, lever or ashby; a line of the file may end in "# a comment"'
 const fail = (msg) => { console.error(`${msg}\n${USAGE}`); process.exit(2) }
@@ -169,7 +172,12 @@ async function check(spec, cfg, nowMs) {
       ? ` ${r.mb} MB, ${r.total} role${r.total === 1 ? '' : 's'}: ${r.kept} kept${extra ? ` (${extra})` : ''}, ${r.unplaced} unplaced, ${r.too_old} too old, ${r.outside_regions} outside the regions; countries ${JSON.stringify(r.countries)}, newest ${r.newest}`
       : ''
     console.log(`${r.verdict.padEnd(11)} ${r.name}${r.ats ? ` [${r.ats}:${r.slug}]` : ''}${detail} -- ${r.why}`)
-    if (k < wanted.length - 1 && !r.skipped_request) await new Promise(res => setTimeout(res, 700)) // polite: one board at a time, 700 ms apart
+    if (!r.ok && /HTTP (403|429)\b/.test(String(r.why || ''))) { // a host that says "forbidden" or "slow down" is asked nothing more
+      console.error(`stopping after ${k + 1} of ${wanted.length} boards: ${r.ats} answered ${/429/.test(r.why) ? '429 (too many requests)' : '403 (forbidden)'}. Wait, then run the rest later.`)
+      process.exitCode = process.exitCode || 3
+      break
+    }
+    if (k < wanted.length - 1 && !r.skipped_request) await new Promise(res => setTimeout(res, SPACING_MS)) // polite: one board at a time, 700 ms apart or more (VERIFY_SPACING_MS)
   }
   if (given['--json']) {
     try { fs.writeFileSync(given['--json'], JSON.stringify({ at: new Date().toISOString(), regions: cfg.enabled ? cfg.regions : 'off', keep_unplaced: cfg.keepUnplaced, days, results: out }, null, 1)) }
