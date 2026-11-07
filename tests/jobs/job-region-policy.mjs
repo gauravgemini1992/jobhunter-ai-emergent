@@ -480,6 +480,25 @@ assert(classifyLocation('N/A', DEFAULT).verdict === 'unplaced' && classifyLocati
   const TOWN_NAMED_OUT = ['England, Texas', 'Scotland, Texas', 'Wales, Ohio', 'England, Ohio']
   assert(wrongOf(TOWN_NAMED_OUT, 'out').length === 0, 'but England, Scotland and Wales followed by a US state (not an ambiguous code) are small US towns: OUT')
 }
+// Release 28: the address written the other way round (the state, or "US", first and the town last: "US-FL-Lake Wales"), and three names that
+// contain a word of an allowed place without being one.
+{
+  const BACKWARDS_OUT = ['US-FL-Lake Wales', 'FL - Lake Wales', 'Lake Wales', 'Lake Wales, FL', 'Lake Wales, Florida', 'US-AR-England', 'US-AR-Wales', 'TX - Wales', 'Texas, England',
+    'Texas - Remote - Wales', 'PA - North Wales', 'USA - Pennsylvania - North Wales', 'Pennsylvania, North Wales', 'Remote, TX, Wales', 'Scotland, SD']
+  const wrong = wrongOf(BACKWARDS_OUT, 'out')
+  assert(wrong.length === 0, `${BACKWARDS_OUT.length} US towns named England, Scotland or Wales (or Lake Wales) are OUT whether the state comes after the town or before it${wrong.length ? ': ' + wrong.join('; ') : ''}`)
+  const BACKWARDS_IN = [['Wales', 'GB'], ['Cardiff, Wales', 'GB'], ['Wales, Cardiff', 'GB'], ['Remote - Wales', 'GB'], ['South Wales', 'GB'], ['North Wales, UK', 'GB'], ['Cardiff, South Glamorgan, Wales, UK', 'GB'],
+    ['London, England, United Kingdom', 'GB'], ['Remote, United Kingdom, Wales', 'GB'], ['United States, England', 'GB'], ['US, Wales', 'GB'], ['USA - Wales', 'GB'],
+    ['Houston, TX, London, England', 'GB'], ['Houston, TX, Wales, UK', 'GB'], ['Itanagar, AR, Wales', 'IN'], ['WA - Wales', 'GB'], ['TN - Wales', 'GB'], ['India - AR - Itanagar', 'IN'],
+    ['New South Wales', 'AU'], ['Sydney, New South Wales', 'AU']]
+  const wrongIn = wrongOf(BACKWARDS_IN.map(p => p[0]), 'in').concat(creditedWrong(BACKWARDS_IN))
+  assert(wrongIn.length === 0, `${BACKWARDS_IN.length} real places of the four regions stay IN: a country named after the town, an ambiguous code on its own (WA, TN, AR) or "US" without a state do not make England or Wales a US town${wrongIn.length ? ': ' + wrongIn.join('; ') : ''}`)
+  const NAMES_OUT = ['British Indian Ocean Territory', 'Diego Garcia, British Indian Ocean Territory', 'Ali Al Salem', 'Ali Al Salem Air Base', 'Ali Al Salem, Kuwait']
+  assert(wrongOf(NAMES_OUT, 'out').length === 0, 'the British Indian Ocean Territory (not "Indian") and the Ali Al Salem air base in Kuwait (not Salem in Tamil Nadu) are OUT')
+  const NAMES_STAY = [['Salem', 'IN'], ['Salem, Tamil Nadu', 'IN'], ['Indian Ocean Territory, Perth', 'AU'], ['Indian Subcontinent', 'IN']]
+  const wrongStay = wrongOf(NAMES_STAY.map(p => p[0]), 'in').concat(creditedWrong(NAMES_STAY))
+  assert(wrongStay.length === 0, `Salem in Tamil Nadu and the Australian Indian Ocean Territories stay IN${wrongStay.length ? ': ' + wrongStay.join('; ') : ''}`)
+}
 assert(same([...TOWN_COUNTRY_NAMES].sort(), ['england', 'scotland', 'wales']) && TOWN_COUNTRY_NAMES.every(n => COUNTRY_NAMES.GB.includes(n)), 'the country names that are also US town names are England, Scotland and Wales')
 // What the rule gets wrong on purpose, written down so that a later change that fixes one of these does so knowingly.
 {

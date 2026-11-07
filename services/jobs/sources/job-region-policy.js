@@ -182,9 +182,28 @@ const SEGMENT_SPLIT = /[;|\n\r•·]+|&(?:amp;)?|\s\/\s|\s+(?:and|or)\s+/i
 // unless it is in AMBIGUOUS_STATE_CODES ("TN" is Tennessee as often as Tamil Nadu, "PA" is only Pennsylvania).
 const isUsState = h => !!h && h.k === 'F' && h.sub === 'state' && !h.amb
 
+// Some career sites write the address the other way round, the state (or the country) first and the town last ("US-FL-Lake Wales",
+// "TX - Wales", "USA - Pennsylvania - North Wales"). Is a US state named just BEFORE the name at hits[i]? Words that say nothing about
+// where ("Remote", "Hybrid") and up to two words we cannot place ("North", "Lake") may stand between. A state NAME, or a code that
+// nothing else shares ("FL", "TX"), is enough. An ambiguous code ("AR" is Arkansas and Arunachal Pradesh, "TN", "OR", "WA" ...) counts only
+// right after the United States itself ("US-AR-England"), so "Itanagar, AR, Wales" stays as it was.
+function usAddressBefore(hits, i) {
+  let j = i - 1
+  let skipped = 0
+  const skip = k => hits[k].k === 'N' || (hits[k].k === 'U' && skipped++ < 2)
+  while (j >= 0 && skip(j)) j--
+  const state = hits[j]
+  if (!state || state.k !== 'F' || state.c !== 'US' || state.sub !== 'state') return false
+  if (!state.amb) return true
+  let q = j - 1
+  while (q >= 0 && hits[q].k === 'N') q--
+  return q >= 0 && hits[q].k === 'F' && hits[q].c === 'US' && hits[q].sub === 'country'
+}
+
 // Is the allowed name at hits[i] really a place of the US, the way the words around it say? Four kinds of name, four rules:
 //   * a CLEAR name (Mumbai, Dubai, New South Wales) is never demoted, whatever stands beside it;
-//   * a COUNTRY name settles the question, except England / Scotland / Wales, which a US state right after it turns into a town ("Wales, WI");
+//   * a COUNTRY name settles the question, except England / Scotland / Wales, which a US state right after it ("Wales, WI") or right before
+//     it ("US-FL-Wales", see usAddressBefore) turns into a town;
 //   * a WEAK name ("London", "Birmingham", "Melbourne") is demoted by the very next name when that is a US state, a Canadian province or a country
 //     ("London, Ontario", "Birmingham, AL"; "London, New York" is not demoted: a city is no state), and also by a US state that follows a few words
 //     we cannot place ("Plymouth Meeting, PA", "Indian Wells, CA"). Exception: the code IN after an Indian name is India ("Delhi, IN");
@@ -194,7 +213,7 @@ function demoted(hits, i) {
   const h = hits[i]
   const next = hits[i + 1]
   if (h.clear) return false
-  if (h.sub === 'country') return !!h.town && isUsState(next)
+  if (h.sub === 'country') return !!h.town && (isUsState(next) || usAddressBefore(hits, i))
   if (h.weak) {
     if (next && next.k === 'F' && (next.sub === 'state' || next.sub === 'country')) return !(h.c === 'IN' && next.raw === 'IN')
     let j = i + 1

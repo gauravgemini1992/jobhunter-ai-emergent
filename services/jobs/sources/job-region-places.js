@@ -229,6 +229,9 @@ export const FOREIGN_COUNTRIES = Object.freeze({
 export const FOREIGN_PHRASES = Object.freeze([
   ['new york', 'US'], ['new york city', 'US'], ['perth amboy', 'US'], ['new england', 'US'],
   ['southeast asia', 'SG'], ['south east asia', 'SG'], ['east asia', 'JP'], ['central asia', 'KZ'], ['western asia', 'TR'],
+  // Nov 2026: names that CONTAIN a word of an allowed region and are not it. "Indian" is read as India (the British Indian Ocean Territory is
+  // Diego Garcia), "Salem" as the city in Tamil Nadu (Ali Al Salem is the air base in Kuwait), "Wales" as the country (Lake Wales is a city in Florida).
+  ['british indian ocean territory', 'IO'], ['ali al salem', 'KW'], ['lake wales', 'US'],
 ])
 
 // Well-known foreign cities and districts (only so the counters can tell "a place that is not ours" from "a place we do not know"; the rule
