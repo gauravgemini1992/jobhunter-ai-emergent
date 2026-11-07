@@ -12,6 +12,7 @@
 //     hands back the last response (adapters keep saying "returned HTTP 429"); a Retry-After longer than 30 s is
 //     not waited for; 502/503/504 are retried, 404 and 500 are not
 //   * timeouts are retried once, transient socket errors are retried, permanent errors are not
+//   * one call can ask for FEWER retries than configured (Release 25: the optional filtered Workday list request asks for none), never for more
 //   * retrying never outlives the company's deadline, and a request is never started past it
 //   * the limiter: per-host in-flight never above the policy, Workday tenants on one shard share ONE limit,
 //     different shards and hosts are independent, minimum spacing between starts, a shared cooldown after a 429
@@ -61,6 +62,20 @@ const build = ({ steps, clock = makeClock(), config = flat, policy = { maxInFlig
   const limiter = createHostLimiter({ policyFor: () => policy, now: clock.now, sleep: clock.sleep })
   const politeFetch = createPoliteFetch({ limiter, config: () => config, fetchImpl, now: clock.now, sleep: clock.sleep, random })
   return { politeFetch, fetchImpl, limiter, clock }
+}
+// What the limiter was told to hold, as { key, ms } (Release 25: a 429/503 puts a shared cooldown on the host whether or not the call that met it retries)
+const spyPenalize = limiter => {
+  const seen = []
+  const real = limiter.penalize.bind(limiter)
+  limiter.penalize = (key, ms) => { seen.push({ key, ms }); return real(key, ms) }
+  return seen
+}
+// How long the NEXT caller of a host has to wait before it may start (virtual time): a cooldown seen from the outside
+const waitedFor = async (t, key = 'boards-api.greenhouse.io') => {
+  const before = t.clock.t
+  const release = await t.limiter.acquire(key)
+  release()
+  return t.clock.t - before
 }
 const URL_A = 'https://boards-api.greenhouse.io/v1/boards/acme/jobs'
 
@@ -161,6 +176,66 @@ const URL_A = 'https://boards-api.greenhouse.io/v1/boards/acme/jobs'
   const t = build({ steps: [429, 200], config: { retries: 0 } })
   const r = await t.politeFetch(URL_A, {}, 20000, { http: stats })
   assert(r.status === 429 && t.fetchImpl.calls.length === 1 && stats.retries === 0 && stats.rate_limited === 1, 'COMPANY_SOURCE_HTTP_RETRIES=0: one attempt, the 429 is returned and counted')
+}
+{
+  // Release 25: one call can ask for fewer retries than the configured number (the Workday adapter's optional filtered list request asks for none); it can only LOWER the limit
+  const stats = createHttpStats()
+  const t = build({ steps: [503, 200] })
+  const held503 = spyPenalize(t.limiter)
+  const r = await t.politeFetch(URL_A, {}, 20000, { http: stats }, { retries: 0 })
+  assert(r.status === 503 && t.fetchImpl.calls.length === 1 && stats.retries === 0 && stats.backoff_ms === 0 && t.clock.slept.length === 0, 'policy { retries: 0 }: a 503 is returned after ONE attempt, without waiting (the default would retry it)')
+  assert(t.limiter.snapshot()['boards-api.greenhouse.io'].slow_factor === 2, '...and the host is still slowed for everybody: a 503 is a complaint whether or not this call retries')
+  // ...and held, not just slowed: the shared cooldown is the backoff this call would have waited (0.5..1 s), not nothing -- seen at the limiter (the arguments of penalize) and from the
+  // next caller's side (how long its acquire() has to wait). A mutant that only doubled the slow factor and held the host for 0 ms would pass the slow_factor check above.
+  const backoff503 = backoffDelayMs(0, () => 0.5)
+  assert(backoff503 > 0 && held503.length === 1 && held503[0].key === 'boards-api.greenhouse.io' && held503[0].ms === backoff503, `...and held for the backoff the call would have waited (${backoff503} ms), not for nothing: the limiter was told ${JSON.stringify(held503)}`)
+  const waited503 = await waitedFor(t)
+  assert(waited503 >= backoff503, `...and the next caller of that host really waits for it (${waited503} ms; the hold is ${backoff503} ms)`)
+  const s429 = createHttpStats()
+  const t429 = build({ steps: [res(429, { 'retry-after': '2' }), 200] })
+  const held429 = spyPenalize(t429.limiter)
+  const r429 = await t429.politeFetch(URL_A, {}, 20000, { http: s429 }, { retries: 0 })
+  assert(r429.status === 429 && t429.fetchImpl.calls.length === 1 && s429.retries === 0 && s429.rate_limited === 1 && t429.clock.slept.length === 0, 'policy { retries: 0 }: a 429 (even with a short Retry-After) is returned and counted after ONE attempt')
+  assert(held429.length === 1 && held429[0].ms === 2000, `...and the host is held for the Retry-After it asked for (2,000 ms), though this call does not wait: the limiter was told ${JSON.stringify(held429)}`)
+  const waited429 = await waitedFor(t429)
+  assert(waited429 >= 2000, `...and the next caller of that host waits for it (${waited429} ms)`)
+  const longAsk = build({ steps: [res(503, { 'retry-after': '120' }), 200] })
+  const heldLong = spyPenalize(longAsk.limiter)
+  const rLong = await longAsk.politeFetch(URL_A, {}, 20000, {}, { retries: 0 })
+  assert(rLong.status === 503 && longAsk.fetchImpl.calls.length === 1 && heldLong.length === 1 && heldLong[0].ms === MAX_RETRY_AFTER_MS, `...a Retry-After of 120 s holds the host for at most ${MAX_RETRY_AFTER_MS / 1000} s, the same cap as a retried call (the limiter was told ${JSON.stringify(heldLong)})`)
+  const timeout = () => new TimeoutError('Request timed out after 10000ms')
+  const tt = build({ steps: [timeout(), 200] })
+  let thrown = null
+  try { await tt.politeFetch(URL_A, {}, 10000, {}, { retries: 0 }) } catch (e) { thrown = e }
+  assert(thrown instanceof TimeoutError && tt.fetchImpl.calls.length === 1, 'policy { retries: 0 }: a timeout is thrown after ONE attempt (the default retries it once)')
+  const reset = Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } })
+  const tr = build({ steps: [reset, 200] })
+  thrown = null
+  try { await tr.politeFetch(URL_A, {}, 10000, {}, { retries: 0 }) } catch (e) { thrown = e }
+  assert(thrown === reset && tr.fetchImpl.calls.length === 1, 'policy { retries: 0 }: a reset connection is thrown after ONE attempt')
+  const one = build({ steps: [503, 503, 200] })
+  const r1 = await one.politeFetch(URL_A, {}, 20000, {}, { retries: 1 })
+  assert(r1.status === 503 && one.fetchImpl.calls.length === 2, 'policy { retries: 1 } against the default 3: one retry, then the answer is returned')
+  const capped = build({ steps: [503], config: { retries: 1 } })
+  await capped.politeFetch(URL_A, {}, 20000, {}, { retries: 5 })
+  assert(capped.fetchImpl.calls.length === 2, 'policy { retries: 5 } against a configured 1: still one retry (a call can only lower the limit)')
+  const stillOff = build({ steps: [503, 200], config: { retries: 0 } })
+  await stillOff.politeFetch(URL_A, {}, 20000, {}, { retries: 3 })
+  assert(stillOff.fetchImpl.calls.length === 1, 'with COMPANY_SOURCE_HTTP_RETRIES=0 a call cannot switch the retries back on')
+  const ignored = []
+  for (const bad of [-1, 1.5, '0', NaN, Infinity, null, undefined, {}, true]) {
+    const tb = build({ steps: [503] })
+    await tb.politeFetch(URL_A, {}, 20000, {}, { retries: bad })
+    if (tb.fetchImpl.calls.length !== 1 + DEFAULT_RETRIES) ignored.push(String(bad))
+  }
+  assert(ignored.length === 0, `a retry budget that is not a whole number >= 0 is ignored, the configured retries apply${ignored.length ? ` (honoured by mistake: ${ignored.join(', ')})` : ''}`)
+  const none = []
+  for (const p of [undefined, null, {}, 'x', 7]) {
+    const tn = build({ steps: [503] })
+    await tn.politeFetch(URL_A, {}, 20000, {}, p)
+    if (tn.fetchImpl.calls.length !== 1 + DEFAULT_RETRIES) none.push(String(p))
+  }
+  assert(none.length === 0, `a missing, null, empty or nonsensical policy changes nothing${none.length ? ` (changed for: ${none.join(', ')})` : ''}`)
 }
 {
   // timeouts and socket errors

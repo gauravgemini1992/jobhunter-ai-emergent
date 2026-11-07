@@ -99,6 +99,8 @@
         "test:company-source-paging": "node tests/jobs/company-source-paging.mjs",
         "test:company-source-run-order": "node tests/jobs/company-source-run-order.mjs",
         "test:company-source-heavy-lane": "node tests/jobs/company-source-heavy-lane.mjs",
+        "test:workday-region-scope": "node tests/jobs/workday-region-scope.mjs",
+        "test:company-source-workday-scope": "node tests/jobs/company-source-workday-scope.mjs",
         "test:board-vetting": "node tests/jobs/board-vetting.mjs",
         "test:verify-company-source": "node tests/jobs/verify-company-source.mjs",
         "verify:company-source": "node scripts/verify-company-source.mjs",

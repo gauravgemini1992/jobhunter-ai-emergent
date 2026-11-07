@@ -214,10 +214,18 @@ export function createHttpStats() {
  * optional fourth argument `ctx`: { http: stats object to add to, deadlineAt: epoch ms }. It returns the LAST
  * response when the retries run out (so adapters keep reporting "returned HTTP 429" exactly as before) and
  * throws the last error for timeouts and socket failures.
+ *
+ * Release 25: an optional fifth argument `policy` lets ONE call ask for fewer retries than the configured number
+ * ({ retries: 0 } = one attempt, whatever comes back), for a request the caller can do without -- the Workday adapter's
+ * optional filtered list request, which falls back to the unfiltered list when it fails: retrying it would only spend
+ * time and put a shard-wide cooldown on every other Workday tenant. It can only LOWER the number, never raise it above
+ * COMPANY_SOURCE_HTTP_RETRIES, and anything that is not a whole number >= 0 is ignored. A 429 or 503 still slows the
+ * host down for everyone, retried or not.
  */
 export function createPoliteFetch({ limiter, config = () => resolveHttpConfig(), fetchImpl = fetchWithTimeout, now = Date.now, sleep = defaultSleep, random = Math.random } = {}) {
-  return async function politeFetch(url, options = {}, timeoutMs, ctx = {}) {
+  return async function politeFetch(url, options = {}, timeoutMs, ctx = {}, policy = {}) {
     const cfg = config()
+    const maxRetries = Number.isInteger(policy?.retries) && policy.retries >= 0 ? Math.min(cfg.retries, policy.retries) : cfg.retries
     const stats = ctx?.http || null
     const deadlineAt = Number.isFinite(ctx?.deadlineAt) ? ctx.deadlineAt : Infinity
     const key = limiterKeyForHost(new URL(url).host)
@@ -234,7 +242,7 @@ export function createPoliteFetch({ limiter, config = () => resolveHttpConfig(),
       if (err) {
         const timedOut = err instanceof TimeoutError
         const worthRetrying = timedOut || isTransientNetworkError(err)
-        const allowed = timedOut ? Math.min(cfg.retries, MAX_TIMEOUT_RETRIES) : cfg.retries
+        const allowed = timedOut ? Math.min(maxRetries, MAX_TIMEOUT_RETRIES) : maxRetries
         if (!worthRetrying || attempt >= allowed) throw err
         delay = backoffDelayMs(attempt, random)
       } else {
@@ -245,7 +253,7 @@ export function createPoliteFetch({ limiter, config = () => resolveHttpConfig(),
         delay = retryAfter !== null ? retryAfter : backoffDelayMs(attempt, random)
         // The host complained: every other caller waits as well, whether or not THIS call is retried.
         if (COOLDOWN_STATUS.has(res.status)) limiter.penalize(key, Math.min(delay, MAX_RETRY_AFTER_MS))
-        if (attempt >= cfg.retries) return res
+        if (attempt >= maxRetries) return res
         if (retryAfter !== null && retryAfter > MAX_RETRY_AFTER_MS) return res // asked for longer than we will wait: report it
       }
       if (now() + delay + MIN_ATTEMPT_MS >= deadlineAt) { // no time left to wait and try again: report what we have

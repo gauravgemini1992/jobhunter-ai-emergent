@@ -42,6 +42,7 @@ import { resolveRegionConfig, jobRegionVerdict } from './job-region-policy.js'
 import { createDroppedRoleCache } from './region-dropped-cache.js' // roles dropped after their detail call are not fetched again for 24 hours
 import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
 import { createDetailBudget, resolveRunLimits } from './listing-window.js'
+import { resolveWorkdayScopeSwitch } from './workday-region-scope.js' // Release 25: COMPANY_SOURCE_WORKDAY_SCOPE (on unless off)
 import { overdueFirstOrder, resolveOverdueAfterMs, resolveCheapFirst, resolveUrgentAfterMs, loadLastAttempts, syncKeyOfCompany } from './run-order.js'
 
 // Release 16 (Nov 2026): two rules decide that a role is no longer shown, and both live in their own
@@ -151,6 +152,36 @@ function listAwareSourceOf(company) {
   return adapter?.supportsKnownJobs === true && typeof adapter.sourceKey === 'function'
     ? adapter.sourceKey({ company, sourceIdentifier: company.source_identifier })
     : null
+}
+
+/** Release 25: what became of a Workday board's country filter (meta.scope of the adapter), in the short form the run result carries:
+ * { mode: 'country' | 'locations', ids, total, of } = the offered countries were asked for (ids ticked; the filtered list held `total` of the board's `of` roles),
+ * { mode: 'empty', of } = every country the board lists is foreign (one request, nothing stored), { off: reason } = the filter was not used, the whole board was paged. */
+export function scopeSummary(scope) {
+  if (!scope || typeof scope !== 'object') return undefined
+  if (scope.applied !== true) return { off: String(scope.reason || 'unknown') }
+  if (scope.empty === true) return { mode: 'empty', of: scope.unscoped_total ?? null }
+  return { mode: scope.mode, ids: scope.ids ?? null, total: scope.scoped_total ?? null, of: scope.unscoped_total ?? null }
+}
+
+/** Release 25: the run-level tally of scopeSummary()s: how many boards were asked for the offered countries only, how many hold none of ours, how many were paged
+ * in full and why (the normal reasons are no_gain, too_many_ids and, in a run that reaches its deadline, scope_deadline, with scoped_total_low or scope_not_applied now and then
+ * when a board changes between the facet counts and the filtered request; anything else is worth a look, see ops/runbook.md 5g). */
+export function tallyScope(results, enabled) {
+  const summaries = results.map(r => r?.scope).filter(Boolean)
+  const reasons = {}
+  let applied = 0
+  let empty = 0
+  let listed = 0
+  let of = 0
+  for (const s of summaries) {
+    if (s.off) { reasons[s.off] = (reasons[s.off] || 0) + 1; continue }
+    if (s.mode === 'empty') { empty++; continue }
+    applied++
+    listed += Number(s.total) || 0
+    of += Number(s.of) || 0
+  }
+  return { enabled: !!enabled, applied, empty, fallback: summaries.length - applied - empty, fallback_reasons: reasons, filtered_roles: listed, of_roles: of }
 }
 
 /** Pure, unit-testable source-health classifier (Directive #2 Step 3, Part
@@ -551,6 +582,7 @@ export function createCompanySourceService({
       detail_budget: { limit: limits.globalDetailBudget, used: run.budget.used },
       run_deadline: { limit_ms: limits.runDeadlineMs, elapsed_ms: Date.now() - run.startedAt, skipped_companies: results.filter(r => r.error === 'skipped_run_deadline').length },
       store: { rows: run.store.rows, cap: run.store.cap, new_roles_refused: sum('refused_storage_cap') },
+      scope: tallyScope(listedRuns, resolveWorkdayScopeSwitch()), // Release 25: the Workday country filter (workday-region-scope.js)
     }
     // Greppable lines in the web service's own logs as well as in the response
     // body the cron job prints (the memory line says so if the guard had to act).
@@ -571,6 +603,10 @@ export function createCompanySourceService({
         const pnote = paging.run_deadline.skipped_companies ? ` -- RUN DEADLINE: ${paging.run_deadline.skipped_companies} COMPANIES NOT STARTED`
           : paging.partial ? ` -- ${paging.partial} of ${paging.companies} companies partial (they carry on next run)` : ''
         log(`[company-source] ingestion paging ${JSON.stringify(paging)}${pnote}`)
+      }
+      if (paging.scope.applied + paging.scope.empty + paging.scope.fallback > 0) {
+        const s = paging.scope
+        log(`[company-source] ingestion scope ${JSON.stringify(s)} -- ${s.applied} Workday boards asked for the offered countries only (${s.filtered_roles} of their ${s.of_roles} roles), ${s.empty} hold none of ours, ${s.fallback} paged in full`)
       }
       if (paging.store.new_roles_refused > 0) {
         log(`[company-source] STORAGE CAP REACHED: ${paging.store.rows} stored roles, cap ${paging.store.cap} (JOB_STORE_MAX_ROWS) -- ${paging.store.new_roles_refused} new roles were NOT added this run; roles already stored are still refreshed`)
@@ -645,6 +681,7 @@ export function createCompanySourceService({
           http, nowMs, windowDays: days, limits, knownJobs: known, budget: run.budget, canAddNew: run.canAddNew,
           regionConfig: region, // the paging adapters skip the detail call of a role whose list entry already names another country
           regionDropped: region.enabled && sourceKey ? droppedRoles.forSource(sourceKey) : null, // ...and of a role this service dropped after its detail call in the last 24 h
+          workdayScope: resolveWorkdayScopeSwitch(), // Release 25: the Workday adapter may ask the employer's own list for the offered countries only (workday-region-scope.js); only Workday reads it
           deadlineAt: Math.min(run.deadlineAt, limits.companyBudgetMs > 0 ? startedAt + limits.companyBudgetMs : Infinity),
         },
       })
@@ -901,6 +938,7 @@ export function createCompanySourceService({
           ...(meta.details_deferred ? { details_deferred: meta.details_deferred } : {}),
           list_pages: meta.list_pages ?? 0,
           ...(meta.stopped_early ? { stopped_early: true } : {}),
+          ...(meta.scope ? { scope: scopeSummary(meta.scope) } : {}), // Release 25: what became of the Workday country filter for this board
           ...(!complete ? { partial: meta.truncated_reason || 'incomplete' } : {}),
           ...(meta.refused_storage_cap ? { refused_storage_cap: meta.refused_storage_cap } : {}),
         } : {}),

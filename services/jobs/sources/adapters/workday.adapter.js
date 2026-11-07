@@ -37,7 +37,7 @@
 // newest first, so a big backlog drains over the next runs instead of hammering one employer; and the result says
 // whether the whole in-window list was seen (meta.complete), which is what the closure rule needs to know.
 import { toCanonicalJob } from '../canonical-job.js'
-import { politeFetch, DeadlineExceededError } from '../http-retry.js' // Release 17: shard limiter + 429/5xx retries (see http-retry.js)
+import { politeFetch, DeadlineExceededError, MIN_ATTEMPT_MS } from '../http-retry.js' // Release 17: shard limiter + 429/5xx retries (see http-retry.js)
 import { mapLimit, DETAIL_FETCH_CONCURRENCY } from '../concurrency.js'
 import { resolveMaxAgeDays, windowCutoffMs } from '../job-age-policy.js'
 import {
@@ -49,10 +49,19 @@ import {
 // cannot judge ("2 Locations", an unreadable name) is NOT skipped: its detail has the real place and the service judges that. The rule arrives in
 // ctx.regionConfig (the service passes it); with none given the adapter filters nothing, which keeps it usable and testable on its own.
 import { classifyLocation } from '../job-region-policy.js'
+// Release 25: for the big boards, ask Workday itself for the offered countries only (the same list filter a careers site has) instead of paging every
+// role of the board and throwing the foreign ones away. Decided from the facets the first list answer carries; see workday-region-scope.js. Only when
+// the service asks (ctx.workdayScope === true, COMPANY_SOURCE_WORKDAY_SCOPE); every doubt falls back to the unfiltered list, i.e. to Release 24.
+import { planRegionScope, checkScopedTotal, checkFirstPage, contradictsEmpty } from '../workday-region-scope.js'
 
 // Bounded per-source timeout (Sept 2026 cron-timeout fix) -- see
 // greenhouse.adapter.js's identical constant for the full explanation.
 const FETCH_TIMEOUT_MS = Number(process.env.COMPANY_SOURCE_FETCH_TIMEOUT_MS) || 20_000
+// Release 25: the ONE extra request the filter costs (the filtered first page) is optional -- when it fails, the board is read the old way -- so it gets half that
+// time and a single attempt: a tenant whose filtered answer hangs costs at most half a timeout (not two full ones, the helper retries a timeout once), and a 429 or 503
+// on it costs no retries and no shard-wide cooldown beyond the one the host's complaint always causes (the helper's own retries are for the requests the pull cannot do without).
+const SCOPE_FETCH_TIMEOUT_MS = Math.max(1, Math.round(FETCH_TIMEOUT_MS / 2))
+const SCOPE_FETCH_POLICY = Object.freeze({ retries: 0 })
 const LIST_PAGE_SIZE = 20 // Workday's own hard ceiling -- a higher `limit` gets HTTP 400, not just truncation
 const SLACK_DAYS = 1.5 // the label and the dates are day-coarse and computed on Workday's side
 
@@ -98,16 +107,67 @@ export const workdayAdapter = {
     const seenInRun = new Set() // a role that moved from one page to the next while we paged must not be handled twice
     const st = { listings: 0, pages: 0, fetched: 0, skipped: 0, failed: 0, deferred: 0, refused: 0, tooOldKnown: 0, regionSkipped: 0, unknownLabels: 0, truncated: null, complete: false, stoppedEarly: false, exhausted: false, sentinelPages: 0 }
     let deferred = false // the detail budget ran out in this pull: known roles are still seen (and touched), unknown ones wait for the next run
+    // Release 25: the list filter every list request carries once the first answer has been read ({} = none, the whole board, as before), and what became of
+    // the decision (meta.scope; undefined when the service did not ask for a filter)
+    let scopeFacets = null
+    let scopeInfo = null
 
-    async function listPage(offset) {
+    async function listPage(offset, timeoutMs = FETCH_TIMEOUT_MS, policy = undefined) {
       const res = await politeFetch(`${base}/jobs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ appliedFacets: {}, limit: LIST_PAGE_SIZE, offset, searchText: '' }),
-      }, FETCH_TIMEOUT_MS, ctx)
-      if (!res.ok) throw new Error(`workday:${tenant}/${siteName} returned HTTP ${res.status}`)
+        body: JSON.stringify({ appliedFacets: scopeFacets || {}, limit: LIST_PAGE_SIZE, offset, searchText: '' }),
+      }, timeoutMs, ctx, policy)
+      if (!res.ok) {
+        const err = new Error(`workday:${tenant}/${siteName} returned HTTP ${res.status}`)
+        err.status = res.status
+        throw err
+      }
       st.pages++
       return res.json()
+    }
+
+    /**
+     * Release 25: the first list answer (the whole board, unfiltered) carries the groups the careers site's own filter offers. If the service asked
+     * for it and the plan is sound, ask again for the first page with the offered countries ticked: the filtered `total` only exists on that answer,
+     * and every later page (and sentinel page) carries the same filter. Returns the page and total to go on with. Anything doubtful goes on with the
+     * unfiltered first page already in hand (meta.scope says why); this can never fail the company. `empty: true` = the board has no role of ours.
+     * The filtered answer is believed only when it passes four checks: its total is in the range the ticked values allow, it is not empty, it holds
+     * every role of the unfiltered first page that the region rule places in our countries, and (for "no role of ours") the unfiltered first page
+     * holds none -- the counts of the facets alone are never trusted with a board.
+     */
+    async function applyScope(page0, total0) {
+      const keep = { page: page0, total: total0 }
+      if (ctx?.workdayScope !== true) return keep
+      const off = reason => { scopeFacets = null; scopeInfo = { applied: false, reason }; return keep }
+      let plan
+      try { plan = planRegionScope(page0?.facets, { regionConfig, unscopedTotal: total0, pageSize: LIST_PAGE_SIZE }) } catch { return off('planner_error') }
+      if (!plan.scope) return off(plan.reason)
+      if (plan.empty) {
+        if (contradictsEmpty({ items: page0?.jobPostings, regionConfig })) return off('empty_contradicted') // the list names a place of ours: the counts are not the whole story
+        scopeInfo = { applied: true, empty: true, mode: plan.mode, facet: plan.facet, unscoped_total: total0 }
+        return { ...keep, empty: true }
+      }
+      scopeFacets = plan.appliedFacets
+      let scoped
+      try { scoped = await listPage(0, SCOPE_FETCH_TIMEOUT_MS, SCOPE_FETCH_POLICY) } catch (e) {
+        // Why it failed. The deadline when the helper refused to start it, and also when it was started with next to no time left and ran into the deadline
+        // (the helper cuts a request's timeout to what is left): then it is the run's clock, not the tenant, that ended it. An answer with a status says what it says.
+        const reason = e instanceof DeadlineExceededError ? 'scope_deadline'
+          : e?.status === 400 || e?.status === 422 ? 'scope_rejected'
+            : !e?.status && nowFn() >= deadlineAt - MIN_ATTEMPT_MS ? 'scope_deadline'
+              : 'scope_request_failed'
+        return off(reason)
+      }
+      const scopedTotal = Number(scoped?.total) || 0
+      const verdict = checkScopedTotal({ plan, scopedTotal })
+      if (!verdict.ok) return off(verdict.reason)
+      const scopedItems = scoped?.jobPostings
+      if (!Array.isArray(scopedItems) || scopedItems.length === 0) return off('scoped_page_empty') // a total with no roles behind it: not an answer to go on with
+      const agreement = checkFirstPage({ unscopedItems: page0?.jobPostings, scopedItems, regionConfig })
+      if (!agreement.ok) return off(agreement.reason)
+      scopeInfo = { applied: true, mode: plan.mode, facet: plan.facet, ids: plan.ids.length, scoped_total: scopedTotal, unscoped_total: total0 }
+      return { page: scoped, total: scopedTotal }
     }
 
     /** One detail call; never throws. { ok, detail } | { ok: false, deadline? } */
@@ -305,6 +365,10 @@ export const workdayAdapter = {
       if (offset === 0) {
         page = await listPage(0) // a hard dependency, like every adapter's one required request: its failure fails the company
         total = Number(page?.total) || 0
+        const scoped = await applyScope(page, total)
+        if (scoped.empty) { st.regionSkipped = total; st.exhausted = true; break } // Release 25: every country the board lists is foreign: it is listed, left out, and complete
+        page = scoped.page
+        total = scoped.total
       } else {
         try { page = await listPage(offset) } catch (e) { st.truncated = e instanceof DeadlineExceededError ? 'deadline' : 'list_error'; break }
       }
@@ -344,6 +408,7 @@ export const workdayAdapter = {
         total_listed: total,
         unknown_labels: st.unknownLabels,
         truncated_reason: st.truncated,
+        ...(scopeInfo ? { scope: scopeInfo } : {}), // Release 25: { applied: true, mode, facet, ids, scoped_total, unscoped_total } | { applied: true, empty: true, ... } | { applied: false, reason }
       },
     }
   },
