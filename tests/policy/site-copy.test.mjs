@@ -85,8 +85,8 @@ check(seen.size === 0, 'no public file carries a stale promise, a missing featur
 // ---------------------------------------------------------------------------------------------------------------------
 // The early-bird words. The thank-you label is "Early Member" (the sidebar chip and the account menu say so). "Founding Member" and
 // "Beta" belonged to the time before paid plans; a visitor must not meet them as the product's state or as a promise's condition.
-// Left alone on purpose, until the owner decides: the referral pages (their "Founding+" badge and queue), the Testimonials page,
-// and the program names "The Founding Ten" and "Founding Cohort leaderboard", none of which these patterns match anyway.
+// Left alone on purpose, until the owner decides: the referral pages (their "Founding+" badge and queue), and the program names
+// "The Founding Ten" and "Founding Cohort leaderboard", which these patterns do not match anyway.
 // ---------------------------------------------------------------------------------------------------------------------
 section('the old Founding Member and Beta wording is gone')
 const OLD_WORDING = [
@@ -94,7 +94,7 @@ const OLD_WORDING = [
   [/Founding Beta|Public Beta|Beta (access|stabilises)/, 'a "Beta" status (the product is not labelled Beta any more)'],
   [/[Pp]ost-Beta|(?:\bin|\bduring|\bthroughout|\bafter) Beta\b/, 'a promise that waits for, or lasts during, "Beta"'],
 ]
-const OLD_WORDING_LEFT_FOR_THE_OWNER = new Set(['app/refer/page.jsx', 'app/refer/ReferralClient.jsx', 'app/testimonials/page.jsx'])
+const OLD_WORDING_LEFT_FOR_THE_OWNER = new Set(['app/refer/page.jsx', 'app/refer/ReferralClient.jsx'])
 let oldWordingHits = 0
 for (const { f, lines } of SOURCES) {
   if (OLD_WORDING_LEFT_FOR_THE_OWNER.has(f)) continue
@@ -112,6 +112,12 @@ for (const f of CLEANED_PAGES) {
   check(/Early Member/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')), `${f} says "Early Member"`)
 }
 check(!/\/admin/.test(fs.readFileSync(path.join(ROOT, 'app/accessibility/page.jsx'), 'utf8')), 'the Accessibility page does not describe the owner-only /admin screens')
+// The six quotes that used to be on the Testimonials page (names and roles nobody could vouch for) must not come back by accident.
+const testimonialsSrc = fs.readFileSync(path.join(ROOT, 'app/testimonials/page.jsx'), 'utf8')
+for (const name of ['Maya R.', 'Kenji T.', 'Priya M.', 'Alex C.', 'Sam L.', 'Jordan D.']) {
+  check(!testimonialsSrc.includes(name), `the Testimonials page does not show the unverified quote of ${name}`)
+}
+check(/No testimonials yet/.test(testimonialsSrc), 'the Testimonials page says there are none yet')
 
 // ---------------------------------------------------------------------------------------------------------------------
 section('every address on our domain is one that is forwarded')
