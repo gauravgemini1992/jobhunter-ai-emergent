@@ -7,7 +7,7 @@ const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 const FAQ = [
   { q: 'Do I need to upload my resume to try Not Cooked Jobs?', a: 'No. The live demo requires no signup and no upload. Once you sign in, you can upload a resume or start from a template.' },
   { q: 'Is my data used to train AI models?', a: 'No. Your data is never used to train third-party models. See our AI Transparency page for full details.' },
-  { q: 'How is ATS scoring calculated?', a: 'ATS scoring is deterministic — a rule set, not an AI guess. Every point traces to a specific rule so you always know why.' },
+  { q: 'How is ATS scoring calculated?', a: 'The score comes from a fixed set of weighted checks on your resume: keywords, skills, experience, formatting, grammar and achievements. When you add a job description, part of the score (30 percent) is an AI meaning-match between your resume and that job. Each suggestion shows the points it could add, and the projected score is worked out by running the same checks again on your edited text.' },
   { q: 'Is Not Cooked Jobs free?', a: `You can start free, with no card needed${FREE_DAYS_TEXT ? `: the Free plan gives you ${FREE_DAYS_TEXT} to try the tools` : ''}. Paid plans start at ${FROM_PRICE} a month and raise the limits. The Pricing page lists what each plan includes.` },
 ]
 
@@ -31,7 +31,7 @@ export default function Page() {
         <h2>1. Resume Intelligence</h2>
         <p>Upload a resume or start blank. The engine parses structure, extracts skills, and identifies gaps. AI-suggested edits arrive with a “why” attached — you accept, edit, or reject with one click. Every version is saved.</p>
         <h2>2. ATS Scoring</h2>
-        <p>Paste a job description. Get a deterministic ATS score in seconds. The score is a rule set — not an AI guess — so every lost point traces to a fixable reason. Optimize with confidence.</p>
+        <p>Paste a job description and get an ATS score. The score comes from fixed, weighted checks on your resume, and with a job description part of it is an AI meaning-match to that job. Each suggestion shows the points it could add, so you can see what is worth fixing first.</p>
         <h2>3. Career Intelligence</h2>
         <p>Set a target role and horizon. The engine builds a roadmap of skills, projects, and milestones. It learns your context from your resume and interviews — no cold starts.</p>
         <h2>4. Interview Studio</h2>

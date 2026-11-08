@@ -204,5 +204,41 @@ check(/<noscript>[\s\S]*div\[hidden\]\[id\^="S:"\]\{display:block!important\}[\s
 check(/<head>[\s\S]*<noscript>[\s\S]*<\/head>/.test(layoutSrc), 'the no-script rule sits in the <head>')
 check(/data-ncj-loading/.test(loadingSrc), 'the loading screen carries the marker that the no-script rule hides')
 
+// ---------------------------------------------------------------------------------------------------------------------
+section('the home page and How it works show examples as examples and name only employers we really read')
+{
+  const homeSrc = visibleLines(fs.readFileSync(path.join(ROOT, 'app/page.jsx'), 'utf8')).map((l) => l.line).join('\n')
+  const howSrc = visibleLines(fs.readFileSync(path.join(ROOT, 'app/how-it-works/page.jsx'), 'utf8')).map((l) => l.line).join('\n')
+  // every employer named in the marquee has an enabled career-page board in the job-source list
+  const registry = JSON.parse(fs.readFileSync(path.join(ROOT, 'services/jobs/sources/registry.json'), 'utf8'))
+  const enabled = new Set((registry.companies || []).filter((e) => e.enabled).map((e) => String(e.company).trim().toLowerCase()))
+  check(enabled.size > 150, `the job-source list has ${enabled.size} enabled boards to check the marquee against`)
+  const listMatch = homeSrc.match(/const COMPANIES = \[([^\]]*)\]/)
+  const named = listMatch ? [...listMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]) : []
+  check(named.length >= 8, `the home page names ${named.length} employers in its marquee`)
+  const notRead = named.filter((n) => !enabled.has(n.trim().toLowerCase()))
+  check(notRead.length === 0, 'every employer named on the home page has an enabled board in the job-source list', notRead.join(', '))
+  check(/Some of the employers whose career pages we read/.test(homeSrc), 'the home page says the marquee shows some of the employers whose career pages we read')
+  const BAD_HOME = [
+    [/top 1%/i, 'a "top 1% of teams" claim'],
+    [/Recruiter reply detected/i, 'a "recruiter reply detected" feed line (there is no reply detection)'],
+    [/Applied by\s*<span[^>]*>\s*12\s*<\/span>\s*similar profiles/i, 'an "applied by 12 similar profiles" count'],
+    [/confidence 92%|Confidence<\/div>|value=\{roadmapReady \? 92/i, 'a made-up "confidence 92%" figure'],
+    [/Live\s*·\s*System Activity/i, 'a feed called "Live" that is an example'],
+    [/36 active applications|3 offers pending|next follow-up in 2 hours/i, 'made-up pipeline totals presented as the visitor’s own'],
+    [/Deterministic/i, 'a "deterministic" ATS claim'],
+    [/Analysing your strengths and gaps|three alternate five-year futures/i, 'a roadmap that claims to have read the visitor or simulated futures'],
+    [/Interview scheduled|Offer draft received/i, 'feed lines for calendar or offer-email features that do not exist'],
+    [/'reply now'|'panel Thu'|'draft in'/i, 'pipeline footers that promise reply alerts, panel scheduling or offer drafts'],
+  ]
+  for (const [re, label] of BAD_HOME) check(!re.test(homeSrc), `the home page does not carry ${label}`)
+  check(/Example cards\./.test(homeSrc) && /Example card · not a live listing/.test(homeSrc), 'the home page labels its job cards as examples, not live listings')
+  check(/Example · Activity/.test(homeSrc) && /An example pipeline/.test(homeSrc), 'the home page labels the activity feed and the pipeline as examples')
+  check(/Example roadmap/.test(homeSrc), 'the home page labels the roadmap as an example')
+  check(/Example score · weighted checks/.test(homeSrc), 'the home page labels the ATS dial as an example score from weighted checks')
+  check(!/deterministic|rule set, not an AI guess|every point traces/i.test(howSrc), 'How it works does not call the ATS score deterministic or say every point traces to a rule')
+  check(/weighted checks/.test(howSrc) && /AI meaning-match/.test(howSrc), 'How it works says the score is weighted checks plus, with a job description, an AI meaning-match')
+}
+
 console.log(`\nsite-copy: ${passed} passed, ${failed} failed`)
 process.exit(failed ? 1 : 0)

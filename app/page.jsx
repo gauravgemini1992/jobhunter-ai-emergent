@@ -105,7 +105,8 @@ const GOALS = [
   { id: 'data', icon: LineChart, title: 'Data Scientist', tag: 'Turn data into insight',hint: 'Statistics · ML · Story' },
 ]
 
-const COMPANIES = ['Stripe','Anthropic','Ramp','Vercel','OpenAI','Airbnb','Notion','Figma','Linear','Perplexity','Scale','Databricks']
+// Only employers whose career pages are in our job-source list (services/jobs/sources/registry.json).
+const COMPANIES = ['Stripe','Anthropic','Ramp','OpenAI','Airbnb','Notion','Linear','Databricks','Swiggy','Razorpay','CRED','NVIDIA']
 
 /* =================================== APP ================================= */
 export default function HomePage() {
@@ -422,24 +423,21 @@ export default function HomePage() {
                         <span className="h-2 w-2 rounded-full bg-yellow-400/70" />
                         <span className="h-2 w-2 rounded-full bg-green-400/70" />
                       </div>
-                      <span className="ml-2 text-[10px] uppercase tracking-[0.22em] text-secondary/70">ai.thinking</span>
+                      <span className="ml-2 text-[10px] uppercase tracking-[0.22em] text-secondary/70">example.preview</span>
                     </div>
                     <ReasoningStream ready={roadmapReady} goal={goal} />
                   </div>
                   <div className="mt-6 flex items-center gap-4">
                     <div className="flex-1">
-                      <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-1.5">Confidence</div>
+                      <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-1.5">{roadmapReady ? 'Example roadmap · not based on your data' : 'Composing an example roadmap'}</div>
                       <div className="relative h-1.5 w-full rounded-full bg-white/5 overflow-hidden">
                         <motion.div
-                          initial={{ width: '0%' }} animate={{ width: roadmapReady ? '92%' : '28%' }}
+                          initial={{ width: '0%' }} animate={{ width: roadmapReady ? '100%' : '28%' }}
                           transition={{ duration: roadmapReady ? 1.6 : 2.2, ease: 'easeOut' }}
                           className="absolute inset-y-0 left-0 rounded-full"
                           style={{ background: 'linear-gradient(90deg, #A88BFA, #F5C97B)' }}
                         />
                       </div>
-                    </div>
-                    <div className="font-display text-2xl text-primary tabular-nums">
-                      <LiveNumber value={roadmapReady ? 92 : 28} suffix="%" />
                     </div>
                   </div>
                 </div>
@@ -476,7 +474,7 @@ export default function HomePage() {
                 </h3>
               </div>
               <div className="md:pl-8 md:text-right">
-                <Narrator text={`${goal ? '127' : '92'} roles matched to you across the top 1% of teams.`} />
+                <Narrator text="Roles read straight from employer career pages, then matched to your resume." />
               </div>
             </div>
 
@@ -497,7 +495,9 @@ export default function HomePage() {
               </motion.div>
             </div>
 
-            {/* Cinematic opportunity cards */}
+            <p className="mt-3 text-center text-[10px] uppercase tracking-[0.22em] text-muted-foreground/80">Some of the employers whose career pages we read</p>
+
+            {/* Cinematic opportunity cards (illustrations, the caption below says so) */}
             <div className="mt-14 grid gap-6 md:grid-cols-3">
               {[
                 { c: 'Stripe',    r: 'Staff PM · Fintech',      m: 94, s: '₹65–85 LPA', dir: -1, offset: -12 },
@@ -528,12 +528,13 @@ export default function HomePage() {
                     <div>Impact • <span className="text-primary/85">Global</span></div>
                   </div>
                   <div className="mt-5 flex items-center justify-between border-t border-white/5 pt-4 text-[11px]">
-                    <span className="text-muted-foreground">Applied by <span className="text-primary/80">12</span> similar profiles</span>
+                    <span className="text-muted-foreground">Example card · not a live listing</span>
                     <ChevronRight className="h-4 w-4 text-primary/70" />
                   </div>
                 </motion.div>
               ))}
             </div>
+            <p className="mt-3 text-center text-[10px] uppercase tracking-[0.22em] text-muted-foreground/80">Example cards. Match scores, pay and ratings are illustrations, not real listings</p>
           </div>
         </Scene>
       )}
@@ -655,7 +656,7 @@ export default function HomePage() {
               <AtsDial value={atsScore} />
               <div className="text-center">
                 <div className="font-display text-lg leading-tight text-foreground">ATS Optimisation Score</div>
-                <div className="mt-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">Deterministic · explainable</div>
+                <div className="mt-1 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">Example score · weighted checks</div>
               </div>
               <GradientButton variant="gold" size="sm" icon={Sparkles} onClick={() => setAtsScore((s) => Math.min(97, s + 15))}>
                 Apply next fix
@@ -811,7 +812,7 @@ export default function HomePage() {
               </h3>
             </div>
             <div className="md:text-right">
-              <Narrator text="36 active applications · next follow-up in 2 hours · 3 offers pending." tone="cyan" />
+              <Narrator text="An example pipeline. Yours fills as you save roles and apply." tone="cyan" />
             </div>
           </div>
 
@@ -821,13 +822,13 @@ export default function HomePage() {
           {/* Activity feed */}
           <div className="mt-10 rounded-2xl glass p-5">
             <div className="mb-3 flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] text-cyan-200/80">
-              <Radio className="h-3 w-3" /> Live · System Activity
+              <Radio className="h-3 w-3" /> Example · Activity
             </div>
             <div className="space-y-2 font-mono text-[12px] text-foreground/70">
-              <ActivityLine when="08:12" text="Auto-tailored resume for Stripe · Staff PM → exported" />
-              <ActivityLine when="08:14" text="Recruiter reply detected · Ramp · moved to Screening" tone="cyan" />
-              <ActivityLine when="08:29" text="Interview scheduled · Anthropic · Thu 4:00 PM PT" tone="purple" />
-              <ActivityLine when="08:41" text="Offer draft received · Ramp · Head of Data" tone="gold" />
+              <ActivityLine when="08:12" text="Resume tailored for Stripe · Staff PM → exported" />
+              <ActivityLine when="08:14" text="Role saved · Ramp · Head of Data · moved to Applied" tone="cyan" />
+              <ActivityLine when="08:29" text="Practice interview finished · Anthropic · report ready" tone="purple" />
+              <ActivityLine when="08:41" text="Stage changed by you · Ramp · Head of Data · Offer" tone="gold" />
             </div>
           </div>
         </div>
@@ -954,11 +955,11 @@ export default function HomePage() {
 function ReasoningStream({ ready, goal }) {
   const label = goal ? goal.title : 'your next chapter'
   const lines = useMemo(() => ([
-    `✓ Analysing your strengths and gaps`,
-    `✓ Mapping the shortest path to ${label}`,
-    `✓ Simulating three alternate five-year futures`,
-    `✓ Synthesising your milestones`,
-    ready ? `✓ Roadmap ready · confidence 92%` : `… composing`,
+    `✓ Reading the goal you picked`,
+    `✓ Sketching a path to ${label}`,
+    `✓ Choosing example milestones`,
+    `✓ Laying out the steps`,
+    ready ? `✓ Example roadmap ready` : `… composing`,
   ]), [ready, label])
   return (
     <div className="space-y-1.5">
@@ -1028,7 +1029,7 @@ function NeuralRoadmap({ ready, goal }) {
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-secondary opacity-70" />
             <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-secondary" />
           </span>
-          {ready ? 'model.stable' : 'model.thinking'}
+          {ready ? 'preview.ready' : 'preview.composing'}
         </div>
       </div>
     </div>
@@ -1100,7 +1101,7 @@ function PipelineBoard() {
     { c: 'Stripe',    r: 'Staff PM',    base: 0 },
     { c: 'Anthropic', r: 'ML Engineer', base: 1 },
     { c: 'Ramp',      r: 'Head of Data',base: 3 },
-    { c: 'Vercel',    r: 'DevRel',      base: 2 },
+    { c: 'Databricks', r: 'Data Engineer', base: 2 },
     { c: 'Linear',    r: 'PM',          base: 0 },
     { c: 'Notion',    r: 'Sr. PMM',     base: 4 },
   ]
@@ -1143,7 +1144,7 @@ function PipelineBoard() {
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-70" />
               <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-cyan-300" />
             </span>
-            {['+2 today', 'reply now', '3 cases', 'panel Thu', 'draft in'][i]}
+            {['+2 saved', 'waiting', 'prepare', 'practise', 'decide'][i]}
           </div>
         </div>
       ))}
