@@ -1105,6 +1105,14 @@ if (ready) {
   check(!exists('app/pricing/BetaPricing.jsx'), 'app/pricing/BetaPricing.jsx is deleted')
   check(!exists('app/pricing/PricingClient.jsx'), 'app/pricing/PricingClient.jsx is deleted')
   for (const f of ['app/pricing/PlanCta.jsx', 'app/pricing/PricingJsonLd.jsx']) check(exists(f), `${f} exists`)
+  // Search Console (8 Nov 2026) flagged all seven Product items on /pricing with "Missing field image" (critical for merchant listings).
+  const ld = read('app/pricing/PricingJsonLd.jsx')
+  if (ld) {
+    const products = (ld.match(/'@type': 'Product'/g) || []).length
+    const withImage = (ld.match(/^\s+image,$/gm) || []).length
+    check(products > 0 && products === withImage, 'PricingJsonLd.jsx: every Product (each plan and the voice pack) carries an image')
+    check(/\$\{base\}\/og-default\.png/.test(ld) && exists('public/og-default.png'), 'PricingJsonLd.jsx: the image is the shared public/og-default.png, as an absolute address')
+  }
   const cta = read('app/pricing/PlanCta.jsx')
   if (cta) {
     check(/^['"]use client['"]/.test(cta.trimStart()), 'PlanCta.jsx is a client component')

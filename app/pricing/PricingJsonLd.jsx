@@ -36,10 +36,14 @@ function offerFor(plan, url) {
 export function pricingGraph({ plans, voicePack, base = BUSINESS.siteUrl }) {
   const url = `${base}/pricing#plans`
   const brand = { '@type': 'Brand', name: BUSINESS.brand }
+  // Google's merchant-listing check (Search Console, 8 Nov 2026: "Missing field image" on all seven items) wants a crawlable picture on every
+  // Product. The site's one shared picture (1200 x 630, public/og-default.png) is what the pages already offer for sharing; a plan has no photo of its own.
+  const image = `${base}/og-default.png`
   const products = plans.map((plan) => ({
     '@type': 'Product',
     name: `${BUSINESS.brand} ${plan.name}`,
     description: plan.description,
+    image,
     brand,
     category: plan.renewable && billingMode() === 'subscriptions' ? 'Career tools subscription' : 'Career tools',
     offers: offerFor(plan, url),
@@ -49,6 +53,7 @@ export function pricingGraph({ plans, voicePack, base = BUSINESS.siteUrl }) {
       '@type': 'Product',
       name: `${BUSINESS.brand} ${voicePack.name}`,
       description: voicePack.description,
+      image,
       brand,
       category: 'Career tools add-on',
       offers: offerFor({ ...voicePack, renewable: false }, `${base}/pricing#extra-voice-interview`),
