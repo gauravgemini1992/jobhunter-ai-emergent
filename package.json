@@ -87,6 +87,7 @@
         "test:e2e": "playwright test",
         "test:location-data-integrity": "node tests/locations/location-data-integrity.mjs",
         "test:no-country-default": "node tests/jobs/no-country-default.mjs",
+        "test:status-page": "node tests/policy/status-page.test.mjs",
         "test:company-source-adapters": "node tests/jobs/company-source-adapters.mjs",
         "test:company-source-ingestion": "node tests/jobs/company-source-ingestion.mjs",
         "test:company-source-timeout": "node tests/jobs/company-source-timeout.mjs",

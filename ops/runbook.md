@@ -462,7 +462,7 @@ Action items: <bulleted, owned>
 
 ## 12 · Launch Day Checklist (T-0)
 - [ ] Both founders online 30 min before Product Hunt goes live
-- [ ] Statuspage shows “All systems operational”
+- [ ] The Status page (/status) shows the website and the database as answering (it checks both when opened; it no longer carries fixed “Operational” rows)
 - [ ] Product Hunt scheduled to publish at 12:01am PT
 - [ ] Founder LinkedIn long-form scheduled (draft in launch-kit.md §1)
 - [ ] X launch thread pre-written (launch-kit.md §1)
