@@ -14,10 +14,10 @@ export default function Page() {
         <li><strong>Explainability over cleverness.</strong> Every recommendation includes a why.</li>
         <li><strong>Craft over hype.</strong> The AI is a tool. The career belongs to you.</li>
         <li><strong>Deterministic where it matters.</strong> Your ATS score is a rule set, not a guess.</li>
-        <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month, all listed on the <a href="/pricing">Pricing</a> page. Founding Members shape the roadmap.</li>
+        <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month, all listed on the <a href="/pricing">Pricing</a> page. Early Members shape the roadmap.</li>
       </ul>
       <h2>Where we are</h2>
-      <p>We’re a small, remote team obsessed with product craft. Currently in Beta, building publicly on our <a href="/product-roadmap">Roadmap</a> and shipping updates on <a href="/updates">Updates</a>.</p>
+      <p>We’re a small, remote team obsessed with product craft, building publicly on our <a href="/product-roadmap">Roadmap</a> and shipping updates on <a href="/updates">Updates</a>.</p>
     </MarketingPageShell>
   )
 }

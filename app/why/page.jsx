@@ -17,7 +17,7 @@ export default function Page() {
         <li><strong>Cinematic on purpose.</strong> The Career OS is where you’ll spend hours making career decisions. Beauty is a signal that the system respects the stakes.</li>
         <li><strong>Deterministic where it matters.</strong> Scoring engines are rules, not guesses.</li>
         <li><strong>Unified memory.</strong> The Copilot sees your resume, applications, interviews, offers — all of them, together.</li>
-        <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month. Founding Members shape the roadmap.</li>
+        <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month. Early Members shape the roadmap.</li>
       </ul>
       <h2>What it isn’t</h2>
       <ul>

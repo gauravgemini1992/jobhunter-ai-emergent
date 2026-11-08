@@ -21,7 +21,7 @@ const FAQ = [
   { q: 'How does the ATS score work?',                               a: 'Fully deterministic. Given your resume + a target job description, our rule engine emits a 0–100 score with explainable sub-scores.' },
   { q: 'Can I use my own AI provider or key?',                       a: 'You can choose your default AI provider under Settings → AI Provider. Using your own API key is not supported.' },
   { q: 'Do you offer video interviews?',                             a: videoOfferAnswer() },
-  { q: 'What is a Founding Member?',                                 a: 'A permanent recognition for early users, with early access to new features and a direct say in the roadmap.' },
+  { q: 'What is an Early Member?',                                 a: 'A permanent recognition for early users, with early access to new features and a direct say in the roadmap.' },
   { q: 'How do I cancel a paid plan?',                               a: 'Open Settings → Billing and choose Cancel renewal. You keep your plan until the end of the period you paid for. Our Refund and Cancellation Policy has the details.' },
   { q: 'How do I delete my account?',                                a: `Email ${emails.privacy} from the address on your account and ask us to delete it. We reply within ${policy.privacyRequestReplyDays} days. Deleting your account removes your data and cannot be undone, apart from payment records the law requires us to keep.` },
 ]

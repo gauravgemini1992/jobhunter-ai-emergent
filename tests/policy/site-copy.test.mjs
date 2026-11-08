@@ -83,6 +83,37 @@ for (const { f, lines } of SOURCES) {
 check(seen.size === 0, 'no public file carries a stale promise, a missing feature or the old brand')
 
 // ---------------------------------------------------------------------------------------------------------------------
+// The early-bird words. The thank-you label is "Early Member" (the sidebar chip and the account menu say so). "Founding Member" and
+// "Beta" belonged to the time before paid plans; a visitor must not meet them as the product's state or as a promise's condition.
+// Left alone on purpose, until the owner decides: the referral pages (their "Founding+" badge and queue), the Testimonials page,
+// and the program names "The Founding Ten" and "Founding Cohort leaderboard", none of which these patterns match anyway.
+// ---------------------------------------------------------------------------------------------------------------------
+section('the old Founding Member and Beta wording is gone')
+const OLD_WORDING = [
+  [/Founding Members?/, 'the old "Founding Member" label (the label is "Early Member")'],
+  [/Founding Beta|Public Beta|Beta (access|stabilises)/, 'a "Beta" status (the product is not labelled Beta any more)'],
+  [/[Pp]ost-Beta|(?:\bin|\bduring|\bthroughout|\bafter) Beta\b/, 'a promise that waits for, or lasts during, "Beta"'],
+]
+const OLD_WORDING_LEFT_FOR_THE_OWNER = new Set(['app/refer/page.jsx', 'app/refer/ReferralClient.jsx', 'app/testimonials/page.jsx'])
+let oldWordingHits = 0
+for (const { f, lines } of SOURCES) {
+  if (OLD_WORDING_LEFT_FOR_THE_OWNER.has(f)) continue
+  for (const { line, n } of lines) {
+    if (/^\s*\{\/\*/.test(line)) continue // a JSX comment is not shown either
+    for (const [re, name] of OLD_WORDING) {
+      if (re.test(line)) { oldWordingHits++; check(false, `${f}:${n} contains ${name}`, line.trim().slice(0, 140)) }
+    }
+  }
+}
+check(oldWordingHits === 0, 'no public page uses the old Founding Member or Beta wording')
+// The pages that were cleaned say what replaced it, so a clean-up cannot pass by emptying a page.
+const CLEANED_PAGES = ['app/about/page.jsx', 'app/faq/page.jsx', 'app/support/page.jsx', 'app/waitlist/page.jsx', 'app/ambassadors/page.jsx', 'app/case-studies/page.jsx']
+for (const f of CLEANED_PAGES) {
+  check(/Early Member/.test(fs.readFileSync(path.join(ROOT, f), 'utf8')), `${f} says "Early Member"`)
+}
+check(!/\/admin/.test(fs.readFileSync(path.join(ROOT, 'app/accessibility/page.jsx'), 'utf8')), 'the Accessibility page does not describe the owner-only /admin screens')
+
+// ---------------------------------------------------------------------------------------------------------------------
 section('every address on our domain is one that is forwarded')
 const OURS = new Set(Object.values(BUSINESS.emails))
 const ADDRESS = /[A-Za-z0-9._%+-]+@notcookedjobs\.[a-z]+/g

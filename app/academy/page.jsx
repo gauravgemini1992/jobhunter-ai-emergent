@@ -8,7 +8,7 @@ const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: { absolute: 'Not Cooked Jobs Academy · Coming Soon' },
-  description: 'The Not Cooked Jobs Academy — ten focused programs on resume craft, ATS mastery, interviews, LinkedIn, negotiation, and career transitions. Cohorts open post-Beta.',
+  description: 'The Not Cooked Jobs Academy — ten focused programs on resume craft, ATS mastery, interviews, LinkedIn, negotiation, and career transitions. Cohorts open later.',
   alternates: { canonical: '/academy' },
   openGraph: { title: 'Not Cooked Jobs Academy', description: 'Ten focused programs on the Career OS.', url: `${BASE}/academy`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   twitter: { card: 'summary_large_image', title: 'Not Cooked Jobs Academy', description: 'Ten focused programs on the Career OS.', images: ['/og-default.png'] },
@@ -20,8 +20,8 @@ export default function Page() {
     <>
       <OrganizationJsonLd />
       <BreadcrumbJsonLd items={[{ label: 'Home', href: '/' }, { label: 'Academy', href: '/academy' }]} />
-      <MarketingPageShell eyebrow="Academy · Coming Post-Beta" title="Ten programs." emphasis="One system." tone="gold"
-        subtitle="Every Academy program pairs with the Career OS — you don’t just learn, you ship. Cohorts open once the Beta stabilises. Founding Members get the first invitation.">
+      <MarketingPageShell eyebrow="Academy · Coming later" title="Ten programs." emphasis="One system." tone="gold"
+        subtitle="Every Academy program pairs with the Career OS — you don’t just learn, you ship. Cohorts open once the product has settled. Early Members get the first invitation.">
         <div className="not-prose grid gap-4 md:grid-cols-2 mt-4">
           {COURSES.map((c) => (
             <Link key={c.slug} href={`/academy/${c.slug}`} className="group glass rounded-3xl p-6 hover:border-primary/40 transition">

@@ -39,14 +39,14 @@ export function WaitlistClient() {
             <div className="flex justify-center mb-6"><GoldMandalaLogo size={56} animated={false} /></div>
             <div className="text-center">
               <div className="inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5 text-[10px] font-medium uppercase tracking-[0.32em] text-primary">
-                <Crown className="h-3 w-3" /> Founding Member Waitlist
+                <Crown className="h-3 w-3" /> Early Member Waitlist
               </div>
               <h1 className="mt-8 font-display text-5xl leading-[1.02] md:text-7xl">
                 <span className="text-gold-gradient">Join the</span><br />
-                <span className="italic text-purple-gradient">founding cohort.</span>
+                <span className="italic text-purple-gradient">early cohort.</span>
               </h1>
               <p className="mt-6 mx-auto max-w-md text-[14px] leading-relaxed text-muted-foreground">
-                We’re opening seats slowly to keep quality high. Founding Members get early features and permanent recognition. No card is needed to start.
+                We’re opening seats slowly to keep quality high. Early Members get early features and permanent recognition. No card is needed to start.
               </p>
             </div>
 

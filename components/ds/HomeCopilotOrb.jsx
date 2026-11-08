@@ -65,7 +65,7 @@ export function HomeCopilotOrb() {
                   </div>
                   <div>
                     <div className="text-sm font-semibold text-foreground">Career Copilot</div>
-                    <div className="text-[11px] uppercase tracking-[0.25em] text-muted-foreground">Awakening · Beta</div>
+                    <div className="text-[11px] uppercase tracking-[0.25em] text-muted-foreground">Awakening</div>
                   </div>
                 </div>
                 <button onClick={() => setOpen(false)} className="w-9 h-9 grid place-items-center rounded-full border border-white/10 hover:bg-white/[0.04]" aria-label="Close">

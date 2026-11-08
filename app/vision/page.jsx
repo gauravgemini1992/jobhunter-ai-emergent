@@ -32,11 +32,11 @@ export default function Page() {
         </ul>
         <h2>The 10-year vision</h2>
         <p>By 2035, we believe every professional in the world will have an AI Career OS — the way they have an email inbox today. It will know their history, their goals, their offers, their negotiations, their teams, their mentors. It will run in the background and step forward at the exact moment they need a nudge, a plan, or a rehearsal.</p>
-        <p>Not Cooked Jobs is building that OS. Today, in Beta, we're solving the six most painful parts: <a href="/how-it-works">resume, ATS, jobs, interviews, applications, offers</a>. Tomorrow: voice, video, agents, and long-term coaching.</p>
+        <p>Not Cooked Jobs is building that OS. Today we're solving the six most painful parts: <a href="/how-it-works">resume, ATS, jobs, interviews, applications, offers</a>. Tomorrow: voice, video, agents, and long-term coaching.</p>
         <h2>The line we won't cross</h2>
         <p>We won't build an AI that replaces the human. The career belongs to you. The AI is a tool. Read our <a href="/trust/responsible-ai">Responsible AI</a> commitments.</p>
         <h2>Follow the build</h2>
-        <p>Every meaningful step ships to <a href="/updates">Updates</a>. Every feature lands on the <a href="/product-roadmap">Roadmap</a>. Every Founding Member gets a vote.</p>
+        <p>Every meaningful step ships to <a href="/updates">Updates</a>. Every feature lands on the <a href="/product-roadmap">Roadmap</a>. Every Early Member gets a vote.</p>
       </MarketingPageShell>
     </>
   )

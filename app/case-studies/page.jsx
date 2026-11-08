@@ -5,9 +5,9 @@ const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: 'Case Studies',
-  description: 'How Founding Members used the AI Career Operating System to land offers, negotiate salaries, and land interviews at top companies.',
+  description: 'A preview of how Early Members will share their results with the AI Career Operating System, voluntarily, verified and in their own words.',
   alternates: { canonical: '/case-studies' },
-  openGraph: { title: 'Case Studies · Not Cooked Jobs', description: 'Real outcomes from Founding Members.', url: `${BASE}/case-studies`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Case Studies · Not Cooked Jobs' }] },
+  openGraph: { title: 'Case Studies · Not Cooked Jobs', description: 'A preview of Early Member case studies.', url: `${BASE}/case-studies`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Case Studies · Not Cooked Jobs' }] },
   twitter: { card: 'summary_large_image', title: 'Case Studies · Not Cooked Jobs', images: ['/og-default.png'] },
   keywords: ['case studies', 'career success stories', 'career os outcomes', 'ai resume results'],
 }
@@ -17,8 +17,8 @@ export default function Page() {
     <>
       <OrganizationJsonLd />
       <BreadcrumbJsonLd items={[{ label: 'Home', href: '/' }, { label: 'Case Studies', href: '/case-studies' }]} />
-      <MarketingPageShell eyebrow="Case Studies" title="Real outcomes." emphasis="Real Founding Members." tone="purple"
-        subtitle="The Career OS is in Founding Member Beta. Here's a preview of the case study framework we'll publish as outcomes ship in. Every case study will be voluntary, verified, and told in the member's own voice.">
+      <MarketingPageShell eyebrow="Case Studies" title="Real outcomes." emphasis="Real Early Members." tone="purple"
+        subtitle="Here's a preview of the case study framework we'll publish as outcomes ship in. Every case study will be voluntary, verified, and told in the member's own voice.">
         <h2>How our case studies work</h2>
         <ul>
           <li><strong>Voluntary.</strong> We never publish outcomes without written consent.</li>
@@ -33,8 +33,8 @@ export default function Page() {
         <p>Bigger transition — new industry, new function, or new geography. Roadmap decisions, skill gaps, interview strategy, offer negotiation.</p>
         <h3>3 — The Negotiation (offer-focused case study)</h3>
         <p>Multiple offers or a single high-stakes offer. How the OS compared, prepared, and rehearsed the negotiation. What the delta was.</p>
-        <h2>Preview: the Founding Cohort</h2>
-        <p>We're onboarding Founding Members throughout Beta. If you'd like to be one of the first case studies, <a href="/sign-up">sign up</a> and mention it during onboarding. Founding case studies get a permanent “Founding Member” recognition on their public profile and full editorial control over the published version.</p>
+        <h2>Preview: the Early Member cohort</h2>
+        <p>We're onboarding Early Members as they join. If you'd like to be one of the first case studies, <a href="/sign-up">sign up</a> and mention it during onboarding. Early Member case studies get a permanent “Early Member” recognition on their public profile and full editorial control over the published version.</p>
         <h2>Read more</h2>
         <p><a href="/testimonials">Testimonials</a> · <a href="/founder-story">Founder Story</a> · <a href="/how-it-works">How It Works</a></p>
       </MarketingPageShell>

@@ -41,7 +41,6 @@ export default function Page() {
         <h2>Known limitations</h2>
         <ul>
           <li>A small number of decorative marketing animations do not currently have an alternate static state. We’re auditing these; if a specific one blocks you, please email us.</li>
-          <li>Interactive charts on `/admin/*` are read-only for screen reader users during Beta; a fully accessible table view lands post-Beta.</li>
           <li>Some third-party embeds (Clerk sign-in components) rely on the vendor’s accessibility work; we track their releases and update on any regressions.</li>
         </ul>
 

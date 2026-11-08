@@ -18,7 +18,7 @@ export const metadata = {
 const SLAS = [
   { label: 'Security', hours: '4 hours', color: 'text-red-300' },
   { label: 'P0 bug (blocks a career decision)', hours: 'Same day', color: 'text-primary' },
-  { label: 'Founding Member ticket', hours: '8 business hours', color: 'text-primary' },
+  { label: 'Early Member ticket', hours: '8 business hours', color: 'text-primary' },
   { label: 'General support', hours: '24 business hours', color: 'text-foreground/85' },
   { label: 'Feature request', hours: 'Reviewed monthly', color: 'text-muted-foreground' },
 ]
@@ -28,14 +28,14 @@ const CATEGORIES = [
   { key: 'access',   label: 'Access',    text: 'Sign-in issue, verification email missing, cannot open a page.' },
   { key: 'billing',  label: 'Billing',   text: 'Refund, invoice, subscription question. Include registered email + reference.' },
   { key: 'security', label: 'Security',  text: 'Suspected vulnerability, account compromise, or data exposure. Never post publicly.' },
-  { key: 'feature',  label: 'Feature',   text: 'Idea or wishlist. Founding Members get 3× vote weight on the public roadmap.' },
+  { key: 'feature',  label: 'Feature',   text: 'Idea or wishlist. Early Members get 3× vote weight on the public roadmap.' },
   { key: 'feedback', label: 'Feedback',  text: 'Everything else — rolled up weekly and shared with the whole team.' },
 ]
 
 const FAQ = [
-  { q: 'Is there in-app chat during Beta?', a: 'No. Every request goes through email so nothing is lost. Chat lands after Beta.' },
-  { q: 'Who reads my ticket?', a: 'A human. During Beta one of the founders reviews every Founding Member ticket personally.' },
-  { q: 'Where can I see current status?', a: 'Live at /status. Incident history and 90-day uptime open post-Beta.' },
+  { q: 'Is there in-app chat?', a: 'No. Every request goes through email so nothing is lost. In-app chat is planned.' },
+  { q: 'Who reads my ticket?', a: 'A human. For now, one of the founders reviews every Early Member ticket personally.' },
+  { q: 'Where can I see current status?', a: 'Live at /status. Incident history and 90-day uptime will be added later.' },
 ]
 
 export default function Page() {
@@ -73,15 +73,15 @@ export default function Page() {
           <li>Send a message to the channel that fits (see <Link href="/contact">/contact</Link>).</li>
           <li>Ticket is labelled within one business hour.</li>
           <li>Reply lands within the SLA above.</li>
-          <li>Founding Members are prioritised; one founder replies personally.</li>
+          <li>Early Members are prioritised; one founder replies personally.</li>
           <li>Weekly voice-of-user review clusters top themes into product decisions.</li>
         </ol>
 
         <h2>Support hours</h2>
-        <p>{BUSINESS.policy.supportHours} during Beta. Security incidents are 24/7.</p>
+        <p>{BUSINESS.policy.supportHours}. Security incidents are 24/7.</p>
 
         <h2>Support status</h2>
-        <p>Live system status: <Link href="/status">/status</Link>. Recent releases: <Link href="/changelog">/changelog</Link>. Incident disclosures during Beta: <Link href="/updates">/updates</Link>.</p>
+        <p>Live system status: <Link href="/status">/status</Link>. Recent releases: <Link href="/changelog">/changelog</Link>. Incident disclosures: <Link href="/updates">/updates</Link>.</p>
 
         <h2>Common questions</h2>
         <ul>{FAQ.map(f => (<li key={f.q}><strong>{f.q}</strong> {f.a}</li>))}</ul>

@@ -29,7 +29,7 @@ export default function Page() {
           <li><strong>Zero</strong> affiliate links, sponsored content, or growth-hacky nonsense.</li>
         </ul>
         <h2>Past editions</h2>
-        <p>The archive opens on public launch. Founding Beta subscribers get the first 12 issues before anyone else.</p>
+        <p>The archive opens on public launch. Early subscribers get the first 12 issues before anyone else.</p>
         <h2>Why we write it</h2>
         <p>Because the best careers are built with taste, not tricks. A short weekly signal is how we share what we're seeing across thousands of resumes, offers, and interview rehearsals.</p>
       </MarketingPageShell>

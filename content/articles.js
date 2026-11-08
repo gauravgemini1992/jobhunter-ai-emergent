@@ -45,7 +45,7 @@ export const ARTICLES = [
         'We won\'t hide the AI behind marketing gloss. Read our AI Transparency page.',
       ]},
       { h2: 'Where this is going', body: [
-        'Voice mock interviews. Video rehearsal. Long-term coaching agent. A recruiter marketplace where you decide who reaches you. Team plans for coaches and bootcamps. All on the public Roadmap. All shaped by Founding Member votes.',
+        'Voice mock interviews. Video rehearsal. Long-term coaching agent. A recruiter marketplace where you decide who reaches you. Team plans for coaches and bootcamps. All on the public Roadmap. All shaped by Early Member votes.',
         'This is what we mean by an OS. Not a bigger tool. A different category.',
       ]},
     ],
@@ -260,7 +260,7 @@ export const ARTICLES = [
   {
     slug: 'the-first-90-days-in-a-new-role',
     title: 'The First 90 Days in a New Role — A Career OS Playbook',
-    description: 'Your first 90 days set the ceiling for the next 900. Here\'s the Career OS playbook we run with every Founding Member.',
+    description: 'Your first 90 days set the ceiling for the next 900. Here\'s the Career OS playbook we run with every Early Member.',
     category: 'careers',
     tags: ['onboarding', '90 days', 'new role', 'career growth'],
     publishedAt: '2026-08-14',
@@ -294,8 +294,8 @@ export const ARTICLES = [
     },
     newsletter: {
       subject: 'Your first 90 days set the ceiling',
-      preheader: 'A playbook we run with every Founding Member.',
-      hook: 'Your first 90 days set the ceiling for the next 900. Here\'s the playbook we run with every Founding Member.',
+      preheader: 'A playbook we run with every Early Member.',
+      hook: 'Your first 90 days set the ceiling for the next 900. Here\'s the playbook we run with every Early Member.',
     },
   },
 ]

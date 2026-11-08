@@ -29,7 +29,7 @@ export default function Page() {
         </ul>
         <h2>Three partnership models</h2>
         <h3>1 — Distribution</h3>
-        <p>Cohort-based access, custom Founding Member codes, co-branded dashboards.</p>
+        <p>Cohort-based access, custom Early Member codes, co-branded dashboards.</p>
         <h3>2 — Integration</h3>
         <p>API access (post-launch) for ATS resume checks, offer comparisons, and career milestone webhooks.</p>
         <h3>3 — Co-marketing</h3>

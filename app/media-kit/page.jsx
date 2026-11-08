@@ -18,7 +18,7 @@ export default function Page() {
       <ul>
         <li>Category: AI Career Operating System</li>
         <li>Founded: 2025</li>
-        <li>Status: Public Beta (Founding Member program)</li>
+        <li>Status: Live. Early Members get a thank-you label on their profile</li>
         <li>Pricing: a Free plan, and paid plans from {FROM_PRICE} a month (see <Link href="/pricing">Pricing</Link>)</li>
         <li>Tech: Next.js 15 · React 19 · MongoDB · Clerk · provider-agnostic AI adapters</li>
       </ul>

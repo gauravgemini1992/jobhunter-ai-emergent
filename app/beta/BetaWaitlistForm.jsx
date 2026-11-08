@@ -35,7 +35,7 @@ export function BetaWaitlistForm() {
 
   return (
     <form onSubmit={submit} className="space-y-3">
-      <div className="text-center mb-2"><Sparkles className="w-5 h-5 text-purple-400 mx-auto mb-1" /><div className="font-semibold">Request beta access</div><div className="text-xs text-muted-foreground">2 minutes. We reply within 48 hours.</div></div>
+      <div className="text-center mb-2"><Sparkles className="w-5 h-5 text-purple-400 mx-auto mb-1" /><div className="font-semibold">Request early access</div><div className="text-xs text-muted-foreground">2 minutes. We reply within 48 hours.</div></div>
       <Input required placeholder="Full name" value={form.name} onChange={e => setForm({...form, name: e.target.value})} className="bg-background/60" />
       <Input required type="email" placeholder="you@company.com" value={form.email} onChange={e => setForm({...form, email: e.target.value})} className="bg-background/60" />
       <Input placeholder="Current role (e.g. Product Manager)" value={form.role} onChange={e => setForm({...form, role: e.target.value})} className="bg-background/60" />

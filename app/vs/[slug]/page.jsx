@@ -54,7 +54,7 @@ export default async function Page({ params }) {
         <h2>Our honest take</h2>
         <p>{c.verdict}</p>
         <h2>Try it</h2>
-        <p><Link href="/demo">Live demo</Link> · <Link href="/pricing">Founding Member Beta</Link> · <Link href="/how-it-works">How the OS works</Link></p>
+        <p><Link href="/demo">Live demo</Link> · <Link href="/pricing">Pricing</Link> · <Link href="/how-it-works">How the OS works</Link></p>
       </MarketingPageShell>
     </>
   )

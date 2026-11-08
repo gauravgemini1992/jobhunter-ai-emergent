@@ -420,19 +420,19 @@ export function DemoClient() {
             <div className="absolute -bottom-20 -left-16 h-56 w-56 rounded-full opacity-40" style={{ background: 'radial-gradient(closest-side, rgba(168,139,250,0.24), transparent 70%)' }} />
             <div className="relative">
               <div className="inline-flex items-center gap-2 rounded-full border border-primary/35 bg-primary/10 px-3 py-1.5 text-[10px] font-medium uppercase tracking-[0.32em] text-primary">
-                <Crown className="h-3 w-3" /> Founding Member Beta · Free
+                <Crown className="h-3 w-3" /> Early Member · Start free
               </div>
               <h3 className="mt-6 font-display text-4xl md:text-5xl leading-tight">
                 <span className="text-gold-gradient">What you just saw</span>{' '}
                 <span className="italic text-purple-gradient">is yours.</span>
               </h3>
               <p className="mt-4 mx-auto max-w-xl text-[14px] leading-relaxed text-muted-foreground">
-                That was demo data. Sign up in 30 seconds and the same OS composes itself around <em>your</em> resume, <em>your</em> goals, and <em>your</em> applications. Start free. Founding Members shape the roadmap.
+                That was demo data. Sign up in 30 seconds and the same OS composes itself around <em>your</em> resume, <em>your</em> goals, and <em>your</em> applications. Start free. Early Members shape the roadmap.
               </p>
               <div className="mt-8 grid gap-3 md:grid-cols-3 max-w-2xl mx-auto text-left">
                 {[
                   { icon: Sparkles, l: '30-second signup', h: 'Email or Google — no card required.' },
-                  { icon: Crown,    l: 'Permanent recognition', h: 'Founding Member badge on your profile forever.' },
+                  { icon: Crown,    l: 'Permanent recognition', h: 'Early Member badge on your profile forever.' },
                   { icon: ArrowRight, l: 'Instant onboarding', h: 'Cinematic Boot Sequence walks you through every capability.' },
                 ].map((f, i) => (
                   <div key={i} className="rounded-2xl border border-white/[0.06] bg-white/[0.02] p-4">

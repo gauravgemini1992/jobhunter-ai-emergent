@@ -30,7 +30,7 @@ export default async function Page({ params }) {
       <OrganizationJsonLd />
       <BreadcrumbJsonLd items={[{ label: 'Home', href: '/' }, { label: 'Academy', href: '/academy' }, { label: c.title, href: `/academy/${c.slug}` }]} />
       <MarketingPageShell eyebrow={`Academy · ${c.duration} · ${c.level}`} title={c.title} emphasis={c.promise} tone={c.tone} backHref="/academy" backLabel="All programs"
-        subtitle="Cohorts open post-Beta. Founding Members get first invitations, priority seats, and free access to the pilot cohort.">
+        subtitle="Cohorts open later. Early Members get first invitations, priority seats, and free access to the pilot cohort.">
         <h2>Curriculum</h2>
         <ol>{c.modules.map((m) => (<li key={m}>{m}</li>))}</ol>
         <h2>What ships with every program</h2>
@@ -40,7 +40,7 @@ export default async function Page({ params }) {
           <li>A shipped portfolio artefact by the end of the program.</li>
         </ul>
         <h2>Join the pilot cohort</h2>
-        <p><Link href="/waitlist">Join the Academy waitlist</Link> · <Link href="/pricing">Founding Member</Link> gets priority seats.</p>
+        <p><Link href="/waitlist">Join the Academy waitlist</Link> · <Link href="/pricing">Early Member</Link> gets priority seats.</p>
       </MarketingPageShell>
     </>
   )

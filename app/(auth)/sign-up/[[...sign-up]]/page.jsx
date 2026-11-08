@@ -60,7 +60,7 @@ export default function Page() {
               ))}
             </ul>
           </div>
-          <div className="text-[10px] uppercase tracking-[0.32em] text-muted-foreground/60">© Not Cooked Jobs · Beta</div>
+          <div className="text-[10px] uppercase tracking-[0.32em] text-muted-foreground/60">© Not Cooked Jobs</div>
         </div>
 
         <div className="flex items-center justify-center p-6 lg:p-12">

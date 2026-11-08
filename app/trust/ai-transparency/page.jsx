@@ -33,7 +33,7 @@ export default function Page() {
       <p>Every AI action is reviewable by you. Every generated document is editable. Every recommendation includes a “why” card so you can accept, edit, or dismiss it.</p>
 
       <h2>Reporting a problem</h2>
-      <p>Found an output that feels unfair, wrong, or unsafe? Report it via <a href="/support">Support</a> or the in-app feedback widget. We review every report within one business day during Beta.</p>
+      <p>Found an output that feels unfair, wrong, or unsafe? Report it via <a href="/support">Support</a> or the in-app feedback widget. We aim to review every report within one business day.</p>
     </TrustPageShell>
   )
 }

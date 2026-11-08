@@ -5,7 +5,7 @@ export const metadata = withShareCards({ title: 'Careers', description: 'Careers
 export default function Page() {
   return (
     <MarketingPageShell eyebrow="Careers" title="Help build the" emphasis="Career OS." tone="purple"
-      subtitle="We’re not hiring aggressively during Beta. We are hiring quietly for two rare kinds of people.">
+      subtitle="We’re not hiring aggressively right now. We are hiring quietly for two rare kinds of people.">
       <h2>Who we’re looking for</h2>
       <ul>
         <li><strong>Founding Engineer — Full-stack + AI.</strong> Comfortable owning an engine end-to-end. Ships taste. Cares about explainability.</li>

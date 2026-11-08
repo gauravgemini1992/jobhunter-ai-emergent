@@ -47,7 +47,7 @@ export default function Page() {
             </p>
           </div>
           <div className="text-[10px] uppercase tracking-[0.32em] text-muted-foreground/60">
-            © Not Cooked Jobs · The Career OS · Beta
+            © Not Cooked Jobs · The Career OS
           </div>
         </div>
 

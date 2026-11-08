@@ -35,7 +35,7 @@ export default function Page() {
           <li><strong>One shared memory.</strong> Your resume, applications, interviews, and offers all live in one intelligent context.</li>
           <li><strong>Explainable recommendations.</strong> Every AI suggestion includes a “why”. No black boxes.</li>
           <li><strong>Deterministic where it matters.</strong> ATS scoring is a rule set, not a guess.</li>
-          <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month. Founding Members shape the roadmap.</li>
+          <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month. Early Members shape the roadmap.</li>
         </ul>
         <h2>Who this is for</h2>
         <p>Engineers negotiating their fifth offer. Product managers pivoting into AI. New grads decoding the hidden rules of hiring. Career switchers who need a system, not a spreadsheet.</p>
