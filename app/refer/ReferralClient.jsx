@@ -1,4 +1,5 @@
 'use client'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Copy, Share2, Trophy, Users, Sparkles, ArrowRight, Crown } from 'lucide-react'
 import Link from 'next/link'
@@ -7,7 +8,10 @@ import Link from 'next/link'
 // shares the plain site address and shows the rewards as planned, never as earned. (Reworded on 8 Nov 2026; the earlier page carried a
 // "friends joined" counter that anyone could press, and a code shared by everybody.)
 export function ReferralClient() {
-  const link = typeof window !== 'undefined' ? window.location.origin : 'https://www.notcookedjobs.com'
+  // The server draws the real site address and the browser swaps in the address it was opened on after the first paint, so both agree
+  // when React first compares them (reading window during the first render made them differ on any other host, and React complained).
+  const [link, setLink] = useState('https://www.notcookedjobs.com')
+  useEffect(() => { setLink(window.location.origin) }, [])
   const copy = async () => { try { await navigator.clipboard.writeText(link); toast.success('Link copied.') } catch { toast.error('Copy failed — select and copy manually.') } }
   const shareEmail = `mailto:?subject=Join%20me%20on%20Not%20Cooked%20Jobs%20—%20AI%20Career%20OS&body=I'm%20using%20Not%20Cooked%20Jobs%20—%20the%20AI%20Career%20Operating%20System.%20Free%20to%20start.%20Join%20me%3A%20${encodeURIComponent(link)}`
   const shareLI = `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(link)}`
