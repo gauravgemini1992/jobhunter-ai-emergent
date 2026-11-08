@@ -1,5 +1,5 @@
 {
-  "_comment": "Round 23 — direct company career-source registry. Every entry below was verified LIVE against the company's own public ATS API during this round (a real HTTP 200 with real job postings — see NOTCOOKEDJOBS_PROGRESS.md for the verification log). This registry is deliberately small: per the audit's explicit instruction, it is populated ONLY with companies whose direct source has actually been verified working, never with an aspirational or copied-from-a-list company set. Add a company here only after verifying its board slug and ATS platform return real postings — see scripts/verify-company-source.mjs. `fortune500` is `null` unless independently confirmed (web search citation in NOTCOOKEDJOBS_PROGRESS.md) — never guessed from company size/fame. Sept 2026 — Directive #2 Step 3 expansion: added workday and smartrecruiters as new verified ATS platforms (see services/jobs/sources/adapters/workday.adapter.js and smartrecruiters.adapter.js), plus additional greenhouse/lever/ashby companies. Every new entry was verified LIVE this round via a real HTTP request showing an actual, non-empty job posting (evidence retained in agent research; a sample independently re-verified by a second live curl call before being added here). Schema gained: country, industry, startup (all companies); tenant/wd_shard/site_name (workday only, required by that adapter). fortune500 remains null unless a specific citation with a rank number was found this round (fortune.com or the demandsage.com Fortune 500 aggregation) — never guessed from a company's fame or size alone, including for several very well-known companies in this same list. Release 17 (4 Nov 2026), India first: added 74 boards of companies that hire in India (20 are India-headquartered; the others are global employers with large India teams). Each was checked live on 4 Nov 2026 against the company's own public ATS API: HTTP 200, at least 5 live postings, and either India headquarters or at least 10 India postings (at least 5 of them first published in the last 60 days). Boards over about 3.5 MB (one response holds the whole board) and Workday boards where India is under a quarter of the listings were held back for a later release. Release 24 (6 Nov 2026), coverage for India, Australia, the UK and the UAE: added 45 boards (26 Greenhouse, 11 Ashby, 8 Lever). Each was measured on 6 Nov 2026 with scripts/verify-company-source.mjs, which asks the company's own public ATS API once and puts every role through the region rule and the 30-day window of the hourly pull (the first measurement counted only roles with a posting date and a place in the four countries; the script now counts what the pull stores, and the 45 boards were measured again with it: 44 still pass, and Thoughtworks, which had 5 such roles in the first two measurements and 2 an hour later (its board went from 49 to 42 roles), reads THIN and stays because its board is small, 0.45 MB, and costs next to nothing to read): at least 5 roles with a place in the four countries inside the window (3 for India-first startups and for Australian and UAE employers), fewer than 20 % of them listings for unnamed clients (a recruiter or marketplace board would show its clients' roles under the wrong company), and an answer under 5.5 MB, or 5.5 MB and more with at least 5 such roles per MB. The size matters because one request holds the whole board in memory (heap about 4.4 times the bytes). The median board is 0.75 MB, and the sentence above that boards over about 3.5 MB were held back was not true of the registry as it stood: nine boards were larger, up to 17.6 MB. Boards of 5.5 MB or more are marked `heavy: true` and are fetched one at a time (COMPANY_SOURCE_HEAVY_LANE: 1 by default, 2 to 4 to let more through together, off or 0 for no lane); 10 enabled boards are heavy. Databricks (3.5 kept roles per MB), Anthropic (2.0) and Elastic (2.3) were added below the 5-per-MB line because job seekers look for them by name; OpenAI, Braze and Palantir were already in the registry and stay, now marked heavy. Carvana (17.6 MB) and DoorDash (7.4 MB) are switched off (see their disabled_reason): neither has a role in the four countries (Carvana has one role that names no place), and each was read in full every hour; set enabled to true again when the region rule widens. country, industry and startup are display and health fields (they do not filter roles); for the new boards they are judgement from the company's own pages and postings, and the headquarters of Kpler (BE) and WPP Media (US) in particular are inferences. Left out on purpose: boards with too few kept roles, staffing, recruiting and crowd-work boards, Veeva (11.8 MB for 14 kept roles) and Datadog (4.7 MB for 6). Release 28 (8 Nov 2026): added 10 boards (7 Greenhouse, 2 Ashby, 1 Lever) out of 100 candidates, found by trying likely board names and by web searches of public job boards. Each was measured on 7 Nov 2026 with scripts/verify-company-source.mjs (one request per board, 1.3 s apart, no 403 or 429 anywhere) under the Release 24 rules: at least 5 roles with a place in the four countries inside the 30-day window, fewer than 20 % of them listings for unnamed clients, an answer under 5.5 MB. Pure Storage (4.2 MB) and Samsara (4.9 MB) are the largest of the ten and are not marked heavy because they are under 5.5 MB; mark them heavy if the pull's memory lines ever show throttling. Left out on purpose: boards with too few kept roles (HighRadius 4, Turing 4 and AppsFlyer 3 among them), boards with no recent role in the four countries, and boards that answered HTTP 404. country, industry and startup are judgement from the companies' own pages and postings, as before (Contentful's headquarters, Berlin, is the best-known one). Workday, also Release 28: ten boards (HP Inc., Workday, 3M, Chevron, Red Hat, FactSet, Motorola Solutions, Syneos Health, RSM Australia, King & Wood Mallesons) measured on 7 Nov 2026 with scripts/probe-workday-board.mjs (at most two requests a board, 1.3 s apart, no 403 or 429; the 15 boards looked at, five of them held back below, were asked 50 requests in all, two runs of 25): each has at least 5 roles inside the 30-day window with a place in the four countries on the first page of the list our pull would read, and the board's own filter counts (any age) India 99 / UK 49 for HP Inc., India 91 for 3M, India 149 for Syneos Health, India 40 / UK 63 for Motorola Solutions, Australia 94 for RSM Australia. Held back to a later release so the effect on the 240-second pull can be watched first: KBR (512 roles in our countries, 26 list pages), Hitachi (750 in India, 48 pages), Bolton Clarke, Hungry Jack's (52 pages) and Vanderlande. Fortune 500 flags: HP Inc., 3M, Chevron, Motorola Solutions and Workday, and the already-registered Citigroup, Amgen, NVIDIA, Kyndryl and eBay, carry a citation of their place on the 2026 list from two aggregations (demandsage.com and us500.com), which differ by a few places for some of them; T-Mobile US was not found on either page and stays unflagged.",
+  "_comment": "Round 23 — direct company career-source registry. Every entry below was verified LIVE against the company's own public ATS API during this round (a real HTTP 200 with real job postings — see NOTCOOKEDJOBS_PROGRESS.md for the verification log). This registry is deliberately small: per the audit's explicit instruction, it is populated ONLY with companies whose direct source has actually been verified working, never with an aspirational or copied-from-a-list company set. Add a company here only after verifying its board slug and ATS platform return real postings — see scripts/verify-company-source.mjs. `fortune500` is `null` unless independently confirmed (web search citation in NOTCOOKEDJOBS_PROGRESS.md) — never guessed from company size/fame. Sept 2026 — Directive #2 Step 3 expansion: added workday and smartrecruiters as new verified ATS platforms (see services/jobs/sources/adapters/workday.adapter.js and smartrecruiters.adapter.js), plus additional greenhouse/lever/ashby companies. Every new entry was verified LIVE this round via a real HTTP request showing an actual, non-empty job posting (evidence retained in agent research; a sample independently re-verified by a second live curl call before being added here). Schema gained: country, industry, startup (all companies); tenant/wd_shard/site_name (workday only, required by that adapter). fortune500 remains null unless a specific citation with a rank number was found this round (fortune.com or the demandsage.com Fortune 500 aggregation) — never guessed from a company's fame or size alone, including for several very well-known companies in this same list. Release 17 (4 Nov 2026), India first: added 74 boards of companies that hire in India (20 are India-headquartered; the others are global employers with large India teams). Each was checked live on 4 Nov 2026 against the company's own public ATS API: HTTP 200, at least 5 live postings, and either India headquarters or at least 10 India postings (at least 5 of them first published in the last 60 days). Boards over about 3.5 MB (one response holds the whole board) and Workday boards where India is under a quarter of the listings were held back for a later release. Release 24 (6 Nov 2026), coverage for India, Australia, the UK and the UAE: added 45 boards (26 Greenhouse, 11 Ashby, 8 Lever). Each was measured on 6 Nov 2026 with scripts/verify-company-source.mjs, which asks the company's own public ATS API once and puts every role through the region rule and the 30-day window of the hourly pull (the first measurement counted only roles with a posting date and a place in the four countries; the script now counts what the pull stores, and the 45 boards were measured again with it: 44 still pass, and Thoughtworks, which had 5 such roles in the first two measurements and 2 an hour later (its board went from 49 to 42 roles), reads THIN and stays because its board is small, 0.45 MB, and costs next to nothing to read): at least 5 roles with a place in the four countries inside the window (3 for India-first startups and for Australian and UAE employers), fewer than 20 % of them listings for unnamed clients (a recruiter or marketplace board would show its clients' roles under the wrong company), and an answer under 5.5 MB, or 5.5 MB and more with at least 5 such roles per MB. The size matters because one request holds the whole board in memory (heap about 4.4 times the bytes). The median board is 0.75 MB, and the sentence above that boards over about 3.5 MB were held back was not true of the registry as it stood: nine boards were larger, up to 17.6 MB. Boards of 5.5 MB or more are marked `heavy: true` and are fetched one at a time (COMPANY_SOURCE_HEAVY_LANE: 1 by default, 2 to 4 to let more through together, off or 0 for no lane); 10 enabled boards are heavy. Databricks (3.5 kept roles per MB), Anthropic (2.0) and Elastic (2.3) were added below the 5-per-MB line because job seekers look for them by name; OpenAI, Braze and Palantir were already in the registry and stay, now marked heavy. Carvana (17.6 MB) and DoorDash (7.4 MB) are switched off (see their disabled_reason): neither has a role in the four countries (Carvana has one role that names no place), and each was read in full every hour; set enabled to true again when the region rule widens. country, industry and startup are display and health fields (they do not filter roles); for the new boards they are judgement from the company's own pages and postings, and the headquarters of Kpler (BE) and WPP Media (US) in particular are inferences. Left out on purpose: boards with too few kept roles, staffing, recruiting and crowd-work boards, Veeva (11.8 MB for 14 kept roles) and Datadog (4.7 MB for 6). Release 28 (8 Nov 2026): added 10 boards (7 Greenhouse, 2 Ashby, 1 Lever) out of 100 candidates, found by trying likely board names and by web searches of public job boards. Each was measured on 7 Nov 2026 with scripts/verify-company-source.mjs (one request per board, 1.3 s apart, no 403 or 429 anywhere) under the Release 24 rules: at least 5 roles with a place in the four countries inside the 30-day window, fewer than 20 % of them listings for unnamed clients, an answer under 5.5 MB. Pure Storage (4.2 MB) and Samsara (4.9 MB) are the largest of the ten and are not marked heavy because they are under 5.5 MB; mark them heavy if the pull's memory lines ever show throttling. Left out on purpose: boards with too few kept roles (HighRadius 4, Turing 4 and AppsFlyer 3 among them), boards with no recent role in the four countries, and boards that answered HTTP 404. country, industry and startup are judgement from the companies' own pages and postings, as before (Contentful's headquarters, Berlin, is the best-known one). Workday, also Release 28: ten boards (HP Inc., Workday, 3M, Chevron, Red Hat, FactSet, Motorola Solutions, Syneos Health, RSM Australia, King & Wood Mallesons) measured on 7 Nov 2026 with scripts/probe-workday-board.mjs (at most two requests a board, 1.3 s apart, no 403 or 429; the 15 boards looked at, five of them held back below, were asked 50 requests in all, two runs of 25): each has at least 5 roles inside the 30-day window with a place in the four countries on the first page of the list our pull would read, and the board's own filter counts (any age) India 99 / UK 49 for HP Inc., India 91 for 3M, India 149 for Syneos Health, India 40 / UK 63 for Motorola Solutions, Australia 94 for RSM Australia. Held back to a later release so the effect on the 240-second pull can be watched first: KBR (512 roles in our countries, 26 list pages), Hitachi (750 in India, 48 pages), Bolton Clarke, Hungry Jack's (52 pages) and Vanderlande. Fortune 500 flags: HP Inc., 3M, Chevron, Motorola Solutions and Workday, and the already-registered Citigroup, Amgen, NVIDIA, Kyndryl and eBay, carry a citation of their place on the 2026 list from two aggregations (demandsage.com and us500.com), which differ by a few places for some of them; T-Mobile US was not found on either page and stays unflagged. Release 31 (8 Nov 2026), wave 1: eleven more Workday boards (Walmart, Intel, Wells Fargo, Micron Technology, Broadcom, Thomson Reuters, KONE, Capital One, Flex, PayPal, UiPath) measured on 7 Nov 2026 with scripts/probe-workday-board.mjs (at most two requests a board, 1.3 s apart, no 403 or 429; 33 requests for the 22 boards of that run): each has at least 5 roles of ours inside the 30-day window on the first page of the list our pull would read, and all eleven together cost 70 list pages a pull. The boards' own filter counts for our countries (any age): India 329 for Micron Technology, 197 for Walmart, 94 for Intel, 93 for Wells Fargo, 61 for Broadcom, 47 for KONE, 44 for Thomson Reuters, 35 for Flex, 23 for PayPal, 21 for UiPath and 17 for Capital One; UK 80 for Capital One, 50 for KONE and 39 for Thomson Reuters; Australia 23 for KONE and 15 for Thomson Reuters. Walmart's board moved from walmart.wd5 to walmart.wd504 (the old address answers HTTP 422) and was measured at the new address with the repo's Workday tape. Fortune 500 flags: Walmart, Intel, Wells Fargo, Micron Technology, Broadcom, Capital One and PayPal carry a citation of their place on the 2026 list from two aggregations (demandsage.com and us500.com), which differ by a few places. Held back to a later wave so the effect on the 240-second pull can be watched first: Hitachi (48 list pages), KBR (26), Salesforce (13), Bolton Clarke (12), Commonwealth Bank of Australia (11), NBN Co (5), Vanderlande (4), Boeing (3) and Allens (3). Left out on purpose: Hungry Jack's (52 list pages, mostly shop-floor roles), Accenture (the board shows only the newest 2,000 of its 33,610 roles in India and costs 100 list pages a pull), Dell and American Express (no working address found, HTTP 422), Qualcomm (the board lists no role), Autodesk and Fidelity International (fewer than 5 fresh roles).",
   "schema_version": 2,
   "companies": [
     {
@@ -3106,6 +3106,214 @@
       "fortune500": null,
       "country": "AU",
       "industry": "Legal Services / Law Firm",
+      "startup": false
+    },
+    {
+      "company": "Walmart",
+      "domain": "walmart.com",
+      "careers_url": "https://walmart.wd504.myworkdayjobs.com/WalmartExternal",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "walmart/WalmartExternal",
+      "tenant": "walmart",
+      "wd_shard": "wd504",
+      "site_name": "WalmartExternal",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list): rank 2 on demandsage.com/fortune-500-companies, 2 on us500.com/fortune-500-companies (two aggregations of Fortune data that differ by a few places)"
+      },
+      "country": "US",
+      "industry": "Retail / E-commerce & Technology",
+      "startup": false
+    },
+    {
+      "company": "Intel",
+      "domain": "intel.com",
+      "careers_url": "https://intel.wd1.myworkdayjobs.com/External",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "intel/External",
+      "tenant": "intel",
+      "wd_shard": "wd1",
+      "site_name": "External",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list): rank 88 on demandsage.com/fortune-500-companies, 84 on us500.com/fortune-500-companies (two aggregations of Fortune data that differ by a few places)"
+      },
+      "country": "US",
+      "industry": "Semiconductors",
+      "startup": false
+    },
+    {
+      "company": "Wells Fargo",
+      "domain": "wellsfargo.com",
+      "careers_url": "https://wf.wd1.myworkdayjobs.com/WellsFargoJobs",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "wf/WellsFargoJobs",
+      "tenant": "wf",
+      "wd_shard": "wd1",
+      "site_name": "WellsFargoJobs",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list): rank 38 on demandsage.com/fortune-500-companies, 37 on us500.com/fortune-500-companies (two aggregations of Fortune data that differ by a few places)"
+      },
+      "country": "US",
+      "industry": "Banking & Financial Services",
+      "startup": false
+    },
+    {
+      "company": "Micron Technology",
+      "domain": "micron.com",
+      "careers_url": "https://micron.wd1.myworkdayjobs.com/External",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "micron/External",
+      "tenant": "micron",
+      "wd_shard": "wd1",
+      "site_name": "External",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list): rank 125 on demandsage.com/fortune-500-companies, 116 on us500.com/fortune-500-companies (two aggregations of Fortune data that differ by a few places)"
+      },
+      "country": "US",
+      "industry": "Semiconductors / Memory & Storage",
+      "startup": false
+    },
+    {
+      "company": "Broadcom",
+      "domain": "broadcom.com",
+      "careers_url": "https://broadcom.wd1.myworkdayjobs.com/External_Career",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "broadcom/External_Career",
+      "tenant": "broadcom",
+      "wd_shard": "wd1",
+      "site_name": "External_Career",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list): rank 70 on demandsage.com/fortune-500-companies, 67 on us500.com/fortune-500-companies (two aggregations of Fortune data that differ by a few places)"
+      },
+      "country": "US",
+      "industry": "Semiconductors & Infrastructure Software",
+      "startup": false
+    },
+    {
+      "company": "Thomson Reuters",
+      "domain": "thomsonreuters.com",
+      "careers_url": "https://thomsonreuters.wd5.myworkdayjobs.com/External_Career_Site",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "thomsonreuters/External_Career_Site",
+      "tenant": "thomsonreuters",
+      "wd_shard": "wd5",
+      "site_name": "External_Career_Site",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": null,
+      "country": "CA",
+      "industry": "Information Services / Legal, Tax & News",
+      "startup": false
+    },
+    {
+      "company": "KONE",
+      "domain": "kone.com",
+      "careers_url": "https://kone.wd3.myworkdayjobs.com/Careers",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "kone/Careers",
+      "tenant": "kone",
+      "wd_shard": "wd3",
+      "site_name": "Careers",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": null,
+      "country": "FI",
+      "industry": "Industrial / Elevators & Escalators",
+      "startup": false
+    },
+    {
+      "company": "Capital One",
+      "domain": "capitalone.com",
+      "careers_url": "https://capitalone.wd12.myworkdayjobs.com/Capital_One",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "capitalone/Capital_One",
+      "tenant": "capitalone",
+      "wd_shard": "wd12",
+      "site_name": "Capital_One",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list): rank 63 on demandsage.com/fortune-500-companies, 61 on us500.com/fortune-500-companies (two aggregations of Fortune data that differ by a few places)"
+      },
+      "country": "US",
+      "industry": "Banking & Financial Services",
+      "startup": false
+    },
+    {
+      "company": "Flex",
+      "domain": "flex.com",
+      "careers_url": "https://flextronics.wd1.myworkdayjobs.com/Careers",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "flextronics/Careers",
+      "tenant": "flextronics",
+      "wd_shard": "wd1",
+      "site_name": "Careers",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": null,
+      "country": "SG",
+      "industry": "Electronics Manufacturing Services",
+      "startup": false
+    },
+    {
+      "company": "PayPal",
+      "domain": "paypal.com",
+      "careers_url": "https://paypal.wd1.myworkdayjobs.com/jobs",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "paypal/jobs",
+      "tenant": "paypal",
+      "wd_shard": "wd1",
+      "site_name": "jobs",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": {
+        "verified": true,
+        "rank_source": "Fortune 500 (2026 list): rank 139 on demandsage.com/fortune-500-companies, 129 on us500.com/fortune-500-companies (two aggregations of Fortune data that differ by a few places)"
+      },
+      "country": "US",
+      "industry": "Fintech / Payments",
+      "startup": false
+    },
+    {
+      "company": "UiPath",
+      "domain": "uipath.com",
+      "careers_url": "https://path.wd1.myworkdayjobs.com/External",
+      "ats_provider": "workday",
+      "source_type": "direct",
+      "source_identifier": "path/External",
+      "tenant": "path",
+      "wd_shard": "wd1",
+      "site_name": "External",
+      "ingestion_adapter": "workday",
+      "enabled": true,
+      "fortune500": null,
+      "country": "US",
+      "industry": "SaaS / Automation",
       "startup": false
     }
   ]
