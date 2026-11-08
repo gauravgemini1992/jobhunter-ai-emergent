@@ -23,7 +23,7 @@ export default function Page() {
         <ul>
           <li><strong>Early access</strong> to unreleased engines — voice, video, agents.</li>
           <li><strong>Direct Slack channel</strong> with the founders.</li>
-          <li><strong>5× roadmap voting weight</strong> (Early Members get 3×; Ambassadors get 5×).</li>
+          <li><strong>5× roadmap voting weight</strong> once voting opens at public launch (Early Members get 3×; Ambassadors get 5×).</li>
           <li><strong>Co-branded profile card</strong> with the Ambassador mark.</li>
           <li><strong>Quarterly founder call</strong> — 45 minutes, agenda set by the cohort.</li>
         </ul>

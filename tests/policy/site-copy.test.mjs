@@ -85,8 +85,9 @@ check(seen.size === 0, 'no public file carries a stale promise, a missing featur
 // ---------------------------------------------------------------------------------------------------------------------
 // The early-bird words. The thank-you label is "Early Member" (the sidebar chip and the account menu say so). "Founding Member" and
 // "Beta" belonged to the time before paid plans; a visitor must not meet them as the product's state or as a promise's condition.
-// Left alone on purpose, until the owner decides: the referral pages (their "Founding+" badge and queue), and the program names
-// "The Founding Ten" and "Founding Cohort leaderboard", which these patterns do not match anyway.
+// The referral pages were left alone until the owner decided; they are now reworded (they say what is planned and that nothing is
+// switched on), so they are checked like every other page. The program names "The Founding Ten" and "Founding Cohort leaderboard"
+// stay; these patterns do not match them.
 // ---------------------------------------------------------------------------------------------------------------------
 section('the old Founding Member and Beta wording is gone')
 const OLD_WORDING = [
@@ -94,7 +95,7 @@ const OLD_WORDING = [
   [/Founding Beta|Public Beta|Beta (access|stabilises)/, 'a "Beta" status (the product is not labelled Beta any more)'],
   [/[Pp]ost-Beta|(?:\bin|\bduring|\bthroughout|\bafter) Beta\b/, 'a promise that waits for, or lasts during, "Beta"'],
 ]
-const OLD_WORDING_LEFT_FOR_THE_OWNER = new Set(['app/refer/page.jsx', 'app/refer/ReferralClient.jsx'])
+const OLD_WORDING_LEFT_FOR_THE_OWNER = new Set([])
 let oldWordingHits = 0
 for (const { f, lines } of SOURCES) {
   if (OLD_WORDING_LEFT_FOR_THE_OWNER.has(f)) continue
@@ -118,6 +119,23 @@ for (const name of ['Maya R.', 'Kenji T.', 'Priya M.', 'Alex C.', 'Sam L.', 'Jor
   check(!testimonialsSrc.includes(name), `the Testimonials page does not show the unverified quote of ${name}`)
 }
 check(/No testimonials yet/.test(testimonialsSrc), 'the Testimonials page says there are none yet')
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Programmes that are not switched on are described as planned, never as running. Nothing records a referral today (no personal link, no
+// count), and the Roadmap has no vote button. Change these checks in the same commit that builds either feature.
+// ---------------------------------------------------------------------------------------------------------------------
+section('referral rewards and roadmap voting are described as not open yet')
+const readSrc = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8')
+const referSrc = readSrc('app/refer/page.jsx') + '\n' + readSrc('app/refer/ReferralClient.jsx')
+check(!/FOUNDING100|demo counter|setInvited|Unlocked|You jump to the front|The moment three sign up/.test(referSrc), 'the referral page has no shared code, no demo counter and no "Unlocked" state')
+check(/Referrals open[\s\S]{0,40}at public launch/.test(referSrc) && /Nothing is counted/.test(referSrc), 'the referral page says that referrals open at public launch and that nothing is counted yet')
+check(/robots:\s*\{\s*index:\s*false/.test(referSrc), 'the referral page is kept out of search results while referrals are not switched on')
+const { listedInSitemap } = await import('@/lib/seo-policy')
+check(!listedInSitemap('/refer', '', { NCJ_SEO_INDEX_GROUPS: 'salary,company' }), 'the referral page is not in the sitemap')
+const communitySrc = readSrc('app/community/page.jsx')
+check(!/is votable|votes count 3×\. We ship/.test(communitySrc), 'the Community page does not say that roadmap voting is open')
+check(/Voting opens at public launch/.test(communitySrc), 'the Community page says that voting opens at public launch')
+check(/once voting opens at public launch/.test(readSrc('app/ambassadors/page.jsx')), 'the Ambassadors page says that the voting weight starts when voting opens')
 
 // ---------------------------------------------------------------------------------------------------------------------
 section('every address on our domain is one that is forwarded')
