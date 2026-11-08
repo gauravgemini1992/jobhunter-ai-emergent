@@ -27,8 +27,8 @@ On Emergent deployment, `.env` is injected automatically.
 ## Analytics & Monitoring (safe placeholders if unset)
 | Var | Enables |
 |---|---|
-| `NEXT_PUBLIC_GA_ID` | Google Analytics 4 (loads only after cookie consent). |
-| `NEXT_PUBLIC_CLARITY_ID` | Microsoft Clarity heatmaps + session replay. |
+| `NEXT_PUBLIC_GA_ID` | Google Analytics 4 Measurement ID, `G-…` (loads only after cookie consent; advertising features off). Baked in at build time, so a change needs a rebuild. |
+| `NEXT_PUBLIC_CLARITY_ID` | Microsoft Clarity Project ID (loads only after cookie consent, and only on public pages; the signed-in app is masked). Set the Clarity project's masking to Strict. Baked in at build time. |
 | `NEXT_PUBLIC_SENTRY_DSN` | Client-side error monitoring. |
 | `NEXT_PUBLIC_GSC_VERIFICATION` | Google Search Console verification meta tag. |
 

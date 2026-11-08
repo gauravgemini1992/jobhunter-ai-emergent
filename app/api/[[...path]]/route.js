@@ -26,6 +26,7 @@ import { feedbackService } from '@/services/feedback/feedback.service'
 import { clientErrorsService } from '@/services/log/client-errors.service'
 import { notificationsService } from '@/services/notifications/notifications.service'
 import { visitsService } from '@/services/analytics/visits.service'
+import { countryFromHeaders } from '@/services/analytics/visit-sources'
 import { aiFeedbackService } from '@/services/feedback/ai-feedback.service'
 import { companyMatchService } from '@/services/company/company-match.service'
 import { rateLimit as securityRateLimit, clientIp, rateLimitHeaders, auditLog } from '@/services/security/rate-limit'
@@ -219,7 +220,12 @@ async function handler(request, { params }) {
         const body = await request.json().catch(() => ({}))
         let uid = null
         try { const a = await auth(); uid = a?.userId || null } catch {}
-        const result = await visitsService.record({ ...body, userId: uid, ip: ip0 })
+        // userId, ip, the request's own user agent and the country come from the request, never from the body (they are named after the spread on purpose).
+        const result = await visitsService.record({
+          ...body, userId: uid, ip: ip0,
+          headerUserAgent: request.headers.get('user-agent') || '',
+          country: countryFromHeaders(request.headers),
+        })
         return cors(NextResponse.json(result))
       } catch { return cors(NextResponse.json({ ok: false })) }
     }

@@ -229,7 +229,7 @@ if (ready) {
     check(typeof addr === 'string' && addr === `${key}@notcookedjobs.com`, `email ${key}@notcookedjobs.com is defined`, `got ${addr}`)
   }
   check(P.minAge === 18, 'minimum age is 18')
-  check(P.updated === '7 November 2026', 'policies are dated 7 November 2026')
+  check(P.updated === '9 November 2026', 'policies are dated 9 November 2026')
   check(P.refundWindowWorkingDays === 7, 'refund window is 7 working days')
   check(P.lightUsePercent === 10, 'light-use threshold is 10 percent')
   check(P.repeatRefundHours === 48, 'a repeat purchase can be refunded within 48 hours')

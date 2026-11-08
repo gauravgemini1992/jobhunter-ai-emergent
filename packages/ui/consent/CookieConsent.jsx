@@ -87,7 +87,7 @@ export function CookieConsent() {
           <div className="space-y-3">
             {[
               { key: 'essential', label: 'Essential', body: 'Required for authentication, security and core product features. Cannot be disabled.', locked: true },
-              { key: 'analytics', label: 'Analytics', body: 'Google Analytics 4 and Microsoft Clarity. Helps us understand which features you use.' },
+              { key: 'analytics', label: 'Analytics', body: 'Google Analytics 4 and Microsoft Clarity. Helps us understand which pages and features people use. Clarity starts only on our public pages.' },
               { key: 'marketing', label: 'Marketing', body: 'Attribution tracking to measure our ad performance. None active today — reserved for future.' },
             ].map(row => (
               <label key={row.key} className={`flex items-start gap-3 p-3 rounded-xl border border-border/40 ${row.locked ? 'opacity-70' : 'hover:bg-white/5'}`}>

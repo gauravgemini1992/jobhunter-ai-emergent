@@ -47,7 +47,8 @@ export function Shell({ children }) {
   return (
     <CareerHealthProvider>
       <SkipToContent target="os-main" />
-      <div className="relative min-h-screen bg-[#050813] text-foreground">
+      {/* data-clarity-mask: the signed-in app shows resumes, interview answers and account details, so Microsoft Clarity (public pages only) is told to hide the text and fields in here. */}
+      <div className="relative min-h-screen bg-[#050813] text-foreground" data-clarity-mask="true">
         <div className="pointer-events-none fixed inset-0 z-0">
           <div className="absolute inset-0"
                style={{ background: 'radial-gradient(45% 55% at 12% 8%, rgba(168,139,250,0.10) 0%, transparent 60%), radial-gradient(35% 45% at 95% 90%, rgba(245,201,123,0.08) 0%, transparent 60%)' }} />

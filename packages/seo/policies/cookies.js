@@ -61,8 +61,8 @@ export const cookies = {
         {
           type: 'ul',
           items: [
-            '**Google Analytics 4** measures how the Service is used. It sees the pages you view and your browser and device details. We set it to anonymise your IP address.',
-            '**Microsoft Clarity** shows us where people get stuck on a page. It records how you move, click and scroll on a page, and what is shown on the screen.',
+            '**Google Analytics 4** measures how the Service is used. It sees the pages you view and your browser and device details. It anonymises IP addresses, and we switch off its advertising features.',
+            '**Microsoft Clarity** shows us where people get stuck on a page. It records how you move, click and scroll on a page, and what is shown on the screen. It starts only on our public pages, not in the signed-in app or on the sign-in pages. If a visit carries on from a public page into the app, we ask Clarity to hide the text and form fields there.',
           ],
         },
         {
@@ -102,7 +102,7 @@ export const cookies = {
         {
           type: 'ul',
           items: [
-            '**Page-visit records.** Our server keeps a basic record of each page view. It holds the page, the site you came from, your browser, device type and screen size, your language, your user ID if you are signed in, and a one-way hash of your IP address. It does not keep the IP address itself. The [Privacy Policy](/privacy#retention) says how long these records are kept.',
+            '**Page-visit records.** Our server keeps a basic record of each page view. It holds the page, whether it was the first page of your visit, the site you came from, the campaign tag in the link you used (if the link had one), your browser, device type and screen size, your language, your country (the country only, and only where our hosting provider reports it), your user ID if you are signed in, and a one-way hash of your IP address. It does not keep the IP address itself. The [Privacy Policy](/privacy#retention) says how long these records are kept.',
             '**Error monitoring.** We use Sentry to find and fix crashes. It receives the error message, the page address and your browser and device details.',
           ],
         },

@@ -60,7 +60,7 @@ export const BUSINESS = {
   // Numbers the policies promise. Every "within N days / hours" in the public text is one of these.
   // "Working day" always means Monday to Friday, excluding public holidays in India (the text says so where it first matters).
   policy: {
-    updated: '7 November 2026', // the Terms and Privacy pages say the mobile number asked once on first sign-in is required (it was optional on 4 November); change TERMS_VERSION (services/users/consent-wording.js) with it
+    updated: '9 November 2026', // 9 Nov: the Privacy and Cookies pages describe the fuller page-visit record (first page of a visit, campaign tag, country) and where Microsoft Clarity runs; 7 Nov: the mobile number asked once on first sign-in is required (it was optional on 4 November); change TERMS_VERSION (services/users/consent-wording.js) with it
     minAge: 18, // under 18 is a child under the Digital Personal Data Protection Act, 2023, so we do not offer the service to them
     refundWindowWorkingDays: 7, // first purchase of a paid plan, and an unused extra video interview: ask within this many working days of paying
     lightUsePercent: 10, // at most this share of the plan's AI actions used, and no interview started, to qualify for the first-purchase refund

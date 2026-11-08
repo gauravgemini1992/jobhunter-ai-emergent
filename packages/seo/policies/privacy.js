@@ -146,7 +146,7 @@ export const privacy = {
             ['Resend', 'Sends the email messages we send you', 'Your email address and the message'],
             ['Sentry', 'Finds and reports crashes', 'The error message, the page address and your browser and device details. It runs whether or not you accept analytics cookies'],
             ['Google Analytics 4', 'Measures how the Service is used, only if you accept analytics cookies', 'The pages you view and your browser and device details, with your IP address anonymised'],
-            ['Microsoft Clarity', 'Shows where people get stuck on a page, only if you accept analytics cookies', 'How you move, click and scroll on a page, and what is shown on the screen'],
+            ['Microsoft Clarity', 'Shows where people get stuck on a page, only if you accept analytics cookies. It starts only on our public pages, not in the signed-in app', 'How you move, click and scroll on a public page, and what is shown on the screen. If a visit carries on from a public page into the signed-in app, we ask Clarity to hide the text and form fields there'],
           ],
         },
         {
@@ -174,13 +174,13 @@ export const privacy = {
           type: 'ul',
           items: [
             '**Essential.** Needed to sign you in and keep the Service secure. These are always on.',
-            '**Analytics.** Google Analytics 4 and Microsoft Clarity load only if you accept analytics cookies in the banner. Google Analytics 4 is set to anonymise IP addresses. Your choice is saved in your browser, not on our servers. You can change it at any time with the "Cookie settings" link at the bottom of every page; turning analytics off stops the tools straight away.',
+            '**Analytics.** Google Analytics 4 and Microsoft Clarity load only if you accept analytics cookies in the banner. Google Analytics 4 anonymises IP addresses, and we switch off its advertising features. Microsoft Clarity starts only on our public pages, not in the signed-in app or on the sign-in pages. Your choice is saved in your browser, not on our servers. You can change it at any time with the "Cookie settings" link at the bottom of every page; turning analytics off tells both tools straight away, and from your next page view they are not loaded at all.',
             '**Marketing.** None are in use.',
           ],
         },
         {
           type: 'p',
-          text: '**Page-visit records.** Whether or not you accept analytics cookies, our server keeps a basic record of each page view. It does not use cookies. It holds the page, the site you came from, your browser, device type and screen size, your language, your user ID if you are signed in, and a one-way hash of your IP address. It does not keep the IP address itself.',
+          text: '**Page-visit records.** Whether or not you accept analytics cookies, our server keeps a basic record of each page view. It does not use cookies. It holds the page, whether it was the first page of your visit, the site you came from, the campaign tag in the link you used (if the link had one), your browser, device type and screen size, your language, your country (the country only, and only where our hosting provider reports it), your user ID if you are signed in, and a one-way hash of your IP address. It does not keep the IP address itself.',
         },
         {
           type: 'p',
