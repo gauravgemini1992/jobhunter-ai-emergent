@@ -67,7 +67,7 @@ export default function BusinessIntelligencePage() {
         <AdminKpiCard icon={Handshake} label="Interviews" value={data.interviews?.total || 0} tone="pink" />
         <AdminKpiCard icon={Star} label="Offers" value={data.offers?.total || 0} tone="emerald" />
         <AdminKpiCard icon={Users} label="Active subs" value={data.subscriptions?.active || 0} tone="purple" />
-        <AdminKpiCard icon={DollarSign} label="MRR (est.)" value={currency(data.subscriptions?.monthly_recurring_paise || 0)} tone="emerald" />
+        <AdminKpiCard icon={DollarSign} label="MRR (est.)" value={currency(data.subscriptions?.monthly_recurring_paise || 0)} sub="renewing plans only; passes are one payment" tone="emerald" />
       </div>
 
       {/* Popular content */}

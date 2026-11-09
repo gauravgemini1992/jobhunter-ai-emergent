@@ -10,7 +10,7 @@ export const metadata = {
   title: 'Career Tools Hub · Free calculators',
   description: 'Free calculators and career tools by Not Cooked Jobs — ATS score, resume ROI, career health, salary growth, interview readiness, promotion readiness, skill gap, LinkedIn profile score.',
   alternates: { canonical: '/tools' },
-  openGraph: { title: 'Career Tools Hub · Not Cooked Jobs', description: 'Eight free, deterministic calculators for your career.', url: `${BASE}/tools`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
+  openGraph: { title: 'Career Tools Hub · Not Cooked Jobs', description: 'Eight free calculators for your career, each with a formula you can read.', url: `${BASE}/tools`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   twitter: { card: 'summary_large_image', title: 'Career Tools Hub · Not Cooked Jobs', images: ['/og-default.png'] },
   keywords: ['career tools', 'ats score', 'resume calculator', 'salary calculator', 'interview readiness', 'promotion readiness', 'linkedin score'],
 }
@@ -22,7 +22,7 @@ export default function ToolsHubPage() {
       <OrganizationJsonLd />
       <BreadcrumbJsonLd items={[{ label: 'Home', href: '/' }, { label: 'Tools', href: '/tools' }]} />
       <MarketingPageShell eyebrow="Career Tools Hub" title="Eight tools." emphasis="One growth engine." tone="gold"
-        subtitle="Free, deterministic, explainable. Every tool traces every point to a rule. Every tool is a landing page for the Career OS.">
+        subtitle="Free and explainable. Every tool uses a simple points formula and shows how each answer moves the result.">
         <div className="not-prose grid gap-4 md:grid-cols-2 mt-4">
           {tools.map((t) => (
             <Link key={t.slug} href={`/tools/${t.slug}`} className="group glass rounded-3xl p-6 hover:border-primary/40 transition">

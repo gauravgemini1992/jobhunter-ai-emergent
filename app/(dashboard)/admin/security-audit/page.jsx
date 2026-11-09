@@ -17,21 +17,28 @@ export default function SecurityAuditPage() {
   const load = async () => { setLoading(true); try { const r = await fetch('/api/admin/security-audit', { cache: 'no-store' }); if (r.ok) setData(await r.json()) } finally { setLoading(false) } }
   useEffect(() => { load() }, [])
   if (loading && !data) return <div className="flex items-center gap-2 text-muted-foreground py-16 justify-center"><Loader2 className="w-4 h-4 animate-spin" /> Running security audit…</div>
-  if (!data) return null
-  const totalWithFail = data.summary.fail > 0
+  if (!data) return (
+    <div className="flex flex-col items-center gap-3 text-muted-foreground py-16">
+      <div>The security audit could not be loaded.</div>
+      <Button size="sm" variant="outline" onClick={load} className="rounded-xl gap-2"><RefreshCw className="w-3.5 h-3.5" /> Try again</Button>
+    </div>
+  )
+  const summary = data.summary || { pass: 0, warning: 0, fail: 0 }
+  const checks = Array.isArray(data.checks) ? data.checks : []
+  const totalWithFail = summary.fail > 0
   return (
     <div className="space-y-6">
-      <AdminSectionHeader title="Security Audit" subtitle="Comprehensive readiness across auth, headers, encryption, bot protection, secrets and monitoring." icon={Shield}
+      <AdminSectionHeader title="Security Audit" subtitle="Who can open Admin, whether the resume encryption key is set, and what has been logged. It checks only these; it is not a full security scan." icon={Shield}
         right={<Button size="sm" variant="outline" onClick={load} className="rounded-xl gap-2"><RefreshCw className="w-3.5 h-3.5" /> Re-run</Button>}
       />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <AdminKpiCard icon={CheckCircle2} label="Passing" value={data.summary.pass} tone="emerald" />
-        <AdminKpiCard icon={AlertTriangle} label="Warnings" value={data.summary.warning} tone="amber" />
-        <AdminKpiCard icon={XCircle} label="Failing" value={data.summary.fail} tone={totalWithFail ? 'red' : 'emerald'} />
+        <AdminKpiCard icon={CheckCircle2} label="Passing" value={summary.pass} tone="emerald" />
+        <AdminKpiCard icon={AlertTriangle} label="Warnings" value={summary.warning} tone="amber" />
+        <AdminKpiCard icon={XCircle} label="Failing" value={summary.fail} tone={totalWithFail ? 'red' : 'emerald'} />
         <AdminKpiCard icon={Key} label="PII encryption" value={data.encryption?.enabled ? 'Active' : 'Inactive'} tone={data.encryption?.enabled ? 'emerald' : 'amber'} sub={data.encryption?.source ? `Key source: ${data.encryption.source}` : undefined} />
       </div>
       <GlassCard className="p-4">
-        <div className="space-y-2">{data.checks.map((c, i) => {
+        <div className="space-y-2">{checks.map((c, i) => {
           const m = META[c.status] || META.PASS; const Icon = m.icon
           return (
             <div key={i} className="flex items-start gap-3 p-3 rounded-xl border border-border/30 hover:bg-white/5">

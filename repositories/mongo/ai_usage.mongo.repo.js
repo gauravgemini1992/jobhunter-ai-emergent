@@ -10,7 +10,9 @@ export class AiUsageMongoRepository extends BaseMongoRepository {
     const db = (await this.col())
     const match = { }
     if (userId) match.userId = userId
-    if (since) match.createdAt = { $gte: since }
+    // createdAt is stored as an ISO string (base.mongo.repo.js), and Mongo compares a Date only with Dates, so a Date here matched
+    // nothing and the Admin AI Usage totals were always empty. Compare string with string.
+    if (since) match.createdAt = { $gte: since instanceof Date ? since.toISOString() : String(since) }
     const pipeline = [
       { $match: match },
       { $group: {

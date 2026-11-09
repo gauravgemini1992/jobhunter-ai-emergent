@@ -139,10 +139,18 @@ export class AdminService {
       db.collection('ai_feedback').find({}).sort({ createdAt: -1 }).limit(limit).toArray().catch(() => []),
       db.collection('activity').find({}).sort({ createdAt: -1 }).limit(limit).toArray().catch(() => []),
     ])
+    // Rows written by the app carry createdAt as an ISO string, but a row written another way can carry a Date; sorting a Date with
+    // localeCompare throws and took the whole Logs page down. Turn every createdAt into an ISO string first.
+    const isoOf = (v) => {
+      if (!v) return null
+      if (typeof v === 'string') return v
+      const d = v instanceof Date ? v : new Date(v)
+      return Number.isNaN(d.getTime()) ? null : d.toISOString()
+    }
     const events = [
-      ...errs.map(e => ({ level: 'error', type: 'client_error', createdAt: e.createdAt, message: e.message, meta: { userId: e.userId, url: e.url, digest: e.digest } })),
-      ...feedbacks.map(f => ({ level: f.rating === 'down' ? 'warn' : 'info', type: 'feedback', createdAt: f.createdAt, message: `${f.feature} · ${f.rating}${f.note ? ` — ${f.note.slice(0, 80)}` : ''}`, meta: { userId: f.userId } })),
-      ...activity.map(a => ({ level: 'info', type: `activity:${a.type}`, createdAt: a.createdAt, message: a.title || a.type, meta: { userId: a.userId, detail: a.detail } })),
+      ...errs.map(e => ({ level: 'error', type: 'client_error', createdAt: isoOf(e.createdAt), message: e.message, meta: { userId: e.userId, url: e.url, digest: e.digest } })),
+      ...feedbacks.map(f => ({ level: f.rating === 'down' ? 'warn' : 'info', type: 'feedback', createdAt: isoOf(f.createdAt), message: `${f.feature} · ${f.rating}${f.note ? ` — ${f.note.slice(0, 80)}` : ''}`, meta: { userId: f.userId } })),
+      ...activity.map(a => ({ level: 'info', type: `activity:${a.type}`, createdAt: isoOf(a.createdAt), message: a.title || a.type, meta: { userId: a.userId, detail: a.detail } })),
     ].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, limit)
     return { events }
   }

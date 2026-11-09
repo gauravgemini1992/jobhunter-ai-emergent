@@ -14,6 +14,9 @@ const AUTOMATION_UA = new RegExp([
   'selenium', 'webdriver', 'python', 'curl', 'wget', 'node-fetch', 'undici', 'axios', 'go-http', 'java/', 'libwww', 'scrapy',
   'httpclient', 'postmanruntime', 'monitor', 'uptime', 'pingdom', 'statuscake', 'datadog', 'newrelic', 'mediapartners',
   'apis-google', 'google-inspectiontool', 'googleother', 'google-site-verification', 'facebookexternalhit',
+  // Google's page renderer shows itself as an old Nexus 5X phone, and its own requests (the visit beacon among them) can arrive
+  // without the "Googlebot" part of the name, so they were counted as people. Nobody browses on that phone and system any more.
+  'nexus 5x build/mmb29p',
 ].join('|'))
 
 export function isAutomationUA(userAgent) {

@@ -238,6 +238,22 @@ export async function computeBusinessIntelligence({ days = 30 } = {}) {
   const dayCutoff = new Date(Date.now() - 24 * 3600e3).toISOString()
   const weekCutoff = new Date(Date.now() - 7 * 86400e3).toISOString()
 
+  // A plan or pass is live while its paid period has not ended. A pass keeps status 'active' until someone next opens the app, so
+  // the status alone over-counts. (current_end is stored as an ISO string, which compares in time order; no end date = still live.)
+  const stillPaid = [{ current_end: { $gt: new Date().toISOString() } }, { current_end: null }]
+  // Monthly value of the RENEWING plans: what each one pays per period, scaled to 30 days by the length of that period (a yearly
+  // plan counts one twelfth-ish, a monthly plan about once). Passes are one payment and do not renew, so they are not counted.
+  // The old query looked plans up by `planCode`, a field subscription rows do not have (they carry `plan_code`), so it never
+  // matched anything and the Business page always showed zero.
+  const periodMs = { $subtract: [
+    { $dateFromString: { dateString: { $ifNull: ['$current_end', ''] }, onError: null, onNull: null } },
+    { $dateFromString: { dateString: { $ifNull: ['$current_start', ''] }, onError: null, onNull: null } },
+  ] }
+  const monthlyPaise = { $let: {
+    vars: { amt: { $ifNull: ['$amount_paise', 0] }, ms: periodMs },
+    in: { $cond: [{ $gt: ['$$ms', 0] }, { $multiply: ['$$amt', { $divide: [30 * 86400000, '$$ms'] }] }, '$$amt'] },
+  } }
+
   const [
     dau, wau, mau,
     resumesTotal, resumesRecent,
@@ -264,16 +280,16 @@ export async function computeBusinessIntelligence({ days = 30 } = {}) {
     db.collection('applications').countDocuments({ createdAt: { $gte: since } }).catch(() => 0),
     db.collection('interview_sessions').countDocuments().catch(() => 0),
     db.collection('applications').countDocuments({ status: 'offer' }).catch(() => 0),
-    db.collection('subscriptions').countDocuments({ status: { $in: ['active', 'trial'] } }).catch(() => 0),
+    db.collection('subscriptions').countDocuments({ status: { $in: ['active', 'trial'] }, $or: stillPaid }).catch(() => 0),
     db.collection('visits').aggregate([{ $match: { createdAt: { $gte: since }, path: /^\/company\// } }, { $group: { _id: '$path', count: { $sum: 1 } } }, { $sort: { count: -1 } }, { $limit: 10 }, { $project: { path: '$_id', count: 1, _id: 0 } }]).toArray().catch(() => []),
     db.collection('visits').aggregate([{ $match: { createdAt: { $gte: since }, path: { $regex: /^\/(resume-examples|career-roadmap|interview-questions)\// } } }, { $group: { _id: '$path', count: { $sum: 1 } } }, { $sort: { count: -1 } }, { $limit: 10 }, { $project: { path: '$_id', count: 1, _id: 0 } }]).toArray().catch(() => []),
     db.collection('visits').aggregate([{ $match: { createdAt: { $gte: since }, path: /^\/resume-examples\// } }, { $group: { _id: '$path', count: { $sum: 1 } } }, { $sort: { count: -1 } }, { $limit: 8 }, { $project: { path: '$_id', count: 1, _id: 0 } }]).toArray().catch(() => []),
     db.collection('visits').aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$path', count: { $sum: 1 } } }, { $sort: { count: -1 } }, { $limit: 10 }, { $project: { path: '$_id', count: 1, _id: 0 } }]).toArray().catch(() => []),
     db.collection('ai_usage').aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$operation', count: { $sum: 1 } } }, { $sort: { count: -1 } }, { $limit: 12 }, { $project: { operation: '$_id', count: 1, _id: 0 } }]).toArray().catch(() => []),
-    db.collection('ai_usage').aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$provider', total: { $sum: 1 }, errors: { $sum: { $cond: ['$error', 1, 0] } }, avgLatency: { $avg: '$latency' } } }]).toArray().catch(() => []),
+    db.collection('ai_usage').aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$provider', total: { $sum: 1 }, errors: { $sum: { $cond: ['$error', 1, 0] } }, avgLatency: { $avg: '$latency_ms' } } }]).toArray().catch(() => []),
     db.collection('ai_usage').aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$provider', total: { $sum: 1 } } }, { $sort: { total: -1 } }]).toArray().catch(() => []),
     db.collection('ai_feedback').aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$rating', count: { $sum: 1 } } }]).toArray().catch(() => []),
-    db.collection('subscriptions').aggregate([{ $match: { status: 'active' } }, { $lookup: { from: 'pricing_plans', localField: 'planCode', foreignField: 'code', as: 'plan' } }, { $unwind: { path: '$plan', preserveNullAndEmptyArrays: true } }, { $group: { _id: null, revenue_paise: { $sum: '$plan.amount_paise' } } }]).toArray().then(a => a[0]?.revenue_paise || 0).catch(() => 0),
+    db.collection('subscriptions').aggregate([{ $match: { status: 'active', kind: { $ne: 'one_time' }, $or: stillPaid } }, { $group: { _id: null, revenue_paise: { $sum: monthlyPaise } } }]).toArray().then(a => Math.round(a[0]?.revenue_paise || 0)).catch(() => 0),
   ])
 
   return {

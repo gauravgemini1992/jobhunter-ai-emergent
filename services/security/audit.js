@@ -27,6 +27,7 @@
 import { getDb } from '@/repositories/mongo/mongo.client.js'
 import { LIMITS } from '@/lib/rate-limit.js'
 import { readAdminEnv, savedListIsHonored, isGrant } from '@/services/admin/admin-users.service.js'
+import { encryptionStatus } from '@/services/security/encryption.js'
 
 export async function logEncryptionAudit(entry) {
   try {
@@ -97,7 +98,44 @@ export async function securityAudit() {
     findings.push({ severity: 'medium', message: `${adminRoster.length} saved admin record(s) exist but are ignored, because the owner address and the Render settings decide who can open Admin. They grant nothing.` })
   }
 
+  // The Security Audit page shows a plain list of checks (PASS / WARNING / FAIL), a count of each and the state of the resume
+  // encryption key. They are built from the same readings as the report below, so the page and the report cannot disagree.
+  // (Until now the page asked for `summary`, `checks` and `encryption`, none of which this report had, so it crashed on open.)
+  const checks = []
+  const addCheck = (name, status, detail = '', fix = '') => checks.push({ name, status, detail, ...(fix ? { fix } : {}) })
+  addCheck('Admin bootstrap is switched off', bootstrapEnabled ? 'FAIL' : 'PASS',
+    bootstrapEnabled ? 'ADMIN_BOOTSTRAP_ENABLED=true is set.' : 'It is off, so nobody can claim Admin just by signing in first.',
+    bootstrapEnabled ? 'Remove ADMIN_BOOTSTRAP_ENABLED in the Render settings.' : '')
+  addCheck('Admin access has an owner', envAllowlistConfigured ? 'PASS' : 'FAIL',
+    envAllowlistConfigured ? 'The owner address or the Render admin list decides who can open Admin.' : 'No admin list is in force.',
+    envAllowlistConfigured ? '' : 'Set ADMIN_EMAILS to your own address in the Render settings, or remove ADMIN_BUILT_IN_OWNER.')
+  addCheck('Saved admin records that can open Admin', grantingRecords > 5 ? 'WARNING' : 'PASS',
+    `${grantingRecords} saved record(s) can open Admin${savedListHonored ? '' : ' (the saved list is not in use)'}.`,
+    grantingRecords > 5 ? 'Confirm every one of them is still intended.' : '')
+  const ignoredRecords = savedListHonored ? 0 : adminRoster.length
+  addCheck('Saved admin records that are ignored', ignoredRecords > 0 ? 'WARNING' : 'PASS',
+    ignoredRecords > 0 ? `${ignoredRecords} saved record(s) exist but grant nothing.` : 'None.',
+    ignoredRecords > 0 ? 'They are harmless, and can be removed from the Admin users page.' : '')
+  // The same reading the app uses to decide whether to encrypt (only says whether a key is set and what kind; never the key).
+  const encryption = encryptionStatus()
+  const encryptionKeySet = encryption.enabled
+  addCheck('Resume encryption key', encryptionKeySet ? 'PASS' : (process.env.NODE_ENV === 'production' ? 'FAIL' : 'WARNING'),
+    encryptionKeySet ? 'RESUME_ENCRYPTION_KEY is set.' : 'RESUME_ENCRYPTION_KEY is not set.',
+    encryptionKeySet ? '' : 'Set RESUME_ENCRYPTION_KEY in the Render settings.')
+  addCheck('Encryption problems in the last 7 days', encryptionAnomaliesLast7d > 0 ? 'WARNING' : 'PASS',
+    `${encryptionAnomaliesLast7d} logged.`)
+  addCheck('Admin actions are being recorded', 'PASS',
+    `${adminActionsLast7d} in the last 7 days, ${adminActionsLast30d} in the last 30.`)
+  const summary = {
+    pass: checks.filter((c) => c.status === 'PASS').length,
+    warning: checks.filter((c) => c.status === 'WARNING').length,
+    fail: checks.filter((c) => c.status === 'FAIL').length,
+  }
+
   return {
+    summary,
+    checks,
+    encryption,
     admin_bootstrap_enabled: bootstrapEnabled,
     admin_built_in_owner_on: adminSettings.ownerPinned,
     // "In force" rather than "set in Render": with the built-in owner address on this is always true.

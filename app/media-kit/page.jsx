@@ -11,7 +11,7 @@ export default function Page() {
       subtitle="Everything a journalist, blogger, or Product Hunt curator needs.">
       <h2>Boilerplate</h2>
       <blockquote className="not-prose glass rounded-2xl p-5 text-[14px] leading-relaxed text-foreground/90 border-l-2 border-primary/40">
-        Not Cooked Jobs is the world’s first AI Career Operating System. It unifies resume intelligence, ATS scoring, career roadmapping, interview coaching, application tracking and offer negotiation into one cinematic, personalised platform. Free to start.
+        Not Cooked Jobs is an AI Career Operating System. It unifies resume intelligence, ATS scoring, career roadmapping, interview coaching, application tracking and offer negotiation into one cinematic, personalised platform. Free to start.
       </blockquote>
 
       <h2>Fast facts</h2>

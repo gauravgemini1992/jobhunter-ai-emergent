@@ -113,6 +113,8 @@ section('automated visits are told apart from people')
     'Mozilla/5.0 (Linux; Android 11; moto g power (2022)) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36 Chrome-Lighthouse',
     'Mozilla/5.0 (compatible; AhrefsBot/7.0; +http://ahrefs.com/robot/)',
     'Mozilla/5.0 (compatible; Google-InspectionTool/1.0)',
+    // Google's renderer, as its own requests can arrive: the old Nexus 5X name and no "Googlebot" part.
+    'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.7390.122 Mobile Safari/537.36',
     'python-requests/2.31.0', 'curl/8.4.0', 'node-fetch/1.0 (+https://github.com/bitinn/node-fetch)', 'Go-http-client/2.0',
     'UptimeRobot/2.0', 'Pingdom.com_bot_version_1.4_(http://www.pingdom.com/)', 'Java/17.0.2', 'Apache-HttpClient/4.5.13 (Java/17.0.2)',
   ]

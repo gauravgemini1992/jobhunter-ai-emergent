@@ -4,9 +4,9 @@ export const TOOLS = [
     slug: 'ats-score-calculator',
     title: 'ATS Score Calculator',
     tagline: 'How ATS-ready is your resume?',
-    metaDescription: 'Estimate your resume’s ATS score against the deterministic rule set used by Not Cooked Jobs — parseability, keywords, structure, metrics, and recency.',
+    metaDescription: 'Check your resume’s ATS-readiness from five answers: parseability, keywords, sections, numbers and role match. A quick estimate, not a full scan.',
     category: 'Resume', tone: 'gold', readMinutes: 2,
-    intro: 'This is the same rule-family used inside the Not Cooked Jobs ATS engine. Deterministic, explainable, and traceable to the last point.',
+    intro: 'Answer five quick questions and get a rough ATS-readiness number. It uses a simple points formula, so the same answers always give the same score and you can see what each answer adds. It is an estimate from your own answers, not a scan of your actual resume.',
     inputs: [
       { key: 'parseable', label: 'Is your resume parseable? (no images, no columns, standard font)', type: 'boolean', default: true },
       { key: 'kwCoverage', label: 'Keyword coverage vs the job description (%)', type: 'range', min: 0, max: 100, step: 5, default: 55 },
@@ -16,17 +16,17 @@ export const TOOLS = [
     ],
     formulaKey: 'ats',
     faqs: [
-      { q: 'Is this the exact score the OS produces?', a: 'This is a lightweight proxy. The full engine considers 40+ signals; this estimate hits the six biggest.' },
-      { q: 'What score should I aim for?', a: 'Above 82 is strong. Above 95 usually means you’re over-fitting to one JD.' },
+      { q: 'Is this the same score as a full resume scan?', a: 'No. This calculator only uses the five answers you give, so it is a rough estimate. A full scan reads your actual resume against a real job description, which is what the ATS check in Not Cooked Jobs does.' },
+      { q: 'What score should I aim for?', a: 'There is no official pass mark, because every company’s system works differently. On this calculator 82 and above is the top band. Use the score to decide what to fix first, not as a pass or fail.' },
     ],
   },
   {
     slug: 'resume-roi-calculator',
     title: 'Resume ROI Calculator',
     tagline: 'What is a rewritten resume actually worth?',
-    metaDescription: 'Estimate the compensation lift a well-optimised resume can deliver — based on your current comp, target comp, and hiring cycle.',
+    metaDescription: 'Estimate what a pay lift of your choosing could be worth over your next job changes, and set it against the hours a resume rewrite takes.',
     category: 'Resume', tone: 'purple', readMinutes: 2,
-    intro: 'Most professionals underestimate what a single well-rewritten resume can unlock. This calculator maps effort to outcome.',
+    intro: 'This calculator turns your own assumptions into a rough figure: what a pay lift might be worth across your next job changes, set against the hours you would spend on a resume rewrite.',
     inputs: [
       { key: 'currentComp', label: 'Current annual comp', type: 'number', min: 0, max: 1000000, step: 5000, default: 60000, hint: 'Base + bonus, gross.' },
       { key: 'targetLift', label: 'Target lift on next offer (%)', type: 'range', min: 0, max: 60, step: 5, default: 20 },
@@ -35,16 +35,16 @@ export const TOOLS = [
     ],
     formulaKey: 'roi',
     faqs: [
-      { q: 'Is a 20% lift realistic?', a: 'It’s the median lift we see when moving roles with a rewritten resume + targeted ATS work.' },
+      { q: 'Is a 20% lift realistic?', a: 'It is only a starting example. Pay changes depend on your role, the market and how you negotiate, so set the lift to what you expect and read the result as a rough what-if, not a forecast.' },
     ],
   },
   {
     slug: 'career-health-calculator',
     title: 'Career Health Calculator',
     tagline: 'A single number for your career state.',
-    metaDescription: 'Assess your career health across resume, market, growth, and network signals — the same dimensions the Not Cooked Jobs Career OS tracks.',
+    metaDescription: 'Check your career health across four habits: resume freshness, market awareness, skill goals and networking. A quick self-check you can repeat each month.',
     category: 'Careers', tone: 'gold', readMinutes: 2,
-    intro: 'Your Career Health score is a leading indicator, not a lagging one. Move the score and outcomes follow.',
+    intro: 'Your Career Health score is a quick self-check on four habits: keeping your resume fresh, watching the market, setting skill goals and staying in touch with people. It shows where to put your effort this month.',
     inputs: [
       { key: 'resume', label: 'Resume freshness (last updated)', type: 'select', options: [{ label: 'This month', value: 100 }, { label: 'This quarter', value: 80 }, { label: 'This year', value: 60 }, { label: '>1 year', value: 30 }], default: 80 },
       { key: 'market', label: 'Weekly market awareness (JDs viewed)', type: 'range', min: 0, max: 20, step: 1, default: 5 },
@@ -53,14 +53,14 @@ export const TOOLS = [
     ],
     formulaKey: 'health',
     faqs: [
-      { q: 'How is Career Health different from readiness?', a: 'Readiness is momentary. Health is compounding. Health predicts readiness three months out.' },
+      { q: 'How is Career Health different from readiness?', a: 'Readiness is how prepared you are for one step right now, such as an interview. Health is the wider picture of the habits behind it. A low Health score is a prompt to build those habits, not a prediction.' },
     ],
   },
   {
     slug: 'salary-growth-calculator',
     title: 'Salary Growth Calculator',
     tagline: 'Model your comp trajectory over 10 years.',
-    metaDescription: 'Model your compensation trajectory across raises, promotions, and role moves — with sensible defaults for your role and geography.',
+    metaDescription: 'Model how raises and role moves could compound over 10 years. Set your own pay, raise and move assumptions and see the result.',
     category: 'Salary', tone: 'gold', readMinutes: 2,
     intro: 'Small differences in raise cadence and role moves compound. This calculator makes the compounding visible.',
     inputs: [
@@ -71,14 +71,14 @@ export const TOOLS = [
     ],
     formulaKey: 'salary',
     faqs: [
-      { q: 'Why does moving beat staying?', a: 'Because inside a company you’re priced against your last salary. Between companies you’re priced against the market.' },
+      { q: 'Why does a role move add more than a raise?', a: 'Often it does, because a raise inside a company is usually set from your current pay, while a new employer prices the role against the market. That is not always true, so change the numbers to match your situation.' },
     ],
   },
   {
     slug: 'interview-readiness-calculator',
     title: 'Interview Readiness Calculator',
     tagline: 'Are you actually ready — or just hopeful?',
-    metaDescription: 'Score your interview readiness across rehearsal, story bank, technical depth, and rest — with a checklist for the 72 hours before D-day.',
+    metaDescription: 'Score your interview readiness from rehearsals, prepared stories, technical depth and sleep. A quick self-check you can repeat as the day gets closer.',
     category: 'Interviews', tone: 'purple', readMinutes: 2,
     intro: 'Rehearsal beats intuition. This calculator quantifies where you are and what to do this week.',
     inputs: [
@@ -89,16 +89,16 @@ export const TOOLS = [
     ],
     formulaKey: 'interview',
     faqs: [
-      { q: 'Is 100% possible?', a: 'Yes, but rare. 82+ is the band where anxiety stops helping and starts hurting.' },
+      { q: 'Is 100% possible?', a: 'Yes, if every answer is at its best, but it does not mean you will be perfect on the day. 82 and above is the top band here. Read the score as a list of what is left to prepare, not a guarantee.' },
     ],
   },
   {
     slug: 'promotion-readiness-calculator',
     title: 'Promotion Readiness Calculator',
     tagline: 'Are you ready for the next level — today?',
-    metaDescription: 'Assess your promotion readiness across scope, impact, visibility, and sponsorship — the four dimensions promotion committees actually score on.',
+    metaDescription: 'Assess your promotion readiness across scope, impact, visibility and sponsorship, four things that often come up when promotions are decided.',
     category: 'Careers', tone: 'gold', readMinutes: 2,
-    intro: 'Promotion committees score on four dimensions, not the one you think they do. This calculator makes them visible.',
+    intro: 'Promotions are usually decided on more than hard work. This calculator looks at four things that often matter: scope, impact, visibility and sponsorship.',
     inputs: [
       { key: 'scope', label: 'Are you already operating at the next-level scope?', type: 'select', options: [{ label: 'Not yet', value: 30 }, { label: 'Sometimes', value: 60 }, { label: 'Consistently', value: 90 }], default: 60 },
       { key: 'impact', label: 'Shipped, measurable impact this cycle?', type: 'boolean', default: true },
@@ -107,7 +107,7 @@ export const TOOLS = [
     ],
     formulaKey: 'promotion',
     faqs: [
-      { q: 'What matters most?', a: 'A sponsor at the committee level. Scope, impact, and visibility can be strong — without a sponsor, the case rarely closes.' },
+      { q: 'What matters most?', a: 'It depends on your company. A sponsor who speaks for you in the room often helps a great deal, but scope, impact and visibility count too. Use the score to see which of the four is weakest.' },
     ],
   },
   {
@@ -125,16 +125,16 @@ export const TOOLS = [
     ],
     formulaKey: 'skill',
     faqs: [
-      { q: 'Should I do a course or ship a project?', a: 'Ship. Public evidence beats certificates for every role above entry level.' },
+      { q: 'Should I do a course or ship a project?', a: 'Where you can, ship something. A project, an article or a talk shows what you can do in a way a certificate alone often cannot. A course is still a good way to learn the basics first.' },
     ],
   },
   {
     slug: 'linkedin-profile-score-calculator',
     title: 'LinkedIn Profile Score Calculator',
     tagline: 'Is your LinkedIn actually working for you?',
-    metaDescription: 'Score your LinkedIn profile against the eight signals recruiters and search rank most. Deterministic. Explainable.',
+    metaDescription: 'Score your LinkedIn profile on five checks: headline, About, Featured, experience bullets and skills. See how each answer adds to the score.',
     category: 'LinkedIn', tone: 'gold', readMinutes: 2,
-    intro: 'LinkedIn is a ranked feed. Your profile is a landing page. This calculator scores both together.',
+    intro: 'Your LinkedIn profile is often the first page a recruiter sees. This calculator scores five parts of it so you know what to fix first.',
     inputs: [
       { key: 'headline', label: 'Headline includes role + specialty?', type: 'boolean', default: true },
       { key: 'about', label: 'About section length', type: 'select', options: [{ label: '<300 chars', value: 30 }, { label: '300–900', value: 75 }, { label: '900+', value: 95 }], default: 75 },
@@ -144,7 +144,7 @@ export const TOOLS = [
     ],
     formulaKey: 'linkedin',
     faqs: [
-      { q: 'Does headline formatting matter?', a: 'Yes. LinkedIn search ranks headline more than about. Lead with your role.' },
+      { q: 'Does headline formatting matter?', a: 'Yes. Your headline is one of the first things people see in search results and on your profile, so lead with your role and your specialty.' },
     ],
   },
 ]
@@ -172,7 +172,7 @@ export const FORMULAS = {
         !v.parseable && { label: 'Fix parseability', href: '/blog/how-ats-really-works' },
         v.kwCoverage < 70 && { label: 'Close keyword gaps', href: '/ats' },
         v.metricDensity !== 'high' && { label: 'Add metrics', href: '/blog/how-ats-really-works' },
-        { label: 'Run in the full engine', href: '/ats' },
+        { label: 'Check your real resume', href: '/ats' },
       ].filter(Boolean),
     }
   },
@@ -282,7 +282,7 @@ export const FORMULAS = {
         `Target-level multiplier: ×${targetW}`,
       ],
       recommendations: [
-        { label: 'Publish evidence', href: '/blog/why-cinematic-ux-matters' },
+        { label: 'Check your resume for the role', href: '/ats' },
         { label: 'Set roadmap goals', href: '/roadmap' },
       ],
     }
@@ -304,8 +304,8 @@ export const FORMULAS = {
         `Skills endorsements: ${v.skills ? '15 pts' : '0 pts — ask 10 peers'}`,
       ],
       recommendations: [
-        { label: 'Use the LinkedIn Optimizer', href: '/tools/linkedin-profile-score-calculator' },
-        { label: 'Learn the headline formula', href: '/blog/the-career-operating-system' },
+        { label: 'Check your resume against a role', href: '/ats' },
+        { label: 'Read about the Career OS', href: '/blog/the-career-operating-system' },
       ],
     }
   },
