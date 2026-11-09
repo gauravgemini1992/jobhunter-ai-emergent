@@ -122,6 +122,7 @@
         "test:seo-policy": "node tests/seo/seo-policy.mjs",
         "test:robots-rules": "node tests/seo/robots-rules.mjs",
         "test:tools-copy": "node tests/seo/tools-copy.mjs",
+        "test:not-found-routes": "node --import ./scripts/lib/register-at-alias.mjs tests/seo/not-found-routes.mjs",
         "test:page-metadata": "node tests/seo/page-metadata.mjs",
         "test:seo-placeholder-pages": "node --import ./scripts/lib/register-at-alias.mjs tests/seo/seo-placeholder-pages.mjs",
         "coverage:report": "node scripts/report-fortune500-coverage.mjs",

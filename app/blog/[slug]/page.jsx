@@ -8,6 +8,9 @@ import { ReadingProgressBar, ArticleToolbar, StickyTOC } from '@/packages/readin
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
+// Only the slugs that generateStaticParams lists exist. Any other address answers a real 404 page; before this, an unknown
+// address answered 200 ("found") with a noindex tag, which search engines report as a soft 404.
+export const dynamicParams = false
 export function generateStaticParams() {
   return listAll().map(a => ({ slug: a.slug }))
 }
