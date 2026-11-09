@@ -187,6 +187,21 @@ section('what the browser loader and the policies promise')
   check(/data-clarity-mask="true"/.test(read('packages/ui/layout/Shell.jsx')), 'the signed-in app is marked for Clarity')
   check(/setAttribute\('data-clarity-mask', 'true'\)/.test(loader), 'dialogs outside the app shell are masked too (the whole page on private paths)')
 
+  // The two IDs only reach the live site if the Docker build is handed them: Next.js writes NEXT_PUBLIC_* into the
+  // bundle at `next build`, and Render passes a dashboard variable into a Docker build only when a matching ARG is
+  // declared. Both IDs were saved in the dashboard on 9 November 2026 and the live bundle still had neither.
+  {
+    const docker = read('Dockerfile')
+    const from = docker.search(/^FROM .* AS builder\s*$/m)
+    const build = docker.indexOf('RUN yarn build')
+    const builder = from >= 0 && build > from ? docker.slice(from, build) : ''
+    check(builder.length > 0, 'the Dockerfile has a builder stage that ends in "RUN yarn build"')
+    for (const name of ['NEXT_PUBLIC_GA_ID', 'NEXT_PUBLIC_CLARITY_ID']) {
+      check(new RegExp(`^ARG ${name}\\s*$`, 'm').test(builder), `the Docker build declares ${name} as a build argument, so a dashboard value reaches the build`)
+      check(new RegExp(`${name}=\\$${name}(\\s|\\\\|$)`).test(builder), `the Docker build passes ${name} on to "next build"`)
+    }
+  }
+
   const route = read('app/api/[[...path]]/route.js')
   check(/\.\.\.body,\s*userId: uid, ip: ip0,\s*\n\s*headerUserAgent: request\.headers\.get\('user-agent'\) \|\| '',\s*\n\s*country: countryFromHeaders\(request\.headers\),/.test(route),
     'the visit route takes the user, address, user agent and country from the request, after the body, so the body cannot override them')

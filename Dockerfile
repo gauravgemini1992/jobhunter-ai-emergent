@@ -128,6 +128,17 @@ ARG ALLOW_IFRAME_EMBED
 # site has to be built again ("Save, rebuild, and deploy"), not only restarted. Unset gives an empty string,
 # which counts as "no key", exactly as an unset variable does.
 ARG NEXT_PUBLIC_RAZORPAY_KEY_ID
+# The Google Analytics measurement ID and the Microsoft Clarity project ID are public identifiers (anyone can read
+# them in the page source of any site that uses them), not secrets. packages/ui/analytics/AnalyticsProviders.jsx
+# reads them as process.env.NEXT_PUBLIC_GA_ID and process.env.NEXT_PUBLIC_CLARITY_ID, and Next.js replaces those
+# with the literal text at `next build`. Render hands a dashboard variable to a Docker build only when a matching
+# ARG is declared, so without these two lines the IDs saved in the dashboard never reached the build (found live
+# on 9 November 2026: both were saved, the site was rebuilt, and the bundle still had neither). When either ID is
+# added, changed or removed in the dashboard, the site has to be built again ("Save, rebuild, and deploy"), not
+# only restarted. Unset gives an empty string, which the loader treats as "not configured": nothing is loaded and
+# nothing is sent to either service.
+ARG NEXT_PUBLIC_GA_ID
+ARG NEXT_PUBLIC_CLARITY_ID
 ENV NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY \
     NEXT_PUBLIC_BASE_URL=$NEXT_PUBLIC_BASE_URL \
     NEXT_PUBLIC_CLERK_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_SIGN_IN_URL \
@@ -135,6 +146,8 @@ ENV NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL \
     NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL \
     NEXT_PUBLIC_RAZORPAY_KEY_ID=$NEXT_PUBLIC_RAZORPAY_KEY_ID \
+    NEXT_PUBLIC_GA_ID=$NEXT_PUBLIC_GA_ID \
+    NEXT_PUBLIC_CLARITY_ID=$NEXT_PUBLIC_CLARITY_ID \
     CORS_ORIGINS=$CORS_ORIGINS \
     NEXT_ALLOWED_ORIGINS=$NEXT_ALLOWED_ORIGINS \
     ALLOW_IFRAME_EMBED=$ALLOW_IFRAME_EMBED
