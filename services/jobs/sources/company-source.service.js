@@ -31,6 +31,7 @@ import { canonicalDedupKey } from './canonical-job.js'
 import { mapWithConcurrencyLimit, mapWithHeavyLane, resolveHeavyLaneLimit } from './concurrency.js'
 import { createHttpStats, interleavedOrder, hostGroupOfCompany, DeadlineExceededError } from './http-retry.js'
 import { createMemoryGuard, readMemoryMb, startPeakSampler, heapSizeLimitMb } from './memory-guard.js'
+import { startGcWatch, runPostPullGc, heapPicture } from './memory-report.js' // Nov 2026 (push40): the clean-up after a pull and the `ingestion heap` line
 import { jobContentHash, approxJobBytes } from './job-fingerprint.js'
 import { createJobSearchIndex, resolveSearchIndexConfig } from './job-search-index.js'
 import { resolveRankingMode } from '../search-helpers.js'
@@ -38,7 +39,7 @@ import { makeLocationMatcher, placeCountryCodes } from '../place-match.js' // Re
 import { classifyIngestedJob, insideWindowFilter, resolveMaxAgeDays, windowCutoffIso, withHonestPostedDate } from './job-age-policy.js'
 // Nov 2026: only India, Australia, the UK and the UAE for now. A role outside those places is treated like a role older than the window:
 // counted, not stored, not refreshed. The rule and its reasons are at the top of job-region-policy.js.
-import { resolveRegionConfig, jobRegionVerdict } from './job-region-policy.js'
+import { resolveRegionConfig, jobRegionVerdict, regionMemoSizes } from './job-region-policy.js'
 import { createDroppedRoleCache } from './region-dropped-cache.js' // roles dropped after their detail call are not fetched again for 24 hours
 import { createOldRoleCache, resolveOldRoleMemorySwitch } from './old-role-cache.js' // Release 29: roles found older than the window are not fetched again for a week (COMPANY_SOURCE_OLD_ROLE_MEMORY=off turns it off)
 import { BACKSTOP_STALE_AFTER_MS, shouldCloseForCompany, closureFilter } from './closure-rule.js'
@@ -374,6 +375,15 @@ export function createCompanySourceService({
   const searchIndex = createJobSearchIndex({ getCollection: jobsCol, log, now: windowNow, windowDays, regionOk: job => jobRegionVerdict(job, regionRule()).keep, ...resolveSearchIndexConfig(), ...searchIndexOptions })
   // Release 23: the refined place test (JOB_SEARCH_RANKING=legacy switches it off, here and in the index) -- also used by the fallback read below.
   const refinedPlaces = searchIndexOptions.ranking === 'refined'
+  // Nov 2026 (push40): how many entries the in-process memories hold, for the `ingestion heap` line (read-only; each read is guarded on its own so one that fails never hides the rest).
+  const cacheSizes = () => {
+    const out = {}
+    try { out.old_roles = oldRoles.size } catch { /* ignore */ }
+    try { out.dropped_roles = droppedRoles.size } catch { /* ignore */ }
+    try { const s = searchIndex.stats(); out.search_index_rows = s.rows; out.search_index_mb = Math.round((s.approxBytes || 0) / (1024 * 1024) * 10) / 10 } catch { /* ignore */ }
+    try { Object.assign(out, regionMemoSizes()) } catch { /* ignore */ }
+    return out
+  }
 
   return {
   searchIndex,
@@ -434,9 +444,12 @@ export function createCompanySourceService({
     const limits = resolveRunLimits()
     // The memory guard waits for the run's companies that are already in flight at most this long (a paging company can
     // be in flight for its whole budget, which is longer than the 60 s the guard was written for).
-    const guard = createGuard({ waitMs: limits.memoryWaitMs })
+    // gc: null keeps the guard's own gc() call (made while it waits above its soft ceiling) OFF in production even though the server now starts with
+    // --expose-gc (Dockerfile): the only collection this change adds is the one after the pull (memory-report.js).
+    const guard = createGuard({ waitMs: limits.memoryWaitMs, gc: null })
     const before = readMemoryMb()
     const sampler = startPeakSampler()
+    const gcWatch = startGcWatch() // Nov 2026 (push40): how many collections this pull caused and how long they paused the process
     const run = createRunContext(limits)
     try {
       const col = await jobsCol()
@@ -544,6 +557,15 @@ export function createCompanySourceService({
       skipped_for_memory: guard.skipped,
       heavy_lane: heavyLane, // Release 24: { limit (0 = off), heavy boards handed to a worker, heavy boards passed over because the lane was full, ms they waited for their place }
     }
+    // Nov 2026 (push40): ONE clean-up after the pull (a full garbage collection when the server runs with --expose-gc; COMPANY_SOURCE_POST_PULL_GC=off skips it)
+    // and a picture of what the process keeps afterwards. `memory.after` above is read BEFORE the clean-up, so it stays comparable with the earlier hours. The
+    // picture goes to the log as the `ingestion heap` line below, not into the response (the cron's own line is long enough already).
+    let heapReport = null
+    try {
+      const gcDuringPull = gcWatch.stop()
+      const cleanup = runPostPullGc()
+      heapReport = { gc_during_pull: gcDuringPull, cleanup, ...heapPicture({ caches: cacheSizes() }) }
+    } catch { /* reporting is never a reason to fail a run */ }
     // What the run actually put on the wire to Atlas (see job-fingerprint.js):
     // jobs_rewritten were new/changed and went up in full, jobs_unchanged only
     // had their last_seen/last_verified timestamps refreshed.
@@ -638,6 +660,7 @@ export function createCompanySourceService({
       if (paging.store.new_roles_refused > 0) {
         log(`[company-source] STORAGE CAP REACHED: ${paging.store.rows} stored roles, cap ${paging.store.cap} (JOB_STORE_MAX_ROWS) -- ${paging.store.new_roles_refused} new roles were NOT added this run; roles already stored are still refreshed`)
       }
+      if (heapReport) log(`[company-source] ingestion heap ${JSON.stringify(heapReport)}`)
     } catch { /* logging must never fail a run */ }
     return { ran_at: new Date().toISOString(), companies: results, memory, writes, roles, http, failures, paging, queue }
   },

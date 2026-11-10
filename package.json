@@ -96,6 +96,7 @@
         "test:company-source-health": "node tests/jobs/company-source-health.mjs",
         "test:company-source-registry": "node tests/jobs/company-source-registry.mjs",
         "test:company-source-memory-guard": "node tests/jobs/company-source-memory-guard.mjs",
+        "test:memory-report": "node tests/jobs/memory-report.mjs",
         "test:http-retry": "node tests/jobs/http-retry.mjs",
         "test:listing-window": "node tests/jobs/listing-window.mjs",
         "test:company-source-paging": "node tests/jobs/company-source-paging.mjs",

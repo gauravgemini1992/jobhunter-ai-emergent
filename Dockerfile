@@ -291,7 +291,13 @@ ENV HOSTNAME=0.0.0.0
 #    what the platform exposes. It is a ceiling, not the fix. If this service
 #    is ever moved to a bigger instance, raise or drop it (Render dashboard ->
 #    Docker Command overrides this CMD without a code change).
+#  * --expose-gc (Nov 2026, push40): makes global.gc() exist so the hourly
+#    ingestion run can do ONE full garbage collection after it finishes and log
+#    the memory before and after it (services/jobs/sources/memory-report.js,
+#    the `ingestion heap` line). Nothing else calls gc(): the memory guard's own
+#    call is switched off in the service (gc: null). COMPANY_SOURCE_POST_PULL_GC=off
+#    skips the collection without a code change.
 ENV MALLOC_ARENA_MAX=2
 
 # Next.js standalone output writes server.js at the project root.
-CMD ["node", "--max-old-space-size=256", "server.js"]
+CMD ["node", "--max-old-space-size=256", "--expose-gc", "server.js"]

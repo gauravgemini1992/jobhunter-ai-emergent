@@ -310,6 +310,10 @@ export function classifyLocation(text, config = resolveRegionConfig()) {
 //   * the few names that hold the word "and" (AND_PLACES: "Tyne and Wear", "Perth and Kinross", "Jammu and Kashmir") are ONE place, not a list of two.
 const ALL_COUNTRIES = new Set(REGION_CODES)
 const countriesMemo = new Map()
+/** Entry counts of the memos this module keeps for the life of the process. Read by the hourly `ingestion heap` line (memory-report.js); nothing else uses it. */
+export function regionMemoSizes() {
+  return { region_countries_memo: countriesMemo.size, region_configs: configCache.size }
+}
 const COUNTRY_WORD = Object.freeze({ IN: 'India', AU: 'Australia', GB: 'United Kingdom', AE: 'United Arab Emirates' })
 
 // "Tyne and Wear" -> the country it is in, written as that country's name: the text is only read for countries, and a place of that country IS the country
