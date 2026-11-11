@@ -4,7 +4,7 @@ import { BreadcrumbJsonLd } from '@/packages/seo/JsonLd'
 
 export const metadata = {
   title: 'Try the AI Career OS — Live Demo',
-  description: 'Experience an AI Career Operating System in under a minute. See resume intelligence, ATS scoring, career roadmap, interview studio, applications, and offers — no signup required.',
+  description: 'Try the AI Career Operating System in under a minute: resume intelligence, ATS scoring, roadmap, interview studio, applications and offers. No signup needed.',
   alternates: { canonical: '/demo' },
   openGraph: {
     title: 'Live Demo — The AI Career OS',

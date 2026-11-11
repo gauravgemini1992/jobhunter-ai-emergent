@@ -22,7 +22,7 @@ export async function generateMetadata({ params }) {
   const url = `${BASE}/blog/${a.slug}`
   const ogImage = `${BASE}/api/og?title=${encodeURIComponent(a.title)}&category=${encodeURIComponent(CATEGORIES[a.category]?.label || a.category)}`
   return {
-    title: `${a.title}`,
+    title: a.seoTitle || a.title,
     description: a.description,
     alternates: { canonical: `/blog/${a.slug}` },
     openGraph: { title: a.title, description: a.description, url, siteName: 'Not Cooked Jobs', type: 'article',

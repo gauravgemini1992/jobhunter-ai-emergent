@@ -6,7 +6,7 @@ const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: 'Accessibility Statement',
-  description: 'Our commitment to accessibility. WCAG 2.2 targets, reduced-motion support, keyboard navigation, screen reader compatibility, and how to report accessibility issues.',
+  description: 'Our accessibility commitment: WCAG 2.2 targets, reduced-motion support, keyboard navigation, screen reader compatibility, and how to report an issue.',
   alternates: { canonical: '/accessibility' },
   openGraph: { title: 'Accessibility Statement · Not Cooked Jobs', description: 'Accessibility is a feature, not an afterthought.', url: `${BASE}/accessibility`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   twitter: { card: 'summary_large_image', title: 'Accessibility Statement · Not Cooked Jobs', description: 'Accessibility is a feature, not an afterthought.', images: ['/og-default.png'] },

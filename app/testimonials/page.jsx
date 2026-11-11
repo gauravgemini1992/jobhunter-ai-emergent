@@ -1,5 +1,5 @@
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
-export const metadata = { title: 'Testimonials', description: 'Early Member feedback, published only with the member’s permission.' }
+export const metadata = { title: 'Testimonials', description: 'Early Member feedback about Not Cooked Jobs, published only with the member’s permission.' }
 
 // Until members have agreed to be quoted, this page says so. It used to show six quotes with names and roles; nobody could say whose words they were,
 // so they were taken down. Add a quote here only when the member has said, in writing, that we may publish it with the name and role shown.

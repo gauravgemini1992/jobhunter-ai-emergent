@@ -5,7 +5,7 @@ const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: 'Our Vision',
-  description: 'Our vision is a world where every professional has an AI companion that understands their career, remembers their context, and helps them make better decisions for decades — not weeks.',
+  description: 'Our vision: a world where every professional has an AI companion that understands their career and helps them decide better for decades, not weeks.',
   alternates: { canonical: '/vision' },
   openGraph: { title: 'Our Vision · Not Cooked Jobs', description: 'A career OS for every professional, for the next 30 years.', url: `${BASE}/vision`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: `${BASE}/og-default.png`, width: 1200, height: 630, alt: 'Not Cooked Jobs Vision' }] },
   twitter: { card: 'summary_large_image', title: 'Our Vision · Not Cooked Jobs', description: 'A companion your career grows with — not a tool you outgrow.', images: ['/og-default.png'] },

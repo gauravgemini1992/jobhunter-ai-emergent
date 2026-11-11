@@ -3,6 +3,7 @@ import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { getAudience, AUDIENCES } from '@/content/audiences'
 import Link from 'next/link'
+import { fitTitle } from '@/packages/seo/title'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -14,13 +15,14 @@ export function generateStaticParams() { return AUDIENCES.map(a => ({ slug: a.sl
 export async function generateMetadata({ params }) {
   const { slug } = await params
   const a = getAudience(slug); if (!a) return { title: 'Not found' }
+  const desc = a.metaDescription || a.lead
   const og = `${BASE}/api/og?title=${encodeURIComponent(a.title)}&category=${encodeURIComponent('Use Case')}&tone=${a.tone}`
   return {
-    title: `${a.title} · The AI Career OS`,
-    description: a.lead,
+    title: fitTitle(a.title, 'The AI Career OS'),
+    description: desc,
     alternates: { canonical: `/for/${a.slug}` },
-    openGraph: { title: a.title, description: a.lead, url: `${BASE}/for/${a.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: a.title }] },
-    twitter: { card: 'summary_large_image', title: a.title, description: a.lead, images: [og] },
+    openGraph: { title: a.title, description: desc, url: `${BASE}/for/${a.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: a.title }] },
+    twitter: { card: 'summary_large_image', title: a.title, description: desc, images: [og] },
     keywords: [a.title.toLowerCase(), 'career os', 'ai career'],
   }
 }

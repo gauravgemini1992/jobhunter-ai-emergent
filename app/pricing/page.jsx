@@ -46,8 +46,8 @@ export const metadata = policyMetadata(
   { slug: 'pricing', title: 'Pricing' },
   {
     description: PASSES
-      ? `Plans and prices for Not Cooked Jobs in Indian rupees: live AI video interviews, resume and ATS checks, ${FREE_DAYS_TEXT ? `a Free plan for ${FREE_DAYS_TEXT}` : 'a Free plan'}, a one-time Trial Pass, and Basic and Premium plans for a month or a year, paid once with nothing to renew. See exactly what each plan includes.`
-      : `Plans and prices for Not Cooked Jobs in Indian rupees: live AI video interviews, resume and ATS checks, ${FREE_DAYS_TEXT ? `a Free plan for ${FREE_DAYS_TEXT}` : 'a Free plan'}, a one-time Trial Pass, and Basic and Premium plans billed monthly or yearly. See exactly what each plan includes.`,
+      ? `Rupee prices for live AI video interviews and resume checks: ${FREE_DAYS_TEXT ? `a Free plan for ${FREE_DAYS_TEXT}` : 'a Free plan'}, a one-time Trial Pass, and Basic and Premium paid once. Nothing to renew.`
+      : `Rupee prices for live AI video interviews and resume checks: ${FREE_DAYS_TEXT ? `a Free plan for ${FREE_DAYS_TEXT}` : 'a Free plan'}, a one-time Trial Pass, and Basic and Premium billed monthly or yearly.`,
   },
 )
 

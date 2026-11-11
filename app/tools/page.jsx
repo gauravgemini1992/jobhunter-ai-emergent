@@ -8,7 +8,7 @@ const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
 export const metadata = {
   title: 'Career Tools Hub · Free calculators',
-  description: 'Free calculators and career tools by Not Cooked Jobs — ATS score, resume ROI, career health, salary growth, interview readiness, promotion readiness, skill gap, LinkedIn profile score.',
+  description: 'Free career calculators: ATS score, resume ROI, career health, salary growth, interview readiness, promotion readiness, skill gap and LinkedIn profile score.',
   alternates: { canonical: '/tools' },
   openGraph: { title: 'Career Tools Hub · Not Cooked Jobs', description: 'Eight free calculators for your career, each with a formula you can read.', url: `${BASE}/tools`, siteName: 'Not Cooked Jobs', type: 'website', images: ['/og-default.png'] },
   twitter: { card: 'summary_large_image', title: 'Career Tools Hub · Not Cooked Jobs', images: ['/og-default.png'] },

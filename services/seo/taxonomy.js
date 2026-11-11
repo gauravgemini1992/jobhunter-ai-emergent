@@ -432,7 +432,7 @@ export function enumerateSeoUrls(baseUrl = '') {
     '/demo', '/waitlist', '/careers', '/company',
     '/trust', '/trust/ai-transparency', '/trust/how-ai-works', '/trust/responsible-ai', '/trust/security', '/trust/data-retention',
     '/blog', '/guides', '/knowledge', '/ai-resources', '/tools', '/for', '/blueprints', '/vs', '/academy',
-    '/search', '/refer', '/accessibility',
+    '/search', '/refer', '/accessibility', '/cookies',
     '/design-system'])
     push(p, p === '/' ? 1.0 : 0.6)
   // The page about the video interview, the product's headline feature: second only to the home page in the sitemap.
@@ -454,6 +454,10 @@ export function enumerateSeoUrls(baseUrl = '') {
   try {
     const { BLUEPRINTS } = require('../../content/blueprints.js')
     for (const b of BLUEPRINTS) push(`/blueprints/${b.slug}`, 0.7)
+  } catch (_) {}
+  try {
+    const { COURSES } = require('../../content/courses.js')
+    for (const c of COURSES) push(`/academy/${c.slug}`, 0.6)
   } catch (_) {}
   try {
     const { COMPARISONS } = require('../../content/comparisons.js')

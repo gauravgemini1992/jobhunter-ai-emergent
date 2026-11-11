@@ -3,6 +3,7 @@ import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { getBlueprint, BLUEPRINTS } from '@/content/blueprints'
 import Link from 'next/link'
+import { fitTitle } from '@/packages/seo/title'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -16,7 +17,7 @@ export async function generateMetadata({ params }) {
   const b = getBlueprint(slug); if (!b) return { title: 'Not found' }
   const og = `${BASE}/api/og?title=${encodeURIComponent(b.title)}&category=Blueprint&tone=${b.tone}`
   return {
-    title: `${b.title} · Blueprint`,
+    title: fitTitle(b.title, 'Blueprint'),
     description: b.promise,
     alternates: { canonical: `/blueprints/${b.slug}` },
     openGraph: { title: b.title, description: b.promise, url: `${BASE}/blueprints/${b.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: b.title }] },

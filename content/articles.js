@@ -15,6 +15,7 @@ export const ARTICLES = [
   {
     slug: 'the-career-operating-system',
     title: 'The Career Operating System — A New Kind of Software',
+    seoTitle: 'The Career Operating System',
     description: 'Careers are the most important software your life will ever run — and yet no one has built the OS. Here\'s why we did.',
     category: 'builder',
     tags: ['career os', 'ai careers', 'notcookedjobs', 'product'],
@@ -68,8 +69,9 @@ export const ARTICLES = [
   },
   {
     slug: 'how-ats-really-works',
-    title: 'How ATS Actually Works — Deterministic Scoring, Explained',
-    description: 'Most \'ATS checkers\' are guesses. Ours is a rule set. Here\'s how deterministic ATS scoring works, and why it matters.',
+    title: 'How ATS Actually Works — Scoring, Explained',
+    seoTitle: 'How ATS Actually Works, Explained',
+    description: 'Most \'ATS checkers\' are guesses. Ours is a rule set. Here\'s how ATS scoring works, and why it matters.',
     category: 'resume',
     tags: ['ats', 'resume', 'scoring', 'explainable ai'],
     publishedAt: '2026-08-14',
@@ -122,6 +124,7 @@ export const ARTICLES = [
   {
     slug: 'rehearsal-beats-intuition',
     title: 'Rehearsal Beats Intuition — The 20-Minute Interview Practice Method',
+    seoTitle: 'The 20-Minute Interview Practice Method',
     description: 'Most people practise interviews by re-reading questions. That\'s memorisation, not rehearsal. Here\'s the 20-minute method that actually moves the needle.',
     category: 'interview',
     tags: ['interview', 'practice', 'rehearsal', 'preparation'],
@@ -215,6 +218,7 @@ export const ARTICLES = [
   {
     slug: 'the-offer-negotiation-playbook',
     title: 'The Offer Negotiation Playbook — 5 Moves That Move the Number',
+    seoTitle: 'The Offer Negotiation Playbook',
     description: 'Most candidates negotiate once, badly. Here\'s a 5-move playbook that reliably moves the number without burning the relationship.',
     category: 'interview',
     tags: ['offers', 'negotiation', 'compensation', 'salary'],
@@ -260,6 +264,7 @@ export const ARTICLES = [
   {
     slug: 'the-first-90-days-in-a-new-role',
     title: 'The First 90 Days in a New Role — A Career OS Playbook',
+    seoTitle: 'The First 90 Days in a New Role',
     description: 'Your first 90 days set the ceiling for the next 900. Here\'s the Career OS playbook we run with every Early Member.',
     category: 'careers',
     tags: ['onboarding', '90 days', 'new role', 'career growth'],

@@ -17,10 +17,10 @@ export async function generateMetadata({ params }) {
   const og = `${BASE}/api/og?title=${encodeURIComponent(`Not Cooked Jobs vs. ${c.them}`)}&category=Comparison`
   return {
     title: { absolute: `Not Cooked Jobs vs. ${c.them} · Honest side-by-side` },
-    description: c.summary,
+    description: c.metaDescription || c.summary,
     alternates: { canonical: `/vs/${c.slug}` },
-    openGraph: { title: `Not Cooked Jobs vs. ${c.them}`, description: c.summary, url: `${BASE}/vs/${c.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: `Not Cooked Jobs vs. ${c.them}` }] },
-    twitter: { card: 'summary_large_image', title: `Not Cooked Jobs vs. ${c.them}`, description: c.summary, images: [og] },
+    openGraph: { title: `Not Cooked Jobs vs. ${c.them}`, description: c.metaDescription || c.summary, url: `${BASE}/vs/${c.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: `Not Cooked Jobs vs. ${c.them}` }] },
+    twitter: { card: 'summary_large_image', title: `Not Cooked Jobs vs. ${c.them}`, description: c.metaDescription || c.summary, images: [og] },
     keywords: [`notcookedjobs vs ${c.them.toLowerCase()}`, 'career os comparison', 'ai resume tool'],
   }
 }

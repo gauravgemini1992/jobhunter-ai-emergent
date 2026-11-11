@@ -14,13 +14,14 @@ export function generateStaticParams() { return COURSES.map(c => ({ slug: c.slug
 export async function generateMetadata({ params }) {
   const { slug } = await params
   const c = getCourse(slug); if (!c) return { title: 'Not found' }
+  const desc = c.metaDescription || c.promise
   const og = `${BASE}/api/og?title=${encodeURIComponent(c.title)}&category=Academy&tone=${c.tone}`
   return {
     title: `${c.title} · Academy`,
-    description: c.promise,
+    description: desc,
     alternates: { canonical: `/academy/${c.slug}` },
-    openGraph: { title: c.title, description: c.promise, url: `${BASE}/academy/${c.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: c.title }] },
-    twitter: { card: 'summary_large_image', title: c.title, description: c.promise, images: [og] },
+    openGraph: { title: c.title, description: desc, url: `${BASE}/academy/${c.slug}`, siteName: 'Not Cooked Jobs', type: 'website', images: [{ url: og, width: 1200, height: 630, alt: c.title }] },
+    twitter: { card: 'summary_large_image', title: c.title, description: desc, images: [og] },
     keywords: [c.title.toLowerCase(), 'career course', 'career academy'],
   }
 }

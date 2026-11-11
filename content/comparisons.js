@@ -8,6 +8,7 @@ export const COMPARISONS = [
   {
     slug: 'linkedin', them: 'LinkedIn',
     summary: 'LinkedIn is the world’s largest professional network. Not Cooked Jobs is an AI Career Operating System. They’re complements, not substitutes — here’s an honest side-by-side.',
+    metaDescription: 'LinkedIn is the world’s largest professional network; Not Cooked Jobs is an AI Career Operating System. They complement each other: a side-by-side.',
     grid: [
       ['Primary purpose',       'Professional network + job board',        'AI Career OS — resume, ATS, jobs, interviews, offers'],
       ['Resume intelligence',   'Basic profile fields',                    'Full parsing, editing, rewriting, versioning'],
