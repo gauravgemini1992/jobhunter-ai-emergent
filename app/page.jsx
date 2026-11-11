@@ -8,7 +8,7 @@ import { motion, AnimatePresence, useMotionValue, animate, useScroll, useTransfo
 import { GoldMandalaLogo, GradientButton, ScorePill, AICompanion } from '@/components/ds'
 import { SiteFooter } from '@/packages/seo/SiteFooter'
 import HomeInterviewer from '@/packages/seo/HomeInterviewer'
-import { EXTRA_VIDEO, FREE_HAS_VIDEO, paymentsSoonNote, videoPlans } from '@/packages/seo/video-interview'
+import { EXTRA_VIDEO, FREE_HAS_VIDEO, freePlanPromise, paymentsSoonNote, videoPlans } from '@/packages/seo/video-interview'
 import { NovaAssistant } from '@/packages/ui/nova/NovaAssistant' // eslint-disable-line no-unused-vars -- kept for backward compat, no longer rendered on marketing
 import {
   Sparkles, Brain, Target, Rocket, LineChart, Send, ArrowRight, Star,
@@ -116,11 +116,12 @@ export default function HomePage() {
   const [roadmapReady, setRoadmapReady] = useState(false)
   const [atsScore, setAtsScore]   = useState(46)
 
-  // Scene 1 choreography
+  // Scene 1 choreography. The logo film covers the whole page until it ends, so it is kept short: the headline, the plain sentence and the
+  // Start free button are on screen about two and a half seconds after the page opens (it used to be nearly five).
   useEffect(() => {
-    const t1 = setTimeout(() => setLogoStage(1), 900)
-    const t2 = setTimeout(() => setLogoStage(2), 1800)
-    const t3 = setTimeout(() => setLogoStage(3), 3400)
+    const t1 = setTimeout(() => setLogoStage(1), 400)
+    const t2 = setTimeout(() => setLogoStage(2), 900)
+    const t3 = setTimeout(() => setLogoStage(3), 1700)
     return () => [t1, t2, t3].forEach(clearTimeout)
   }, [])
 
@@ -143,7 +144,7 @@ export default function HomePage() {
             className="fixed inset-0 z-[90] flex items-center justify-center overflow-hidden bg-[#020306]"
             initial={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 1.1, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
           >
             {/* drifting gold particles */}
             <svg className="absolute inset-0 h-full w-full" viewBox="0 0 1000 1000" aria-hidden>
@@ -217,10 +218,7 @@ export default function HomePage() {
             <Link href="/pricing" className="hover:text-foreground transition">Pricing</Link>
           </div>
           <Link href="/sign-up" className="shrink-0">
-            <GradientButton variant="gold" size="sm" icon={ArrowRight}>
-              <span className="hidden sm:inline">Enter the OS</span>
-              <span className="sm:hidden">Enter</span>
-            </GradientButton>
+            <GradientButton variant="gold" size="sm" icon={ArrowRight}>Start free</GradientButton>
           </Link>
         </div>
       </motion.header>
@@ -230,7 +228,7 @@ export default function HomePage() {
       ========================================================== */}
       <Scene
         id="s2"
-        className="flex min-h-[100svh] items-center py-32"
+        className="flex min-h-[100svh] items-center pb-20 pt-24"
         bg={<>
           <div className="absolute inset-0 bg-gradient-to-b from-[#1B1120] via-[#150E1F] to-[#08060E]" />
           {/* warm horizon */}
@@ -257,15 +255,26 @@ export default function HomePage() {
           <motion.div
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: logoStage === 3 ? 1 : 0, y: logoStage === 3 ? 0 : 24 }}
-            transition={{ delay: 0.6, duration: 0.9 }}
+            transition={{ delay: 0.2, duration: 0.9 }}
           >
             <Chapter n="01" title="Awakening" />
-            <h1 className="mt-8 font-display text-6xl leading-[0.98] md:text-8xl">
+            <h1 className="mt-6 font-display text-6xl leading-[0.98] md:text-7xl md:[@media(min-height:901px)]:text-8xl">
               <span className="text-gold-gradient">Hello.</span><br />
               <span className="italic text-foreground/90">Let’s build your future</span><br />
               <span className="italic text-purple-gradient">together.</span>
             </h1>
-            <div className="mt-10">
+            {/* In plain words for a first-time visitor: what this is, what starting costs, and one button. The line beside the button is
+                freePlanPromise(): it is read from the plan catalog and never suggests the Free plan includes a video interview when it does not. */}
+            <p className="mt-5 max-w-xl text-base leading-relaxed text-foreground/75 sm:text-lg" data-testid="home-plain-intro">
+              Practise interviews on video with a live AI interviewer, check your resume with an ATS-style score, find openings on company career pages and track every application in one place.
+            </p>
+            <div className="mt-6 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-5">
+              <Link href="/sign-up" data-testid="home-hero-start-free" className="shrink-0">
+                <GradientButton variant="gold" size="lg" icon={ArrowRight}>Start free</GradientButton>
+              </Link>
+              <span className="max-w-sm text-sm leading-snug text-foreground/60" data-testid="home-hero-promise">{freePlanPromise()}</span>
+            </div>
+            <div className="mt-6">
               <Narrator text="I’m Nova, your AI Career Coach. I’ve been waiting for you." delay={1.6} />
             </div>
           </motion.div>
@@ -920,7 +929,7 @@ export default function HomePage() {
             className="mt-14"
           >
             <Link href="/sign-up">
-              <GradientButton variant="gold" size="lg" icon={Send}>Enter the OS</GradientButton>
+              <GradientButton variant="gold" size="lg" icon={Send}>Start free</GradientButton>
             </Link>
           </motion.div>
           <motion.div

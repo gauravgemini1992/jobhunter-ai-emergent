@@ -1716,5 +1716,27 @@ section('video interview: the nine interviewers on the screen')
   check(/clip-maker\.mjs/.test(packageScripts['test:interviewer-clips'] || '') && /ingest-clips\.mjs/.test(packageScripts['test:interviewer-clips'] || '') && /test:interviewer-clips/.test(packageScripts['test:avatars'] || ''), 'the recordings\' tests are among the project\'s test commands (test:interviewer-clips, which test:avatars runs)')
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// The first screen of the home page. A first-time visitor has a few seconds: the page must say in plain words what this is, what
+// starting costs, and offer one button, and the opening logo film must not hold the whole page back for long.
+// (tests/e2e/home-hero.spec.js checks the same screen in a real browser at phone, tablet, laptop and desktop sizes.)
+// ---------------------------------------------------------------------------------------------------------------------
+section('home page: the first screen says what this is and offers one button')
+{
+  const homeFirst = code('app/page.jsx') || ''
+  check(homeFirst !== '', 'app/page.jsx can be read')
+  const intro = /<p [^>]*data-testid="home-plain-intro"[^>]*>\s*([\s\S]*?)\s*<\/p>/.exec(homeFirst)
+  check(!!intro, 'home page: a plain sentence under the headline says what the product is (data-testid="home-plain-intro")')
+  const introText = intro ? intro[1] : ''
+  check(/live AI interviewer/.test(introText) && /ATS-style score/.test(introText) && /track every application/.test(introText), 'home page: the plain sentence names the video interview with an AI interviewer, the ATS-style resume score and the application tracker')
+  check(!/free forever|number one|\bbest\b|unlimited|guarantee/i.test(introText), 'home page: the plain sentence makes no ranking, guarantee, "unlimited" or "free forever" claim')
+  check(/<Link href="\/sign-up" data-testid="home-hero-start-free"[^>]*>\s*<GradientButton[^>]*>Start free<\/GradientButton>\s*<\/Link>/.test(homeFirst), 'home page: the first-screen button says "Start free" and goes to /sign-up')
+  check(/<span [^>]*data-testid="home-hero-promise">\{freePlanPromise\(\)\}<\/span>/.test(homeFirst) && /import \{[^}]*\bfreePlanPromise\b[^}]*\} from '@\/packages\/seo\/video-interview'/.test(homeFirst), 'home page: the line beside the button is freePlanPromise(), read from the plan catalog and never typed')
+  check(/<GradientButton variant="gold" size="sm" icon=\{ArrowRight\}>Start free<\/GradientButton>/.test(homeFirst), 'home page: the button in the top bar says "Start free" too')
+  check(!/Enter the OS/.test(homeFirst) && (homeFirst.match(/>Start free<\/GradientButton>/g) || []).length >= 4, 'home page: every sign-up button says "Start free" (top bar, first screen, video interview scene, closing scene), none says "Enter the OS"')
+  const stage3 = /setTimeout\(\(\) => setLogoStage\(3\), (\d+)\)/.exec(homeFirst)
+  check(!!stage3 && Number(stage3[1]) <= 2000, 'home page: the opening logo film ends within two seconds (it covers the whole page until it does)', stage3 ? `it ends at ${stage3[1]} ms` : 'the stage-3 timer was not found')
+}
+
 console.log(`\npolicy-content: ${passed} passed, ${failed} failed${STRICT ? ' (strict)' : ''}`)
 process.exit(failed ? 1 : 0)

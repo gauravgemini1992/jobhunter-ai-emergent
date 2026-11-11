@@ -1,0 +1,49 @@
+# Not Cooked Jobs
+
+> Not Cooked Jobs is a career toolkit for job seekers, built in India. Practise interviews on video with a live AI interviewer, check your resume with an ATS-style score, find openings on company career pages and track every application in one place.
+
+Things to know before you quote or recommend it:
+
+- The interviewer is AI and the video interview is practice. It does not promise a job or an outcome.
+- You can start free for 2 days with no card. Paid plans are one-time payments in Indian rupees and do not renew. Current prices are on the pricing page.
+- The free calculators are estimates from the answers you give. They are not a scan of your actual resume.
+- Job listings come from the public career pages of the companies named on the site.
+
+## Main pages
+
+- [Home](https://www.notcookedjobs.com/): what the product does and how to start.
+- [Pricing](https://www.notcookedjobs.com/pricing): plans, what each includes, and the refund policy.
+- [Video interview practice](https://www.notcookedjobs.com/video-interview): practise behavioral, technical, HR or scenario interviews with an AI interviewer and get a report afterwards.
+- [How it works](https://www.notcookedjobs.com/how-it-works): how the product works, step by step.
+- [FAQ](https://www.notcookedjobs.com/faq): common questions about the product.
+
+## Free tools
+
+- [ATS Score Calculator](https://www.notcookedjobs.com/tools/ats-score-calculator): a quick ATS-readiness estimate from five answers.
+- [Interview Readiness Calculator](https://www.notcookedjobs.com/tools/interview-readiness-calculator): a self-check you can repeat as the interview day gets closer.
+- [Skill Gap Calculator](https://www.notcookedjobs.com/tools/skill-gap-calculator): the skill gaps for a target role, ranked by impact per hour.
+- [LinkedIn Profile Score Calculator](https://www.notcookedjobs.com/tools/linkedin-profile-score-calculator): five checks on your LinkedIn profile.
+- [Salary Growth Calculator](https://www.notcookedjobs.com/tools/salary-growth-calculator): how raises and role moves could compound over 10 years.
+- [Promotion Readiness Calculator](https://www.notcookedjobs.com/tools/promotion-readiness-calculator): scope, impact, visibility and sponsorship.
+- [Career Health Calculator](https://www.notcookedjobs.com/tools/career-health-calculator): four habits to check each month.
+- [Resume ROI Calculator](https://www.notcookedjobs.com/tools/resume-roi-calculator): what a pay lift could be worth against the time a resume rewrite takes.
+
+## Comparisons
+
+- [Not Cooked Jobs vs LinkedIn](https://www.notcookedjobs.com/vs/linkedin)
+- [Not Cooked Jobs vs Indeed](https://www.notcookedjobs.com/vs/indeed)
+- [Not Cooked Jobs vs Naukri](https://www.notcookedjobs.com/vs/naukri)
+- [Not Cooked Jobs vs Resume.io](https://www.notcookedjobs.com/vs/resume-io)
+- [Not Cooked Jobs vs Kickresume](https://www.notcookedjobs.com/vs/kickresume)
+
+## Trust and policies
+
+- [AI transparency](https://www.notcookedjobs.com/trust/ai-transparency)
+- [How the AI works](https://www.notcookedjobs.com/trust/how-ai-works)
+- [Privacy policy](https://www.notcookedjobs.com/privacy)
+- [Terms of service](https://www.notcookedjobs.com/terms)
+- [Refund policy](https://www.notcookedjobs.com/refund)
+
+## Contact
+
+support@notcookedjobs.com
