@@ -25,7 +25,7 @@ fs.mkdirSync(SHOTS_DIR, { recursive: true })
 const CONSENT_KEY = 'ncj_cookie_consent_v1' // packages/ui/consent/CookieConsent.jsx
 
 const ARTICLES = [
-  { slug: 'ats-friendly-resume-format', heading: 'Check your own resume', signedIn: { label: 'Open the ATS check', href: '/ats' }, secondary: { label: 'Try the five-question estimate', href: '/tools/ats-score-calculator' } },
+  { slug: 'ats-friendly-resume-format', heading: 'Check your own resume', signedIn: { label: 'Open the ATS check', href: '/ats' }, secondary: { label: 'Compare your resume to a job posting', href: '/tools/resume-keyword-matcher' } },
   { slug: 'star-method-interview-answers', heading: 'Practise it out loud', signedIn: { label: 'Open the interview page', href: '/interview' }, secondary: { label: 'See how it works', href: '/video-interview' } },
   { slug: 'explain-a-career-gap', heading: 'Plan your next step', signedIn: { label: 'Open your dashboard', href: '/dashboard' }, secondary: { label: 'Browse the career tools', href: '/tools' } },
   { slug: 'why-cinematic-ux-matters', heading: 'See what is inside', signedIn: { label: 'Open your dashboard', href: '/dashboard' }, secondary: { label: 'See how it works', href: '/how-it-works' } },

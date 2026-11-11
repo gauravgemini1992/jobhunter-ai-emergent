@@ -82,7 +82,7 @@ assert(missing.length === 0, `no article links to one that does not exist (${mis
 const toolSlugs = new Set(TOOLS.map((t) => t.slug))
 const exists = (href) => {
   const clean = href.split('#')[0].replace(/^\//, '')
-  if (/^tools\/[^/]+$/.test(clean)) return toolSlugs.has(clean.split('/')[1])
+  if (/^tools\/[^/]+$/.test(clean)) return toolSlugs.has(clean.split('/')[1]) || fs.existsSync(path.join(ROOT, 'app/tools', clean.split('/')[1], 'page.jsx')) // a calculator, or a tool with a page of its own
   return ['app', 'app/(dashboard)', 'app/(auth)'].some((base) => fs.existsSync(path.join(ROOT, base, clean, 'page.jsx')))
 }
 const stepFor = [...new Set(ARTICLES.map((a) => a.category)), 'unknown-category'].map((c) => [c, nextStepFor(c)])

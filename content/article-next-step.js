@@ -19,7 +19,7 @@ const STEPS = {
     heading: 'Check your own resume',
     text: 'The ATS check in Not Cooked Jobs reads your actual resume against a real job description.',
     signedIn: { href: '/ats', label: 'Open the ATS check' },
-    secondary: { href: '/tools/ats-score-calculator', label: 'Try the five-question estimate' },
+    secondary: { href: '/tools/resume-keyword-matcher', label: 'Compare your resume to a job posting' },
   },
   interview: {
     heading: 'Practise it out loud',

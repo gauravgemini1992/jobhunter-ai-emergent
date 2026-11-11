@@ -3,6 +3,7 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { GlobalSearch } from '@/packages/search/GlobalSearch'
 import { ARTICLES, CATEGORIES } from '@/content/articles'
 import { TOOLS } from '@/content/tools'
+import { KEYWORD_MATCHER } from '@/content/keyword-matcher'
 import { AUDIENCES } from '@/content/audiences'
 import { BLUEPRINTS } from '@/content/blueprints'
 import { COMPARISONS } from '@/content/comparisons'
@@ -40,6 +41,7 @@ export default function SearchPage() {
   const items = [
     ...ARTICLES.map(a => ({ kind: 'blog',       kindLabel: CATEGORIES[a.category]?.label || 'Blog',        title: a.title,                  description: a.description, tags: a.tags, href: `/blog/${a.slug}` })),
     ...TOOLS.map(t   => ({ kind: 'tool',       kindLabel: `${t.category} · Tool`,                            title: t.title,                  description: t.tagline,      tags: [],      href: `/tools/${t.slug}` })),
+    { kind: 'tool', kindLabel: `${KEYWORD_MATCHER.category} · Tool`, title: KEYWORD_MATCHER.title, description: KEYWORD_MATCHER.tagline, tags: KEYWORD_MATCHER.keywords, href: `/tools/${KEYWORD_MATCHER.slug}` },
     ...AUDIENCES.map(a => ({ kind: 'use',       kindLabel: 'Use case',                                       title: a.title,                  description: a.lead,         tags: [],      href: `/for/${a.slug}` })),
     ...BLUEPRINTS.map(b => ({ kind: 'blueprint', kindLabel: 'Blueprint',                                     title: b.title,                  description: b.promise,      tags: [],      href: `/blueprints/${b.slug}` })),
     ...COMPARISONS.map(c => ({ kind: 'comparison', kindLabel: 'Comparison',                                  title: `Not Cooked Jobs vs. ${c.them}`, description: c.summary, tags: [], href: `/vs/${c.slug}` })),

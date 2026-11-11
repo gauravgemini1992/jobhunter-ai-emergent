@@ -19,6 +19,7 @@ Things to know before you quote or recommend it:
 
 ## Free tools
 
+- [Resume Keyword Matcher](https://www.notcookedjobs.com/tools/resume-keyword-matcher): paste a resume and a job description to see the skills and tools in the posting that the resume leaves out. It runs in the browser and nothing is uploaded.
 - [ATS Score Calculator](https://www.notcookedjobs.com/tools/ats-score-calculator): a quick ATS-readiness estimate from five answers.
 - [Interview Readiness Calculator](https://www.notcookedjobs.com/tools/interview-readiness-calculator): a self-check you can repeat as the interview day gets closer.
 - [Skill Gap Calculator](https://www.notcookedjobs.com/tools/skill-gap-calculator): the skill gaps for a target role, ranked by impact per hour.

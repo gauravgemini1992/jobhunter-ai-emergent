@@ -448,6 +448,11 @@ export function enumerateSeoUrls(baseUrl = '') {
     for (const t of TOOLS) push(`/tools/${t.slug}`, 0.75)
   } catch (_) {}
   try {
+    // the Resume Keyword Matcher is a page of its own (app/tools/resume-keyword-matcher), not one of the calculators above
+    const { KEYWORD_MATCHER } = require('../../content/keyword-matcher.js')
+    push(`/tools/${KEYWORD_MATCHER.slug}`, 0.8)
+  } catch (_) {}
+  try {
     const { AUDIENCES } = require('../../content/audiences.js')
     for (const a of AUDIENCES) push(`/for/${a.slug}`, 0.65)
   } catch (_) {}

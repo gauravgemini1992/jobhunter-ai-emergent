@@ -16,7 +16,7 @@ export const metadata = {
 
 const CARDS = [
   { icon: BookOpen,   label: 'Blog',            href: '/blog',        text: 'Founder-written essays on careers, AI, resume, and interviews.' },
-  { icon: Calculator, label: 'Career Tools Hub', href: '/tools',       text: 'Eight free calculators — ATS, ROI, Health, Salary, Readiness, and more.' },
+  { icon: Calculator, label: 'Career Tools Hub', href: '/tools',       text: 'A resume keyword matcher and eight free calculators: ATS, ROI, Health, Salary, Readiness, and more.' },
   { icon: Users,      label: 'Use Cases',        href: '/for',         text: 'The OS tuned for students, engineers, PMs, sales, marketing, career switchers.' },
   { icon: Trophy,     label: 'Success Blueprints', href: '/blueprints', text: 'Step-by-step transformations — first job, first promotion, AI transition, leadership.' },
   { icon: Scale,      label: 'Comparisons',      href: '/vs',          text: 'Honest side-by-sides with the tools you already use.' },
