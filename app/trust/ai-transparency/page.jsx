@@ -11,7 +11,7 @@ export default function Page() {
       <h2>What the AI does</h2>
       <ul>
         <li><strong>Resume analysis</strong> — extracts skills, structure, keywords, and scores your resume against a target role.</li>
-        <li><strong>ATS scoring</strong> — deterministic, rule-based scoring against a target job description. Every point is explainable.</li>
+        <li><strong>ATS scoring</strong> — a fixed set of weighted checks on your resume. When you add a job description, part of the score (30 percent) is an AI meaning-match between your resume and that job. Each suggestion shows the points it could add.</li>
         <li><strong>Career roadmap</strong> — composes a 90-day / 6-month / 1-year plan from your profile and goals.</li>
         <li><strong>Interview coaching</strong> — generates questions, evaluates answers across 9 rubrics, and returns coaching feedback.</li>
         <li><strong>Application intelligence</strong> — helps track and prioritise, and suggests follow-up timing.</li>

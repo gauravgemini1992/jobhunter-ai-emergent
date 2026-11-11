@@ -8,9 +8,9 @@ export default function Page() {
     <TrustPageShell eyebrow="How the AI Works" title="The engines" emphasis="under the hood." tone="purple" updated="June 2025">
       <p>The Career OS is a modular AI system. Each capability is a distinct engine with its own inputs, prompts, and evaluation. This page is the map.</p>
       <h2>Resume Intelligence</h2>
-      <p>Ingests your uploaded PDF/DOCX, extracts structure and content, and evaluates skills, format and impact language. Combines LLM analysis with deterministic keyword coverage.</p>
+      <p>Ingests your uploaded PDF/DOCX, extracts structure and content, and evaluates skills, format and impact language. Combines AI analysis with fixed keyword checks.</p>
       <h2>ATS Intelligence</h2>
-      <p>Fully deterministic. Given your resume + a target job description, it emits a 0–100 score plus explainable sub-scores. Every point is traceable to a rule.</p>
+      <p>Given your resume and a target job description, it emits a 0–100 score plus sub-scores. The score comes from a fixed set of weighted checks on your resume; part of it (30 percent) is an AI meaning-match between your resume and that job.</p>
       <h2>Career Intelligence</h2>
       <p>Given your profile and goals, composes a 5-year roadmap, next milestones, and skill gaps. Uses market data + heuristic milestone patterns for the role family.</p>
       <h2>Interview Intelligence</h2>

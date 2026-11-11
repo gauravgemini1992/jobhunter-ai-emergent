@@ -3,8 +3,10 @@ import { notFound } from 'next/navigation'
 import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd, ArticleJsonLd, FAQJsonLd } from '@/packages/seo/JsonLd'
 import { getBySlug, listAll, listRelated, CATEGORIES } from '@/content/articles'
+import { nextStepFor } from '@/content/article-next-step'
 import { Clock, Share2 } from 'lucide-react'
 import { ReadingProgressBar, ArticleToolbar, StickyTOC } from '@/packages/reading/ReadingExperience'
+import { ArticleCta } from './ArticleCta'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -40,6 +42,7 @@ export default async function BlogArticlePage({ params }) {
   const related = listRelated(slug)
   const catLabel = CATEGORIES[a.category]?.label || a.category
   const url = `${BASE}/blog/${a.slug}`
+  const step = nextStepFor(a.category)
 
   return (
     <>
@@ -61,11 +64,17 @@ export default async function BlogArticlePage({ params }) {
         </div>
 
         {(a.sections || []).map((s, i) => (
-          <section key={i} id={`s-${i}`} className="scroll-mt-24">
+          <section key={i} id={`s-${i}`} className="scroll-mt-24 [&_p+p]:mt-4">
             <h2>{s.h2}</h2>
             {(s.body || []).map((p, j) => (<p key={j}>{p}</p>))}
           </section>
         ))}
+
+        <section id="next-step" className="scroll-mt-24">
+          <h2>{step.heading}</h2>
+          <p>{step.text}</p>
+          <ArticleCta step={step} className="mt-4" />
+        </section>
 
         <section>
           <h2>Tools for this essay</h2>

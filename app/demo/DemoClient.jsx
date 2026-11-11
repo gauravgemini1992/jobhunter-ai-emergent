@@ -171,7 +171,7 @@ function AtsScene() {
     <div className="grid gap-6 lg:grid-cols-[auto_1fr]">
       <div className="flex flex-col items-center gap-3">
         <ScoreRing value={92} size={180} thickness={12} color="#F5C97B" />
-        <div className="text-center"><div className="font-display text-lg">ATS Score</div><div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Deterministic · explainable</div></div>
+        <div className="text-center"><div className="font-display text-lg">ATS Score</div><div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">Weighted checks · explainable</div></div>
       </div>
       <div className="grid gap-3 md:grid-cols-2">
         {[
@@ -324,9 +324,9 @@ const SCENES = { dashboard: DashboardScene, resume: ResumeScene, ats: AtsScene, 
 const NARR = {
   dashboard:    { chapter: '01 · Command Center', title: 'Good morning,',       emph: 'Alex.',            n: 'Career Health up 6% this week · 12-day streak · 3 interview follow-ups today', tone: 'gold' },
   resume:       { chapter: '02 · Resume',         title: 'Your resume,',        emph: 'in the light.',    n: 'I see six lines a recruiter would miss. Let’s fix them together.', tone: 'gold' },
-  ats:          { chapter: '03 · ATS',            title: 'ATS score,',          emph: 'decoded.',         n: 'Every score is deterministic — you can see exactly why.', tone: 'gold' },
+  ats:          { chapter: '03 · ATS',            title: 'ATS score,',          emph: 'decoded.',         n: 'Every score comes with a breakdown, so you can see what it came from.', tone: 'gold' },
   career:       { chapter: '04 · Career Path',    title: 'Your 5-year path,',   emph: 'composed.',        n: '92% confidence · 3 skills separate you from Senior PM → VP Product.', tone: 'purple' },
-  interview:    { chapter: '05 · Interview',      title: 'Rehearse until',      emph: 'panels feel easy.',n: 'Nine rubrics, scored deterministically. Every rep counts.', tone: 'purple' },
+  interview:    { chapter: '05 · Interview',      title: 'Rehearse until',      emph: 'panels feel easy.',n: 'A scored report after every interview. Every rep counts.', tone: 'purple' },
   applications: { chapter: '06 · Applications',   title: 'Every application',   emph: 'flows through your OS.', n: '36 in pipeline · 3 interviews live · next follow-up in 2 hours', tone: 'cyan' },
   offers:       { chapter: '07 · Offers',         title: 'Negotiate with',      emph: 'market intelligence.', n: 'This offer is above 75th percentile. Room to push +$25k.', tone: 'gold' },
 }

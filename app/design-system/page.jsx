@@ -112,7 +112,7 @@ export default function DesignSystemPage() {
           <div className="grid md:grid-cols-3 gap-5">
             <CapabilityCard icon={Sparkles} eyebrow="Resume Intelligence" title="Beat any ATS confidently" description="Rule-based + AI reasoning + semantic understanding + recruiter perspective — in one report." cta="Analyse now" />
             <CapabilityCard icon={Target} eyebrow="Career Intelligence" title="See your 2030 self" description="Personalised skill roadmap, salary bands, certifications and gap analysis grounded in your resume." cta="Open roadmap" accent="purple" />
-            <CapabilityCard icon={Users} eyebrow="Interview Intelligence" title="Rehearse until you're ready" description="Deterministic rubric scoring across 9 dimensions plus a coaching LLM that never fabricates numbers." cta="Start mock" />
+            <CapabilityCard icon={Users} eyebrow="Interview Intelligence" title="Rehearse until you're ready" description="A scored report after every practice interview, with what to work on next." cta="Start mock" />
           </div>
         </MotionSection>
 

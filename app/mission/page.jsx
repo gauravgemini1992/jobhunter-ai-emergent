@@ -34,7 +34,7 @@ export default function Page() {
         <ul>
           <li><strong>One shared memory.</strong> Your resume, applications, interviews, and offers all live in one intelligent context.</li>
           <li><strong>Explainable recommendations.</strong> Every AI suggestion includes a “why”. No black boxes.</li>
-          <li><strong>Deterministic where it matters.</strong> ATS scoring is a rule set, not a guess.</li>
+          <li><strong>A score you can read.</strong> The ATS score comes from weighted checks, and each suggestion shows the points it could add.</li>
           <li><strong>Start free.</strong> Paid plans from {FROM_PRICE} a month. Early Members shape the roadmap.</li>
         </ul>
         <h2>Who this is for</h2>

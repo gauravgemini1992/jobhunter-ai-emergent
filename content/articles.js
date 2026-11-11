@@ -1,6 +1,10 @@
 // v4.0.0 — Content registry. Single source of truth for Blog, Guides, RSS, OG images,
 // social snippets, newsletter hooks. One article → many surfaces (SEO + LinkedIn + X + Newsletter).
 // No CMS. Git-versioned, editable in-repo.
+//
+// The practical guides (interview answers, resume format, career gaps and so on) are in content/articles-guides.js and are added to ARTICLES
+// at the bottom of the list, so everything that reads ARTICLES (the blog, the sitemap, the feed, the share cards) picks them up.
+import { GUIDE_ARTICLES } from './articles-guides.js'
 
 export const CATEGORIES = {
   careers:    { label: 'Careers',        color: 'gold',   description: 'Career strategy, transitions, growth.' },
@@ -37,7 +41,7 @@ export const ARTICLES = [
         'And it should expose a coherent interface — one narrative, cinematic on purpose, so that every screen belongs to the same story.',
       ]},
       { h2: 'Six engines, one memory', body: [
-        'Resume Intelligence parses, edits, and rewrites. ATS Scoring is deterministic — a rule set, not a guess. Career Intelligence builds a roadmap and tracks it. Interview Studio rehearses with structured feedback. Application Intelligence turns your job hunt into data. Offer Intelligence compares, negotiates, decides.',
+        'Resume Intelligence parses, edits, and rewrites. ATS Scoring is built on weighted checks you can see, plus an AI meaning-match to the job description when you add one. Career Intelligence builds a roadmap and tracks it. Interview Studio rehearses with structured feedback. Application Intelligence turns your job hunt into data. Offer Intelligence compares, negotiates, decides.',
         'They all share one memory. When the Copilot opens, it already knows your resume, your target role, your interview history, and your active offers. No re-context. No repetition.',
       ]},
       { h2: 'What we won\'t build', body: [
@@ -52,7 +56,7 @@ export const ARTICLES = [
     ],
     faqs: [
       { q: 'Is Not Cooked Jobs another resume tool?', a: 'No. It\'s an AI Career Operating System — six engines that share one memory. Resume is just one of them.' },
-      { q: 'How is scoring calculated?', a: 'ATS scoring is deterministic — every point traces to a rule. AI recommendations always include a “why”.' },
+      { q: 'How is scoring calculated?', a: 'The ATS score comes from a fixed set of weighted checks on your resume. When you add a job description, part of the score is an AI meaning-match between your resume and that job. Each suggestion shows the points it could add.' },
       { q: 'Is my data used to train models?', a: 'No. Never. See our AI Transparency page for the full policy.' },
     ],
     related: ['how-ats-really-works', 'rehearsal-beats-intuition', 'why-cinematic-ux-matters'],
@@ -71,54 +75,54 @@ export const ARTICLES = [
     slug: 'how-ats-really-works',
     title: 'How ATS Actually Works — Scoring, Explained',
     seoTitle: 'How ATS Actually Works, Explained',
-    description: 'Most \'ATS checkers\' are guesses. Ours is a rule set. Here\'s how ATS scoring works, and why it matters.',
+    description: 'What an applicant tracking system does with your resume, six things worth checking in order, and why a resume score is only a guide.',
     category: 'resume',
     tags: ['ats', 'resume', 'scoring', 'explainable ai'],
     publishedAt: '2026-08-14',
-    updatedAt:   '2026-08-14',
-    readMinutes: 5,
+    updatedAt:   '2026-11-11',
+    readMinutes: 4,
     author: 'The Not Cooked Jobs Team',
     hero: { eyebrow: 'Resume · ATS', title: 'How ATS', emphasis: 'actually works.', tone: 'gold' },
     sections: [
       { h2: 'ATS is not a mystery', body: [
         'Applicant Tracking Systems (ATS) sound scary because most articles about them are vague. “Use keywords.” “Avoid tables.” “Don\'t use headers.” Great — but why?',
-        'The truth: ATS is boring software. It parses text. It matches keywords. It ranks. That\'s it. What makes it feel opaque is that most tools score you with an AI guess instead of the actual rule set.',
+        'The plain version: an ATS is software that collects applications, reads the text of each resume into fields, and lets recruiters search and filter them. It feels opaque because every employer sets theirs up differently, and nobody outside publishes the settings.',
       ]},
-      { h2: 'Deterministic vs guessed scoring', body: [
-        'A deterministic score is reproducible. Same resume + same job description = same score, every time. Every lost point traces to a specific rule.',
-        'A guessed score is not reproducible. Two runs give different numbers. You can\'t improve what you can\'t trace.',
-        'We use deterministic scoring because your career deserves better than a slot machine.',
+      { h2: 'A visible score and a guessed score', body: [
+        'Resume checkers score in two broad ways. A score built from weighted checks adds up things you can see: keywords found, sections present, formatting that reads cleanly, achievements that carry numbers. When it drops, you can find the check that moved.',
+        'A guessed score is one number from a model with no visible working. It is hard to know what to fix, and two runs can disagree.',
+        'Some tools combine the two: fixed checks plus an AI meaning-match against a job description. That is a fair design as long as the breakdown is shown. The ATS check in Not Cooked Jobs works this way: a fixed set of weighted checks on your resume and, when you add a job description, an AI meaning-match between your resume and that job. Whichever tool you use, look for the breakdown, not just the number.',
       ]},
-      { h2: 'The six rule families', body: [
-        '1. Parseability — can the ATS read your file cleanly?',
-        '2. Keyword coverage — do your terms match the JD, in the right sections?',
-        '3. Section structure — does the ATS find the sections it expects?',
-        '4. Skills fidelity — do your skills appear with context, not just as a list?',
+      { h2: 'Six things worth checking', body: [
+        '1. Parseability — can software read your file cleanly?',
+        '2. Keyword coverage — do your terms match the job description, in the right sections?',
+        '3. Section structure — are the sections a system expects easy to find?',
+        '4. Skills in context — do your skills appear in bullets, not just in a list?',
         '5. Metric density — do accomplishments carry numbers?',
-        '6. Recency & relevance — is the most relevant work weighted highest?',
+        '6. Recency and relevance — is your most relevant work easy to see first?',
       ]},
       { h2: 'How to optimise, in order', body: [
         'Fix parseability first — no images-of-text, no exotic fonts, no columns that break.',
-        'Then close keyword gaps — pull them from the JD, land them in the right section.',
+        'Then close keyword gaps — pull them from the job description and place them where they are true for you.',
         'Then tighten metrics — numbers beat adjectives every time.',
-        'Then re-score. If your rewrite scored lower, you know exactly which rule broke.',
+        'Then check again. If the score drops after a change, look at the breakdown to see which check moved, and undo the change if it did not help.',
       ]},
     ],
     faqs: [
-      { q: 'Do I need to stuff keywords?', a: 'No. Keyword stuffing hurts — duplicate hits are capped, and the ATS penalises unnatural density.' },
-      { q: 'Is 100% the goal?', a: 'No. A well-optimised resume typically scores 82–94. Above 95 usually means you\'re over-fitting to one JD.' },
+      { q: 'Do I need to stuff keywords?', a: 'No. Repeating a term to inflate a count reads badly to a recruiter and can count against you. Use the employer\'s words where they are true for you, in natural sentences.' },
+      { q: 'Is 100% the goal?', a: 'No. There is no official pass mark, because every employer\'s system works differently. Use a score to decide what to fix first, not as a pass or fail.' },
       { q: 'Does formatting matter more than content?', a: 'Only if the formatting is broken. Once it\'s parseable, content dominates.' },
     ],
-    related: ['the-career-operating-system', 'rehearsal-beats-intuition'],
+    related: ['the-career-operating-system', 'ats-friendly-resume-format', 'job-description-keywords-for-resume'],
     social: {
-      linkedin: 'Most ATS “score checkers” are AI guesses. Two runs → two scores. You can\'t improve what you can\'t trace.\n\nHere\'s how deterministic ATS scoring works — same input, same output, every rule traceable. Six rule families. In this order.',
-      x:        '🧵 Most ATS checkers are guesses.\n\nWe use deterministic scoring — same resume, same JD, same score, every time.\n\n6 rule families:\n1. Parseability\n2. Keywords\n3. Sections\n4. Skills fidelity\n5. Metrics\n6. Recency',
-      threads:  'ATS is not a mystery. It\'s boring software with 6 rule families. Fix parseability first.',
+      linkedin: 'An ATS is boring software: it reads your resume into fields and lets recruiters search them. Whatever score a checker gives you, look for the breakdown, not just the number.\n\nSix things to check, in this order, in the guide.',
+      x:        'An ATS is software that reads your resume into fields. Six things to check, in order: parseability, keywords, sections, skills in context, numbers, recency. Look for the breakdown, not just the score.',
+      threads:  'ATS is not a mystery. It is software that reads your resume into fields. Fix parseability first.',
     },
     newsletter: {
       subject: 'How ATS actually works',
-      preheader: 'Deterministic scoring, explained.',
-      hook: 'Most \'ATS checkers\' are guesses. Two runs, two scores. Here\'s the deterministic version — same input, same output, every rule traceable.',
+      preheader: 'Six things to check, in order.',
+      hook: 'An ATS reads your resume into fields. Here are six things to check, in order, and why the breakdown matters more than the number.',
     },
   },
   {
@@ -160,7 +164,7 @@ export const ARTICLES = [
       { q: 'How many questions do I need?', a: 'Fewer than you think. 30 well-rehearsed questions beat 200 skimmed ones.' },
       { q: 'Does the Interview Studio replace a coach?', a: 'No — it\'s a rehearsal room. Coaches teach. The Studio drills.' },
     ],
-    related: ['how-ats-really-works', 'the-career-operating-system'],
+    related: ['star-method-interview-answers', 'video-interview-preparation-checklist', 'how-ats-really-works', 'the-career-operating-system'],
     social: {
       linkedin: 'Most people “practise” interviews by re-reading questions. That\'s memorisation, not rehearsal.\n\nHere\'s the 20-minute method that moves the needle — speak out loud, score against 3 rubrics, iterate.\n\nStructure. Specificity. Closing. The rubrics matter more than the words.',
       x:        '🧵 Re-reading interview questions is memorisation, not rehearsal.\n\nThe 20-minute method:\n• 0–5m: 1 Q, 60s answer aloud\n• 5–10m: score on structure / specificity / closing\n• 10–15m: same Q, again, fix one rubric\n• 15–20m: net-new Q',
@@ -249,7 +253,7 @@ export const ARTICLES = [
       { q: 'What if they say the offer is final?', a: 'Ask what would need to be true for it to move. If nothing would move it, ask about the non-cash levers.' },
       { q: 'Will negotiating cost me the offer?', a: 'Almost never. What kills offers is disrespect — not negotiation.' },
     ],
-    related: ['rehearsal-beats-intuition', 'the-career-operating-system'],
+    related: ['salary-expectations-interview-answer', 'rehearsal-beats-intuition', 'the-career-operating-system'],
     social: {
       linkedin: 'Most candidates negotiate once, badly. Here\'s a 5-move playbook that reliably moves the number without burning the relationship.\n\n1. Anchor with a range\n2. Sell the joint outcome\n3. Negotiate the whole envelope\n4. Use the silence\n5. Close with a decision',
       x:        '🧵 5 negotiation moves that actually move the number:\n\n1. Anchor with a range, not a number\n2. “What would help me do my best work here”\n3. Negotiate the whole envelope\n4. Use the silence\n5. Close fast — decisions build goodwill',
@@ -303,6 +307,7 @@ export const ARTICLES = [
       hook: 'Your first 90 days set the ceiling for the next 900. Here\'s the playbook we run with every Early Member.',
     },
   },
+  ...GUIDE_ARTICLES,
 ]
 
 // Helpers

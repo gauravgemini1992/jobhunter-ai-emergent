@@ -7,7 +7,7 @@ import { CheckCircle2 } from 'lucide-react'
 export const metadata = { title: 'Create your account' }
 
 const PROMISES = [
-  'An ATS-style resume score that shows how every point was earned',
+  'An ATS-style resume score with a breakdown of what it came from',
   'Personalised 5-year roadmap built by AI, refined by you',
   'Voice-mock interviews scored across 9 rubrics',
   'Applications, offers, salary intelligence — in one OS',

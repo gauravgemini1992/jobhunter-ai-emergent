@@ -24,7 +24,7 @@ const RELEASES = [
   ] },
   { version: 'v4.0.0', date: '2026-08-14', title: 'Marketing Content & Growth Engine', highlights: [
     'MDX-approach content registry powering /blog, /guides, /knowledge, /ai-resources',
-    'Career Tools Hub (8 deterministic calculators)',
+    'Career Tools Hub (8 calculators)',
     '11 Use Case pages, 6 Success Blueprints, 5 factual Comparison pages',
     'Not Cooked Jobs Academy — 10 program landings',
     'Dynamic OG image renderer + RSS feed',

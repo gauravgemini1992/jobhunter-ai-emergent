@@ -12,7 +12,7 @@ export const COMPARISONS = [
     grid: [
       ['Primary purpose',       'Professional network + job board',        'AI Career OS — resume, ATS, jobs, interviews, offers'],
       ['Resume intelligence',   'Basic profile fields',                    'Full parsing, editing, rewriting, versioning'],
-      ['ATS scoring',           'Not offered',                             'Deterministic rule-set scoring per JD'],
+      ['ATS scoring',           'Not offered',                             'Weighted checks per job description'],
       ['Interview prep',        'Not offered',                             'Structured mock interviews + scoring rubrics'],
       ['Offer intelligence',    'Not offered',                             'Side-by-side comparison + negotiation scripts'],
       ['Pricing',               'Free (with paid tiers)',                  OUR_PRICING],
@@ -26,7 +26,7 @@ export const COMPARISONS = [
     grid: [
       ['Primary purpose',       'Job aggregator + resume storage',         'AI Career OS across six engines'],
       ['Job discovery',         'Very large, aggregated',                  'Curated + intelligent match'],
-      ['ATS scoring',           'Basic keyword hints',                     'Deterministic multi-rule scoring'],
+      ['ATS scoring',           'Basic keyword hints',                     'Weighted multi-check scoring'],
       ['Interview prep',        'Static articles',                         'Structured mock rehearsal + coach'],
       ['Offer intelligence',    'Not offered',                             'Compare, negotiate, decide'],
       ['Data usage',            'Sold to employers',                       'Never sold, never used for training'],
@@ -38,7 +38,7 @@ export const COMPARISONS = [
     summary: 'Naukri is India’s largest job portal. Not Cooked Jobs is a global AI Career OS with deep India tuning.',
     grid: [
       ['Primary purpose',       'India job portal',                        'AI Career OS (India + global)'],
-      ['ATS scoring',           'Basic score',                             'Deterministic multi-rule score with a why for every point'],
+      ['ATS scoring',           'Basic score',                             'Weighted checks, with the points each suggestion could add'],
       ['Interview prep',        'Course marketplace',                      'Structured rehearsal + scoring rubrics'],
       ['Salary intelligence',   'Aggregated ranges',                       'Role + geography + level total-comp modelling'],
       ['Career roadmap',        'Not offered',                             'AI roadmap tuned to your target'],
@@ -52,7 +52,7 @@ export const COMPARISONS = [
     grid: [
       ['Primary purpose',       'Resume builder (templates)',              'Six-engine Career OS'],
       ['Templates',             'Extensive template library',              'Cinematic templates + AI rewrite'],
-      ['ATS scoring',           'Basic checker',                           'Deterministic rule set, traceable'],
+      ['ATS scoring',           'Basic checker',                           'Weighted checks, with a breakdown'],
       ['Interview prep',        'Not offered',                             'Structured rehearsal'],
       ['Offer intelligence',    'Not offered',                             'Compare, negotiate, decide'],
       ['Pricing',               'Freemium + subscription',                 OUR_PRICING],
@@ -65,7 +65,7 @@ export const COMPARISONS = [
     grid: [
       ['Primary purpose',       'Resume + cover letter builder',           'Six-engine Career OS'],
       ['AI writing',            'Bullet generator',                        'Explainable AI with a why for every suggestion'],
-      ['ATS scoring',           'Basic checker',                           'Deterministic rule set'],
+      ['ATS scoring',           'Basic checker',                           'Weighted checks'],
       ['Interview prep',        'Not offered',                             'Structured rehearsal + scoring rubrics'],
       ['Offer intelligence',    'Not offered',                             'Compare, negotiate, decide'],
       ['Pricing',               'Freemium + subscription',                 OUR_PRICING],

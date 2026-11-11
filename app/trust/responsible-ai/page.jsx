@@ -12,7 +12,7 @@ export default function Page() {
       <p>We do not use protected characteristics (age, gender, race, disability) as inputs to scoring. Our resume and ATS engines score against skills, structure, and target-role keywords — nothing else. We audit outputs for demographic drift and publish results on the Trust Center.</p>
 
       <h2>Transparency</h2>
-      <p>Every AI response includes a <strong>why</strong> footer with the model used and the primary signals. Deterministic scoring engines expose full sub-scores. See our <a href="/trust/ai-transparency">AI Transparency</a> page for the full model list.</p>
+      <p>Every AI response includes a <strong>why</strong> footer with the model used and the primary signals. Scoring engines show their sub-scores. See our <a href="/trust/ai-transparency">AI Transparency</a> page for the full model list.</p>
 
       <h2>Human agency</h2>
       <p>Every AI action is opt-in. Every generated artefact is editable. You can override any score, dismiss any recommendation, and ask us to export or erase your data by email; the <a href="/privacy#your-rights">Privacy Policy</a> explains how.</p>

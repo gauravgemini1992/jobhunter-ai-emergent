@@ -18,7 +18,7 @@ const FAQ = [
   { q: 'What data do you collect?',                                  a: `Your resume, applications, offers, interview sessions and career profile. See our Privacy Policy and Data Retention page. To get a copy of your data or have it deleted, email ${emails.privacy} from the address on your account. We reply within ${policy.privacyRequestReplyDays} days.` },
   { q: 'Do you train third-party AI models on my data?',             a: 'No. We do not use your resume, job descriptions or interview answers to train or fine-tune AI models.' },
   { q: 'Which AI models do you use?',                                a: 'We route to leading commercial models depending on task and cost — see Trust Center → How the AI Works.' },
-  { q: 'How does the ATS score work?',                               a: 'Fully deterministic. Given your resume + a target job description, our rule engine emits a 0–100 score with explainable sub-scores.' },
+  { q: 'How does the ATS score work?',                               a: 'The score comes from a fixed set of weighted checks on your resume: keywords, skills, experience, formatting, grammar and achievements. When you add a job description, part of the score (30 percent) is an AI meaning-match between your resume and that job.' },
   { q: 'Can I use my own AI provider or key?',                       a: 'You can choose your default AI provider under Settings → AI Provider. Using your own API key is not supported.' },
   { q: 'Do you offer video interviews?',                             a: videoOfferAnswer() },
   { q: 'What is an Early Member?',                                 a: 'A permanent recognition for early users, with early access to new features and a direct say in the roadmap.' },

@@ -30,7 +30,7 @@ export default function Page() {
           <li><strong>One narrative.</strong> Every screen belongs to the same story.</li>
           <li><strong>Cinematic, not decorative.</strong> Motion earns its place by carrying meaning.</li>
           <li><strong>Explainable everywhere.</strong> AI without a “why” is a black box, not a coach.</li>
-          <li><strong>Deterministic where it matters.</strong> Scoring must be reproducible.</li>
+          <li><strong>A score you can read.</strong> A score should show what it came from.</li>
         </ul>
         <h2>Chapter 5 — The early days</h2>
         <p>We kept the free plan small on purpose, a taste of the resume tools, and put our effort into the paid plans. Early Members who tell us what to build next shape the roadmap. That’s the fair trade for a system that will hold your career for years.</p>
