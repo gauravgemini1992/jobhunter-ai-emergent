@@ -112,6 +112,8 @@ const PUBLIC = [
   'app/why/page.jsx', 'app/demo/DemoClient.jsx', 'app/trust/ai-transparency/page.jsx', 'app/trust/how-ai-works/page.jsx',
   'app/trust/responsible-ai/page.jsx', 'app/faq/page.jsx', 'app/changelog/page.jsx', 'app/design-system/page.jsx',
   'app/(auth)/sign-up/[[...sign-up]]/page.jsx', 'public/llms.txt',
+  // the first-login tour and the Cmd/Ctrl+K search hints describe the ATS score to every new member, so they follow the same wording
+  'packages/ui/onboarding/BootSequence.jsx', 'packages/ui/copilot/Spotlight.jsx',
 ]
 for (const f of PUBLIC) {
   const src = read(f)

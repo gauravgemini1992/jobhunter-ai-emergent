@@ -39,7 +39,7 @@ const STEPS = [
   {
     icon: Shield,          chapter: '03 · ATS',
     title: 'ATS scanner,',        emph: 'running.',
-    narrate: 'Deterministic. Every ATS point traces back to a rule you can see. No black boxes.',
+    narrate: 'Clear checks, plus an AI meaning-match when you add a job description. I explain the score.',
     tone: 'gold',
     visual: 'ats',
   },
@@ -53,7 +53,7 @@ const STEPS = [
   {
     icon: MessageSquare,   chapter: '05 · Interview Studio',
     title: 'Interview Studio,',   emph: 'warm.',
-    narrate: 'Rehearse. Nine rubrics, scored deterministically. Every rep counts — nothing is wasted.',
+    narrate: 'Rehearse. Nine criteria score each answer, and I explain them. Every rep counts.',
     tone: 'purple',
     visual: 'interview',
   },

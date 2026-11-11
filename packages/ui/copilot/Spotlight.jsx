@@ -15,7 +15,7 @@ import {
 const ROUTES = [
   { grp: 'My Career',   label: 'Command Center',      hint: 'Career Health + daily brief',        href: '/dashboard',    icon: LayoutDashboard, keys: ['dashboard','home','my dashboard','command'] },
   { grp: 'My Career',   label: 'Resume',              hint: 'Upload, analyse, improve',           href: '/resume',       icon: FileText,        keys: ['resume','cv','my resume'] },
-  { grp: 'My Career',   label: 'ATS Intelligence',    hint: 'Deterministic ATS scoring',          href: '/ats',          icon: Shield,          keys: ['ats','my ats','ats score','optimize'] },
+  { grp: 'My Career',   label: 'ATS Intelligence',    hint: 'ATS score and job-specific gaps',     href: '/ats',          icon: Shield,          keys: ['ats','my ats','ats score','optimize'] },
   { grp: 'My Career',   label: 'Ask Nova',            hint: 'Your AI career OS',                  href: '/dashboard?open=nova',  icon: Sparkles,        keys: ['nova','ask nova','copilot','coach','ai coach','my coach','assistant'] },
   { grp: 'My Career',   label: 'Career Roadmap',      hint: 'Your 90-day / 6-mo / 1-yr plan',     href: '/roadmap',      icon: Compass,         keys: ['roadmap','my roadmap','career path','plan'] },
   { grp: 'My Career',   label: 'Interview Studio',    hint: 'Rehearse with the AI panel',         href: '/interview',    icon: MessageSquare,   keys: ['interview','mock','my interviews','practice'] },
