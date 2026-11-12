@@ -297,7 +297,31 @@ ENV HOSTNAME=0.0.0.0
 #    the `ingestion heap` line). Nothing else calls gc(): the memory guard's own
 #    call is switched off in the service (gc: null). COMPANY_SOURCE_POST_PULL_GC=off
 #    skips the collection without a code change.
-ENV MALLOC_ARENA_MAX=2
+#  * MALLOC_MMAP_THRESHOLD_=65536 / MALLOC_TRIM_THRESHOLD_=131072 (Nov 2026):
+#    MALLOC_ARENA_MAX stopped the kills, but the resting RSS still sticks. On
+#    12 Nov the hourly `ingestion memory` line showed the process keeping about
+#    330MB between runs while heapUsed stayed near 158MB, and after the 18:00
+#    run the container stayed at 325MB instead of dropping to about 278MB as it
+#    had after the 17:00 run; the memory guard (soft ceiling 358MB) then slowed
+#    that run 42 times and 66 of 213 boards missed the 255s run deadline.
+#    Likely cause (glibc behaviour): the first time a large mmap'd block is
+#    freed, glibc raises its mmap threshold (up to 32MB), and from then on
+#    multi-MB response buffers are carved out of the arena heap, which
+#    fragments and is rarely handed back. Setting both thresholds explicitly
+#    switches that dynamic adjustment off: blocks of 64KB and up stay mmap'd
+#    and go back to the OS the moment they are freed. Offline replay (TLS +
+#    gzip, 240 boards x 5 consecutive runs, Node 22, one CPU, 150MB of ballast
+#    standing in for Next.js, global.gc() after each run): resting RSS after a
+#    run 346-362MB and ratcheting up about 4MB per run with MALLOC_ARENA_MAX=2
+#    alone, against 320-327MB and nearly flat (about +1MB per run) with these
+#    thresholds; peak 354-371MB against 344-349MB; same wall time (24-29s).
+#    Thresholds of 32KB/64KB were no better (326-331MB). LD_PRELOAD=libjemalloc
+#    gave 284-292MB resting but no lower peak and adds a native dependency, so
+#    it is not used. Nothing in the code depends on these variables: removing
+#    them restores the old behaviour.
+ENV MALLOC_ARENA_MAX=2 \
+    MALLOC_MMAP_THRESHOLD_=65536 \
+    MALLOC_TRIM_THRESHOLD_=131072
 
 # Next.js standalone output writes server.js at the project root.
 CMD ["node", "--max-old-space-size=256", "--expose-gc", "server.js"]
