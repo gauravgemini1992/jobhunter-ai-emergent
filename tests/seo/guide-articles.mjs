@@ -38,8 +38,11 @@ const EXPECTED = [
   'tell-me-about-yourself-answer', 'star-method-interview-answers', 'ats-friendly-resume-format', 'job-description-keywords-for-resume',
   'video-interview-preparation-checklist', 'salary-expectations-interview-answer', 'why-are-you-leaving-your-job-answer',
   'explain-a-career-gap', 'interview-follow-up-email',
+  // 12 Nov second batch
+  'strengths-and-weaknesses-interview-answer', 'why-should-we-hire-you-answer', 'where-do-you-see-yourself-in-five-years',
+  'fresher-resume-format', 'resignation-letter-and-notice-period', 'questions-to-ask-the-interviewer',
 ]
-assert(GUIDE_ARTICLES.length === EXPECTED.length && EXPECTED.every((s) => GUIDE_ARTICLES.some((g) => g.slug === s)), `the nine guides are all there (${GUIDE_ARTICLES.length})`)
+assert(GUIDE_ARTICLES.length === EXPECTED.length && EXPECTED.every((s) => GUIDE_ARTICLES.some((g) => g.slug === s)), `the fifteen guides are all there (${GUIDE_ARTICLES.length})`)
 assert(EXPECTED.every((s) => getBySlug(s)), 'every guide is in ARTICLES, so the blog, the sitemap and the feed read it')
 const slugs = ARTICLES.map((a) => a.slug)
 assert(new Set(slugs).size === slugs.length, `every article slug is unique (${slugs.length} articles)`)
