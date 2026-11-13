@@ -60,7 +60,7 @@ export default function OverviewPage() {
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2"><Brain className="w-4 h-4 text-purple-400" /><div className="text-sm font-semibold">AI Health · 7d</div></div>
-            <Link href="/admin/ai-usage" className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
+            <Link href="/admin/ai-usage" prefetch={false} className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
           </div>
           <div className="text-3xl font-semibold">{ai.calls_7d?.toLocaleString?.() ?? 0}</div>
           <div className="text-[11px] text-muted-foreground">Total AI calls</div>
@@ -73,7 +73,7 @@ export default function OverviewPage() {
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2"><ThumbsUp className="w-4 h-4 text-emerald-400" /><div className="text-sm font-semibold">User Approval · 30d</div></div>
-            <Link href="/admin/feedback" className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
+            <Link href="/admin/feedback" prefetch={false} className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
           </div>
           <div className="text-3xl font-semibold">{fb.approval_pct != null ? `${fb.approval_pct}%` : '—'}</div>
           <div className="text-[11px] text-muted-foreground">Positive ratio</div>
@@ -86,7 +86,7 @@ export default function OverviewPage() {
         <GlassCard className="p-5">
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-2"><Bug className="w-4 h-4 text-red-400" /><div className="text-sm font-semibold">Errors · 24h</div></div>
-            <Link href="/admin/errors" className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
+            <Link href="/admin/errors" prefetch={false} className="text-[11px] text-purple-400 hover:underline flex items-center gap-1">Details <ArrowRight className="w-3 h-3" /></Link>
           </div>
           <div className="text-3xl font-semibold">{errs.total_24h ?? 0}</div>
           <div className="text-[11px] text-muted-foreground">{errs.distinct_24h ?? 0} distinct messages</div>

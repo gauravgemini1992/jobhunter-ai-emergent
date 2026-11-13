@@ -137,7 +137,7 @@ export default function LaunchDashboardPage() {
           <div className="text-[10px] uppercase tracking-[0.28em] text-primary">Marketing surfaces</div>
           <div className="mt-4 grid grid-cols-2 gap-3">
             {ASSETS.map((a) => (
-              <Link key={a.href} href={a.href} className="flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] p-3 hover:border-primary/40 transition">
+              <Link key={a.href} href={a.href} prefetch={false} className="flex items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.03] p-3 hover:border-primary/40 transition">
                 <div className="grid h-9 w-9 place-items-center rounded-xl border border-primary/25 bg-primary/10"><a.icon className="h-4 w-4 text-primary" /></div>
                 <div className="text-[12px] font-medium">{a.label}</div>
               </Link>

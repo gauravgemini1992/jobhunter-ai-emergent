@@ -63,7 +63,7 @@ export function BetaOpsClient() {
         emphasis="Control."
         narrator={loading ? 'Composing operations feed…' : `${ov.users ?? 0} users · ${ov.active_today ?? 0} active today · Career Health avg ${data.health?.average ?? '—'}`}
         tone="gold"
-        actions={<Link href="/admin" className="inline-flex items-center gap-1.5 rounded-full glass border-primary/25 px-3 py-1.5 text-[11px] uppercase tracking-[0.22em] text-primary hover:border-primary/50 transition">Admin →</Link>}
+        actions={<Link href="/admin" prefetch={false} className="inline-flex items-center gap-1.5 rounded-full glass border-primary/25 px-3 py-1.5 text-[11px] uppercase tracking-[0.22em] text-primary hover:border-primary/50 transition">Admin →</Link>}
       />
 
       {/* Row 1 — core user KPIs */}

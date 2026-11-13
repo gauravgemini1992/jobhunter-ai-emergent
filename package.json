@@ -156,6 +156,7 @@
         "test:admin-config-pages": "node --import ./scripts/lib/register-at-alias.mjs tests/admin/config-pages.mjs",
         "test:admin-apply-activity": "node --import ./scripts/lib/register-at-alias.mjs tests/admin/apply-activity.mjs",
         "test:admin-pages-data": "node --import ./scripts/lib/register-at-alias.mjs tests/admin/admin-pages-data.test.mjs",
+        "test:admin-nav-no-prefetch": "node tests/admin/nav-no-prefetch.mjs",
         "test:security-admin-config-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/admin-config-ownership.mjs",
         "test:interview-readiness": "node --import ./scripts/lib/register-at-alias.mjs tests/interview/readiness-improvement-plan.mjs",
         "test:security-interview-readiness-ownership": "node --import ./scripts/lib/register-at-alias.mjs tests/security/interview-readiness-ownership.mjs",

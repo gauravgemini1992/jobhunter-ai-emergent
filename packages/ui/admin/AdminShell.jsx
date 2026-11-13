@@ -38,6 +38,11 @@ export const ADMIN_NAV = [
   { key: 'settings',    label: 'Settings',        icon: Settings,        href: '/admin/settings' },
 ]
 
+// No prefetch on the menu links (prefetch={false} below). Every admin section is its own page that the server draws per request, behind the admin
+// check, and Next prefetches each link as soon as the menu is on screen: one visit to /admin/analytics on 13 Nov asked for 21 other admin sections
+// within four seconds. Each one loads that section into the server (about 1 MB of memory it never gives back, which is what lifted the server's
+// memory between the 07:00 and 08:00 job pulls) and runs the admin check again. The sections are opened one at a time, so they load on click.
+// Every other link in the admin area says the same; tests/admin/nav-no-prefetch.mjs checks all of them.
 export function AdminShell({ children, userEmail }) {
   const pathname = usePathname() || ''
   return (
@@ -59,7 +64,7 @@ export function AdminShell({ children, userEmail }) {
               const Icon = item.icon
               const active = isAdminNavActive(pathname, item.href)
               return (
-                <Link key={item.key} href={item.href}>
+                <Link key={item.key} href={item.href} prefetch={false}>
                   <div className={cn('relative flex items-center gap-2 px-3 py-2 rounded-2xl text-sm transition-colors',
                     active ? 'bg-purple-500/15 text-purple-200' : 'text-muted-foreground hover:text-foreground hover:bg-white/5')}>
                     {active && <motion.div layoutId="admin-nav-pill" className="absolute inset-0 rounded-2xl bg-purple-500/10 border border-purple-500/30" />}
