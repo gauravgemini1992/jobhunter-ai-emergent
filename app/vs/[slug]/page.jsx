@@ -3,6 +3,8 @@ import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { getComparison, COMPARISONS } from '@/content/comparisons'
 import Link from 'next/link'
+import { RelatedLinks } from '@/packages/seo/RelatedLinks'
+import { relatedInRing } from '@/packages/seo/related-ring'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -28,6 +30,7 @@ export async function generateMetadata({ params }) {
 export default async function Page({ params }) {
   const { slug } = await params
   const c = getComparison(slug); if (!c) notFound()
+  const related = relatedInRing(COMPARISONS, c.slug).map((x) => ({ href: `/vs/${x.slug}`, label: `Not Cooked Jobs vs. ${x.them}` }))
   return (
     <>
       <OrganizationJsonLd />
@@ -58,6 +61,7 @@ export default async function Page({ params }) {
         <p>{c.verdict}</p>
         <h2>Try it</h2>
         <p><Link href="/demo">Live demo</Link> · <Link href="/pricing">Pricing</Link> · <Link href="/how-it-works">How the OS works</Link></p>
+        <RelatedLinks heading="Other comparisons" items={related} />
       </MarketingPageShell>
     </>
   )

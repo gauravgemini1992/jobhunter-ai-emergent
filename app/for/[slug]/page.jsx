@@ -4,6 +4,8 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { getAudience, AUDIENCES } from '@/content/audiences'
 import Link from 'next/link'
 import { fitTitle } from '@/packages/seo/title'
+import { RelatedLinks } from '@/packages/seo/RelatedLinks'
+import { relatedInRing } from '@/packages/seo/related-ring'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -30,6 +32,7 @@ export async function generateMetadata({ params }) {
 export default async function Page({ params }) {
   const { slug } = await params
   const a = getAudience(slug); if (!a) notFound()
+  const related = relatedInRing(AUDIENCES, a.slug).map((x) => ({ href: `/for/${x.slug}`, label: x.title }))
   return (
     <>
       <OrganizationJsonLd />
@@ -44,6 +47,7 @@ export default async function Page({ params }) {
         <p>Try the <Link href="/demo">live demo</Link> — no signup, no card. If it fits, <Link href="/sign-up">start free</Link>.</p>
         <h2>Read next</h2>
         <p><Link href="/how-it-works">How the OS works</Link> · <Link href="/tools">Career Tools Hub</Link> · <Link href="/blog">Blog</Link></p>
+        <RelatedLinks heading="Other use cases" items={related} />
       </MarketingPageShell>
     </>
   )

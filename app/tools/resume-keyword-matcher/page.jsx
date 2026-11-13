@@ -3,6 +3,8 @@ import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd, FAQJsonLd } from '@/packages/seo/JsonLd'
 import { KeywordMatcher } from '@/packages/tools/KeywordMatcher'
 import { KEYWORD_MATCHER } from '@/content/keyword-matcher'
+import { RelatedLinks } from '@/packages/seo/RelatedLinks'
+import { listTools } from '@/content/tools'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 const URL_PATH = `/tools/${KEYWORD_MATCHER.slug}`
@@ -52,6 +54,10 @@ export default function ResumeKeywordMatcherPage() {
           <ul>
             {KEYWORD_MATCHER.readNext.map((r) => (<li key={r.href}><Link href={r.href}>{r.label}</Link>: {r.text}</li>))}
           </ul>
+        </section>
+
+        <section>
+          <RelatedLinks heading="More tools" items={listTools().map((x) => ({ href: `/tools/${x.slug}`, label: x.title }))} />
         </section>
       </MarketingPageShell>
     </>

@@ -3,6 +3,9 @@ import { MarketingPageShell } from '@/packages/seo/MarketingPageShell'
 import { BreadcrumbJsonLd, OrganizationJsonLd, FAQJsonLd } from '@/packages/seo/JsonLd'
 import { getTool, listTools } from '@/content/tools'
 import { InteractiveCalculator } from '@/packages/tools/InteractiveCalculator'
+import { KEYWORD_MATCHER } from '@/content/keyword-matcher'
+import { RelatedLinks } from '@/packages/seo/RelatedLinks'
+import { relatedInRing } from '@/packages/seo/related-ring'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -34,6 +37,10 @@ export default async function ToolPage({ params }) {
   const { slug } = await params
   const t = getTool(slug); if (!t) notFound()
   const config = { inputs: t.inputs, formulaKey: t.formulaKey }
+  const related = [
+    ...relatedInRing(listTools(), t.slug).map((x) => ({ href: `/tools/${x.slug}`, label: x.title })),
+    { href: `/tools/${KEYWORD_MATCHER.slug}`, label: KEYWORD_MATCHER.title },
+  ]
   return (
     <>
       <OrganizationJsonLd />
@@ -48,6 +55,9 @@ export default async function ToolPage({ params }) {
             <ul>{t.faqs.map((f) => (<li key={f.q}><strong>{f.q}</strong> {f.a}</li>))}</ul>
           </section>
         )}
+        <section>
+          <RelatedLinks heading="More tools" items={related} />
+        </section>
       </MarketingPageShell>
     </>
   )

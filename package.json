@@ -124,6 +124,7 @@
         "test:robots-rules": "node tests/seo/robots-rules.mjs",
         "test:tools-copy": "node tests/seo/tools-copy.mjs",
         "test:not-found-routes": "node --import ./scripts/lib/register-at-alias.mjs tests/seo/not-found-routes.mjs",
+        "test:related-links": "node --import ./scripts/lib/register-at-alias.mjs tests/seo/related-links.mjs",
         "test:page-metadata": "node tests/seo/page-metadata.mjs",
         "test:guide-articles": "node tests/seo/guide-articles.mjs",
         "test:keyword-match": "node tests/tools/keyword-match.mjs",

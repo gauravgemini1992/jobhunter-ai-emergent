@@ -4,6 +4,8 @@ import { BreadcrumbJsonLd, OrganizationJsonLd } from '@/packages/seo/JsonLd'
 import { getBlueprint, BLUEPRINTS } from '@/content/blueprints'
 import Link from 'next/link'
 import { fitTitle } from '@/packages/seo/title'
+import { RelatedLinks } from '@/packages/seo/RelatedLinks'
+import { relatedInRing } from '@/packages/seo/related-ring'
 
 const BASE = process.env.NEXT_PUBLIC_BASE_URL || 'https://www.notcookedjobs.com'
 
@@ -28,6 +30,7 @@ export async function generateMetadata({ params }) {
 export default async function Page({ params }) {
   const { slug } = await params
   const b = getBlueprint(slug); if (!b) notFound()
+  const related = relatedInRing(BLUEPRINTS, b.slug).map((x) => ({ href: `/blueprints/${x.slug}`, label: x.title }))
   return (
     <>
       <OrganizationJsonLd />
@@ -40,6 +43,7 @@ export default async function Page({ params }) {
         <ol>{b.steps.map((s, i) => (<li key={i}>{s}</li>))}</ol>
         <h2>Start today</h2>
         <p>Take the <Link href="/demo">live demo</Link>, then <Link href="/sign-up">start free</Link>. The blueprint activates the moment you sign in.</p>
+        <RelatedLinks heading="Other blueprints" items={related} />
       </MarketingPageShell>
     </>
   )
